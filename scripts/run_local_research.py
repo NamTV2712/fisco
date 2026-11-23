@@ -320,7 +320,9 @@ class ResearchHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    from configs.financebench import P1_EMBEDDING_REVISION, P1_INDEX_ID, P1_PAGE_CACHE, P1_RUN
+    from configs.financebench import (
+        P1_CORPUS_FINGERPRINT, P1_EMBEDDING_REVISION, P1_INDEX_ID, P1_PAGE_CACHE, P1_RUN,
+    )
     from configs.sec_snapshots import COMPANY_TICKERS, SEC_CUTOFF, SEC_ISSUERS
     from src.retrieval.frozen_artifacts import load_frozen_corpus, load_frozen_vectors
 
@@ -337,8 +339,12 @@ def main() -> None:
     )
     parser.add_argument("--p1-run", type=Path, default=P1_RUN)
     parser.add_argument("--statement-pages", type=Path, help="Pinned pypdf page cache for table normalization")
-    parser.add_argument("--retrieval-policy", choices=("statement", "dense"), default="statement",
-                        help="Choose statement-aware or dense retrieval")
+    from src.retrieval.frozen_dense import RETRIEVAL_POLICIES
+
+    parser.add_argument("--retrieval-policy", choices=tuple(sorted(RETRIEVAL_POLICIES)), default="statement",
+                        help="Choose statement-aware dense, FTS5 hybrid, or Cross-Encoder retrieval")
+    parser.add_argument("--retrieval-sidecar-dir", type=Path,
+                        help="Verified FTS5 sidecar directory; SEC bundles default to bundle/index")
     parser.add_argument("--sec-dir", type=Path, default=Path("data/financebench/ablation_runs/m13-sec"))
     parser.add_argument("--threads", type=int, default=6)
     parser.add_argument("--provider-run", action="store_true", help="Enable the budgeted Groq narrative writer")
@@ -410,6 +416,7 @@ def main() -> None:
         print("Loading the verified filing bundle…", flush=True)
         filing_runtime = load_filing_runtime(
             bundle_path, retrieval_policy=args.retrieval_policy, generator=generator, provider_limits=provider_limits,
+            retrieval_sidecar_dir=args.retrieval_sidecar_dir,
             max_correction_passes=args.max_correction_passes,
         )
         graph = filing_runtime.graph
@@ -420,13 +427,36 @@ def main() -> None:
         sec = CompanyFactsReplay(args.sec_dir, SEC_ISSUERS, latest_filed=SEC_CUTOFF)
         page_path = args.statement_pages or (P1_PAGE_CACHE if P1_PAGE_CACHE.is_file() else None)
         pages = FrozenPdfPages.from_run(page_path, args.p1_run) if page_path is not None else None
+        if args.retrieval_policy != "dense" and pages is None:
+            parser.error("statement-aware retrieval requires --statement-pages or the pinned FinanceBench page cache")
         router = ComplexityRouter(CorpusMap.from_chunks(chunks, index_generation_id=P1_INDEX_ID))
-        statement_ranker = FinancialStatementRanker(pages, router.extractor) if pages and args.retrieval_policy == "statement" else None
+        statement_ranker = FinancialStatementRanker(
+            pages, router.extractor,
+        ) if pages and args.retrieval_policy != "dense" else None
+        sparse_index = None
+        if args.retrieval_policy in {"hybrid_statement", "hybrid_statement_rerank"}:
+            from src.retrieval.canonical_json import sha256_file
+            from src.retrieval.sparse_fts5 import SparseFts5Index
+
+            sidecar_dir = args.retrieval_sidecar_dir or args.p1_run
+            sparse_index = SparseFts5Index(
+                sidecar_dir, index_id=P1_INDEX_ID,
+            corpus_fingerprint_value=P1_CORPUS_FINGERPRINT,
+                chunks_sha256=sha256_file(args.p1_run / "corpus_chunks.jsonl"),
+                pages_sha256=sha256_file(page_path),
+            )
+        reranker = None
+        if args.retrieval_policy in {"statement_rerank", "hybrid_statement_rerank"}:
+            from sentence_transformers import CrossEncoder
+            from src.retrieval.frozen_dense import CROSS_ENCODER_MODEL, CROSS_ENCODER_REVISION
+
+            reranker = CrossEncoder(CROSS_ENCODER_MODEL, revision=CROSS_ENCODER_REVISION, device="cpu")
         graph = SpecialistResearchGraph(
             router=router,
             retriever=FrozenDenseRetriever(
                 chunks, vectors, Embedder(device="cpu", revision=P1_EMBEDDING_REVISION),
-                pdf_pages=pages, statement_ranker=statement_ranker,
+                pdf_pages=pages, statement_ranker=statement_ranker, retrieval_policy=args.retrieval_policy,
+                sparse_index=sparse_index, reranker=reranker,
             ),
             sec_client=sec,
             generator=generator,

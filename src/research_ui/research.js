@@ -444,6 +444,9 @@ async function loadWorkspace() {
     const policyNames = {
       statement: "statement-aware dense",
       dense: "dense",
+      statement_rerank: "statement-aware dense + Cross-Encoder",
+      hybrid_statement: "FTS5 hybrid + statement ranking",
+      hybrid_statement_rerank: "FTS5 hybrid + statement ranking + Cross-Encoder",
     };
     const model = workspace.answer_model === "openai/gpt-oss-120b"
       ? "Groq GPT-OSS-120B handles narrative writing"

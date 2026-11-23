@@ -24,8 +24,11 @@ from src.retrieval.canonical_json import sha256_file
 from src.retrieval.embedder import Embedder
 from src.retrieval.financial_statement_ranker import FinancialStatementRanker
 from src.retrieval.frozen_artifacts import load_frozen_corpus, load_frozen_vectors
-from src.retrieval.frozen_dense import FrozenDenseRetriever
+from src.retrieval.frozen_dense import (
+    CROSS_ENCODER_MODEL, CROSS_ENCODER_REVISION, FrozenDenseRetriever, RETRIEVAL_POLICIES,
+)
 from src.retrieval.pdf_page_cache import FrozenPdfPages
+from src.retrieval.sparse_fts5 import SparseFts5Index
 
 
 @dataclass(frozen=True)
@@ -37,6 +40,9 @@ class FinanceBenchRuntime:
     question_sha256: str
     workspace_manifest_sha256: str
     retrieval_policy: str
+    retrieval_manifest_sha256: str | None = None
+    reranker_model_id: str | None = None
+    reranker_revision: str | None = None
 
 
 def _read(path: Path) -> dict:
@@ -114,11 +120,12 @@ def load_financebench_runtime(
     max_correction_passes: int = 1,
     p1_run: Path = P1_RUN,
     statement_pages: Path | None = None,
+    retrieval_sidecar_dir: Path | None = None,
     threads: int = 6,
 ) -> FinanceBenchRuntime:
     """Build the same D8 graph as the local app, without FinanceBench gold labels."""
-    if retrieval_policy not in {"statement", "dense"}:
-        raise ValueError("retrieval_policy must be statement or dense")
+    if retrieval_policy not in RETRIEVAL_POLICIES:
+        raise ValueError(f"retrieval_policy must be one of {sorted(RETRIEVAL_POLICIES)}")
     if not 1 <= threads <= 16:
         raise ValueError("threads must be between 1 and 16")
     manifest, inputs = validate_workspace(workspace, questions)
@@ -133,16 +140,35 @@ def load_financebench_runtime(
     )
     page_path = statement_pages or (P1_PAGE_CACHE if P1_PAGE_CACHE.is_file() else None)
     pages = FrozenPdfPages.from_run(page_path, p1_run) if page_path is not None else None
-    if retrieval_policy == "statement" and pages is None:
-        raise ValueError("statement retrieval requires the pinned physical-page cache")
+    if retrieval_policy != "dense" and pages is None:
+        raise ValueError("statement-aware retrieval requires the pinned physical-page cache")
     router = ComplexityRouter(CorpusMap.from_chunks(chunks, index_generation_id=P1_INDEX_ID))
     trusted_documents = frozenset(inputs["documents"])
     ranker = (FinancialStatementRanker(
         pages, router.extractor, trusted_statement_documents=trusted_documents,
-    ) if pages is not None and retrieval_policy == "statement" else None)
+    ) if pages is not None and retrieval_policy != "dense" else None)
+    sparse_index = None
+    if retrieval_policy in {"hybrid_statement", "hybrid_statement_rerank"}:
+        if retrieval_sidecar_dir is None:
+            raise ValueError("Hybrid retrieval requires --retrieval-sidecar-dir")
+        if page_path is None:
+            raise ValueError("Hybrid retrieval requires the pinned physical-page cache")
+        sparse_index = SparseFts5Index(
+            retrieval_sidecar_dir,
+            index_id=P1_INDEX_ID,
+            corpus_fingerprint_value=P1_CORPUS_FINGERPRINT,
+            chunks_sha256=sha256_file(p1_run / "corpus_chunks.jsonl"),
+            pages_sha256=sha256_file(page_path),
+        )
+    reranker = None
+    if retrieval_policy in {"statement_rerank", "hybrid_statement_rerank"}:
+        from sentence_transformers import CrossEncoder
+
+        reranker = CrossEncoder(CROSS_ENCODER_MODEL, revision=CROSS_ENCODER_REVISION, device="cpu")
     retriever = FrozenDenseRetriever(
         chunks, vectors, Embedder(device="cpu", revision=P1_EMBEDDING_REVISION),
         pdf_pages=pages, statement_ranker=ranker, trusted_statement_documents=trusted_documents,
+        retrieval_policy=retrieval_policy, sparse_index=sparse_index, reranker=reranker,
     )
     ticker_by_company: dict[str, str] = {}
     for chunk in chunks:
@@ -168,4 +194,7 @@ def load_financebench_runtime(
         question_sha256=sha256_file(questions),
         workspace_manifest_sha256=sha256_file(workspace.resolve() / "workspace.json"),
         retrieval_policy=retrieval_policy,
+        retrieval_manifest_sha256=sparse_index.manifest_sha256 if sparse_index else None,
+        reranker_model_id=CROSS_ENCODER_MODEL if reranker else None,
+        reranker_revision=CROSS_ENCODER_REVISION if reranker else None,
     )

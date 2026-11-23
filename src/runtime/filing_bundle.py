@@ -19,8 +19,11 @@ from src.research.corpus_map import CorpusMap
 from src.retrieval.canonical_json import sha256_file
 from src.retrieval.financial_statement_ranker import FinancialStatementRanker
 from src.retrieval.frozen_artifacts import load_frozen_corpus, load_frozen_vectors
-from src.retrieval.frozen_dense import FrozenDenseRetriever
+from src.retrieval.frozen_dense import (
+    CROSS_ENCODER_MODEL, CROSS_ENCODER_REVISION, FrozenDenseRetriever, RETRIEVAL_POLICIES,
+)
 from src.retrieval.pdf_page_cache import FrozenPdfPages
+from src.retrieval.sparse_fts5 import SparseFts5Index
 from src.runtime.filing_models import Corpus, Filing, FilingInventoryEntry
 
 
@@ -43,12 +46,16 @@ class FilingRuntime:
     document_hashes: dict[str, str]
     filing_inventory: dict[str, FilingInventoryEntry]
     retrieval_policy: str = "statement"
+    retrieval_manifest_sha256: str | None = None
+    reranker_model_id: str | None = None
+    reranker_revision: str | None = None
 
 
 def load_filing_runtime(
     bundle: Path, *, corpus: Corpus | None = None, cutoff: str | None = None,
     retriever_wrapper: Callable[[FrozenDenseRetriever], Any] | None = None,
     retrieval_policy: str = "statement",
+    retrieval_sidecar_dir: Path | None = None,
     generator=None, provider_limits=None,
     max_correction_passes: int = 1,
 ) -> FilingRuntime:
@@ -56,8 +63,8 @@ def load_filing_runtime(
     from src.retrieval.embedder import MODEL_NAME, Embedder
 
     bundle = bundle.resolve()
-    if retrieval_policy not in {"statement", "dense"}:
-        raise ValueError("retrieval_policy must be statement or dense")
+    if retrieval_policy not in RETRIEVAL_POLICIES:
+        raise ValueError(f"retrieval_policy must be one of {sorted(RETRIEVAL_POLICIES)}")
     corpus = corpus or Corpus.model_validate_json((bundle / "corpus.json").read_bytes())
     filings = {filing.document_id: filing for filing in corpus.filings}
     if len(filings) != len(corpus.filings) or len({row.accession for row in corpus.filings}) != len(filings):
@@ -129,9 +136,24 @@ def load_filing_runtime(
     tickers = {row["company"]: row.get("ticker") or ticker_by_cik.get(int(row["cik"])) for row in chunks}
     tickers.update({row.company: row.ticker for row in inventory.values() if row.ticker})
     router = ComplexityRouter(CorpusMap.from_chunks(chunks, index_generation_id=corpus.index_id))
-    ranker = FinancialStatementRanker(pages, router.extractor) if retrieval_policy == "statement" else None
+    ranker = FinancialStatementRanker(pages, router.extractor) if retrieval_policy != "dense" else None
+    sparse_index = None
+    if retrieval_policy in {"hybrid_statement", "hybrid_statement_rerank"}:
+        sidecar_dir = (retrieval_sidecar_dir or index).resolve()
+        if not sidecar_dir.is_relative_to(bundle) and retrieval_sidecar_dir is None:
+            raise ValueError("The default sparse sidecar must be inside the verified filing bundle")
+        sparse_index = SparseFts5Index(
+            sidecar_dir, index_id=corpus.index_id, corpus_fingerprint_value=corpus.fingerprint,
+            chunks_sha256=corpus.chunks_sha256, pages_sha256=corpus.pages_sha256,
+        )
+    reranker = None
+    if retrieval_policy in {"statement_rerank", "hybrid_statement_rerank"}:
+        from sentence_transformers import CrossEncoder
+
+        reranker = CrossEncoder(CROSS_ENCODER_MODEL, revision=CROSS_ENCODER_REVISION, device="cpu")
     dense = FrozenDenseRetriever(chunks, vectors, Embedder(device="cpu", revision=P1_EMBEDDING_REVISION),
-                                 pdf_pages=pages, statement_ranker=ranker)
+                                 pdf_pages=pages, statement_ranker=ranker, retrieval_policy=retrieval_policy,
+                                 sparse_index=sparse_index, reranker=reranker)
     retriever = retriever_wrapper(dense) if retriever_wrapper else dense
     graph = SpecialistResearchGraph(router=router, retriever=retriever, sec_client=sec,
                                    ticker_by_company={company: ticker for company, ticker in tickers.items() if ticker},
@@ -139,5 +161,6 @@ def load_filing_runtime(
                                    max_correction_passes=max_correction_passes)
     return FilingRuntime(
         corpus, cutoff, graph, router, retriever, sec, pages, documents, document_hashes, inventory,
-        retrieval_policy,
+        retrieval_policy, sparse_index.manifest_sha256 if sparse_index else None,
+        CROSS_ENCODER_MODEL if reranker else None, CROSS_ENCODER_REVISION if reranker else None,
     )

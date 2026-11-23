@@ -15,6 +15,9 @@ from src.evaluation.financebench_v2 import prepare, rank_dense, score_pages
 from src.evaluation.primary_metrics import SCORING_VERSION, ScoredCase, score_primary_metrics
 from src.local_research import public_result
 from src.retrieval.canonical_json import canonical_json_bytes, canonical_sha256, sha256_file
+from src.retrieval.frozen_dense import (
+    CROSS_ENCODER_MODEL, CROSS_ENCODER_REVISION, RETRIEVAL_POLICIES,
+)
 from src.runtime.application import answer_question
 
 
@@ -73,6 +76,7 @@ def _source_fingerprint() -> tuple[str, str | None]:
 def _manifest(
     bundle: Path, questions: Path, retrieval_policy: str, *, model_id: str | None,
     workspace_kind: str = "sec", p1_run: Path | None = None, statement_pages: Path | None = None,
+    retrieval_sidecar_dir: Path | None = None,
     threads: int = 6, max_correction_passes: int = 1, provider_limits=None,
 ) -> dict:
     source_fingerprint, revision = _source_fingerprint()
@@ -97,6 +101,15 @@ def _manifest(
         workspace_sha = None
         p1_manifest = {}
         page_sha = corpus.get("pages_sha256")
+    retrieval_manifest_sha = None
+    if retrieval_policy in {"hybrid_statement", "hybrid_statement_rerank"}:
+        sidecar_dir = (retrieval_sidecar_dir or (bundle / "index" if workspace_kind == "sec" else None))
+        if sidecar_dir is None:
+            raise ValueError("FinanceBench hybrid predictions require --retrieval-sidecar-dir")
+        sidecar_manifest = sidecar_dir / "sparse-fts5.json"
+        if not sidecar_manifest.is_file():
+            raise ValueError(f"Verified FTS5 sidecar manifest is missing: {sidecar_manifest}")
+        retrieval_manifest_sha = sha256_file(sidecar_manifest)
     limits = None if provider_limits is None else {
         "max_calls": provider_limits.max_calls,
         "max_input_tokens": provider_limits.max_input_tokens,
@@ -123,6 +136,13 @@ def _manifest(
         "questions_sha256": sha256_file(questions),
         "questions_file": str(questions.resolve()),
         "retrieval_policy": retrieval_policy,
+        "retrieval_manifest_sha256": retrieval_manifest_sha,
+        "reranker_model_id": CROSS_ENCODER_MODEL if retrieval_policy in {
+            "statement_rerank", "hybrid_statement_rerank",
+        } else None,
+        "reranker_revision": CROSS_ENCODER_REVISION if retrieval_policy in {
+            "statement_rerank", "hybrid_statement_rerank",
+        } else None,
         "answer_model_id": model_id or "filingscope-deterministic-report-writer",
         "translation_model_id": model_id,
         "prompt_version": PROMPT_VERSION,
@@ -279,6 +299,7 @@ def _predict(args) -> None:
         workspace_kind=args.workspace_kind,
         p1_run=args.p1_run,
         statement_pages=args.statement_pages,
+        retrieval_sidecar_dir=args.retrieval_sidecar_dir,
         threads=args.threads,
         max_correction_passes=args.max_correction_passes,
         provider_limits=provider_limits,
@@ -295,6 +316,7 @@ def _predict(args) -> None:
 
         runtime = load_filing_runtime(
             bundle, retrieval_policy=args.retrieval_policy, generator=generator,
+            retrieval_sidecar_dir=args.retrieval_sidecar_dir,
             provider_limits=provider_limits, max_correction_passes=args.max_correction_passes,
         )
     else:
@@ -304,6 +326,7 @@ def _predict(args) -> None:
             bundle, args.questions, retrieval_policy=args.retrieval_policy, generator=generator,
             provider_limits=provider_limits, max_correction_passes=args.max_correction_passes,
             p1_run=args.p1_run, statement_pages=args.statement_pages, threads=args.threads,
+            retrieval_sidecar_dir=args.retrieval_sidecar_dir,
         )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if not args.output.exists():
@@ -629,7 +652,9 @@ def main() -> None:
     ask.add_argument("--language", choices=("auto", "vi", "en"), default="auto")
     ask.add_argument("--mode", choices=("auto", "research"), default="auto")
     ask.add_argument("--workspace-kind", choices=("sec", "financebench"), default="sec")
-    ask.add_argument("--retrieval-policy", choices=("statement", "dense"), default="statement")
+    ask.add_argument("--retrieval-policy", choices=tuple(sorted(RETRIEVAL_POLICIES)), default="statement")
+    ask.add_argument("--retrieval-sidecar-dir", type=Path,
+                     help="Verified FTS5 directory (defaults to bundle/index for SEC bundles)")
     ask.add_argument("--p1-run", type=Path, default=Path("data/financebench/runs/3ea92c895826e46ccf03ee52248771cc83e779e90b1660c390d29f2c4abfd18f"))
     ask.add_argument("--statement-pages", type=Path)
     ask.add_argument("--threads", type=int, default=6)
@@ -640,7 +665,9 @@ def main() -> None:
     predict.add_argument("--questions", type=Path, required=True)
     predict.add_argument("--output", type=Path, required=True)
     predict.add_argument("--workspace-kind", choices=("sec", "financebench"), default="sec")
-    predict.add_argument("--retrieval-policy", choices=("statement", "dense"), default="statement")
+    predict.add_argument("--retrieval-policy", choices=tuple(sorted(RETRIEVAL_POLICIES)), default="statement")
+    predict.add_argument("--retrieval-sidecar-dir", type=Path,
+                         help="Verified FTS5 directory (defaults to bundle/index for SEC bundles)")
     predict.add_argument("--p1-run", type=Path, default=Path("data/financebench/runs/3ea92c895826e46ccf03ee52248771cc83e779e90b1660c390d29f2c4abfd18f"))
     predict.add_argument("--statement-pages", type=Path)
     predict.add_argument("--threads", type=int, default=6)
@@ -672,6 +699,7 @@ def main() -> None:
 
             runtime = load_filing_runtime(
                 args.bundle, retrieval_policy=args.retrieval_policy,
+                retrieval_sidecar_dir=args.retrieval_sidecar_dir,
                 generator=generator, provider_limits=provider_limits,
                 max_correction_passes=args.max_correction_passes,
             )
@@ -683,6 +711,7 @@ def main() -> None:
                 retrieval_policy=args.retrieval_policy, generator=generator, provider_limits=provider_limits,
                 max_correction_passes=args.max_correction_passes, p1_run=args.p1_run,
                 statement_pages=args.statement_pages, threads=args.threads,
+                retrieval_sidecar_dir=args.retrieval_sidecar_dir,
             )
         usage_before = _usage_snapshot(runtime, translator)
         execution = answer_question(
