@@ -7,12 +7,12 @@
 | Task | Status | Evidence and remaining gate |
 |---|---|---|
 | T0 — Preserve baseline | **Complete** | The initial dirty baseline and untracked files were snapshotted under `.local/pre-luna-2026-11-22/`. Keep the unrelated local-model experiment files outside product commits. |
-| T1 — Remove PageIndex and fix regressions | **Complete** | PageIndex is removed from the active path; `statement` is the default and `dense` is a real control. The Walmart January header regression is fixed. Latest full suite: 708 passed, 6 skipped. |
+| T1 — Remove PageIndex and fix regressions | **Complete** | PageIndex is removed from the active path; `statement` is the default and `dense` is a real control. The Walmart January header regression is fixed. Latest full suite: 724 passed, 6 skipped. |
 | T2 — Comparable FinanceBench baseline | **Complete** | Label-free 60/45/45 workspaces, fingerprinted prediction receipts, scoring, and reports exist. The latest 60-question development replay remains 0/39 legacy numeric exact; report it plainly. |
 | T3 — Independent SEC inputs | **Runtime inputs and indexes ready; independent review open** | Label-free indexes exist at `.local/release-20261220/acceptance/auto-zone-development-v6` and `.local/release-20261220/acceptance/pfgc-final-indexed-v1`. The PFGC index uses the staged source manifest and passed a load-only smoke. PFGC source hashes and the 72-CIK/94-document exposure draft are recorded. The reviewer still must verify historical exposure and freeze final questions, gold, and rubric. |
 | T4 — Route-to-evidence losses | **Partial** | Cisco FY2026 percentage retrieval is fixed. AutoZone r5 achieved 10/10 typed numeric, 4/4 calculations, and complete citations; four narrative claims await blinded review. Legacy numeric exact remains 6/10. FinanceBench numeric quality remains open. The AutoZone labels are provisional development labels. |
 | T5 — Retrieval ablation | **Deferred / optional** | Keep `statement` as the release default. Do not add FTS5 or reranking unless a paired validation result meets the promotion gate. |
-| T6 — Windows application lifecycle | **Partial** | The UI and CLI share `answer_question`. Runtime timeouts emit a terminal NDJSON `error`; the client-disconnect test confirms the request slot is released and the next request succeeds. The Windows operator runbook is written. Lifecycle/rollback checks and clean-host rehearsal remain. |
+| T6 — Windows application lifecycle | **Partial** | Atomic active-pointer promotion, immutable PG/Cisco generations, rollback, startup resolution and PFGC rejection are implemented and locally tested. The clean-host and browser rehearsal remain. |
 | T7 — Freeze and score | **Open; reviewer-dependent** | Do not run PFGC prediction or scoring until an independent reviewer signs the exposure review and freezes 10 bilingual intents, gold, and rubric. Then allow one final Groq 120B prediction run. |
 | T8 — Clean Windows rehearsal | **Partial** | The sequential 30-request local API slice passed on PG/Cisco regression data. A fresh Windows host cold setup, warm restart, interrupted update/restore, and full rehearsal remain open. |
 
@@ -27,18 +27,20 @@ If a separate production FastAPI deployment is intended, that application and it
 ## Next work order
 
 1. Continue T4 fixes on AutoZone development and the exposed PG/Cisco regression cohort. Keep every run fingerprinted; do not use PFGC gold or labels.
-2. Finish T6 error/stream behavior and the Windows operator lifecycle. Keep concurrency at one for the December demo and document the 409 busy response.
+2. Rehearse the implemented T6 lifecycle on a clean Windows host and through the browser. Keep concurrency at one for the December demo and document the 409 busy response.
 3. Obtain the independent reviewer’s exposure sign-off and frozen PFGC materials. Prediction processes receive only the label-free questions and freeze receipt.
 4. Freeze runtime, retrieval policy, prompt, scorer, and Groq model; run and score the PFGC final cohort once.
 5. Complete the clean-host Windows rehearsal and publish the demo, runbook, per-case report, and open limitations.
 
 The AutoZone growth-calculation scorer defect is fixed and regression-tested.
 The current r5 score is recorded in `IMPLEMENTATION_PROGRESS.md`. PFGC has an
-indexed, label-free runtime bundle already; do not rebuild it unless its source
-manifest changes. The independent reviewer gate remains open. The T6 choice
-between explicit startup bundle selection and atomic pointer promotion is
-handed to Astra in
-[`ASTRA_HANDOFF_BUNDLE_LIFECYCLE_2026-11-23.md`](ASTRA_HANDOFF_BUNDLE_LIFECYCLE_2026-11-23.md).
+indexed, label-free benchmark bundle; do not rebuild it unless its source
+manifest changes. The independent reviewer gate remains open. Astra selected
+and this branch implemented the atomic demo lifecycle: `.local/filingscope/active.json`
+points to an immutable, content-fingerprinted PG/Cisco generation, resolves
+once per server startup, and retains one verified generation for rollback. See
+the [Astra lifecycle decision](ASTRA_HANDOFF_BUNDLE_LIFECYCLE_2026-11-23.md)
+and [operator runbook](OPERATOR_RUNBOOK.md).
 
 ## Reproduction and validation
 

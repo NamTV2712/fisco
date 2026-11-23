@@ -954,5 +954,49 @@ benchmark outputs remain under `.local/m0-financebench/` and
   internal PG/Cisco bundle without a bundle-path parameter, and the clean-host
   install, interrupted update/restore and browser-driven acceptance run remain
   open. No runtime behavior changed in this documentation slice.
-- The remaining bundle promotion/rollback architecture choice is captured for
-  Astra in [the lifecycle handoff](ASTRA_HANDOFF_BUNDLE_LIFECYCLE_2026-11-23.md).
+- The bundle promotion/rollback decision was handed to Astra and is now
+  resolved; the implementation and remaining release rehearsal are recorded
+  below and in the [lifecycle handoff](ASTRA_HANDOFF_BUNDLE_LIFECYCLE_2026-11-23.md).
+
+## Atomic Windows demo bundle lifecycle — 2026-11-23
+
+- Implemented the resolved lifecycle decision in `src/runtime/demo_bundle.py`
+  and the prepare/rollback CLI commands. The supported UI runtime allowlists
+  only the exact label-free PG/Cisco FY2026 filings. A renamed PFGC bundle is
+  rejected before runtime loading. The publisher copies only the runtime
+  files; question, label, score and freeze files remain outside the generation.
+- Each immutable generation ID fingerprints both the corpus and its runtime
+  payload. This permits a rebuilt index for unchanged filings to receive a new
+  generation ID and prevents an older same-corpus index from being silently
+  reused. The offline `load_filing_runtime` validation completes before
+  activation. A same-volume JSON pointer atomically records current and
+  previous generations; cross-process promotion and rollback are serialized.
+  The server resolves the pointer once at startup and requires restart after a
+  switch.
+- `demo.ps1` starts from `.local/filingscope/active.json`, prepares the starter
+  runtime generation on first use, and supports `-Rollback`. The operator
+  runbook now documents first launch, publish, restart, rollback and the PFGC
+  boundary. Historical FinRank/Devon UI instructions are marked as superseded.
+- Added 15 lifecycle tests covering the issuer allowlist, QA stripping, receipt
+  and payload hashes, renamed final-cohort rejection, path safety, interrupted
+  pointer writes, rollback, concurrent publishers, changed-index generations
+  staging cleanup, nested QA files and PageIndex paths. Targeted demo/server
+  tests passed **24/24**. The full suite passed **724 tests, 6 skipped**. The
+  six skips are three optional
+  Inline XBRL tests without `arelle`, one unavailable same-document fixture,
+  and two unavailable raw AAPL/MSFT PDFs. Ruff and configured mypy passed;
+  `scripts.run_offline_checks` passed with disposition and claim-status
+  accuracy both **1.0**. PowerShell AST parsing reports `demo.ps1` syntax valid.
+- Rebuilt the active pointer against the real PG/Cisco source and loaded the
+  new payload-fingerprinted generation through the actual HTTP server. The
+  workspace endpoint returned exactly two documents, PG and Cisco, with
+  `statement`; no answer request or Groq call was made. Generation:
+  `pgcisco-c355de5f-0f4a5ab04ef813bd`; corpus SHA-256
+  `5131620ea698e7521b4a537fba927470860de58cf7f84272570613d71360cf23`; runtime
+  receipt SHA-256
+  `c68f44dd719518543a3c78defd0710dfb60e124b2a1f1f0410e168bf530e0d5b`. The
+  previous generation remains available for rollback. No PFGC QA, predictions
+  or scores were read or produced.
+- Remaining gates: clean-host Windows install/restart and browser-driven
+  bilingual flows; independent reviewer sign-off and frozen PFGC QA; the
+  one-time final benchmark run. See the [Astra lifecycle resolution](ASTRA_HANDOFF_BUNDLE_LIFECYCLE_2026-11-23.md).

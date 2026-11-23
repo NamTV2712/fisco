@@ -34,29 +34,29 @@ are recorded in [the implementation checkpoint](docs/IMPLEMENTATION_PROGRESS.md)
 
 Set `GROQ_API_KEY` in the environment or a local `.env`, then run
 `.\demo.ps1` from PowerShell. The first run prepares the locked Python
-environment, downloads the embedding model and the registered PG/Cisco FY2026
-filings, prepares the frozen filing bundle, and starts the loopback UI. Open the
-URL printed by the server. The answer-language selector supports automatic language
-matching, Vietnamese, and English. Groq GPT-OSS 120B handles narrative writing
-and translation; structured calculations, citations and verification run in
-code. The launcher currently requires a Groq key and network access while the
-hosted model is used, with a modeled session cap of $20. It serves one local
-user and is not a public deployment.
+environment, downloads the embedding model and registered PG/Cisco FY2026
+filings, builds an immutable runtime generation, and atomically activates it
+through `.local/filingscope/active.json`. Open the URL printed by the server.
+The answer-language selector supports automatic language matching, Vietnamese,
+and English. Groq GPT-OSS 120B handles eligible narrative writing and
+translation; structured calculations, citations and verification run in code.
+The launcher requires a Groq key and network access while the hosted model is
+used, with a modeled session cap of $20. It serves one local user and is not a
+public deployment.
 
-The current starter bundle is an internal PG/Cisco FY2026 regression cohort,
-not the independent 40-prediction acceptance cohort. For baseline and prior
-release reproduction, see [the reproduction guide](docs/DEMO_REPRODUCTION.md).
+The active pointer resolves one verified PG/Cisco runtime generation at server
+startup; an already-running server stays on that generation until restarted.
+Only label-free PG/Cisco FY2026 is allowed in the UI. PFGC is reserved for
+independent final acceptance and is rejected by the runtime even if its folder
+is renamed. For baseline and historical reproduction, see
+[the reproduction guide](docs/DEMO_REPRODUCTION.md).
 For first-time setup, restart, bundle recovery and local error handling, see
 the [Windows operator runbook](docs/OPERATOR_RUNBOOK.md).
 
-```powershell
-$env:HF_HUB_OFFLINE = '1'
-$env:TRANSFORMERS_OFFLINE = '1'
-uv run --offline --locked --extra ixbrl python -m scripts.run_local_research --bundle data/independent-final/finrank-2025
-```
-
-Omit `--bundle` to open the historical FinanceBench/Apple workspace. The
-bundle view links cited rows and calculation inputs to physical PDF pages.
+The historical FinanceBench, FinRank and P0 retrieval workspaces below are
+benchmark/evaluation inputs, not supported UI bundles. The
+`scripts.run_local_research --bundle` option accepts only the exact label-free
+PG/Cisco runtime bundle.
 
 ## P0 retrieval baseline
 
@@ -181,9 +181,10 @@ python -m scripts.index_chunks
 
 ## Local research workspace
 
-Run the specialist graph on localhost with the frozen FinanceBench index
-and SEC Company Facts snapshots. Inspect source citations, evidence gaps,
-calculation inputs and verification from each research result.
+This command starts the historical M15 FinanceBench workspace. The current
+Windows demo uses `demo.ps1` and the verified PG/Cisco active bundle described
+above. The UI no longer loads arbitrary FinanceBench, FinRank or SEC bundles.
+For current startup, use the [operator runbook](docs/OPERATOR_RUNBOOK.md).
 
 ```powershell
 $env:HF_HUB_OFFLINE = '1'

@@ -2,7 +2,32 @@
 
 Date: 2026-11-23
 Branch: `main`
-Decision needed: finish T6 bundle promotion and rollback behavior before the Windows release rehearsal.
+Decision: Astra selected atomic active-pointer promotion and rollback. Implementation and the clean-host rehearsal are tracked below.
+
+## Astra resolution — 2026-11-23
+
+The lifecycle decision is resolved and implemented. The supported UI starts
+from `.local/filingscope/active.json`, resolves one generation at startup, and
+does not hot-swap a running process. The starter allowlist is the exact,
+label-free PG/Cisco FY2026 inventory. PFGC stays outside the UI even if its
+directory is renamed; reviewer approval only authorizes its separate,
+one-time final benchmark run.
+
+Each generation is immutable and identified by both the corpus and runtime
+payload fingerprints, so re-indexing unchanged filings can still create a new
+generation. Promotion validates the candidate with the offline
+`load_filing_runtime` path, then atomically replaces a same-volume pointer
+containing current and previous hash-bound records. Cross-process publishers
+and rollback are serialized. Rollback revalidates the previous generation
+before swapping the pointer. The server must be restarted to use a promoted or
+restored generation.
+
+Implementation is in `src/runtime/demo_bundle.py`,
+`scripts/prepare_demo_bundle.py`, `scripts/rollback_demo_bundle.py`,
+`scripts/run_local_research.py`, and `demo.ps1`. Unit tests cover allowlisting,
+payload drift, hash/path validation, interrupted pointer replacement,
+concurrent promotion, QA stripping and rollback. The remaining lifecycle gate
+is the clean-host Windows and browser rehearsal, not the architecture choice.
 
 ## Product and cohort constraints
 
@@ -65,7 +90,7 @@ are included. No PFGC prediction or score exists; none was run in this turn.
 - Clean-host installation, interruption during bundle publication, restore,
   and a browser-driven four-flow release rehearsal remain open.
 
-## Recommendation for review
+## Historical recommendation before Astra's resolution
 
 For the December single-user demo, the lowest-risk path is to keep immutable
 versioned bundle directories and select a validated bundle explicitly at

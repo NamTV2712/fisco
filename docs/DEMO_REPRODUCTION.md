@@ -1,5 +1,11 @@
 # Offline filing demo reproduction
 
+> Historical reproduction notes. The current UI intentionally permits only the
+> pinned, label-free PG/Cisco runtime generation. The older Devon/EOG and
+> FinRank browser examples below are not launchable through the current UI;
+> use the [Windows operator runbook](OPERATOR_RUNBOOK.md) for the supported
+> demo, and use the benchmark CLI for evaluation datasets.
+
 ## Prepare the environment
 
 Use Python 3.12 on Windows x86-64 or Linux x86-64 and uv 0.11.28 or later.
@@ -54,7 +60,6 @@ $env:HF_HUB_OFFLINE = '1'
 $env:TRANSFORMERS_OFFLINE = '1'
 uv run --offline --locked --extra ixbrl python -m scripts.run_offline_checks
 uv run --offline --locked --extra ixbrl python -m scripts.run_local_research
-uv run --offline --locked --extra ixbrl python -m scripts.run_local_research --bundle data/independent-final/finrank-2025
 # For a fresh bundle with an existing inventory and PDFs
 uv run --offline --locked --extra ixbrl python -m scripts.prepare_independent_corpus --bundle data/my-bundle --cutoff 2025-12-31 --threads 6
 ```
@@ -68,8 +73,9 @@ clean-commit and label-release checks.
 
 ## Browser check
 
-Open `http://127.0.0.1:8765` with the Devon/EOG bundle. Submit these questions
-with Automatic mode at desktop and mobile widths.
+The following Devon/EOG interaction checklist documents the historical
+workspace behavior. The current application rejects that bundle in the UI;
+these examples are not part of current acceptance.
 
 | Question | Expected result |
 | --- | --- |

@@ -326,7 +326,15 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--bundle", type=Path, help="Load a verified filing bundle instead of the historical P1 workspace")
+    bundle_source = parser.add_mutually_exclusive_group()
+    bundle_source.add_argument(
+        "--bundle", type=Path,
+        help="Load an allowlisted, label-free PG/Cisco runtime bundle instead of the historical P1 workspace",
+    )
+    bundle_source.add_argument(
+        "--active-pointer", type=Path,
+        help="Resolve the verified PG/Cisco demo generation once at startup",
+    )
     parser.add_argument("--p1-run", type=Path, default=P1_RUN)
     parser.add_argument("--statement-pages", type=Path, help="Pinned pypdf page cache for table normalization")
     parser.add_argument("--retrieval-policy", choices=("statement", "dense"), default="statement",
@@ -379,6 +387,11 @@ def main() -> None:
     else:
         translator = None
 
+    try:
+        bundle_path = _resolve_demo_bundle_arg(args.bundle, args.active_pointer)
+    except (OSError, ValueError) as error:
+        parser.error(f"demo bundle is invalid: {error}")
+
     import torch
 
     from src.agent.complexity_router import ComplexityRouter
@@ -391,12 +404,12 @@ def main() -> None:
 
     torch.set_num_threads(args.threads)
     filing_runtime = None
-    if args.bundle is not None:
+    if bundle_path is not None:
         from src.runtime.filing_bundle import load_filing_runtime
 
         print("Loading the verified filing bundle…", flush=True)
         filing_runtime = load_filing_runtime(
-            args.bundle, retrieval_policy=args.retrieval_policy, generator=generator, provider_limits=provider_limits,
+            bundle_path, retrieval_policy=args.retrieval_policy, generator=generator, provider_limits=provider_limits,
             max_correction_passes=args.max_correction_passes,
         )
         graph = filing_runtime.graph
@@ -428,6 +441,22 @@ def main() -> None:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+
+
+def _resolve_demo_bundle_arg(bundle: Path | None, active_pointer: Path | None) -> Path | None:
+    if bundle is not None and active_pointer is not None:
+        raise ValueError("choose either --bundle or --active-pointer")
+    if active_pointer is not None:
+        from src.runtime.demo_bundle import ActiveDemoBundle
+
+        return ActiveDemoBundle(pointer_path=active_pointer).resolve_current_bundle()
+    if bundle is not None:
+        from src.runtime.demo_bundle import validate_demo_runtime_bundle
+
+        resolved = bundle.resolve()
+        validate_demo_runtime_bundle(resolved)
+        return resolved
+    return None
 
 
 if __name__ == "__main__":

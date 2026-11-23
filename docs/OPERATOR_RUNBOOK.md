@@ -28,7 +28,10 @@ publish the port through a reverse proxy or expose it to a network.
 
 The launcher installs the locked Python 3.12 environment, checks the Groq
 credential, warms the tokenizer and pinned Nomic embedding model, and prepares
-the starter filing bundle if its freeze file is missing. The first run may need
+the internal PG/Cisco source bundle if its freeze file is missing. It copies
+only label-free runtime files into an immutable generation under
+`.local/filingscope/generations/`, validates the full runtime offline, then
+atomically publishes `.local/filingscope/active.json`. The first run may need
 network access for package/model downloads, missing SEC sources and Groq
 requests. The hosted writer has a configured process cap of $20; review the
 launcher limits before starting a live session.
@@ -43,7 +46,9 @@ language. Citation links open the pinned local PDF at the physical source page.
 - Keep the PowerShell window open while using the UI. Press `Ctrl+C` there to
   stop the server.
 - Rerun `.\demo.ps1` for a warm restart. The launcher validates the frozen
-  bundle and uses the local model cache; Groq still needs network access for
+  active pointer once at startup. It stays on that immutable generation for
+  the process lifetime; restart after promotion or rollback. The local Nomic
+  embedding cache is used offline; Groq still needs network access for eligible
   generation or translation.
 - Check `http://127.0.0.1:8765/api/workspace` if the UI does not show the
   expected bundle, companies or retrieval policy.
@@ -58,25 +63,32 @@ language. Citation links open the pinned local PDF at the physical source page.
   Read the displayed evidence gaps and use a narrower question or an available
   filing period.
 
-## Bundle recovery
+## Bundle update and rollback
 
-The current launcher selects `data/acceptance-2026-v2` and does not accept a
-bundle-path parameter. Do not edit frozen PDFs, indexes or manifests in place.
-If a hash mismatch or missing-file error appears, stop the server and restore
-the exact bundle, or build and validate a fresh versioned bundle. To run a
-non-default, hash-verified bundle, start `scripts.run_local_research` directly
-after the pinned Nomic model is cached:
+Do not edit PDFs, indexes, page caches or manifests in place. Stop the current
+server before changing source artifacts. Build a fresh generation from the
+registered PG/Cisco runtime source; the builder copies only the explicit
+runtime allowlist and excludes questions, labels, scoring files and freeze
+receipts:
 
 ```powershell
-$BundlePath = 'data/my-validated-bundle'
-$env:HF_HUB_OFFLINE = '1'
-$env:TRANSFORMERS_OFFLINE = '1'
-uv run --locked python -m scripts.run_local_research --bundle $BundlePath --retrieval-policy statement --provider-run --max-provider-calls 500 --max-provider-input-tokens 20000000 --max-provider-output-tokens 2000000 --max-provider-cost-usd 20 --max-provider-evidence-tokens 4096
+uv run --locked python -m scripts.prepare_demo_bundle --source data/acceptance-2026-v2 --pointer .local/filingscope/active.json --generations-root .local/filingscope/generations
 ```
 
-PFGC FY2026 is reserved for independent final acceptance. Do not point the
-demo at PFGC for answering, prediction or scoring until an independent reviewer
-has signed the exposure review and frozen the questions, gold and rubric.
+The builder hashes the corpus and runtime payload, loads the candidate with
+`load_filing_runtime`, and publishes the pointer with a same-directory atomic
+replace. A failed build leaves the active pointer unchanged. Restart the demo
+to use the new generation. To revalidate and reactivate the previous
+generation, run `./demo.ps1 -Rollback`; this also starts the server on the
+restored generation. Keep generation directories immutable and on the same
+volume as the pointer.
+
+The UI accepts only the exact, label-free PG/Cisco FY2026 runtime inventory.
+Its `--bundle` diagnostic option applies the same allowlist. PFGC FY2026 is
+reserved for independent final acceptance and is rejected even if its folder
+is renamed. Do not run PFGC predictions or scoring until an independent
+reviewer signs the exposure review and freezes the questions, gold and rubric.
+Use the dedicated benchmark CLI for evaluation inputs, not the UI server.
 
 ## Common startup errors
 
@@ -87,6 +99,7 @@ has signed the exposure review and frozen the questions, gold and rubric.
 | `SEC_USER_AGENT must include ... real contact email` | Configure `SEC_USER_AGENT` with the project name and a contact email, then rerun acquisition. |
 | Model download or tokenizer cache failure | Allow network access for first-time setup and rerun the launcher. Check that global offline variables are not preventing model download during setup. |
 | `A source PDF differs from the filing corpus` or a PDF endpoint HTTP 409 | Stop the server and restore the pinned bundle. Do not replace only the PDF or index file. |
+| Active pointer, corpus, runtime receipt or payload hash validation fails | Leave the generation untouched. Stop the server, try `./demo.ps1 -Rollback`, or rebuild from the registered PG/Cisco source and inspect the validation error. |
 | HTTP 409 from `/api/research` | Another request is active. Wait and retry. |
 | Terminal research error or Groq timeout | Check provider connectivity and the server console; retry after the active request ends. |
 

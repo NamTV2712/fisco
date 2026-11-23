@@ -6,7 +6,9 @@ import sys
 from http.client import HTTPConnection
 from threading import Thread
 
-from scripts.run_local_research import LocalResearchServer, ResearchHandler
+import pytest
+
+from scripts.run_local_research import LocalResearchServer, ResearchHandler, _resolve_demo_bundle_arg
 from src.agent.research_progress import ResearchProgress
 from src.agent.specialist_graph import SpecialistResearchGraph
 from src.local_research import _public_url, public_result
@@ -28,6 +30,26 @@ assert {
 }.isdisjoint(sys.modules)
 """
     subprocess.run([sys.executable, "-c", check], capture_output=True, check=True, timeout=15)
+
+
+def test_explicit_pfgc_bundle_is_rejected_before_runtime_loading(tmp_path) -> None:
+    renamed_bundle = tmp_path / "pgcisco-aaaaaaaaaaaaaaaa"
+    renamed_bundle.mkdir()
+    (renamed_bundle / "corpus.json").write_text(json.dumps({
+        "fingerprint": "sha256:" + "a" * 64,
+        "filings": [{
+            "document_id": "PFGC_FY2026_10K",
+            "cik": 1618673,
+            "accession": "0001193125-26-346886",
+            "document_sha256": "sha256:" + "b" * 64,
+            "filed": "2026-10-28",
+            "form": "10-K",
+            "source_url": "https://www.sec.gov/Archives/edgar/data/1618673/",
+        }],
+    }), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="only the pinned PG/Cisco filings"):
+        _resolve_demo_bundle_arg(renamed_bundle, None)
 
 
 def test_local_provider_flag_requires_all_budgets_before_opening_the_server() -> None:
