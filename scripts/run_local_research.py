@@ -20,6 +20,8 @@ from src.agent.specialist_graph import SpecialistResearchGraph
 from src.agent.stage_trace import StageTrace
 from src.generation.grounded_writer import ProviderLimits
 from src.local_research import public_result
+from src.runtime.application import answer_question
+from src.generation.groq_translation import GroqTranslator
 
 
 LOGGER = logging.getLogger(__name__)
@@ -34,12 +36,14 @@ MAX_QUESTION_LENGTH = 1000
 
 
 class LocalResearchServer(ThreadingHTTPServer):
-    def __init__(self, port: int, graph: SpecialistResearchGraph, *, stage_traces: bool = False, filing_runtime=None):
+    def __init__(self, port: int, graph: SpecialistResearchGraph, *, stage_traces: bool = False,
+                 filing_runtime=None, translator: GroqTranslator | None = None):
         super().__init__(("127.0.0.1", port), ResearchHandler)
         self.graph = graph
         self.research_lock = Lock()
         self.stage_traces = stage_traces
         self.filing_runtime = filing_runtime
+        self.translator = translator
 
     @property
     def url(self) -> str:
@@ -126,18 +130,47 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if runtime is not None:
             documents = runtime.router.corpus_map.documents
             names = sorted({name for document in documents for name in document.company_names})
-            result.update({"companies": names, "documents": len(runtime.documents), "cutoff": runtime.cutoff})
-            first = next((document for document in documents if document.company_names and document.filing_periods), None)
-            if first is not None:
-                company = first.company_names[0]
-                years = re.findall(r"(?:19|20)\d{2}", " ".join(first.filing_periods))
-                if years:
-                    year = max(years)
-                    result["examples"] = [
-                        {"question": f"What were {company}'s total assets at December 31, {year}?", "mode": "auto"},
-                        {"question": f"At December 31, {year}, what percentage of {company}'s total assets was cash and cash equivalents?", "mode": "auto"},
-                        {"question": f"What were {company}'s total assets in FY2030?", "mode": "auto"},
-                    ]
+            provider = getattr(runtime.graph, "provider_writer", None)
+            result.update({
+                "companies": names,
+                "documents": len(runtime.documents),
+                "cutoff": runtime.cutoff,
+                "retrieval_policy": runtime.retrieval_policy,
+                "answer_model": getattr(getattr(provider, "generator", None), "model_id", None),
+                "translation_model": getattr(self.server.translator, "model_id", None),
+            })
+            inventory_rows = sorted(
+                runtime.filing_inventory.values(),
+                key=lambda row: (row.ticker or row.company, row.document_id),
+            )
+            first_inventory = next(
+                (row for row in inventory_rows if row.form.casefold() == "10-k"),
+                inventory_rows[0] if inventory_rows else None,
+            )
+            if first_inventory is not None:
+                company = first_inventory.company
+                year = first_inventory.fiscal_year
+                result["examples"] = [
+                    {"question": f"What were {company}'s total assets in FY{year}?", "mode": "auto"},
+                    {"question": (
+                        f"Trong FY{year}, tiền và tương đương tiền chiếm bao nhiêu phần trăm tổng tài sản "
+                        f"của {company}?"
+                    ), "mode": "research"},
+                    {"question": f"What reportable segments does {company} disclose in its FY{year} 10-K?",
+                     "mode": "research"},
+                    {"question": f"What were {company}'s total assets in FY2030?", "mode": "auto"},
+                ]
+            else:
+                first = next((document for document in documents if document.company_names), None)
+                if first is not None:
+                    years = re.findall(r"(?:19|20)\d{2}", " ".join(first.filing_periods))
+                    if years:
+                        company, year = first.company_names[0], max(years)
+                        result["examples"] = [
+                            {"question": f"What were {company}'s total assets in FY{year}?", "mode": "auto"},
+                            {"question": f"What reportable segments does {company} disclose?", "mode": "research"},
+                            {"question": f"What were {company}'s total assets in FY2030?", "mode": "auto"},
+                        ]
         content = json.dumps(result).encode("utf-8")
         self._headers(HTTPStatus.OK, "application/json; charset=utf-8", len(content))
         self.wfile.write(content)
@@ -166,7 +199,7 @@ class ResearchHandler(BaseHTTPRequestHandler):
                         source["excerpt"] = row[:1000]
         return result
 
-    def _request_input(self) -> tuple[str, str] | None:
+    def _request_input(self) -> tuple[str, str, str] | None:
         if self.headers.get_content_type() != "application/json":
             self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Send the question as JSON.")
             return None
@@ -175,19 +208,22 @@ class ResearchHandler(BaseHTTPRequestHandler):
             if not 0 < size <= MAX_REQUEST_BYTES:
                 raise ValueError
             data = json.loads(self.rfile.read(size))
-            if not isinstance(data, dict) or data.keys() - {"question", "mode"}:
+            if not isinstance(data, dict) or data.keys() - {"question", "mode", "language"}:
                 raise ValueError
             question = data.get("question")
             mode = data.get("mode", "auto")
+            language = data.get("language", "auto")
             if not isinstance(question, str) or not 0 < len(question.strip()) <= MAX_QUESTION_LENGTH:
                 raise ValueError
             if mode not in ("auto", "research"):
+                raise ValueError
+            if language not in ("auto", "vi", "en"):
                 raise ValueError
             question.encode("utf-8")
         except (ValueError, RecursionError, TimeoutError):
             self._error(HTTPStatus.BAD_REQUEST, "Enter a question of 1–1,000 characters and a valid search mode.")
             return None
-        return question.strip(), mode
+        return question.strip(), mode, language
 
     def do_POST(self) -> None:
         if not self._is_local():
@@ -204,12 +240,18 @@ class ResearchHandler(BaseHTTPRequestHandler):
             return
         try:
             self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
-            question, mode = inputs
+            question, mode, language = inputs
             try:
                 provider = getattr(self.server.graph, "provider_writer", None)
                 prior_calls = provider.usage.attempted_calls if provider else 0
-                execution = self.server.graph.run(
-                    question, force_research=mode == "research", on_progress=self._progress,
+                translation_before = getattr(self.server.translator, "usage", None)
+                execution = answer_question(
+                    self.server.filing_runtime or self.server.graph,
+                    question,
+                    language=language,
+                    mode=mode,
+                    translator=self.server.translator,
+                    on_progress=self._progress,
                     on_stage_trace=self._log_stage if self.server.stage_traces else None,
                 )
                 if provider and provider.usage.attempted_calls != prior_calls:
@@ -219,6 +261,17 @@ class ResearchHandler(BaseHTTPRequestHandler):
                                 getattr(provider.generator, "model_id", "injected"), usage.attempted_calls, usage.responses,
                                 usage.observed_input_tokens, usage.observed_output_tokens, usage.reported_cost_usd,
                                 usage.cost_upper_bound_usd, usage.missing_usage_responses, usage.budget_breached)
+                translation_after = getattr(self.server.translator, "usage", None)
+                if translation_after and translation_before and (
+                    translation_after.attempted_calls != translation_before.attempted_calls
+                ):
+                    LOGGER.info("Translation %s attempts=%d responses=%d input=%d output=%d estimated_cost_usd=%s",
+                                getattr(self.server.translator, "model_id", "local"),
+                                translation_after.attempted_calls - translation_before.attempted_calls,
+                                translation_after.responses - translation_before.responses,
+                                translation_after.prompt_tokens - translation_before.prompt_tokens,
+                                translation_after.completion_tokens - translation_before.completion_tokens,
+                                translation_after.estimated_cost_usd - translation_before.estimated_cost_usd)
                 self._event({"type": "result", "result": self._source_links(public_result(execution))})
             except (ConnectionError, TimeoutError):
                 return
@@ -255,7 +308,7 @@ def main() -> None:
     parser.add_argument("--p1-run", type=Path, default=P1_RUN)
     parser.add_argument("--statement-pages", type=Path, help="Pinned pypdf page cache for table normalization")
     parser.add_argument("--retrieval-policy", choices=("statement", "dense"), default="statement",
-                        help="Rank scoped filing evidence by requested statement slots or use Dense alone")
+                        help="Choose statement-aware or dense retrieval")
     parser.add_argument("--sec-dir", type=Path, default=Path("data/financebench/ablation_runs/m13-sec"))
     parser.add_argument("--threads", type=int, default=6)
     parser.add_argument("--provider-run", action="store_true", help="Enable the budgeted Groq narrative writer")
@@ -263,6 +316,7 @@ def main() -> None:
     parser.add_argument("--max-provider-input-tokens", type=int)
     parser.add_argument("--max-provider-output-tokens", type=int)
     parser.add_argument("--max-provider-cost-usd", type=Decimal)
+    parser.add_argument("--max-provider-evidence-tokens", type=int)
     parser.add_argument("--max-correction-passes", type=int, choices=(0, 1), default=1)
     parser.add_argument("--stage-traces", action="store_true", help="Log typed research-stage metadata to stderr")
     args = parser.parse_args()
@@ -276,7 +330,9 @@ def main() -> None:
         from pydantic import ValidationError
 
         try:
-            provider_limits = ProviderLimits(**budget_options)
+            provider_limits = ProviderLimits(
+                **budget_options, max_evidence_tokens=args.max_provider_evidence_tokens or 4096,
+            )
         except ValidationError:
             parser.error("--provider-run requires positive call, input, output, and finite cost limits")
         from configs.end_to_end import GENERATOR_MAX_OUTPUT_TOKENS
@@ -290,18 +346,21 @@ def main() -> None:
             api_key=key, max_output_tokens=min(GENERATOR_MAX_OUTPUT_TOKENS, provider_limits.max_output_tokens),
             timeout_seconds=10.0,
         )
-    elif any(value is not None for value in budget_options.values()):
+    elif any(value is not None for value in budget_options.values()) or args.max_provider_evidence_tokens is not None:
         parser.error("provider limits require --provider-run")
     if args.provider_run or args.stage_traces:
         LOGGER.setLevel(logging.INFO)
         LOGGER.addHandler(logging.StreamHandler())
     if generator is not None:
         LOGGER.info("Enabled provider groq model=%s", generator.model_id)
+        translator = GroqTranslator(client=generator.client)
+    else:
+        translator = None
 
     import torch
 
     from src.agent.complexity_router import ComplexityRouter
-    from src.evaluation.company_facts_replay import CompanyFactsReplay
+    from src.runtime.company_facts_replay import CompanyFactsReplay
     from src.research.corpus_map import CorpusMap
     from src.retrieval.embedder import Embedder
     from src.retrieval.financial_statement_ranker import FinancialStatementRanker
@@ -340,7 +399,8 @@ def main() -> None:
             max_correction_passes=args.max_correction_passes,
             ticker_by_company=COMPANY_TICKERS,
         )
-    with LocalResearchServer(args.port, graph, stage_traces=args.stage_traces, filing_runtime=filing_runtime) as server:
+    with LocalResearchServer(args.port, graph, stage_traces=args.stage_traces,
+                             filing_runtime=filing_runtime, translator=translator) as server:
         print(f"FilingScope is ready at {server.url}", flush=True)
         try:
             server.serve_forever()

@@ -13,7 +13,7 @@
     <div class="masthead-inner">
       <a class="brand" href="/" aria-label="FilingScope home"><span class="brand-mark" aria-hidden="true">F</span>FilingScope</a>
       <span class="workspace-label">Research workspace</span>
-      <span class="local"><span aria-hidden="true"></span>Local session</span>
+      <span class="local"><span aria-hidden="true"></span>Private loopback demo</span>
     </div>
   </header>
   <main class="shell">
@@ -34,6 +34,14 @@
                 <option value="research">Full research</option>
               </select>
               <span id="mode-help" class="visually-hidden">Automatic selects a route. Full research also checks structured facts when available.</span>
+            </div>
+            <div class="mode-control">
+              <label for="language">Answer language</label>
+              <select id="language">
+                <option value="auto">Match question</option>
+                <option value="vi">Tiếng Việt</option>
+                <option value="en">English</option>
+              </select>
             </div>
             <button id="run" class="primary" type="submit">Run research <span aria-hidden="true">↗</span></button>
           </div>
@@ -77,7 +85,7 @@
         </section>
         <section class="scope" aria-labelledby="scope-title">
           <h2 id="scope-title">Source scope</h2>
-          <p id="scope-description">Frozen FinanceBench filings and SEC Company Facts filed through December 31, 2024.</p>
+          <p id="scope-description">Loading the verified filing inventory and retrieval configuration.</p>
         </section>
       </aside>
     </div>

@@ -27,12 +27,25 @@ Ford/Chevron set, routed LangGraph grounds 16/16 answerable cases and
 correctly withholds eight controls. [Release results](docs/D8_OFFLINE_DEMO_RESULTS.md).
 The [research report](docs/G7_RESEARCH_REPORT.md) covers the implemented
 architecture, results, limitations and reproduction commands.
+The current v2 milestone status, acceptance score and remaining release work
+are recorded in [the implementation checkpoint](docs/IMPLEMENTATION_PROGRESS.md).
 
-## Run the offline demo
+## Run the local demo
 
-After [environment setup and artifact preparation](docs/DEMO_REPRODUCTION.md),
-serve the verified Devon/EOG bundle on loopback. Open
-`http://127.0.0.1:8765` and try the questions in the reproduction guide.
+Set `GROQ_API_KEY` in the environment or a local `.env`, then run
+`.\demo.ps1` from PowerShell. The first run prepares the locked Python
+environment, downloads the embedding model and the registered PG/Cisco FY2026
+filings, prepares the frozen filing bundle, and starts the loopback UI. Open the
+URL printed by the server. The answer-language selector supports automatic language
+matching, Vietnamese, and English. Groq GPT-OSS 120B handles narrative writing
+and translation; structured calculations, citations and verification run in
+code. The launcher currently requires a Groq key and network access while the
+hosted model is used, with a modeled session cap of $20. It serves one local
+user and is not a public deployment.
+
+The current starter bundle is an internal PG/Cisco FY2026 regression cohort,
+not the independent 40-prediction acceptance cohort. For baseline and prior
+release reproduction, see [the reproduction guide](docs/DEMO_REPRODUCTION.md).
 
 ```powershell
 $env:HF_HUB_OFFLINE = '1'

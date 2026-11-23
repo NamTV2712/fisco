@@ -23,6 +23,7 @@ except SystemExit as error:
 assert {
     "configs.multi_agent_ablation", "configs.hard_negatives", "configs.retrieval_utility",
     "src.evaluation.oracle_interventions", "src.evaluation.m13_failure_replay",
+    "configs.local_model", "src.generation.local_model_process", "src.generation.local_translator",
 }.isdisjoint(sys.modules)
 """
     subprocess.run([sys.executable, "-c", check], capture_output=True, check=True, timeout=15)
@@ -48,6 +49,15 @@ def test_rejected_answer_does_not_publish_the_draft() -> None:
     assert "DO NOT RELEASE" not in json.dumps(public_result(rejected))
 
 
+def test_public_result_preserves_the_localized_safe_abstention() -> None:
+    result = SpecialistResearchGraph().run("What was Apple revenue in FY2024?")
+    abstention = result.model_copy(update={
+        "status": "ABSTAIN",
+        "answer": "Tài liệu hiện có chưa cung cấp đủ bằng chứng để trả lời câu hỏi này một cách tin cậy.",
+    })
+    assert public_result(abstention)["answer"] == abstention.answer
+
+
 def test_loopback_stream_and_request_validation() -> None:
     with LocalResearchServer(0, SpecialistResearchGraph()) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
@@ -58,7 +68,9 @@ def test_loopback_stream_and_request_validation() -> None:
                 ('{"question": "  "}', server.url, 400),
                 ('{"question": "What was Apple revenue in FY2024?", "oracle": "G"}', server.url, 400),
                 ('{"question": "What was Apple revenue in FY2024?", "mode": "oracle"}', server.url, 400),
+                ('{"question": "What was Apple revenue in FY2024?", "language": "fr"}', server.url, 400),
                 ('{"question": "What stock should I buy?", "mode": "research"}', server.url, 200),
+                ('{"question": "What stock should I buy?", "mode": "research", "language": "vi"}', server.url, 200),
             ]:
                 connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
                 try:

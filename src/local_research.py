@@ -37,6 +37,7 @@ def _source(record: EvidenceRecord, citation: int | None) -> dict[str, Any]:
         "period": record.fiscal_period,
         "filed": record.filing_date,
         "section": record.section,
+        "section_path": record.section_path,
         "metric": record.metric,
         "value": record.raw_value,
         "unit": record.unit,
@@ -106,8 +107,35 @@ def public_result(result: SpecialistExecution) -> dict[str, Any]:
     entities = {item.entity_id: item.canonical_name for item in requirements.entities} if requirements else {}
     metrics = {item.metric_id: item.display_name for item in requirements.metrics} if requirements else {}
     numbers = {item: index for index, item in enumerate(result.citation_evidence_ids, 1)}
+    evidence_records = snapshot.evidence_records
+    for fact in evidence_records:
+        citation = numbers.get(fact.evidence_id)
+        fact_accession = fact.xbrl_provenance.accession if fact.xbrl_provenance else fact.filing_accession
+        if citation is None or fact.source_type != EvidenceSourceType.XBRL_FACT or not fact_accession:
+            continue
+        for page in evidence_records:
+            if (
+                page.source_type == EvidenceSourceType.TABLE_EVIDENCE
+                and page.page is not None
+                and page.filing_accession == fact_accession
+                and page.metric_id == fact.metric_id
+                and page.normalized_value == fact.normalized_value
+                and page.currency == fact.currency
+                and page.fiscal_period == fact.fiscal_period
+                and page.period_identity is not None
+                and fact.period_identity is not None
+                and page.period_identity.kind == fact.period_identity.kind
+                and page.period_identity.scope == fact.period_identity.scope
+                and page.period_identity.end == fact.period_identity.end
+                and page.period_identity.start in {None, fact.period_identity.start}
+            ):
+                numbers.setdefault(page.evidence_id, citation)
     primary = [record for record in snapshot.evidence_records if record.source_type != EvidenceSourceType.DERIVED_FACT]
-    primary.sort(key=lambda record: (numbers.get(record.evidence_id, float("inf")), record.evidence_id))
+    primary.sort(key=lambda record: (
+        numbers.get(record.evidence_id, float("inf")),
+        record.source_type != EvidenceSourceType.XBRL_FACT,
+        record.evidence_id,
+    ))
     primary_ids = {record.evidence_id for record in primary}
     supported_answer = result.status in {"VERIFIED", "PARTIAL"}
     verification = result.verification
@@ -164,7 +192,11 @@ def public_result(result: SpecialistExecution) -> dict[str, Any]:
         "status": result.status,
         "route": result.selected_path,
         "source_capability": result.route.source_capability,
-        "answer": result.answer if supported_answer else INSUFFICIENT_EVIDENCE_ANSWER,
+        "answer": (
+            result.answer
+            if supported_answer or result.status in {"ABSTAIN", "UNSUPPORTED"}
+            else INSUFFICIENT_EVIDENCE_ANSWER
+        ),
         "sources": sources,
         "coverage": rows,
         "coverage_sufficient": coverage.sufficient if coverage else None,

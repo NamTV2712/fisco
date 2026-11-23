@@ -41,6 +41,7 @@ const byId = (id) => document.getElementById(id);
 const form = byId("research-form");
 const question = byId("question");
 const mode = byId("mode");
+const language = byId("language");
 const status = byId("status");
 const run = byId("run");
 const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -226,7 +227,8 @@ function renderSources(result) {
     item.tabIndex = -1;
     const title = source.company || source.document || "Filing source";
     item.append(node("h3", supported && source.citation ? `Source ${source.citation} · ${title}` : title));
-    const location = [label(source.type), source.form, source.period, source.page == null ? null : `Page ${source.page}`, source.section].filter(Boolean);
+    const sectionPath = source.section_path?.replace(/\s\/\s/g, " → ") || source.section;
+    const location = [label(source.type), source.form, source.period, source.page == null ? null : `Page ${source.page}`, sectionPath].filter(Boolean);
     item.append(node("p", location.join(" · "), "meta"));
     if (source.document && source.document !== source.company) item.append(node("p", source.document, "meta"));
     if (source.value) item.append(node("p", [source.metric, source.value, source.unit].filter(Boolean).join(" · ")));
@@ -439,7 +441,23 @@ async function loadWorkspace() {
     if (!response.ok) throw new Error("Source inventory could not be loaded.");
     const workspace = await response.json();
     if (!workspace.bundle) return;
-    byId("scope-description").textContent = `${workspace.documents} filing PDFs covering ${workspace.companies.join(", ")}. Filed through ${workspace.cutoff}.`;
+    const policyNames = {
+      statement: "statement-aware dense",
+      dense: "dense",
+    };
+    const model = workspace.answer_model === "openai/gpt-oss-120b"
+      ? "Groq GPT-OSS-120B handles narrative writing"
+      : workspace.answer_model ? `${workspace.answer_model} handles narrative writing` : null;
+    const translation = workspace.translation_model
+      ? `${workspace.translation_model} handles VI↔EN translation` : null;
+    const details = [
+      `${workspace.documents} filing PDFs covering ${workspace.companies.join(", ")}, filed through ${workspace.cutoff}`,
+      `Retrieval: ${policyNames[workspace.retrieval_policy] || workspace.retrieval_policy}`,
+      model,
+      translation,
+      "Numeric lookups, calculations, citations, and verification run in code",
+    ].filter(Boolean);
+    byId("scope-description").textContent = details.join(" · ");
     if (workspace.examples?.length) {
       byId("example-questions").replaceChildren(...workspace.examples.map((example) => {
         const button = node("button", example.question);
@@ -466,9 +484,10 @@ form.addEventListener("submit", async (event) => {
   }
   busy = true;
   run.disabled = true;
-  const payload = { question: question.value, mode: mode.value };
+  const payload = { question: question.value, mode: mode.value, language: language.value };
   question.readOnly = true;
   mode.disabled = true;
+  language.disabled = true;
   byId("welcome").hidden = true;
   byId("results").hidden = true;
   byId("error").hidden = true;
@@ -498,6 +517,7 @@ form.addEventListener("submit", async (event) => {
     run.disabled = false;
     question.readOnly = false;
     mode.disabled = false;
+    language.disabled = false;
   }
 });
 question.addEventListener("input", () => question.setCustomValidity(""));

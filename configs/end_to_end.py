@@ -17,7 +17,7 @@ RETRIEVAL_CANDIDATE_POOL = 50
 ADAPTIVE_RETRIEVAL_BUDGET = AdaptiveRetrievalBudget(
     max_rounds=3,
     max_queries=6,
-    max_evidence_tokens=16_000,
+    max_evidence_tokens=4_096,
     time_budget_seconds=30,
     top_k=5,
 )
