@@ -10,8 +10,10 @@ from src.decision.evidence_coverage import EvidenceCoverageAnalyzer
 from src.decision.models import CoverageStatus
 from src.decision.narrative_drivers import (
     CAPITAL_EXPENDITURE_DRIVERS,
+    REVENUE_CHANGE_DRIVERS,
     REVENUE_GROWTH_DRIVERS,
     extract_driver_sentence,
+    narrative_driver_retrieval_query,
     requested_narrative_driver_metric,
 )
 from src.decision.policy import EvidenceDecisionLayer
@@ -38,6 +40,19 @@ CAPEX_SENTENCE = (
     "The increase in capital expenditures from fiscal 2025 to fiscal 2026 was primarily "
     "driven by our growth initiatives, including investments in new stores and hub and "
     "mega hub store expansions."
+)
+CPB_CAPEX_ACTUAL_SENTENCE = (
+    "Capital expenditures in 2026 included network optimization for our Meals & Beverages business, "
+    "information technology projects and wastewater initiatives."
+)
+CPB_CAPEX_PLANNED_SENTENCE = (
+    "Major capital projects based on planned spend in 2027 include sustaining our infrastructure, "
+    "including wastewater initiatives, and network optimization projects."
+)
+CPB_MEALS_SALES_DECLINE_SENTENCE = (
+    "Excluding the impacts from the additional week and the divestiture of the noosa yoghurt business, "
+    "sales decreased primarily due to declines in U.S. soup, V8 beverages, Canada, Pace Mexican sauces "
+    "and Prego pasta sauces, partially offset by gains in Rao's."
 )
 
 
@@ -99,6 +114,47 @@ def test_capex_driver_question_does_not_become_a_two_year_numeric_growth_request
     assert translated.supported
 
 
+def test_capex_project_disclosures_resolve_as_period_bound_narrative_requirements():
+    extractor = EvidenceRequirementExtractor.from_document_rows(
+        [{"ticker": "CPB", "company": "The Campbell's Company"}],
+    )
+    questions = (
+        "What projects were included in The Campbell's Company's capital expenditures in 2026 according to its FY2026 10-K?",
+        "What major capital projects did The Campbell's Company list as planned in its FY2026 10-K?",
+    )
+    for question in questions:
+        requirements = extractor.extract(question)
+        assert requested_narrative_driver_metric(question) == CAPITAL_EXPENDITURE_DRIVERS
+        assert tuple(metric.metric_id for metric in requirements.metrics) == ("capital_expenditure_drivers",)
+        assert requirements.periods == ("FY2026",)
+        assert requirements.supported
+
+    assert extract_driver_sentence(CPB_CAPEX_ACTUAL_SENTENCE, "capital_expenditure_drivers") == (
+        CPB_CAPEX_ACTUAL_SENTENCE
+    )
+    assert extract_driver_sentence(CPB_CAPEX_PLANNED_SENTENCE, "capital_expenditure_drivers") == (
+        CPB_CAPEX_PLANNED_SENTENCE
+    )
+
+
+def test_sales_decline_drivers_resolve_to_a_distinct_period_bound_disclosure():
+    question = (
+        "According to The Campbell's Company's FY2026 MD&A, what factors drove the Meals & Beverages sales decline?"
+    )
+    extractor = EvidenceRequirementExtractor.from_document_rows(
+        [{"ticker": "CPB", "company": "The Campbell's Company"}],
+    )
+    requirements = extractor.extract(question)
+
+    assert requested_narrative_driver_metric(question) == REVENUE_CHANGE_DRIVERS
+    assert tuple(metric.metric_id for metric in requirements.metrics) == ("revenue_change_drivers",)
+    assert requirements.periods == ("FY2026",)
+    assert requirements.supported
+    assert extract_driver_sentence(CPB_MEALS_SALES_DECLINE_SENTENCE, "revenue_change_drivers") == (
+        CPB_MEALS_SALES_DECLINE_SENTENCE
+    )
+
+
 def test_corpus_aware_planner_uses_bounded_driver_query_expansion():
     chunk = _chunk()
     corpus = CorpusMap.from_chunks([chunk])
@@ -117,6 +173,33 @@ def test_corpus_aware_planner_uses_bounded_driver_query_expansion():
     )
     assert revenue.target_document_ids
     assert capex.target_document_ids
+
+
+def test_corpus_aware_planner_queries_period_matched_capex_project_passages():
+    chunk = {
+        **_chunk(CPB_CAPEX_ACTUAL_SENTENCE, chunk_id="cpb-capex-2026"),
+        "ticker": "CPB",
+        "company": "The Campbell's Company",
+        "document_id": "CPB_FY2026_10K",
+        "doc_name": "CPB_FY2026_10K",
+        "page_number": 33,
+    }
+    plan = CorpusAwarePlanner(CorpusMap.from_chunks([chunk])).plan(
+        "What projects were included in The Campbell's Company's capital expenditures in 2026 according to its FY2026 10-K?"
+    )
+    assert plan.tasks[0].query == (
+        "What projects were included in capital expenditures in 2026? "
+        "Network optimization, information technology, wastewater initiatives and infrastructure"
+    )
+
+    planned = narrative_driver_retrieval_query(
+        "capital_expenditure_drivers",
+        "What major capital projects did The Campbell's Company list as planned in its FY2026 10-K?",
+    )
+    assert planned == (
+        "Major capital projects based on planned spend: sustaining infrastructure, wastewater initiatives "
+        "and network optimization projects"
+    )
 
 
 def test_driver_sentence_extractor_returns_only_the_source_sentence():
@@ -178,10 +261,102 @@ def test_capex_driver_sentence_is_eligible_evidence_only_with_page_and_period_me
     assert coverage.findings[0].facts[0].metric_id == "capital_expenditure_drivers"
     assert coverage.findings[0].facts[0].value == CAPEX_SENTENCE
 
-    no_provenance = _chunk(CAPEX_SENTENCE, chunk_id="no-page")
-    no_provenance.pop("page_number")
+
+def test_capex_project_categories_are_released_as_verbatim_cited_evidence():
+    chunk = {
+        "chunk_id": "cpb-capex-2026",
+        "ticker": "CPB",
+        "company": "The Campbell's Company",
+        "doc_name": "CPB_FY2026_10K",
+        "document_id": "CPB_FY2026_10K",
+        "doc_type": "10-K",
+        "filing_type": "10-K",
+        "filing_date": "2026-09-24",
+        "accession_number": "0000016732-26-000026",
+        "cik": 16732,
+        "reporting_periods": ["FY2026"],
+        "page_number": 33,
+        "source_url": "https://www.sec.gov/Archives/edgar/data/16732/000001673226000026/cpb-20260802.htm",
+        "section": "management_discussion",
+        "text": CPB_CAPEX_ACTUAL_SENTENCE,
+        "score": 0.9,
+    }
+    router = ComplexityRouter(CorpusMap.from_chunks([chunk]))
+    graph = SpecialistResearchGraph(router=router, retriever=FakeRetriever([chunk]))
+    question = "What projects were included in The Campbell's Company's capital expenditures in 2026 according to its FY2026 10-K?"
+    result = graph.run(question)
+
+    assert result.status == "VERIFIED", result
+    assert "period_scoped_narrative_disclosure" in result.route.decision.reason_codes
+    assert result.answer == f"{CPB_CAPEX_ACTUAL_SENTENCE} [Source 1]"
+    assert result.coverage is not None and result.coverage.sufficient
+
+    extractor = EvidenceRequirementExtractor.from_document_rows(
+        [{"ticker": "CPB", "company": "The Campbell's Company"}],
+    )
+    no_provenance = {**chunk, "chunk_id": "no-page", "page_number": None}
     missing = EvidenceCoverageAnalyzer(extractor.catalog).analyze(extractor.extract(question), [no_provenance])
     assert not missing.sufficient
+
+
+def test_planned_capex_projects_are_released_from_their_physical_pdf_page():
+    chunk = {
+        "chunk_id": "cpb-capex-planned-2027",
+        "ticker": "CPB",
+        "company": "The Campbell's Company",
+        "doc_name": "CPB_FY2026_10K",
+        "document_id": "CPB_FY2026_10K",
+        "doc_type": "10-K",
+        "filing_type": "10-K",
+        "filing_date": "2026-09-24",
+        "accession_number": "0000016732-26-000026",
+        "cik": 16732,
+        "reporting_periods": ["FY2026"],
+        "page_number": 7,
+        "source_url": "https://www.sec.gov/Archives/edgar/data/16732/000001673226000026/cpb-20260802.htm",
+        "section": "business",
+        "text": CPB_CAPEX_PLANNED_SENTENCE,
+        "score": 0.9,
+    }
+    router = ComplexityRouter(CorpusMap.from_chunks([chunk]))
+    graph = SpecialistResearchGraph(router=router, retriever=FakeRetriever([chunk]))
+    question = "What major capital projects did The Campbell's Company list as planned in its FY2026 10-K?"
+    result = graph.run(question)
+
+    assert result.status == "VERIFIED", result
+    assert result.answer == f"{CPB_CAPEX_PLANNED_SENTENCE} [Source 1]"
+    assert result.coverage is not None and result.coverage.sufficient
+
+
+def test_sales_decline_drivers_are_released_as_verbatim_cited_evidence():
+    chunk = {
+        "chunk_id": "cpb-meals-sales-decline-2026",
+        "ticker": "CPB",
+        "company": "The Campbell's Company",
+        "doc_name": "CPB_FY2026_10K",
+        "document_id": "CPB_FY2026_10K",
+        "doc_type": "10-K",
+        "filing_type": "10-K",
+        "filing_date": "2026-09-24",
+        "accession_number": "0000016732-26-000026",
+        "cik": 16732,
+        "reporting_periods": ["FY2026"],
+        "page_number": 27,
+        "source_url": "https://www.sec.gov/Archives/edgar/data/16732/000001673226000026/cpb-20260802.htm",
+        "section": "management_discussion",
+        "text": CPB_MEALS_SALES_DECLINE_SENTENCE,
+        "score": 0.9,
+    }
+    router = ComplexityRouter(CorpusMap.from_chunks([chunk]))
+    graph = SpecialistResearchGraph(router=router, retriever=FakeRetriever([chunk]))
+    question = (
+        "According to The Campbell's Company's FY2026 MD&A, what factors drove the Meals & Beverages sales decline?"
+    )
+    result = graph.run(question)
+
+    assert result.status == "VERIFIED", result
+    assert result.answer == f"{CPB_MEALS_SALES_DECLINE_SENTENCE} [Source 1]"
+    assert result.coverage is not None and result.coverage.sufficient
 
 
 def test_provider_paraphrase_falls_back_to_the_deterministic_source_sentence():
