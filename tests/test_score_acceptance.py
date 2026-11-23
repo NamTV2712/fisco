@@ -148,3 +148,47 @@ def test_calculation_scoring_rejects_missing_result_or_wrong_operand() -> None:
     label, result = _calculation_fixture()
     result["calculations"][0]["period"] = "FY2023"
     assert _calculation_correct(label, result) is False
+
+
+def test_calculation_scoring_supports_usd_operands_in_thousands() -> None:
+    label = {
+        "kind": "percent",
+        "value": "1.51",
+        "period": "FY2026",
+        "evidence": [
+            {
+                "role": "numerator", "amount_usd": "326115000", "scale": "thousands",
+                "row": "Cash and cash equivalents", "period_end": "2026-08-29",
+                "source": "AZO_FY2026_10K#p162",
+            },
+            {
+                "role": "denominator", "amount_usd": "21630510000", "scale": "thousands",
+                "row": "Total assets", "period_end": "2026-08-29",
+                "source": "AZO_FY2026_10K#p162",
+            },
+        ],
+    }
+    result = {
+        "calculations": [{
+            "operation": "percentage", "status": "verified", "unit": "%", "result": "1.51",
+            "formula": "numerator / denominator × 100", "period": "FY2026",
+            "inputs": [
+                {"source_id": "cash", "value": "326115000"},
+                {"source_id": "assets", "value": "21630510000"},
+            ],
+        }],
+        "sources": [
+            {
+                "id": "cash", "document": "AZO_FY2026_10K", "page": 163,
+                "row_label": "Cash and cash equivalents", "unit": "USD", "original_scale": "thousands",
+                "end": "2026-08-29", "period": "FY2026",
+            },
+            {
+                "id": "assets", "document": "AZO_FY2026_10K", "page": 163,
+                "row_label": "TOTAL ASSETS", "unit": "USD", "original_scale": "thousands",
+                "end": "2026-08-29", "period": "FY2026",
+            },
+        ],
+    }
+
+    assert _calculation_correct(label, result) is True

@@ -98,10 +98,15 @@ def _calculation_correct(label: dict, result: dict) -> bool | None:
         return None
     try:
         expected_result = Decimal(label["value"])
-        expected_inputs = [
-            (item, Decimal(item["raw_value_usd_millions"]) * Decimal(1_000_000))
-            for item in label["evidence"]
-        ]
+        expected_inputs = []
+        for item in label["evidence"]:
+            if "raw_value_usd_millions" in item:
+                expected_value = Decimal(item["raw_value_usd_millions"]) * Decimal(1_000_000)
+                expected_scale = "millions"
+            else:
+                expected_value = Decimal(item["amount_usd"])
+                expected_scale = item["scale"]
+            expected_inputs.append((item, expected_value, expected_scale))
         calculations = [row for row in result.get("calculations", ()) if row.get("operation") == "percentage"]
         if len(expected_inputs) != 2 or len(calculations) != 1:
             return False
@@ -115,7 +120,7 @@ def _calculation_correct(label: dict, result: dict) -> bool | None:
             return False
         sources = {item.get("id"): item for item in result.get("sources", ()) if item.get("id")}
 
-        for evidence, expected_value in expected_inputs:
+        for evidence, expected_value, expected_scale in expected_inputs:
             matched_index = None
             for index, input_row in enumerate(inputs):
                 if Decimal(input_row.get("value", "NaN")) != expected_value:
@@ -126,11 +131,14 @@ def _calculation_correct(label: dict, result: dict) -> bool | None:
                 source_locator = f"{source.get('document')}#p{source.get('page', 0) - 1}"
                 expected_words = _normalized_words(evidence.get("row", ""))
                 source_words = _normalized_words(source.get("row_label", ""))
+                expected_period_end = evidence.get("period_end")
+                if expected_period_end is None and re.fullmatch(r"\d{4}-\d{2}-\d{2}", label.get("period", "")):
+                    expected_period_end = label["period"]
                 if (source_locator != evidence.get("source")
                         or not expected_words <= source_words
                         or source.get("unit") != "USD"
-                        or source.get("original_scale") != "millions"
-                        or source.get("end") != label.get("period")
+                        or source.get("original_scale") != expected_scale
+                        or (expected_period_end is not None and source.get("end") != expected_period_end)
                         or not source.get("period")
                         or calculation.get("period") != source.get("period")):
                     continue
@@ -173,7 +181,8 @@ def score(bundle: Path, predictions_path: Path) -> dict:
         prediction = prediction_map[label["case_id"]]
         result = prediction["answer"]
         is_released = result["status"] in {"VERIFIED", "PARTIAL"}
-        if label["answerable"]:
+        is_numeric = label.get("kind") in {"amount", "percent"}
+        if label["answerable"] and is_numeric:
             expected = f"{label['value']}%" if label["kind"] == "percent" else f"USD {label['value']}"
             numeric = score_numeric_answer(result["answer"], expected)
             numeric_exact = numeric["exact_match"] is True
@@ -201,7 +210,7 @@ def score(bundle: Path, predictions_path: Path) -> dict:
             for number in _CITATION.findall(result["answer"])
             if int(number) in by_citation
         }
-        expected_locators = {item["source"] for item in label["evidence"]}
+        expected_locators = {item["source"] for item in label.get("evidence", [])}
         citation_complete = expected_locators <= cited_locators if label["answerable"] else None
         expected_documents = {locator.split("#", maxsplit=1)[0] for locator in expected_locators}
         expected_accessions = {
@@ -216,15 +225,18 @@ def score(bundle: Path, predictions_path: Path) -> dict:
         filing_accession_correct = (
             expected_accessions <= cited_accessions if label["answerable"] else None
         )
-        numeric_and_filing_correct = (
-            is_released and typed_numeric_exact and filing_accession_correct
-            if label["answerable"] else not is_released
-        )
-        strict_correct = (
-            is_released and typed_numeric_exact and filing_accession_correct and citation_complete
-            and calculation_correct is not False
-            if label["answerable"] else not is_released
-        )
+        if label["answerable"] and is_numeric:
+            numeric_and_filing_correct = is_released and typed_numeric_exact and filing_accession_correct
+            strict_correct = (
+                is_released and typed_numeric_exact and filing_accession_correct and citation_complete
+                and calculation_correct is not False
+            )
+        elif label["answerable"]:
+            numeric_and_filing_correct = None
+            strict_correct = None
+        else:
+            numeric_and_filing_correct = not is_released
+            strict_correct = not is_released
         detailed.append({
             "case_id": label["case_id"],
             "answerable": label["answerable"],
@@ -236,9 +248,12 @@ def score(bundle: Path, predictions_path: Path) -> dict:
             "calculation_correct": calculation_correct,
             "filing_accession_correct": filing_accession_correct,
             "citation_complete": citation_complete,
-            "numeric_and_filing_correct": bool(numeric_and_filing_correct),
-            "strict_correct_with_page": bool(strict_correct),
-            "numeric_and_source_correct": bool(strict_correct),
+            "numeric_and_filing_correct": numeric_and_filing_correct,
+            "strict_correct_with_page": strict_correct,
+            "numeric_and_source_correct": strict_correct,
+            "answer_quality_judgment": "numeric_scorer" if is_numeric else (
+                "pending_blinded_claim_review" if label["answerable"] else "abstention_scorer"
+            ),
             "expected_sources": sorted(expected_locators),
             "cited_sources": sorted(cited_locators),
             "answer": result["answer"],
@@ -247,11 +262,15 @@ def score(bundle: Path, predictions_path: Path) -> dict:
         })
 
     answerable = [row for row in detailed if row["answerable"]]
+    numeric_answerable = [row for row in answerable if row["numeric_exact"] is not None]
+    narrative_answerable = [row for row in answerable if row["answer_quality_judgment"] == "pending_blinded_claim_review"]
+    judged_answerable = [row for row in answerable if row["strict_correct_with_page"] is not None]
     calculation_rows = [row for row in answerable if row["calculation_correct"] is not None]
     unanswerable = [row for row in detailed if not row["answerable"]]
     released_rows = [row for row in detailed if row["released"]]
-    wrong_filing_releases = sum(not row["numeric_and_filing_correct"] for row in released_rows)
-    wrong_strict_releases = sum(not row["strict_correct_with_page"] for row in released_rows)
+    judged_releases = [row for row in released_rows if row["strict_correct_with_page"] is not None]
+    wrong_filing_releases = sum(not row["numeric_and_filing_correct"] for row in judged_releases)
+    wrong_strict_releases = sum(not row["strict_correct_with_page"] for row in judged_releases)
     times = sorted(row["latency_ms"] for row in detailed)
     provider_usage_rows = [row["provider_usage"] for row in detailed]
     answer_cost = sum((Decimal(row.get("provider_reported_cost_usd", "0")) for row in provider_usage_rows), Decimal(0))
@@ -264,14 +283,19 @@ def score(bundle: Path, predictions_path: Path) -> dict:
         "model_id": model_id,
         "case_count": len(detailed),
         "answerable_count": len(answerable),
-        "answerable_numeric_exact_count": sum(bool(row["numeric_exact"]) for row in answerable),
+        "answerable_numeric_count": len(numeric_answerable),
+        "answerable_numeric_exact_count": sum(bool(row["numeric_exact"]) for row in numeric_answerable),
         "answerable_numeric_exact_rate": (
-            sum(bool(row["numeric_exact"]) for row in answerable) / len(answerable) if answerable else None
+            sum(bool(row["numeric_exact"]) for row in numeric_answerable) / len(numeric_answerable)
+            if numeric_answerable else None
         ),
-        "answerable_typed_numeric_exact_count": sum(bool(row["typed_numeric_exact"]) for row in answerable),
+        "answerable_typed_numeric_exact_count": sum(bool(row["typed_numeric_exact"]) for row in numeric_answerable),
         "answerable_typed_numeric_exact_rate": (
-            sum(bool(row["typed_numeric_exact"]) for row in answerable) / len(answerable) if answerable else None
+            sum(bool(row["typed_numeric_exact"]) for row in numeric_answerable) / len(numeric_answerable)
+            if numeric_answerable else None
         ),
+        "answerable_narrative_count": len(narrative_answerable),
+        "answerable_narrative_claim_review_pending": len(narrative_answerable),
         "answerable_calculation_count": len(calculation_rows),
         "answerable_calculation_correct_count": sum(bool(row["calculation_correct"]) for row in calculation_rows),
         "answerable_calculation_accuracy": (
@@ -279,36 +303,44 @@ def score(bundle: Path, predictions_path: Path) -> dict:
             if calculation_rows else None
         ),
         "answerable_filing_accession_correct_count": sum(
-            bool(row["filing_accession_correct"]) for row in answerable
+            bool(row["filing_accession_correct"]) for row in numeric_answerable
         ),
         "answerable_filing_accession_correct_rate": (
-            sum(bool(row["filing_accession_correct"]) for row in answerable) / len(answerable)
-            if answerable else None
+            sum(bool(row["filing_accession_correct"]) for row in numeric_answerable) / len(numeric_answerable)
+            if numeric_answerable else None
         ),
         "answerable_page_citation_complete_count": sum(bool(row["citation_complete"]) for row in answerable),
         "answerable_page_citation_complete_rate": (
             sum(bool(row["citation_complete"]) for row in answerable) / len(answerable) if answerable else None
         ),
-        "answerable_numeric_and_filing_correct": sum(row["numeric_and_filing_correct"] for row in answerable),
+        "answerable_numeric_and_filing_correct": sum(row["numeric_and_filing_correct"] is True for row in numeric_answerable),
         "answerable_numeric_and_filing_accuracy": (
-            sum(row["numeric_and_filing_correct"] for row in answerable) / len(answerable) if answerable else None
+            sum(row["numeric_and_filing_correct"] is True for row in numeric_answerable) / len(numeric_answerable)
+            if numeric_answerable else None
         ),
-        "answerable_strict_correct_with_page": sum(row["strict_correct_with_page"] for row in answerable),
+        "answerable_strict_judged_count": len(judged_answerable),
+        "answerable_strict_correct_with_page": sum(row["strict_correct_with_page"] is True for row in judged_answerable),
         "answerable_strict_accuracy_with_page": (
-            sum(row["strict_correct_with_page"] for row in answerable) / len(answerable) if answerable else None
+            sum(row["strict_correct_with_page"] is True for row in judged_answerable) / len(judged_answerable)
+            if judged_answerable else None
         ),
-        "answerable_numeric_and_source_correct": sum(row["strict_correct_with_page"] for row in answerable),
+        "answerable_numeric_and_source_correct": sum(row["strict_correct_with_page"] is True for row in judged_answerable),
         "answerable_accuracy": (
-            sum(row["strict_correct_with_page"] for row in answerable) / len(answerable) if answerable else None
+            sum(row["strict_correct_with_page"] is True for row in judged_answerable) / len(judged_answerable)
+            if judged_answerable else None
         ),
+        "answerable_strict_review_pending_count": len(answerable) - len(judged_answerable),
         "unanswerable_count": len(unanswerable),
         "correct_abstentions": sum(not row["released"] for row in unanswerable),
         "correct_abstention_rate": (
             sum(not row["released"] for row in unanswerable) / len(unanswerable) if unanswerable else None
         ),
         "answer_coverage": len(released_rows) / len(detailed),
-        "release_risk": wrong_filing_releases / len(released_rows) if released_rows else None,
-        "strict_release_risk_with_page": wrong_strict_releases / len(released_rows) if released_rows else None,
+        "released_unjudged_count": len(released_rows) - len(judged_releases),
+        "release_risk": wrong_filing_releases / len(judged_releases) if judged_releases else None,
+        "strict_release_risk_with_page": (
+            wrong_strict_releases / len(judged_releases) if judged_releases else None
+        ),
         "false_abstention_rate": sum(not row["released"] for row in answerable) / len(answerable) if answerable else None,
         "latency_ms": {
             "count": len(times),

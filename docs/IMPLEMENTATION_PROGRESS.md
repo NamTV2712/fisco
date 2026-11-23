@@ -607,13 +607,18 @@ outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
   Hawkins' 80-page ARS PDF matches its pinned SHA-256 but classifies zero
   financial statement pages. GPT-6.2 Astra decided to replace Hawkins rather
   than add OCR.
-- AutoZone FY2026 (CIK 866787) is the development source and Campbell's FY2026
-  (CIK 16732) is the provisional final-source candidate. Their official SEC PDF
-  hashes and pypdf text-presence counts are pinned in
-  `configs/release_acceptance_2026_sources.json`. The CIKs are absent from the
-  70-issuer exposure draft, which still needs reviewer verification. A
-  label-free workspace builder now creates no questions or scoring files.
-  Independent questions, labels, and predictions have not been produced.
+- AutoZone FY2026 (CIK 866787) is the development source and Performance Food
+  Group FY2026 (CIK 1618673) is the final candidate. Campbell's disclosures
+  were used in code and tests, so Campbell's is retired from independent final
+  evaluation. Both selected issuers are absent from the 70-issuer exposure
+  draft, which still needs reviewer verification.
+- Label-free, indexed workspaces are available at
+  `.local/release-20261220/acceptance/auto-zone-development-v6` and
+  `.local/release-20261220/acceptance/pfgc-final-indexed-v1`. The PFGC PDF
+  digest is
+  `c8fbfeef5da14f5a9857eeb13be360faedf77a4cba4177c1c48d4edd5b047d57`.
+  Their receipts bind source, corpus, index and Company Facts hashes. Neither
+  workspace contains QA questions or labels.
 - The earlier full-suite status after slash-date and benchmark-fingerprint
   additions was 666 passed, 3 skipped. A fresh post-change run and remaining
   work are recorded below.
@@ -677,3 +682,26 @@ outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
   amortization, and a dividend outflow with the wrong sign convention. This
   broad-coverage work is paused for an architecture/scope decision; see
   [Astra handoff](ASTRA_HANDOFF_2026-11-23.md).
+
+## Cohort and scoring update — 2026-11-23
+
+- AutoZone development ran 20/20 bilingual questions against the indexed v6
+  workspace with `statement` and Groq `openai/gpt-oss-120b`. The immutable
+  prediction receipt SHA-256 is
+  `cede13d7fdf8f04491d5e1e13abf369c80addad13376ee30c083e677c20efbf0`.
+  Runtime dispositions were 14 `VERIFIED`, 2 `ABSTAIN`, and 4
+  `UNSUPPORTED`. Groq made four answer calls and 17 translation calls.
+- The provisional development scorer reports 10/10 typed numeric values,
+  10/10 filing accessions, 14/14 cited evidence pages, 8/10 strict numeric
+  answers with correct physical pages, 2/4 calculations, and 6/6 correct
+  negative dispositions. Four narrative answers await blinded claim review.
+  Exact numeric match is 6/10 under the legacy all-number metric. These are
+  development results from implementation-authored labels, not independent
+  acceptance.
+- The scoring code now handles financial operands stated in thousands and
+  leaves narrative correctness pending review rather than counting it as a
+  pass or failure. Full verification is 702 passed and 3 skipped; Ruff and
+  configured mypy pass.
+- T3 source and indexed workspaces are prepared. The reviewer exposure
+  crosswalk, frozen PFGC questions/gold/rubric, final scoring and clean Windows
+  rehearsal remain open.
