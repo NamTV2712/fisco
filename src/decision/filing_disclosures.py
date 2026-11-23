@@ -18,7 +18,7 @@ _UNVERIFIED_INDUSTRY = re.compile(
 _INDUSTRY_TAIL = re.compile(r"^(?:\s+and\s+(?:serves|provides|sells|supplies)\b.*)?[.!?]*$", re.I)
 _SOURCE_SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+|\s*;\s*|\n\s*\n")
 _SEGMENT_SENTENCE_BOUNDARY = re.compile(
-    r'(?<=[.!?])\s+|(?<=[.!?]")\s+|\n\s*\n|\n[ \t]*(?=We[ \t]+operate[ \t]+as\b)', re.I,
+    r'(?<=[.!?])\s+|(?<=[.!?]")\s+|\n[ \t]*(?=We[ \t]+operate[ \t]+as\b)', re.I,
 )
 _SEGMENT_COUNT = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8}
 _COUNT = "|".join(_SEGMENT_COUNT)

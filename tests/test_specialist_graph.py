@@ -1087,12 +1087,12 @@ def test_geographic_segment_disclosure_uses_the_filing_wording_and_full_names() 
 
     chunk = _annual_chunk(ticker="CSCO", company="Cisco Systems, Inc.")
     chunk.update(
-        page_number=19,
+        page_number=79,
         reporting_periods=[2026],
         text=(
-            "We conduct business globally and are primarily managed on a geographic basis in the following "
-            "three geographic segments: the Americas; Europe, Middle East, and Africa (EMEA); and Asia Pacific, "
-            "Japan, and China (APJC)."
+            "We conduct business globally and are primarily\n\nmanaged on a geographic basis in the following "
+            "three geographic segments:\n\nthe Americas; Europe, Middle East, and Africa\n\n(EMEA); "
+            "and Asia Pacific, Japan, and China (APJC)."
         ),
     )
     router = ComplexityRouter(corpus_map=CorpusMap.from_chunks([chunk]))
