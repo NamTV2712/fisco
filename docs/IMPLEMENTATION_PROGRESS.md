@@ -1029,3 +1029,43 @@ benchmark outputs remain under `.local/m0-financebench/` and
 - The independent PFGC gate is separate: reviewer verification of exposure,
   then a hash-frozen set of 10 bilingual intents, gold and rubric, before one
   final prediction run. This review is not complete.
+
+## Astra retrieval decision and D8 Hybrid / Cross-Encoder result — 2026-11-23
+
+- Astra approved the bounded FTS5 challenger while retaining `statement` as
+  the runtime default (`7a9ad53`). Commits `dda8306`, `78889a9`, `1824213`,
+  and `184340e` add the FTS5 sidecar, Hybrid and Cross-Encoder evaluation
+  policies, a label-separated D8 ablation runner, call-level latency reporting,
+  and separate `retrieval_called` scoring. Graphify developer tooling was
+  added separately in `de97b6d`; it does not enter the product runtime.
+- On 60 FinanceBench development questions, 33 were `UNSUPPORTED` and made
+  no retrieval calls. The other 27 questions produced 31 retrieval calls.
+  On the retrieval-called slice, `statement` led with Recall@10 **0.6852**,
+  AllEvidence@10 **0.6667**, MRR **0.5571**, and nDCG@10 **0.5636**. Hybrid
+  scored **0.6481 / 0.6296 / 0.5227 / 0.5243**. Hybrid plus the pinned
+  MiniLM Cross-Encoder scored **0.6296 / 0.5926 / 0.4639 / 0.4650**.
+  All arms had equal Recall@100 **0.9259** on called questions, so the
+  experiment found no candidate-recall gain at the measured depth.
+- Retrieval-call p95 was **187 ms** for `statement`, **198 ms** for Hybrid,
+  and **1,951 ms** for Hybrid plus Cross-Encoder. Ten-thousand-resample
+  issuer-cluster paired comparisons found negative MRR and nDCG deltas for
+  both Hybrid and Cross-Encoder variants. No arm advanced to validation and
+  none was promoted. The Cross-Encoder runs are diagnostic only because the
+  plan's additional-gold-candidate precondition was not met.
+- This is retrieval-only evidence. The latest separate D8 answer-level
+  FinanceBench development receipt remains **0/39 legacy numeric exact** and
+  **0/8** among released numeric answers. It has not been rerun per retrieval
+  policy. The analysis and artifact hashes are in
+  [D8 Hybrid retrieval results](D8_HYBRID_RETRIEVAL_RESULTS_2026-11-23.md).
+- The new scorer distinguishes end-to-end retrieval coverage (all 60, where
+  unsupported routing counts as no evidence) from ranking quality conditional
+  on actual retrieval calls. This distinction is retained for later paired
+  evaluations. The scorer tests passed **5/5**, Ruff passed, configured mypy
+  passed, and Graphify was refreshed without semantic/model calls.
+- The earlier “Astra decision requested” status above is superseded: the
+  bounded D8 experiment is complete for development, with `statement`
+  retained. Next product-quality work is the route/requirement loss in T4.
+  Hybrid and Cross-Encoder validation remains closed unless a new development
+  experiment meets its evidence and answer-level promotion gates. PFGC final
+  remains sealed pending reviewer freeze of the 10 bilingual intents, gold,
+  and rubric. Clean-host Windows acceptance is also still open.
