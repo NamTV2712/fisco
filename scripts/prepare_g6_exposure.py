@@ -54,6 +54,11 @@ def _membership(cohort: str, ciks, documents, through: str) -> Membership:
                       document_ids=tuple(sorted(set(documents))), through=date.fromisoformat(through))
 
 
+def _filing_from_inventory(row: dict[str, object]) -> Filing:
+    fields = {key: value for key, value in row.items() if key in Filing.model_fields}
+    return Filing.model_validate(fields)
+
+
 def _prepare(financebench: Path, g2: Path, finagent: Path, finrank: Path, external_inventory: Path, ticker_cache: Path):
     if sha256_file(financebench) != FINANCEBENCH_MANIFEST_HASH or sha256_file(finrank) != FINRANK_HASH:
         raise ValueError("FinanceBench or FinRank input differs from the recorded snapshot")
@@ -78,7 +83,7 @@ def _prepare(financebench: Path, g2: Path, finagent: Path, finrank: Path, extern
     finagent_ciks = _resolve({ticker for row in load_finagent(finagent) for ticker in row.tickers}, ticker_map)
     finrank_rows = [json.loads(line) for line in finrank.read_text(encoding="utf-8").splitlines() if line.strip()]
     finrank_ciks = _resolve({row["ticker"] for row in finrank_rows}, ticker_map)
-    external = [Filing.model_validate({key: row[key] for key in Filing.model_fields})
+    external = [_filing_from_inventory(row)
                 for row in json.loads(external_inventory.read_bytes())]
     if not external:
         raise ValueError("The local FinRank filing inventory is empty")

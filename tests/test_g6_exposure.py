@@ -1,6 +1,6 @@
 import pytest
 
-from scripts.prepare_g6_exposure import _issuer_group, _membership, _resolve
+from scripts.prepare_g6_exposure import _filing_from_inventory, _issuer_group, _membership, _resolve
 
 
 def test_exposure_mapping_retains_historical_issuers_and_rejects_unknown_tickers():
@@ -16,3 +16,19 @@ def test_exposure_membership_is_sorted_and_deduplicated():
     assert member.issuer_ciks == (2, 3)
     assert member.document_ids == ("a", "z")
     assert member.through.isoformat() == "2025-12-31"
+
+
+def test_legacy_external_filing_inventory_can_omit_optional_pdf_provenance():
+    filing = _filing_from_inventory({
+        "document_id": "finrank-filing",
+        "cik": 1234567,
+        "filed": "2025-02-10",
+        "form": "10-K",
+        "accession": "0001234567-25-000001",
+        "source_url": "https://www.sec.gov/Archives/edgar/data/1234567/000123456725000001/filing.htm",
+        "document_sha256": f"sha256:{'a' * 64}",
+        "ticker": "FXT",
+    })
+
+    assert filing.pdf_accession is None
+    assert filing.pdf_url is None
