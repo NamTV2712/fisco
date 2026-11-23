@@ -39,6 +39,7 @@ class CitationAdjudication(Adjudication):
 
 class ClaimAdjudication(Adjudication):
     claim_id: Identifier
+    calculation_id: Identifier | None = None
     supported_by_context: bool
     # Several citations can jointly support a claim. Individual labels record
     # whether each source makes a valid contribution to that claim.
@@ -67,6 +68,8 @@ class RetrievalAdjudication(Adjudication):
 
 class ScoredCase(Adjudication):
     case_id: Identifier
+    # _score requires this prediction binding; optional here for standalone metric unit tests.
+    prediction_sha256: Identifier | None = None
     answerable: bool
     released: bool
     answer_exact: bool | None = None
