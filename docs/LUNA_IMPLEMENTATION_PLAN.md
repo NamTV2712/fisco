@@ -1,37 +1,38 @@
-# FilingScope — Implementation Status
+# FilingScope — implementation status and next steps
 
-**Delivery target:** single-user English/Vietnamese Windows demo by December 20,
-2026. Preserve the original D8 runtime and current dirty worktree. Do not
-rewrite the application or change acceptance criteria without an explicit
-decision.
+**Updated:** 2026-11-23. **Target:** a single-user English/Vietnamese Windows demo by 2026-12-20. The release cohort is AutoZone FY2026 for development and Performance Food Group FY2026 for final acceptance. See the [cohort decision and reviewer handoff](ASTRA_HANDOFF_RELEASE_COHORT_2026-11-23.md).
 
-| Task | Status on 2026-11-23 | Completion evidence / remaining gate |
+## Current status
+
+| Task | Status | Evidence and remaining gate |
 |---|---|---|
-| T0 — Preserve baseline | **Complete** | Original `HEAD`, staged/unstaged diff, and 21 untracked files saved under `.local/pre-luna-2026-11-22/`. |
-| T1 — Remove PageIndex and fix regressions | **Complete** | PageIndex removed from active code, configs, UI, CLI and dedicated tests. `statement` stays default; `dense` control restored. Walmart January parser regression fixed. Full suite before T3 additions: 666 passed, 3 skipped. |
-| T2 — Comparable FinanceBench baseline | **Complete** | Added label-free 60/45/45 runtime splits, strict workspace validation, fingerprinted append-only predictions, `score-public`, integrity tests and reports. Frozen baseline and current Groq 120B development receipts exist; numeric exact remains 0/39 on the latest 60-case candidate. |
-| T3 — Independent SEC inputs | **In progress** | Astra selected source replacement over OCR. AutoZone FY2026 is development; Performance Food Group FY2026 is provisional final candidate. SEC hashes and text-presence checks are pinned in config; label-free workspace builder and source tests are added. Company Facts acquisition succeeded; indexed workspace and independent reviewer sign-off remain open. See [decision record](ASTRA_DECISION_HANDOFF_2026-11-22.md) and [amendment](ASTRA_HANDOFF_RELEASE_COHORT_2026-11-23.md). |
-| T4 — Route-to-evidence losses | **Partial** | Added aliases, conditional PDF-statement routing, table/operand fixes, OCR-split title handling, period-scoped narrative-driver retrieval, and exact sentence verification. AutoZone's four development narrative EN/VI rows are 4/4 verified. FinanceBench development numeric exact remains 0/39. Keep the broad-quality limitation visible; validate on unseen issuers. |
-| T5 — Retrieval ablation | **Deferred / optional** | Dense remains best historical P1 arm. Do not spend time on FTS5 or reranking until answer/evidence failures and development value are measured. |
-| T6 — Windows app lifecycle | **Partial** | Groq translation is separated from Qwen modules; localized safe abstentions survive API serialization. Benchmark Groq timeout now fits the FAST route budget. Remaining: terminal NDJSON event on all failures, versioned atomic bundle publication, operator runbook, and lifecycle/rollback checks. |
-| T7 — Freeze and score | **Open** | Requires T3–T6 and reviewer-signed labels. Run validation first, then held-out and sealed final once. Publish all denominators and per-case receipts. |
-| T8 — Clean Windows rehearsal | **Open** | Run `demo.ps1` on a clean Windows x64 environment; test cold start, warm restart, bundle update interruption/restore, four bilingual flows, and 30 mixed requests. |
+| T0 — Preserve baseline | **Complete** | The initial dirty baseline and untracked files were snapshotted under `.local/pre-luna-2026-11-22/`. Keep the unrelated local-model experiment files outside product commits. |
+| T1 — Remove PageIndex and fix regressions | **Complete** | PageIndex is removed from the active path; `statement` is the default and `dense` is a real control. The Walmart January header regression is fixed. Latest full suite: 704 passed, 6 skipped. |
+| T2 — Comparable FinanceBench baseline | **Complete** | Label-free 60/45/45 workspaces, fingerprinted prediction receipts, scoring, and reports exist. The latest 60-question development replay remains 0/39 legacy numeric exact; report it plainly. |
+| T3 — Independent SEC inputs | **Inputs complete; independent review open** | Indexed label-free workspaces exist at `.local/release-20261220/acceptance/auto-zone-development-v6` and `.local/release-20261220/acceptance/pfgc-final-indexed-v1`. PFGC source hashes and the 72-CIK/94-document exposure draft are recorded. The reviewer still must verify historical exposure and freeze the final questions, gold, and rubric. |
+| T4 — Route-to-evidence losses | **Partial** | AutoZone development and PG/Cisco regression results are recorded. Fixed the Cisco FY2026 percentage case where an FY label omitted statement table identity despite both source cells being present. FinanceBench numeric quality remains an open issue. |
+| T5 — Retrieval ablation | **Deferred / optional** | Keep `statement` as the release default. Do not add FTS5 or reranking unless a paired validation result meets the promotion gate. |
+| T6 — Windows application lifecycle | **Partial** | The UI and CLI share `answer_question`. AutoZone's eight bilingual HTTP flows completed with expected dispositions. Remaining: injected provider-timeout and interrupted-stream checks, operator runbook, and lifecycle/rollback checks. |
+| T7 — Freeze and score | **Open; reviewer-dependent** | Do not run PFGC prediction or scoring until an independent reviewer signs the exposure review and freezes 10 bilingual intents, gold, and rubric. Then allow one final Groq 120B prediction run. |
+| T8 — Clean Windows rehearsal | **Open** | A clean worktree launcher smoke exists. A fresh Windows host cold setup, warm restart, interrupted update/restore, and 30-request rehearsal are still required. |
 
-## Order of work
+## Serving boundary and diagnostic finding
 
-1. Finish label-free AutoZone development and Performance Food Group candidate workspaces;
-   both include the same PG/Cisco distractors and immutable PDF/Company Facts
-   hashes. Keep the final candidate's questions and labels outside runtime.
-2. Verify the source-exposure crosswalk, review development statement/table
-   extraction, and obtain independent reviewer sign-off for final materials.
-3. Finish high-value answer/evidence corrections on development only. Keep
-   FinanceBench broad replay and PG/Cisco regression separate.
-4. Complete API and Windows lifecycle checks. Keep optional retrieval work
-   last; drop it if it competes with release blockers.
-5. Lock the prompt, scorer, model, corpus, and candidate before the single
-   final unblinding. Rehearse on a clean Windows environment.
+The checked-in demo does **not** implement a production FastAPI service. `scripts/run_local_research.py` uses the standard-library `ThreadingHTTPServer`, binds to `127.0.0.1`, calls the synchronous `answer_question` path, and permits one active research request; an overlapping request receives HTTP 409. This matches the single-user local-demo target. Public hosting and multi-user production are outside the December scope.
 
-## Validation commands
+The exploratory PG/Cisco Groq receipt at `.local/release-20261220/regression/pg-cisco-groq120b-http-2026-11-23-r1.json` completed all 8 requests with terminal `result` events. Its 3/8 expected-status match is an answer-pipeline outcome, not a provider transport failure or a production-load result. The Cisco calculation defect is fixed in commit `f1e447d`; deterministic `auto` and `research` runs now verify 5.57% with both operands tied to the same statement and accession. See the [diagnostic receipt](.local/release-20261220/regression/local-serving-diagnostic-2026-11-23-f1e447d.json) and [calculation receipt](.local/release-20261220/regression/cisco-fy2026-percentage-deterministic-2026-11-23-f1e447d.json).
+
+If a separate production FastAPI deployment is intended, that application and its configuration are not present in this repository; evaluate it as a separate deployment target. Do not attribute the local demo's answer statuses to FastAPI.
+
+## Next work order
+
+1. Continue T4 fixes on AutoZone development and the exposed PG/Cisco regression cohort. Keep every run fingerprinted; do not use PFGC gold or labels.
+2. Finish T6 error/stream behavior and the Windows operator lifecycle. Keep concurrency at one for the December demo and document the 409 busy response.
+3. Obtain the independent reviewer’s exposure sign-off and frozen PFGC materials. Prediction processes receive only the label-free questions and freeze receipt.
+4. Freeze runtime, retrieval policy, prompt, scorer, and Groq model; run and score the PFGC final cohort once.
+5. Complete the clean-host Windows rehearsal and publish the demo, runbook, per-case report, and open limitations.
+
+## Reproduction and validation
 
 ```powershell
 uv sync --locked --python 3.12
@@ -40,18 +41,13 @@ uv run --offline --locked mypy
 uv run --offline --locked python -m pytest -q
 uv run --offline --locked python -m scripts.run_offline_checks
 rg -ni 'pageindex|dense_tree' configs scripts src tests demo.ps1 pyproject.toml requirements.txt uv.lock
-uv run --offline --locked python -m pytest -q tests/test_release_acceptance.py
 ```
 
-Prepare the label-free SEC cohort workspaces only after the configured contact
-is present and the pinned source hashes are available:
+For a fresh label-free workspace rebuild, use a new versioned output directory; the existing receipts are immutable:
 
 ```powershell
-uv run --locked python -m scripts.prepare_release_acceptance --cohort development --bundle .local\release-20261220\acceptance\auto-zone-development --acquire --index
-uv run --locked python -m scripts.prepare_release_acceptance --cohort final --bundle .local\release-20261220\acceptance\campbells-final-candidate --acquire --index
+uv run --locked python -m scripts.prepare_release_acceptance --cohort development --bundle .local\release-20261220\acceptance\auto-zone-development-v7 --acquire --index
+uv run --locked python -m scripts.prepare_release_acceptance --cohort final --bundle .local\release-20261220\acceptance\pfgc-final-indexed-v2 --acquire --index
 ```
 
-The latest local validation is 681 passed, 3 skipped; Ruff, configured mypy,
-and serial offline checks passed. The skips are missing local companion/raw
-AAPL/MSFT fixtures. The AutoZone narrative Groq receipt and hash are recorded
-in `IMPLEMENTATION_PROGRESS.md`.
+Never run the final PFGC prediction command until the signed reviewer freeze is available. Do not install or invoke local Qwen.

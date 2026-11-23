@@ -523,24 +523,13 @@ multi-user production after the December demo.
   further. See [FinanceBench answer results](BENCHMARK_RESULTS.md) and the
   ignored run artifact under `data/financebench/e2e_runs/`.
 
-### Remaining release work
+### Initial remaining-release checklist — historical
 
-1. Re-run the old statement-aware runtime from the launcher and confirm valid
-   frozen bundle/index artifacts are reused after restart.
-2. Complete the UI checks for numeric, ratio, narrative, and unsupported
-   requests in both languages, including citations and calculation operands.
-3. Prepare and freeze two previously unused SEC 10-Ks with 10 intent cases per
-   filing and English/Vietnamese variants (40 prediction rows total). Include
-   numeric, calculations, narrative, and unsupported cases; source-review the
-   answer keys before running label-free predictions.
-4. Re-run shared CLI/API parity, the complete FinanceBench answer benchmark,
-   and the source-PDF browser links on the old runtime path.
-5. Run `demo.ps1` from a clean Windows checkout, update the README/runbook with
-   actual prerequisites and artifact paths, and publish a final report with
-   numerator/denominator, coverage, risk, latency, provider calls and cost.
-
-The latest internal acceptance score is under `.local/`; benchmark comparison
-outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
+The checklist below predates Astra's AutoZone/PFGC cohort decision and the
+later bilingual API runs. Current remaining work is tracked in
+[`LUNA_IMPLEMENTATION_PLAN.md`](LUNA_IMPLEMENTATION_PLAN.md). Historical
+benchmark outputs remain under `.local/m0-financebench/` and
+`.local/m2-financebench/`.
 
 ## Implementation update — 2026-11-23, narrative and release checks
 
@@ -564,16 +553,15 @@ outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
   the 15-second FAST route budget. `ComplexityRouter` classifies driver requests
   as period-scoped single-document disclosures even when the question contains
   a percentage.
-- Current offline checks: **681 passed, 3 skipped**; Ruff passed; configured
+- At that checkpoint, offline checks reported **681 passed, 3 skipped**; Ruff passed; configured
   mypy passed. `scripts.run_offline_checks` passed serially and deterministic
   claim/citation evaluation returned 1.0 for disposition and claim-status
   accuracy. A concurrent invocation once hit a Windows loopback
   `ConnectionAbortedError`; the serial rerun passed.
-- This does not establish broad FinanceBench quality. The last full 60-question
+- This checkpoint did not establish broad FinanceBench quality. The last full 60-question
   FinanceBench development candidate remains 0/39 legacy numeric exact. The
-  complete bilingual four-flow evaluation, PG/Cisco regression after all
-  current code changes, clean Windows rehearsal, and independent Campbell's
-  acceptance remain open.
+  later AutoZone API and PG/Cisco results are recorded below; independent PFGC
+  acceptance and the clean-host Windows rehearsal remain open.
 
 ## Implementation checkpoint — 2026-11-23
 
@@ -800,9 +788,10 @@ outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
   This is an exposed-cohort, provider-disabled smoke, not acceptance scoring.
 - A first cold `demo.ps1` run on the clean worktree downloaded and indexed the
   existing starter bundle. The final HTTP smoke reused that index and did not
-  call Groq because this execution environment had no `GROQ_API_KEY` or local
-  `.env`. The current environment therefore has no new provider-backed
-  bilingual result. Earlier AutoZone Groq results remain development-only.
+  call Groq because that detached clean worktree had no exported `GROQ_API_KEY`
+  or local `.env`. The main worktree had a configured `.env`; later AutoZone
+  and PG/Cisco Groq runs are recorded in the T6 updates below. Results remain
+  development or regression evidence, not independent acceptance.
 - PFGC final inputs remain untouched by prediction or scoring. The independent
   reviewer must still sign off the exposure audit and freeze 10 bilingual
   intents, gold and rubric before the one-time Groq run. Browser-driven UI
@@ -833,3 +822,37 @@ outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
 - No PFGC QA questions, gold, rubric, predictions or scores were loaded or
   created. Independent reviewer sign-off, sealed prediction and scoring remain
   the next acceptance steps.
+
+## Local serving boundary and Cisco percentage regression — 2026-11-23
+
+- Audited the actual UI/API entry path. `scripts.run_local_research` uses the
+  standard-library `ThreadingHTTPServer`, binds only to `127.0.0.1`, calls the
+  synchronous shared `answer_question`, and admits one active research request.
+  A second overlapping request returns HTTP 409. No FastAPI app/import or
+  declared FastAPI dependency exists in the active runtime. This is a local,
+  single-user demo boundary; it is not a production FastAPI deployment.
+- The earlier Groq HTTP diagnostic completed **8/8 terminal `result` events**
+  but matched the expected status on only **3/8** cases. This measures answer
+  outcomes, not provider transport or production serving. The receipt SHA-256 is
+  `6bd604fceb8cbb147ecda15a8f2035198fdaa0b3694af6f9e4eee13cd9e4489b`.
+  The exploratory run forced `research` mode for every case; its receipt does
+  not preserve the per-case mode, so it is not mode-parity evidence.
+- Traced the Cisco `FY2026` percentage abstention to missing table identity:
+  the two cells were found, but `table_title` was attached only when the query
+  named a statement date. `src/agent/specialists.py` now scopes percentage
+  operands on instant metrics to an accession-matching SEC filing and preserves
+  the consolidated table title. Commit `f1e447d` adds the code and regression
+  test. The deterministic Cisco bundle run now returns `VERIFIED`, 5.57%, for
+  both `auto` and `research`, with both operands bound to the same accession
+  and statement. Receipt SHA-256:
+  `e624b439a28f34efa59b33113c89e170c71e36d5ea63eb47f0be8b82312a9256`.
+- Serving diagnostic receipt:
+  `.local/release-20261220/regression/local-serving-diagnostic-2026-11-23-f1e447d.json`,
+  SHA-256 `3b4ba07829e48f6b5e18e7b6d4b387b7706b410e52863b8f8577738e5fde061e`.
+- Verification after the fix: **704 passed, 6 skipped**; Ruff, mypy, and
+  `scripts.run_offline_checks` passed, with deterministic disposition and claim
+  accuracy both 1.0. One initial full-suite run saw an intermittent Windows
+  loopback `WinError 10053`; the test passed alone and the subsequent full and
+  offline runs passed. Keep this socket flake visible in T6 tracking.
+- The diagnostic did not score PFGC or read final QA labels. Independent
+  reviewer sign-off and the one-time final prediction remain open.
