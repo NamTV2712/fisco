@@ -51,7 +51,7 @@ _METRIC_DEFINITIONS: tuple[MetricRequirement, ...] = (
     )),
     MetricRequirement(metric_id="operating_expenses", display_name="operating expenses", aliases=("operating expenses",)),
     MetricRequirement(metric_id="net_income", display_name="net income", aliases=(
-        "net income", "net earnings",
+        "net income", "net earnings", "net profit", "net profits",
     )),
     MetricRequirement(metric_id="gross_profit", display_name="gross profit", aliases=("gross profit",)),
     MetricRequirement(metric_id="cost_of_revenue", display_name="cost of revenue", aliases=(
@@ -183,7 +183,11 @@ _GEOGRAPHIC_REVENUE_SCOPE = re.compile(
     r"middle east|china|japan|india|united states|u\.?s\.?|canada|mexico|brazil)\b"
     r"|\b(?:european|asian|african|latin american|north american|south american|"
     r"middle eastern|chinese|japanese|indian|canadian|mexican|brazilian)\s+"
-    r"(?:operations?|revenue|sales|segment)\b",
+    r"(?:operations?|revenue|sales|segment)\b"
+    r"|\b(?:revenue|revenues|sales|net sales)\b(?:(?![.!?]).){0,80}\b"
+    r"(?:from|in|within|across)\s+(?:its\s+)?(?:operations?|business|segments?)\s+in\s+"
+    r"(?:the\s+)?(?:europe|asia(?:-pacific)?|africa|latin america|north america|south america|"
+    r"middle east|china|japan|india|united states|u\.?s\.?|canada|mexico|brazil)\b",
     re.I,
 )
 _CURRENT_TAX_COMPONENT = re.compile(
@@ -206,6 +210,11 @@ _GROWTH_RE = re.compile(
     r"\b(?:(?:percentage|percent)\s+(?:change|increase|decrease|growth)|"
     r"growth|grow(?:s|th|ing)?|increas(?:e|ed|ing)|decreas(?:e|ed|ing)|"
     r"trend|year.over.year|yoy|cagr)\b",
+    re.I,
+)
+_PERCENT_CHANGE_RE = re.compile(
+    r"\b(?:how\s+much|how\s+many)\s+(?:percent|percentage)\b"
+    r".{0,120}\b(?:change|changed|changes|changing)\b",
     re.I,
 )
 _COMPARE_RE = re.compile(
@@ -402,7 +411,7 @@ class EvidenceRequirementExtractor:
         quantitative = any(metric.quantitative for metric in metrics)
         if narrative_driver is not None:
             operations.append("explain")
-        elif _GROWTH_RE.search(question):
+        elif _GROWTH_RE.search(question) or _PERCENT_CHANGE_RE.search(question):
             operations.append("growth")
         if (len(entities) > 1 and not instant_parts) or _COMPARE_RE.search(question):
             operations.append("compare")

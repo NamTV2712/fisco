@@ -97,7 +97,15 @@ class RevisionKind(StrEnum):
 
 def requested_revision_policies(question: str) -> frozenset[RevisionPolicy]:
     policies = set()
-    if re.search(r"\b(?:as[- ]reported|originally reported|original filing)\b", question, re.I):
+    explicit_original = re.search(r"\b(?:originally reported|original filing)\b", question, re.I)
+    as_reported = re.search(r"\bas[- ]reported\b", question, re.I)
+    ordinary_source_reference = re.search(
+        r"\bas[- ]reported\s+(?:in|by|according to)\s+(?:the\s+)?"
+        r"(?:report|filing|statement|earnings report|10\s*[-–]?\s*[kq])\b",
+        question,
+        re.I,
+    )
+    if explicit_original or (as_reported and not ordinary_source_reference):
         policies.add(RevisionPolicy.AS_REPORTED)
     if re.search(r"\b(?:restated|revised|latest revision)\b", question, re.I):
         policies.add(RevisionPolicy.LATEST)

@@ -6,7 +6,9 @@ from decimal import Decimal
 
 import pytest
 
-from src.ingestion.company_facts import CompanyFactsResolver, RevisionKind, RevisionPolicy
+from src.ingestion.company_facts import (
+    CompanyFactsResolver, RevisionKind, RevisionPolicy, requested_revision_policies,
+)
 from src.ingestion.period_identity import requested_fiscal_year_pair, requested_reporting_interval
 
 
@@ -29,6 +31,16 @@ def node(rows, unit="USD"):
 
 def payload(facts, *, cik=320193, name="Apple Inc."):
     return {"cik": cik, "entityName": name, "facts": facts}
+
+
+def test_generic_as_reported_source_reference_is_not_a_revision_request():
+    assert requested_revision_policies("State the amount as reported in the earnings report.") == frozenset()
+    assert requested_revision_policies("Calculate revenue growth as reported from FY2023 to FY2024.") == {
+        RevisionPolicy.AS_REPORTED,
+    }
+    assert requested_revision_policies("Use Apple's originally reported value for FY2024.") == {
+        RevisionPolicy.AS_REPORTED,
+    }
 
 
 @pytest.fixture

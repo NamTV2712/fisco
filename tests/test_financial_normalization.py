@@ -277,11 +277,36 @@ def test_percentage_change_is_treated_as_a_growth_operation():
     assert [item.operation for item in requirements.operations] == ["growth"]
 
 
+def test_translated_net_profit_resolves_to_net_income():
+    extractor = EvidenceRequirementExtractor.from_document_rows([{"company": "AutoZone, Inc.", "ticker": "AZO"}])
+    requirements = extractor.extract(
+        "What is AutoZone's consolidated net profit in FY2026? Please state the exact amount in USD."
+    )
+    assert requirements.supported
+    assert [item.metric_id for item in requirements.metrics] == ["net_income"]
+
+
+def test_translated_how_many_percent_change_is_a_growth_operation():
+    extractor = EvidenceRequirementExtractor.from_document_rows([{"company": "AutoZone, Inc.", "ticker": "AZO"}])
+    requirements = extractor.extract(
+        "How many percent did AutoZone's net revenue change from FY2025 to FY2026?"
+    )
+    assert requirements.supported
+    assert [item.metric_id for item in requirements.metrics] == ["revenue"]
+    assert [item.operation for item in requirements.operations] == ["growth"]
+    assert requirements.periods == ("FY2025", "FY2026")
+
+
 def test_unmodeled_geographic_revenue_scope_is_not_a_consolidated_lookup():
     extractor = EvidenceRequirementExtractor.from_document_rows([{"company": "AutoZone, Inc.", "ticker": "AZO"}])
-    requirements = extractor.extract("How much revenue did AutoZone report from European operations in FY2026?")
-    assert not requirements.supported
-    assert "geographic_revenue_scope_not_supported" in requirements.unsupported_reasons
+    questions = (
+        "How much revenue did AutoZone report from European operations in FY2026?",
+        "What is AutoZone's reported revenue FY2026 from its operations in Europe?",
+    )
+    for question in questions:
+        requirements = extractor.extract(question)
+        assert not requirements.supported
+        assert "geographic_revenue_scope_not_supported" in requirements.unsupported_reasons
 
 
 def test_known_ocr_splits_in_sec_statement_titles_preserve_physical_page_kind():

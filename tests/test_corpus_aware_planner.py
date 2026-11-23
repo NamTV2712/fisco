@@ -63,6 +63,16 @@ def test_form_request_matches_sec_form_spelling_variants():
     assert task.target_document_ids == ("ACME_2023_10K",)
 
 
+def test_generic_earnings_report_does_not_exclude_annual_filing():
+    task = CorpusAwarePlanner(_map()).plan(
+        "What was Acme's net profit for FY2023 as reported in the earnings report?"
+    ).tasks[0]
+
+    assert task.form_types == ()
+    assert task.source_availability == SourceAvailability.AVAILABLE
+    assert task.target_document_ids == ("ACME_2023_10K",)
+
+
 def test_missing_exact_period_is_explicit_and_fallback_is_local():
     corpus_map = _map()
     plan = CorpusAwarePlanner(corpus_map).plan("What was Acme revenue in FY2024?")

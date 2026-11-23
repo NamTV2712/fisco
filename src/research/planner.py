@@ -28,7 +28,7 @@ _FORM_PATTERNS = (
     ("10k", re.compile(r"\b(?:10\s*[-–]?\s*k|annual report|10-k)\b", re.I)),
     ("10q", re.compile(r"\b(?:10\s*[-–]?\s*q|quarterly report|10-q)\b", re.I)),
     ("8k", re.compile(r"\b(?:8\s*[-–]?\s*k|current report|8-k)\b", re.I)),
-    ("earnings", re.compile(r"\bearnings\s+(?:release|report|call)\b", re.I)),
+    ("earnings", re.compile(r"\bearnings\s+(?:release|call)\b", re.I)),
 )
 _FORM_LABELS = {
     "10k": "10-K annual filing",
