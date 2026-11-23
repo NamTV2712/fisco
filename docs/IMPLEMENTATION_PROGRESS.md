@@ -705,3 +705,38 @@ outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
 - T3 source and indexed workspaces are prepared. The reviewer exposure
   crosswalk, frozen PFGC questions/gold/rubric, final scoring and clean Windows
   rehearsal remain open.
+
+## T6 application smoke — 2026-11-23
+
+- The AutoZone loopback API completed eight bilingual development flows:
+  financial lookup, percentage calculation with both operands, narrative
+  disclosure and unsupported-period abstention. All eight ended with a
+  terminal `result`; six positive rows were `VERIFIED` and the two negative
+  questions were `ABSTAIN`. The API used Groq `openai/gpt-oss-120b` and the
+  `statement` policy. Receipt:
+  `.local/release-20261220/regression/auto-zone-http-flow-smoke-2026-11-23.json`,
+  SHA-256 `745a3d8674ac07ef4c4c09ce9f33a3fb728a0e608495aa909c03932f6a41a3ae`.
+- Static UI and workspace checks returned HTTP 200 for `/`, `/research.css`,
+  `/research.js`, and `/api/workspace`. The PDF endpoint returned the pinned
+  AutoZone PDF bytes. Corrected probe:
+  `.local/release-20261220/regression/auto-zone-http-ui-smoke-2026-11-23-v2.json`,
+  SHA-256 `6b4058fcf9600d0b08420629e362ad95bce8c986697867da30ac842cc0323cea`.
+  The earlier `contains_app_root: false` was a probe-selector error: the page
+  uses `research-form`, not `app`.
+- API and CLI dispositions matched 8/8. Answer text was byte-identical for
+  6/8; the two Vietnamese differences were minor translation wording and
+  whitespace, with numeric content unchanged. This is a parity diagnostic,
+  not blinded language-quality review. Receipt:
+  `.local/release-20261220/regression/auto-zone-api-cli-parity-2026-11-23.json`,
+  SHA-256 `f9c939390cebd3b5f623aa65f2c681166b4d1bfe8e4d1c38d23157635dd459d6`.
+- `demo.ps1` started successfully on this Windows worktree and loaded the
+  existing PG/Cisco internal regression bundle. `/api/workspace` reported two
+  documents and Groq 120B. Receipt:
+  `.local/release-20261220/regression/demo-launcher-startup-smoke-2026-11-23.json`,
+  SHA-256 `e6679da667404acda81d401cea683e268301b87867af40173802034b6ceb91a6`.
+  This verifies a warm local launcher startup only; no browser-driven UI
+  interaction or clean-checkout installation was run.
+- PFGC remains the selected final candidate, with no final predictions or
+  score. Do not run the one-time final Groq prediction until the independent
+  reviewer verifies exposure and freezes the 10 bilingual intents, gold and
+  rubric. The 70-issuer exposure inventory is still a draft.
