@@ -941,6 +941,16 @@ benchmark outputs remain under `.local/m0-financebench/` and
   receives a normal terminal `result`. This covers the client-disconnect path
   separately from runtime timeouts.
 - The full suite passed **708 tests with 6 skips**; Ruff and configured mypy
-  passed. The T6 client-disconnect check is complete. Operator instructions,
-  lifecycle/rollback, clean-host setup, and a browser-driven rehearsal remain
-  open.
+  passed. The T6 client-disconnect check is complete. Lifecycle/rollback,
+  clean-host setup, and a browser-driven rehearsal remain open.
+
+## Windows operator runbook — 2026-11-23
+
+- Added `docs/OPERATOR_RUNBOOK.md` and linked it from the README and historical
+  local-workspace guide. It records the actual `demo.ps1` starter cohort,
+  prerequisites, startup/restart, loopback and one-request limits, typed
+  errors, bundle hash recovery and the PFGC reviewer gate.
+- It documents current constraints accurately: `demo.ps1` still selects the
+  internal PG/Cisco bundle without a bundle-path parameter, and the clean-host
+  install, interrupted update/restore and browser-driven acceptance run remain
+  open. No runtime behavior changed in this documentation slice.

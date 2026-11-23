@@ -46,6 +46,8 @@ user and is not a public deployment.
 The current starter bundle is an internal PG/Cisco FY2026 regression cohort,
 not the independent 40-prediction acceptance cohort. For baseline and prior
 release reproduction, see [the reproduction guide](docs/DEMO_REPRODUCTION.md).
+For first-time setup, restart, bundle recovery and local error handling, see
+the [Windows operator runbook](docs/OPERATOR_RUNBOOK.md).
 
 ```powershell
 $env:HF_HUB_OFFLINE = '1'

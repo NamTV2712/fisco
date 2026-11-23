@@ -1,5 +1,9 @@
 # M15 local research workspace
 
+For current Windows demo startup, restart, error handling and operator limits,
+see the [operator runbook](OPERATOR_RUNBOOK.md). This page describes the
+original M15 workspace and its historical validation.
+
 FilingScope serves the existing specialist graph at `127.0.0.1` using a
 validated FinanceBench index and the M13 SEC Company Facts snapshots. The
 browser displays released answers, claim-linked source records, requirement
