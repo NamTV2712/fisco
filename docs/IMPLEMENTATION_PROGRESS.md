@@ -757,8 +757,8 @@ outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
   reader outside evaluation imports.
 - `1b0dfc9` adds a label-free FinanceBench runtime workspace and typed scoring
   support. `8d764be` pins the pypdf crypto extra required by encrypted PDFs.
-- After the launcher ran `uv sync --locked`, the latest full suite passed
-  **699 tests with 6 skips**. The skips are three optional Inline XBRL tests
+- At this code checkpoint, after the launcher ran `uv sync --locked`, the
+  full suite passed **699 tests with 6 skips**. The skips are three optional Inline XBRL tests
   without `arelle`, one local same-document corpus fixture, and two raw AAPL /
   MSFT PDF fixtures. Ruff and configured mypy passed. The offline-check script
   passed with deterministic `disposition_accuracy=1.0` and
@@ -808,3 +808,28 @@ outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
   intents, gold and rubric before the one-time Groq run. Browser-driven UI
   interaction, clean-host rehearsal, final score and final release decision
   remain open.
+
+## Exposure preflight update — 2026-11-23
+
+- The previous G6 draft omitted the current AutoZone development inventory and
+  PG/Cisco FY2026 runtime inventories. `prepare_g6_exposure` now accepts
+  additional local label-free inventories, records their hashes and filing
+  ceilings, and checks whether a supplied final-candidate CIK is already in
+  the exposed memberships. It also tolerates legacy FinRank rows that omit the
+  optional PDF provenance fields.
+- Two offline runs added the AutoZone development workspace and PG/Cisco
+  regression workspace, reproduced the same output, and reported **72 issuer
+  CIKs / 94 document IDs**. PFGC CIK `1618673` was absent from the memberships.
+  Draft SHA-256:
+  `d8dbd77e1fa2a3e3a679ca27145c7eb37128c71e604f6371664e3ef8a5eebf83`;
+  report SHA-256:
+  `8c0e8488f9b76580e7f945bb8b0bb1b2c5e4ae863ee2ec675510a933ed47b0d1`.
+  The crosswalk remains `DRAFT_FOR_REVIEWER_VERIFICATION`.
+- Commits: `265cf51` fixes backward-compatible filing inventory loading;
+  `e35d005` adds the current local runtime cohorts and final-candidate check.
+  The focused exposure tests passed 4/4. Full verification passed **703 tests,
+  6 skipped**, Ruff and configured mypy; `scripts.run_offline_checks` passed
+  with deterministic disposition and claim-status accuracy both 1.0.
+- No PFGC QA questions, gold, rubric, predictions or scores were loaded or
+  created. Independent reviewer sign-off, sealed prediction and scoring remain
+  the next acceptance steps.

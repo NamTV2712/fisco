@@ -68,3 +68,36 @@ IDs. Two offline runs produced identical hashes for both files.
 | --- | --- |
 | [Updated draft](../.local/g6/revision-exposure/draft-exposed.jsonl) | `9a9fb4a7b2fc56d5ed9f02a6b7e349386fed3a70813975128866052e60d5e547` |
 | [Updated source receipt](../.local/g6/revision-exposure/report.json) | `7999f7b14b8dcc9ff3878fb800c145d114a7601b99e93408d5be5163e24c3825` |
+
+## Release-cohort exposure supplement — 23 November 2026
+
+The 70-issuer / 91-document draft above predates the current AutoZone
+development run and PG/Cisco FY2026 runtime cohorts. `prepare_g6_exposure`
+now accepts additional label-free filing inventories and reports whether a
+specified final-candidate CIK occurs in any exposed membership. Legacy local
+FinRank inventory rows may omit the optional PDF locator fields.
+
+The current supplement adds the AutoZone development workspace (including its
+PG/Cisco distractors) and the separate PG/Cisco FY2026 regression workspace.
+The regenerated draft contains **72 issuer CIKs and 94 document IDs**. The
+report checks PFGC CIK `1618673` and records `present_in_exposure: false`.
+PFGC is not added to the exposed memberships, and no final questions, gold,
+rubric, prediction or score files were read or produced by this preflight.
+
+```powershell
+uv run --offline --locked python -m scripts.prepare_g6_exposure `
+  --ticker-cache .local/g6/sec-exposure-cache `
+  --development-inventory .local/release-20261220/acceptance/auto-zone-development-v6/filing-inventory.json `
+  --development-inventory data/acceptance-2026-v2/filing-inventory.json `
+  --final-candidate-cik 1618673 `
+  --output .local/release-20261220/exposure-review-2026-11-23-v2
+```
+
+The [supplemented draft](../.local/release-20261220/exposure-review-2026-11-23-v2/draft-exposed.jsonl)
+has SHA-256 `d8dbd77e1fa2a3e3a679ca27145c7eb37128c71e604f6371664e3ef8a5eebf83`.
+The [report](../.local/release-20261220/exposure-review-2026-11-23-v2/report.json)
+has SHA-256 `8c0e8488f9b76580e7f945bb8b0bb1b2c5e4ae863ee2ec675510a933ed47b0d1`.
+A second run to a fresh output directory reproduced both hashes exactly.
+This is still `DRAFT_FOR_REVIEWER_VERIFICATION`: the reviewer must verify the
+new source inventories, aliases and successors, filing-date ceilings, and
+development exposures not represented in these files before freezing PFGC.

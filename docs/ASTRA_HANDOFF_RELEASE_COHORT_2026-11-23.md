@@ -21,3 +21,21 @@ uv run --locked python -m scripts.prepare_release_acceptance --cohort final --bu
 The independent reviewer checks the issuer, aliases and predecessors against prior development and evaluation sets, verifies statement readability and prepares 10 bilingual intents (3 lookups, 2 calculations, 2 narrative disclosures, 3 negatives). The reviewer freezes the questions, gold and rubric by hash, signs the exposure and source review, and gives the prediction operator only the label-free question file and freeze receipt. Keep the gold in reviewer custody until predictions close.
 
 Freeze the index, runtime, scorer, prompt and model before one final run with the selected retrieval policy and Groq `openai/gpt-oss-120b`. Score all 20 language rows and 10 paired intents using the existing gates. The older CPB bundle labelled `final` is retired.
+
+## Exposure preflight supplement — 23 November 2026
+
+The original 70-issuer exposure draft did not include the current local
+AutoZone development workspace or the FY2026 PG/Cisco regression inventory.
+The offline preflight now includes both inventories while keeping PFGC out of
+the exposed memberships. It covers **72 issuer CIKs and 94 document IDs** and
+records that final-candidate CIK `1618673` is absent from the generated
+crosswalk. Two independent output directories reproduced the draft and report
+hashes. The artifacts are
+`.local/release-20261220/exposure-review-2026-11-23-v2/draft-exposed.jsonl`
+(`d8dbd77e1fa2a3e3a679ca27145c7eb37128c71e604f6371664e3ef8a5eebf83`) and
+`report.json` (`8c0e8488f9b76580e7f945bb8b0bb1b2c5e4ae863ee2ec675510a933ed47b0d1`).
+
+This is a reproducible **draft**, not reviewer approval. The reviewer still
+needs to verify aliases, successors, filing-date ceilings and exposures outside
+the recorded datasets, then freeze and sign the 10 bilingual intents, gold and
+rubric. No PFGC question, label, prediction or score was read or produced.
