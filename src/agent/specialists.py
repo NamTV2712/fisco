@@ -1053,16 +1053,30 @@ def _normalize_filing_statements(runtime: SpecialistRuntime) -> tuple[int, int]:
             chunk["normalized_facts"] = ()
             runtime.ambiguous_statement_rows += 1
             continue
+        percentage_of_instant_metrics = (
+            any(operation.operation == "percentage" for operation in runtime.requirements.operations)
+            and bool(runtime.requirements.metrics)
+            and all(metric.metric_id in INSTANT_METRICS for metric in runtime.requirements.metrics)
+        )
+        # A fiscal-year label does not carry statement_date; pin the table identity
+        # to an accession-matching SEC source for same-statement percentage operands.
+        identified_balance_sheet = (
+            runtime.requirements.statement_date is not None or percentage_of_instant_metrics
+        ) and filing_identity_matches(chunk)
+        exact_balance_sheet = (
+            runtime.requirements.has_filing_instants and report_end is not None
+            or identified_balance_sheet
+            or document in trusted_documents
+        )
         statement = parse_statement_columns(
             text, form=form, fiscal_year=fiscal_year, quarter=int(quarter[1]) if quarter else None,
             confirmed_period_end=report_end or xbrl_end,
             infer_annual_starts=runtime.requirements.reporting_interval is not None,
-            exact_balance_sheet=(
-                runtime.requirements.has_filing_instants and report_end is not None
-                or runtime.requirements.statement_date is not None and filing_identity_matches(chunk)
-                or document in trusted_documents
+            exact_balance_sheet=exact_balance_sheet,
+            scoped_balance_sheet=(
+                runtime.requirements.statement_date is not None
+                or percentage_of_instant_metrics and exact_balance_sheet
             ),
-            scoped_balance_sheet=runtime.requirements.statement_date is not None,
         )
         if not statement.recognized and (
             filing_identity_matches(chunk) or document in trusted_documents

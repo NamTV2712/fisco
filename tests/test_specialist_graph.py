@@ -110,6 +110,71 @@ def _annual_chunk(
     }
 
 
+def test_fiscal_year_balance_sheet_percentage_keeps_table_identity_without_explicit_date() -> None:
+    document = "CSCO_FY2026_10K"
+    page_text = """Cisco Systems, Inc.
+    Consolidated Balance Sheets
+    July 25, July 26,
+    2026 2025
+    (Dollars in millions)
+    Cash and cash equivalents $ 7,218 $ 10,341
+    Accounts receivable, net 5,500 5,200
+    Inventories 1,100 1,000
+    Other current assets 1,200 1,100
+    Total current assets 15,018 17,641
+    Property and equipment, net 2,000 1,900
+    Other assets 112,619 105,312
+    Total assets $ 129,637 $ 124,853
+    Liabilities and stockholders' equity
+    Total liabilities and stockholders' equity $ 129,637 $ 124,853
+    """
+    chunk = {
+        "chunk_id": "csco_balance_p74", "document_id": document, "doc_name": document,
+        "ticker": "CSCO", "company": "Cisco Systems, Inc.", "cik": "858877",
+        "doc_type": "10-K", "reporting_periods": [2026], "report_date": "2026-07-25",
+        "accession_number": "0000858877-26-000132",
+        "source_url": "https://www.sec.gov/Archives/edgar/data/858877/000085887726000132/csco-20260725.htm",
+        "page_number": 74, "section": "financial_statements", "text": page_text, "score": 0.99,
+    }
+
+    class StatementRetriever(FakeRetriever):
+        supports_document_scope = True
+        statement_document_ids = frozenset({document})
+
+        def get_source_page(self, source_document: str, page_number: int) -> str | None:
+            return page_text if (source_document, page_number) == (document, 74) else None
+
+        def retrieve_statement_candidates(self, documents, kind, top_k=5):
+            return [chunk] if document in documents else []
+
+    graph = SpecialistResearchGraph(
+        router=ComplexityRouter(CorpusMap.from_chunks([chunk])),
+        retriever=StatementRetriever([chunk]),
+        ticker_by_company={"Cisco Systems, Inc.": "CSCO"},
+        use_evidence_policy=False,
+    )
+
+    result = graph.run(
+        "What percentage of total assets was cash and cash equivalents for Cisco Systems, Inc. in FY2026?",
+    )
+
+    assert result.status == "VERIFIED"
+    assert len(result.calculations) == 1
+    calculation = result.calculations[0]
+    assert calculation.result == Decimal("5.57")
+    assert calculation.operation == "percentage"
+    assert len(calculation.input_evidence_ids) == 2
+    assert result.coverage is not None
+    facts = {fact.metric_id: fact for finding in result.coverage.findings for fact in finding.facts}
+    assert facts["cash_and_equivalents"].table_title == "Consolidated Balance Sheets"
+    assert facts["total_assets"].table_title == "Consolidated Balance Sheets"
+    assert facts["cash_and_equivalents"].table_row != facts["total_assets"].table_row
+    assert facts["cash_and_equivalents"].filing_accession == chunk["accession_number"]
+    assert facts["total_assets"].filing_accession == chunk["accession_number"]
+    assert facts["cash_and_equivalents"].source_url == chunk["source_url"]
+    assert facts["total_assets"].source_url == chunk["source_url"]
+
+
 @pytest.mark.parametrize("cumulative_accession", ["0000320193-25-000073", "0000320193-25-000074"])
 def test_quarter_ytd_date_question_requires_both_values_in_one_accession(cumulative_accession: str) -> None:
     sec = FakeSECCompanyFacts()
