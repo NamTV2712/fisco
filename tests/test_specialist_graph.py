@@ -412,7 +412,7 @@ def test_fast_numerical_route_runs_reasoner_within_four_graph_steps() -> None:
     graph = SpecialistResearchGraph(retriever=FakeRetriever([chunk]))
 
     result = graph.run(
-        "Calculate Apple's revenue growth from FY2023 to FY2024.",
+        "What was the percentage change in Apple's revenue from FY2023 to FY2024? Calculate it.",
         request_id="fast-growth-1",
     )
 
@@ -420,7 +420,10 @@ def test_fast_numerical_route_runs_reasoner_within_four_graph_steps() -> None:
     assert result.usage.graph_steps == 4
     assert len(result.calculations) == 1
     assert str(result.calculations[0].result) == "10.00"
+    assert "USD 100 billion" in result.answer
+    assert "USD 110 billion" in result.answer
     assert "growth was 10%" in result.answer
+    assert result.status == "VERIFIED"
     assert result.verification is not None
     assert result.verification.disposition == ResponseDisposition.VERIFIED
     assert result.usage.tool_calls <= result.route.budget.max_tool_calls
@@ -470,9 +473,12 @@ def test_research_route_uses_sec_facts_and_emits_linked_growth_calculations() ->
     assert result.coverage is not None and result.coverage.sufficient
     assert len(result.calculations) == 2
     assert {str(item.result) for item in result.calculations} == {"10.00", "15.00"}
-    assert {item.calculation_id for item in result.ledger_snapshot.claims} == {
+    assert {item.calculation_id for item in result.ledger_snapshot.claims if item.calculation_id is not None} == {
         item.calculation_id for item in result.calculations
     }
+    operand_claims = [item for item in result.ledger_snapshot.claims if item.claim_type == "financial_fact"]
+    assert len(operand_claims) == 4
+    assert all(item.supporting_evidence_ids and item.cited_evidence_ids for item in operand_claims)
     assert "growth was" in result.answer
     assert result.verification is not None
     assert {
@@ -642,6 +648,9 @@ def test_document_balance_sheets_bind_each_issuer_to_its_own_accession_and_colum
     assert {(record.source_revision, record.table_column) for record in records if record.metric_id} == {
         (_BALANCE_ACCESSION, 1), (msft_accession, 0),
     }
+    cited_sources = [source for source in public_result(result)["sources"] if source["citation"]]
+    assert {source["accession"] for source in cited_sources} == {_BALANCE_ACCESSION, msft_accession}
+    assert all(source["page"] is not None for source in cited_sources)
 
 
 @pytest.mark.parametrize("overrides", [
@@ -689,6 +698,43 @@ def test_fast_missing_sec_fact_tries_one_table_then_bounded_text_if_needed() -> 
         assert len(retriever.calls) == result.usage.retrieval_calls == int(not has_table)
         assert result.usage.tool_calls == 2 + int(not has_table)
         assert "supervisor" not in result.graph_trace
+
+
+def test_direct_xbrl_citation_also_links_matching_pdf_table_page() -> None:
+    chunk = _annual_chunk()
+    accession = "0000320193-24-000001"
+    chunk.update(
+        chunk_id="aapl-fy2024-revenue", document_id="AAPL_FY2024_10K", doc_name="AAPL_FY2024_10K",
+        doc_type="10-K", reporting_periods=[2024], filing_date="2025-02-01", report_date="2024-12-31",
+        accession_number=accession,
+        source_url="https://www.sec.gov/Archives/edgar/data/320193/000032019324000001/aapl.htm",
+    )
+    retriever = StatementRetriever(chunk, has_table=True)
+    retriever.get_source_page = lambda _document, _page: (
+        "Consolidated Statements of Income\n"
+        "Years ended December 31\n"
+        "(USD in millions) 2024 2023\n"
+        "Net sales $110,000 $100,000\n"
+    )
+    graph = SpecialistResearchGraph(
+        router=ComplexityRouter(CorpusMap.from_chunks([chunk])),
+        retriever=retriever,
+        sec_client=FakeSECCompanyFacts(),
+    )
+
+    result = graph.run("What was Apple's FY2024 revenue?")
+    sources = public_result(result)["sources"]
+    xbrl = next(source for source in sources if source["type"] == "XBRL_FACT")
+    pdf_page = next(
+        source for source in sources
+        if source["type"] == "TABLE_EVIDENCE" and source["page"] == 11
+        and source["accession"] == accession and source["citation"] == xbrl["citation"]
+    )
+
+    assert result.status == "VERIFIED"
+    assert xbrl["page"] is None
+    assert pdf_page["metric"] == "revenue"
+    assert pdf_page["value"] == "$110,000"
 
 
 def test_explicit_statement_uses_table_and_narrative_uses_text() -> None:

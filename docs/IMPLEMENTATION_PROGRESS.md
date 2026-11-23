@@ -462,3 +462,162 @@ grounded two new original FinRank IDs on the 130-question slice. The 612 mixed
 SEC scores and the historical and pilot comparisons had no outcome changes.
 The release report binds the runtime commit, prediction and review digests,
 timings and reproduction evidence. [D8 results](D8_OFFLINE_DEMO_RESULTS.md).
+
+## FilingScope v2 checkpoint — 2026-11-22
+
+The current product direction is a practical SEC filing Q&A demo: retrieve
+filing evidence, calculate financial values deterministically, cite the source
+filing and PDF page, and abstain when the evidence is missing. Groq
+`openai/gpt-oss-120b` is the configured hosted model for language assistance;
+local Qwen is not part of this path. The product follows the existing D8
+specialist-graph and evidence-control architecture, with statement-aware dense
+retrieval. PageIndex results are retained as an offline experiment and are not
+part of the active demo path.
+
+The legacy components have distinct roles. BM25, dense, lexical, RRF hybrid,
+and cross-encoder reranking were compared as retrieval variants; dense remains
+the broad retrieval baseline, while statement ranking supports financial
+statement questions. Jev and Groq semantic observers were evaluated separately
+as candidate relevance signals. The deterministic Python policy remains the
+decision authority: Jev changed 0/18 policy outcomes in its live comparison,
+so it is not enabled as a runtime gate. Groq GPT-OSS 120B is used for answer
+writing or language conversion after the evidence path, not as the source of
+financial facts or final release decisions.
+
+### Plan status (M0–M4)
+
+| Milestone | Status | Evidence and remaining gate |
+|---|---|---|
+| M0 — Inventory and reproduce | **Complete** | Reproduced all 150 FinanceBench IDs and 84/84 PDFs. Dense distinct-physical-page Recall@10 is 0.420 and All Evidence@10 is 0.373. The separate P1 chunk baseline is Recall@10 0.4167 and complete evidence pages 0.3733. |
+| M1 — One end-to-end runtime | **Partial** | HTTP and CLI call the shared `answer_question` path. One English numeric case matched across browser/API and CLI and opened the cited PDF page. `demo.ps1` exists and has been syntax-checked; a clean Windows setup and launcher rerun without rebuilding valid assets are not verified yet. |
+| M2 — Retrieval and evidence reading | **Partial** | The existing statement-aware dense retriever, SEC Company Facts path, table reader, financial reasoner, and verifier are active. PageIndex-only and fused retrieval were measured as experiments and did not beat dense; the demo now uses `statement`. The four user flows are not yet all verified. |
+| M3 — Bilingual user experience | **Partial** | English/Vietnamese selection, Groq GPT-OSS 120B translation, dynamic filing examples, evidence cards, and refusal statuses exist. The latest internal 12-case run did not cover narrative questions and did not test all four flows in both languages. Offline completion of every AI-assisted language path is intentionally not claimed because the user excluded local Qwen. |
+| M4 — Locked benchmark and handoff | **Not met** | The Groq 120B FinanceBench answer replay returned 69/150 answers and got 4/116 exact numeric answers (3.45%) on the A0 path. The latest internal PG/Cisco cohort scored 8/8 exact values, 8/8 accessions, 8/8 required pages, and 4/4 correct abstentions, but it was used during runtime work and contains no narrative flow. The planned independent two-10-K, 40-query bilingual cohort, frozen source review, clean-checkout launcher run, and final reproducible report remain open. |
+
+The eligible status is **M0 complete, M1–M3 partial, M4 not met**. This is
+progress toward a local demo release, not a production deployment or a claim
+of broad FinanceBench accuracy. The earlier “SEC 120 is a blocker” wording was
+wrong: the plan explicitly defers SEC 120, public hosting, training, and
+multi-user production after the December demo.
+
+### Current evaluation evidence
+
+- The latest internal PG/Cisco score is
+  `.local/acceptance-2026-dense-tree-groq-120b-v6-score.json`: 8/8 exact numeric
+  values, 8/8 correct filing accessions, 8/8 required PDF pages, and 4/4
+  correct abstentions. Coverage is 8/12 (66.7%), p50/p95 is 141/2,034 ms, and
+  answer generation used zero Groq calls; six VI↔EN translation calls cost an
+  estimated $0.00105270. The 12 cases are an internal regression cohort, not
+  independent acceptance evidence.
+- Older files under `data/acceptance-2026-v2/score-groq-120b*.json` are stale
+  runs. They include a 0/8 strict-source result from before the PDF-page source
+  fixes. Do not treat those as the latest score; the v6 artifact above is the
+  current internal result.
+- On the frozen FinanceBench 150 retrieval inputs, dense scored
+  0.420/0.373 for Recall@10/All Evidence@10; PageIndex-only scored
+  0.187/0.173; dense plus PageIndex scored 0.420/0.360. Company-clustered
+  95% intervals for the fused-minus-dense differences include zero. Keep dense
+  as the baseline. PageIndex is retained only as a historical experiment and
+  is excluded from the product execution path.
+- In the 2026-11-22 Groq 120B answer replay, A0 returned 69/150 answers and got
+  4/116 exact numeric answers (3.45%); A1 and A2 also got 4/116. The score is
+  low and must remain visible in the handoff. Strict gating reduces coverage
+  further. See [FinanceBench answer results](BENCHMARK_RESULTS.md) and the
+  ignored run artifact under `data/financebench/e2e_runs/`.
+
+### Remaining release work
+
+1. Re-run the old statement-aware runtime from the launcher and confirm valid
+   frozen bundle/index artifacts are reused after restart.
+2. Complete the UI checks for numeric, ratio, narrative, and unsupported
+   requests in both languages, including citations and calculation operands.
+3. Prepare and freeze two previously unused SEC 10-Ks with 10 intent cases per
+   filing and English/Vietnamese variants (40 prediction rows total). Include
+   numeric, calculations, narrative, and unsupported cases; source-review the
+   answer keys before running label-free predictions.
+4. Re-run shared CLI/API parity, the complete FinanceBench answer benchmark,
+   and the source-PDF browser links on the old runtime path.
+5. Run `demo.ps1` from a clean Windows checkout, update the README/runbook with
+   actual prerequisites and artifact paths, and publish a final report with
+   numerator/denominator, coverage, risk, latency, provider calls and cost.
+
+The latest internal acceptance score is under `.local/`; benchmark comparison
+outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
+
+## Implementation update — 2026-11-23, narrative and release checks
+
+- Period-scoped narrative-driver questions now have explicit
+  `revenue_growth_drivers` and `capital_expenditure_drivers` requirements.
+  Deterministic query expansions retrieve the AutoZone FY2026 driver pages in
+  the top ten candidates. Coverage records the exact source sentence, physical
+  page, period, and URL. `AtomicClaimVerifier` rejects paraphrases, wrong pages,
+  and wrong periods. A paraphrased Groq draft falls back to the deterministic
+  source sentence.
+- Actual AutoZone development run: sales-growth drivers and capex drivers were
+  `VERIFIED` in English and Vietnamese, 4/4 rows. The append-only prediction
+  receipt is
+  `.local/release-20261220/auto-zone-narrative-groq120b.2026-11-23-r3.jsonl`,
+  SHA-256 `31dcbdd6dce38e609146864bedb66e8be832d2dc9264dcefc7761e43f67731ec`.
+  It recorded three answer-writer calls and four translation calls. The final
+  Vietnamese capex answer used deterministic rendering after its source-bound
+  evidence passed verification. This is development evidence, not independent
+  acceptance.
+- The benchmark Groq timeout is now 10 seconds so the provider can run within
+  the 15-second FAST route budget. `ComplexityRouter` classifies driver requests
+  as period-scoped single-document disclosures even when the question contains
+  a percentage.
+- Current offline checks: **681 passed, 3 skipped**; Ruff passed; configured
+  mypy passed. `scripts.run_offline_checks` passed serially and deterministic
+  claim/citation evaluation returned 1.0 for disposition and claim-status
+  accuracy. A concurrent invocation once hit a Windows loopback
+  `ConnectionAbortedError`; the serial rerun passed.
+- This does not establish broad FinanceBench quality. The last full 60-question
+  FinanceBench development candidate remains 0/39 legacy numeric exact. The
+  complete bilingual four-flow evaluation, PG/Cisco regression after all
+  current code changes, clean Windows rehearsal, and independent Campbell's
+  acceptance remain open.
+
+## Implementation checkpoint — 2026-11-23
+
+- Working baseline: `main` at `77e170f9d32778adf5b541d24422eba6563f9202`;
+  the original dirty tree was snapshotted before edits at
+  `.local/pre-luna-2026-11-22/`.
+- PageIndex product modules, runtime configuration, CLI flags, UI hooks and
+  dedicated tests have been removed. The `statement` path remains the default;
+  `dense` is a genuine control without `FinancialStatementRanker`.
+- Fixed the Walmart January fiscal-year header regression and OCR-split 3M
+  statement titles (`Incom e`, `Shee t`, `Flow s`). The latter restored FY2018
+  statement evidence from the already-pinned FinanceBench PDF corpus.
+- The FinanceBench `development` replay ran with Groq
+  `openai/gpt-oss-120b`. The frozen baseline was 6/60 `VERIFIED`, 12/60
+  `ABSTAIN`, 42/60 `UNSUPPORTED`, 0/39 legacy numeric exact and 0.050 final
+  source gold-page recall. The latest candidate is 10/60 `VERIFIED`, 17/60
+  `ABSTAIN`, 33/60 `UNSUPPORTED`, 0/39 numeric exact and 0.058 source page
+  recall. This is a public replay, not a blinded answer-quality judgment; no
+  quality improvement is claimed. Prediction and score receipts are in the
+  ignored `.local/release-20261220/` directory.
+- The UI/API now preserves localized Vietnamese abstentions. Product runtime
+  imports Groq translation and shared language detection without importing the
+  experimental local-Qwen modules. Qwen setup/evaluation files remain outside
+  the launcher and product runtime.
+- PDF provenance fields now preserve both 10-K accession/URL and linked PDF
+  accession/URL in the independent corpus metadata. SEC acquisition requires
+  the configured contact-bearing `SEC_USER_AGENT`.
+- La-Z-Boy's SEC PDF was parsed on physical pages 39, 41 and 42 after adding
+  bounded support for unambiguous `M/D/YYYY` statement headers. Its examples
+  were exposed in the planning handoff, so it is no longer the final cohort.
+  Hawkins' 80-page ARS PDF matches its pinned SHA-256 but classifies zero
+  financial statement pages. GPT-6.2 Astra decided to replace Hawkins rather
+  than add OCR.
+- AutoZone FY2026 (CIK 866787) is the development source and Campbell's FY2026
+  (CIK 16732) is the provisional final-source candidate. Their official SEC PDF
+  hashes and pypdf text-presence counts are pinned in
+  `configs/release_acceptance_2026_sources.json`. The CIKs are absent from the
+  70-issuer exposure draft, which still needs reviewer verification. A
+  label-free workspace builder now creates no questions or scoring files.
+  Independent questions, labels, and predictions have not been produced.
+- Full-suite status after the slash-date and benchmark-fingerprint additions: 666 passed, 3 skipped;
+  Ruff, configured mypy, `git diff --check`, and `scripts.run_offline_checks`
+  passed. The three skips are missing local companion/raw AAPL and MSFT
+  fixtures. Clean-Windows launch, independent acceptance and the four
+  bilingual UI flows remain open.

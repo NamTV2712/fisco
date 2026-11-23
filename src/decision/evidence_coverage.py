@@ -24,6 +24,7 @@ from src.decision.models import (
     MetricRequirement,
     QuestionRequirements,
 )
+from src.decision.narrative_drivers import NARRATIVE_DRIVER_METRICS, extract_driver_sentence
 from src.decision.period_value_parser import (
     PeriodValuePair,
     extract_filing_assertions,
@@ -152,11 +153,23 @@ def _normalized_facts(
         return ()
     concepts = CONSOLIDATED_METRIC_CONCEPTS.get(metric.metric_id)
     structured = chunk.get("source_type") == "XBRL_FACT"
-    statement_balance = (not structured and metric.metric_id in INSTANT_METRICS
-                         and chunk.get("filing_page_checked") is True)
+    verified_statement_page = (not structured and chunk.get("statement_source_verified") is True
+                               and chunk.get("filing_page_checked") is True)
+    statement_balance = metric.metric_id in INSTANT_METRICS and verified_statement_page
+    statement_duration = (
+        metric.metric_id in CONSOLIDATED_METRIC_CONCEPTS
+        and metric.metric_id not in INSTANT_METRICS
+        and verified_statement_page
+        and all(
+            isinstance(fact, EvidenceFact) and fact.period_identity is not None
+            and fact.period_identity.kind.value == "duration"
+            for fact in values
+        )
+    )
     disclosure_table = (not structured and metric.metric_id in DISCLOSURE_METRIC_IDS
                         and chunk.get("filing_page_checked") is True and filing_identity_matches(dict(chunk)))
-    if concepts is not None and not statement_balance and not disclosure_table and (not structured or chunk.get("financial_concept") not in concepts):
+    if (concepts is not None and not statement_balance and not statement_duration and not disclosure_table
+            and (not structured or chunk.get("financial_concept") not in concepts)):
         return ()
     source_url = chunk.get("source_url") or chunk.get("source_repository_url") or chunk.get("filing_url")
     return tuple(
@@ -232,6 +245,22 @@ def _facts_from_chunk(
         or chunk.get("source_repository_url")
         or chunk.get("filing_url")
     )
+    if metric.metric_id in NARRATIVE_DRIVER_METRICS:
+        sentence = extract_driver_sentence(text, metric.metric_id)
+        period = _period_from_metadata(chunk)
+        if (sentence is None or page_number is None or page_number < 0 or not source_url or not period):
+            return ()
+        return (EvidenceFact(
+            evidence_id=chunk_id,
+            entity_id=entity_id,
+            metric_id=metric.metric_id,
+            period=period,
+            value=sentence,
+            value_kind="topic",
+            document_id=document_id,
+            page_number=page_number,
+            source_url=str(source_url),
+        ),)
     observations: list[PeriodValuePair] = []
     if metric.metric_id == "customer_concentration":
         from src.decision.filing_bounds import filing_customer_bounds
@@ -445,7 +474,8 @@ class EvidenceCoverageAnalyzer:
                     revision_mismatch = True
                     usable_chunks -= 1
                     continue
-                normalized = None if is_segment_list or is_amendment_scope else _normalized_facts(
+                is_narrative_driver = metric.metric_id in NARRATIVE_DRIVER_METRICS
+                normalized = None if is_segment_list or is_amendment_scope or is_narrative_driver else _normalized_facts(
                     chunk, metric, requirement.entity_id,
                 )
                 if normalized is not None:
@@ -508,7 +538,9 @@ class EvidenceCoverageAnalyzer:
                 text = chunk.get("text")
                 if not isinstance(text, str):
                     continue
-                if not _contains_alias(text, metric.aliases) and metric.metric_id != "customer_concentration":
+                if (not _contains_alias(text, metric.aliases)
+                        and metric.metric_id != "customer_concentration"
+                        and metric.metric_id not in NARRATIVE_DRIVER_METRICS):
                     continue
                 metric_seen[requirement.requirement_id] = True
                 text_periods = [

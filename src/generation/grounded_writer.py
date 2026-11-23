@@ -18,16 +18,25 @@ from src.decision.filing_disclosures import (
     filing_amendment_scopes, filing_industry_relations, filing_segment_disclosures, segment_kind_matches, segment_signature,
 )
 from src.decision.models import EvidenceCoverage, EvidenceFact, QuestionRequirements
+from src.decision.narrative_drivers import NARRATIVE_DRIVER_METRICS, extract_driver_sentence
 from src.generation.answer_generator import (
     AnswerGenerationResult, AnswerGenerator, GroqAnswerGenerator, build_generation_messages, estimate_max_cost_usd,
     estimate_prompt_tokens, estimate_prompt_tokens_with_margin,
 )
+from src.ingestion.chunker import count_tokens
 from src.ingestion.company_facts import RevisionKind, RevisionPolicy
 from src.ledger.models import DerivedCalculation, EvidenceRecord
 from src.verification.response_policy import INSUFFICIENT_EVIDENCE_ANSWER
 
 
 _SOURCE_LABEL = re.compile(r"[A-Za-z0-9_.-]{1,100}")
+
+
+def _normalized_verbatim_output(text: str) -> str:
+    value = text.strip()
+    value = re.sub(r"^[\"'“‘]+", "", value)
+    value = re.sub(r"[\"'”’]+(?=\s*\[Source\s+\d+\]\s*$)", "", value, flags=re.I)
+    return " ".join(value.split()).casefold()
 
 
 @dataclass(frozen=True)
@@ -83,12 +92,28 @@ class GroundedReportInput:
                 lines.append(f"Accession: {record.xbrl_provenance.accession}")
             for fact in source.facts:
                 if fact.value:
-                    lines.append(fact_sentence(self.requirements, fact).rstrip("."))
+                    if fact.metric_id in NARRATIVE_DRIVER_METRICS:
+                        lines.append(f"Exact filing sentence: {fact.value}")
+                    else:
+                        lines.append(fact_sentence(self.requirements, fact).rstrip("."))
                 elif fact.metric_id == "industry" and fact.value_kind == "topic":
                     lines.extend(_topic_sentences(self.requirements, fact, source).values())
             result.append({"doc_name": locator, "page_number": source.chunk.get("page_number"),
-                           "text": "\n".join(lines)})
+                           "text": "\n".join(lines),
+                           **({"generation_mode": "verbatim_narrative"}
+                              if any(fact.metric_id in NARRATIVE_DRIVER_METRICS for fact in source.facts) else {})})
         return result
+
+    def provider_driver_answer_is_verbatim(self, answer: str) -> bool:
+        expected = {
+            f"{fact.value} [Source {self.source_numbers[source.chunk['chunk_id']]}]"
+            for source in self.sources for fact in source.facts
+            if fact.metric_id in NARRATIVE_DRIVER_METRICS and fact.value
+        }
+        if not expected:
+            return True
+        normalized = _normalized_verbatim_output(answer)
+        return any(_normalized_verbatim_output(candidate) == normalized for candidate in expected)
 
 
 def _topic_sentences(
@@ -112,6 +137,9 @@ def _topic_sentences(
         }
     if fact.metric_id == AMENDMENT_SCOPE_METRIC:
         return {scope: amendment_scope_sentence(company, scope) for scope in sorted(filing_amendment_scopes(text))}
+    if fact.metric_id in NARRATIVE_DRIVER_METRICS:
+        sentence = extract_driver_sentence(text, fact.metric_id)
+        return {sentence: sentence} if sentence and sentence == fact.value else {}
     if fact.metric_id not in BUSINESS_DISCLOSURE_METRICS:
         return {}
     result: dict[object, str] = {}
@@ -144,6 +172,7 @@ def fact_sentence(requirements: QuestionRequirements, fact: EvidenceFact, revisi
 
 def calculation_sentence(calculation: DerivedCalculation, citations: list[int], revision: RevisionPolicy | None,
                          requirements: QuestionRequirements | None = None) -> str:
+    company = (calculation.company or "The company").rstrip(".")
     value = format(calculation.result, "f")
     if "." in value:
         value = value.rstrip("0").rstrip(".")
@@ -153,7 +182,7 @@ def calculation_sentence(calculation: DerivedCalculation, citations: list[int], 
 
         metrics = {metric.metric_id: metric.display_name for metric in requirements.metrics}
         sentence = percentage_statement(
-            calculation.company or "The company", metrics[calculation.metric_id],
+            company, metrics[calculation.metric_id],
             metrics[calculation.denominator_metric_id], calculation.result, calculation.fiscal_period or "",
         )
         return f"{sentence} {markers}"
@@ -162,10 +191,10 @@ def calculation_sentence(calculation: DerivedCalculation, citations: list[int], 
         basis = " using the revised filing values" if revision == RevisionPolicy.LATEST else " using the original filing values"
     metric = calculation.metric_id.replace("_", " ")
     if calculation.operation == "growth":
-        return (f"{calculation.company or 'The company'} {metric} growth was {value}% "
+        return (f"{company} {metric} growth was {value}% "
                 f"from {calculation.fiscal_period}{basis}. {markers}")
     unit = calculation.currency or calculation.unit or "units"
-    return f"The absolute {metric} difference was {unit} {value} across {calculation.fiscal_period}{basis}. {markers}"
+    return f"The absolute {metric} difference for {company} was {unit} {value} across {calculation.fiscal_period}{basis}. {markers}"
 
 
 def no_answer() -> AnswerGenerationResult:
@@ -224,12 +253,40 @@ class DeterministicWriter:
     def calculation_entries(report: GroundedReportInput) -> list[tuple[DerivedCalculation, str]]:
         evidence_numbers = {record.evidence_id: index for index, source in enumerate(report.sources, start=1)
                             for record in source.records}
+        evidence_records = {
+            record.evidence_id: record for source in report.sources for record in source.records
+        }
+        metric_names = {metric.metric_id: metric.display_name for metric in report.requirements.metrics}
         entries = []
         for calculation in report.calculations:
             if not all(item in evidence_numbers for item in calculation.input_evidence_ids):
                 continue
             citations = sorted({evidence_numbers[item] for item in calculation.input_evidence_ids})
-            entries.append((calculation, calculation_sentence(calculation, citations, report.revision_policy, report.requirements)))
+            operands = []
+            for evidence_id in calculation.input_evidence_ids:
+                record = evidence_records[evidence_id]
+                period = record.period_identity.label if record.period_identity else record.fiscal_period
+                metric = metric_names.get(record.metric_id or calculation.metric_id, calculation.metric_id.replace("_", " "))
+                if record.raw_value:
+                    raw_value = record.raw_value.strip().replace("$", "").replace("€", "").replace("£", "").strip()
+                    currency = record.currency or calculation.currency
+                    scale = {
+                        "thousands": "thousand", "millions": "million", "billions": "billion",
+                    }.get(record.original_scale or "")
+                    value = " ".join(item for item in (currency, raw_value, scale) if item)
+                else:
+                    input_index = calculation.input_evidence_ids.index(evidence_id)
+                    value = calculation.normalized_inputs[input_index]
+                    if record.currency:
+                        value = f"{record.currency} {value}"
+                if period and value:
+                    citation = evidence_numbers[evidence_id]
+                    operands.append(
+                        f"{(calculation.company or 'The company').rstrip('.')} reported {metric} of {value} for {period}. "
+                        f"[Source {citation}]"
+                    )
+            result = calculation_sentence(calculation, citations, report.revision_policy, report.requirements)
+            entries.append((calculation, "\n".join((*operands, result))))
         return entries
 
 
@@ -240,6 +297,7 @@ class ProviderLimits(BaseModel):
     max_input_tokens: int = Field(ge=1)
     max_output_tokens: int = Field(ge=1)
     max_cost_usd: Decimal = Field(gt=0, allow_inf_nan=False)
+    max_evidence_tokens: int = Field(default=4096, ge=1, le=100_000)
 
 
 @dataclass(frozen=True)
@@ -277,6 +335,9 @@ class OptionalProviderWriter:
             return None
         chunks = report.provider_chunks()
         if not any(chunk["text"] for chunk in chunks):
+            return None
+        evidence_tokens = sum(count_tokens(chunk["text"]) for chunk in chunks)
+        if self.limits and evidence_tokens > self.limits.max_evidence_tokens:
             return None
         question = report.requirements.question
         prompt_tokens = estimate_prompt_tokens(build_generation_messages(question, chunks))
@@ -323,4 +384,7 @@ class OptionalProviderWriter:
                     generated.prompt_tokens is None or generated.completion_tokens is None or not cost_valid),
                 budget_breached=used.budget_breached or breached,
             )
-        return generated if generated.answer.strip() and not breached else None
+        if (not generated.answer.strip() or breached
+                or not report.provider_driver_answer_is_verbatim(generated.answer)):
+            return None
+        return generated

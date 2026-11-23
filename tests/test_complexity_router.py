@@ -5,6 +5,7 @@ from src.agent.complexity_router import (
     ComplexityClass,
     ComplexityRouter,
     ExecutionPath,
+    SourceInventory,
 )
 from src.evaluation.complexity_router_evaluation import (
     SYNTHETIC_ROUTING_CASES,
@@ -95,6 +96,22 @@ def test_router_can_use_verified_corpus_company_aliases_for_fast_lookup():
     assert run.research_plan is not None
     assert run.research_plan.index_generation_id == "router-index"
     assert run.research_plan.tasks[0].source_availability == SourceAvailability.AVAILABLE
+
+
+def test_financial_statement_pages_can_support_pdf_only_period_lookups():
+    document = "NETFLIX_2017_10K"
+    corpus_map = CorpusMap.from_chunks(
+        [{"document_id": document, "doc_name": document, "company": "Netflix", "ticker": "NFLX",
+          "doc_type": "10-K", "reporting_periods": ["2017"], "section": "document"}],
+        index_generation_id="pdf-only-test",
+    )
+    run = ComplexityRouter(corpus_map).route(
+        "What were Netflix's total current liabilities at year end FY2017?",
+        source_inventory=SourceInventory(statement_documents=frozenset({document})),
+    )
+    assert run.selected_path == ExecutionPath.FAST
+    assert run.source_capability.value == "DIRECT_TABLE"
+    assert run.decision.reason_codes != ("required_structured_financial_source_unavailable",)
 
 
 def test_unsupported_questions_never_receive_research_or_tool_budget():

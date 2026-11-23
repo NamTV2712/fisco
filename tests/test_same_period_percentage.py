@@ -56,6 +56,80 @@ def test_scoped_balance_uses_original_row_and_excludes_subsidiary_table():
     assert cells["total_assets"].period_identity.end == date(2024, 12, 31)
 
 
+def test_scoped_balance_accepts_amounts_in_millions_with_date_and_years_on_one_header():
+    text = """The Procter & Gamble Company
+Consolidated Balance Sheets
+Amounts in millions except stated values; as of June 30 2026 2025
+Assets
+CURRENT ASSETS
+Cash and cash equivalents $ 9,942 $ 9,556
+Accounts receivable 6,056 6,185
+TOTAL ASSETS $ 126,521 $ 125,231
+Liabilities and Shareholders' Equity
+Total liabilities and shareholders' equity $ 126,521 $ 125,231
+"""
+
+    parsed = parse_statement_columns(
+        text, form="10-K", fiscal_year=2026, confirmed_period_end=date(2026, 6, 30),
+        exact_balance_sheet=True, scoped_balance_sheet=True,
+    )
+    current = {(item.metric_id, item.period): item for item in parsed.values}
+
+    assert parsed.recognized
+    assert current[("cash_and_equivalents", "FY2026")].base_amount == Decimal("9942000000")
+    assert current[("total_assets", "FY2026")].base_amount == Decimal("126521000000")
+
+
+def test_scoped_balance_reads_dot_leaders_and_asset_page_of_split_statement():
+    text = """CISCO SYSTEMS, INC.
+Consolidated Balance Sheets
+(in millions, except par value)
+July 25, 2026 July 26, 2025
+ASSETS
+Current assets:
+Cash and cash equivalents................................................................... $ 7,218 $ 8,346
+Total current assets........................................................................ $ 30,000 $ 25,000
+TOTAL ASSETS ........................................................................ $ 129,637 $ 122,291
+LIABILITIES AND EQUITY
+Current liabilities:
+Short-term debt........................................................................... $ 10,161 $ 5,232
+"""
+
+    parsed = parse_statement_columns(
+        text, form="10-K", fiscal_year=2026, confirmed_period_end=date(2026, 7, 25),
+        exact_balance_sheet=True, scoped_balance_sheet=True,
+    )
+    current = {(item.metric_id, item.period): item for item in parsed.values}
+
+    assert parsed.recognized
+    assert current[("cash_and_equivalents", "FY2026")].base_amount == Decimal("7218000000")
+    assert current[("total_assets", "FY2026")].base_amount == Decimal("129637000000")
+
+
+def test_annual_revenue_rows_handle_per_share_header_prose_and_dot_leaders():
+    pg_text = """The Procter & Gamble Company
+Consolidated Statements of Earnings
+Amounts in millions except per share amounts; fiscal years ended June 30 2026 2025 2024
+NET SALES $ 87,032 $ 84,284 $ 84,039
+"""
+    cisco_text = """CISCO SYSTEMS, INC.
+Consolidated Statements of Operations
+(in millions, except per-share amounts)
+Years Ended July 25, 2026 July 26, 2025 July 27, 2024
+Total revenue.............................................................................. $ 63,325 56,654 53,803
+"""
+
+    pg = parse_statement_columns(
+        pg_text, form="10-K", fiscal_year=2026, confirmed_period_end=date(2026, 6, 30),
+    )
+    cisco = parse_statement_columns(
+        cisco_text, form="10-K", fiscal_year=2026, confirmed_period_end=date(2026, 7, 25),
+    )
+
+    assert next(item for item in pg.values if item.metric_id == "revenue").base_amount == Decimal("87032000000")
+    assert next(item for item in cisco.values if item.metric_id == "revenue").base_amount == Decimal("63325000000")
+
+
 def test_routed_percentage_validates_both_source_cells_and_withholds_incompatible_inputs():
     class RecordingVerifier(AtomicClaimVerifier):
         def verify(self, question, answer, evidence_chunks):
@@ -68,6 +142,8 @@ def test_routed_percentage_validates_both_source_cells_and_withholds_incompatibl
     result = graph.run(QUESTION)
     assert result.status == "VERIFIED", result
     assert "represented 25.00% of total assets" in result.answer
+    assert "USD 25 million" in result.answer
+    assert "USD 100 million" in result.answer
     calculation, = result.calculations
     assert calculation.normalized_inputs == ("25000000", "100000000")
     assert len(set(calculation.input_evidence_ids)) == 2

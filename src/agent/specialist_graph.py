@@ -446,6 +446,18 @@ class SpecialistResearchGraph:
                 sufficient = context.decision_layer.analyzer.analyze(
                     context.requirements, context.source_chunks.values(),
                 ).sufficient
+            if sufficient and not issuer_specific_pair:
+                # Retain an exact PDF statement locator alongside the SEC fact
+                # when the same reported cell can be found in the frozen filing.
+                context.emit_progress(ResearchProgress.INSPECTING_TABLES)
+                table_worker = TableEvidenceWorker()
+                table_receipts = [
+                    receipt for task in tasks
+                    if (receipt := table_worker.run_direct(task, context)) is not None
+                ]
+                if table_receipts:
+                    receipts.extend(table_receipts)
+                    _normalize_filing_statements(context)
         if not sufficient and (not issuer_specific_pair or state["route"].source_capability == SourceCapability.DIRECT_TABLE):
             context.emit_progress(ResearchProgress.INSPECTING_TABLES)
             table_worker = TableEvidenceWorker()
@@ -842,8 +854,10 @@ class SpecialistResearchGraph:
         self, verification: VerificationResult, context: SpecialistRuntime, version: str,
     ) -> VerificationResult:
         linked = self._link_verification_to_ledger(verification, context)
-        rendered_calculations = {statement: calculation.calculation_id for calculation, statement
-                                 in self.deterministic_writer.calculation_entries(context.report_input)} if context.report_input else {}
+        rendered_calculations = {
+            statement.splitlines()[-1]: calculation.calculation_id
+            for calculation, statement in self.deterministic_writer.calculation_entries(context.report_input)
+        } if context.report_input else {}
         assessments = []
         for assessment in linked.claims:
             legacy = assessment.claim_type is None

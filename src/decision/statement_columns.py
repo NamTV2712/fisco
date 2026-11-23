@@ -134,6 +134,11 @@ _FINANCIAL_TITLE = re.compile(
     r"(?:(?:condensed )?consolidated )?(?:statements? of (?:income|earnings|operations|"
     r"financial position|cash flows)|balance sheets?|income statements)\b", re.I,
 )
+_OCR_FINANCIAL_TITLE_SPLITS = (
+    (re.compile(r"\bincom\s+e\b", re.I), "income"),
+    (re.compile(r"\bshee\s+t\b", re.I), "sheet"),
+    (re.compile(r"\bflow\s+s\b", re.I), "flows"),
+)
 _ISSUER_NAME = re.compile(r"\b(?:inc|incorporated|corporation|company|plc|limited|llc|ltd)\b", re.I)
 _TABLE_SCALE = re.compile(r"\b(?:in )?(thousands|millions|billions)(?=\s*[,)]|\s+except|\s+of dollars\b|\s*$|\s+(?:19|20)\d{2})", re.I)
 _MONTHS = "January February March April May June July August September October November December".split()
@@ -146,6 +151,8 @@ _MONTH_NAME = "|".join(sorted(_MONTH_NUMBERS, key=len, reverse=True))
 _MONTH_DAY = rf"\b({_MONTH_NAME})\.?\s+([1-9]|[12]\d|3[01])(?!\d)"
 _DATE = re.compile(rf"{_MONTH_DAY},?\s*((?:19|20)\d{{2}})\b", re.I)
 _PARTIAL_DATE = re.compile(_MONTH_DAY, re.I)
+_NUMERIC_DATE = re.compile(r"\b(\d{1,2})/(\d{1,2})/((?:19|20)\d{2})\b")
+_NUMERIC_DATE_PREFIX = re.compile(r"\b\d{1,2}/\d{1,2}/")
 _SHARE_COUNT_SCALE = re.compile(
     r"\b(?:except )?(?:the )?number of shares(?:,? which are (?:reflected|stated|presented) in| in)"
     r"\s+(?:thousands|millions|billions)\b", re.I,
@@ -169,6 +176,16 @@ _ALIGNED_LABELS = {
     "net income (loss)": "net_income", "net income/(loss)": "net_income",
     "operating margin": "operating_margin", "gross margin": "gross_margin",
     "diluted earnings per share": "earnings_per_share", "diluted eps": "earnings_per_share",
+    "cost of revenue": "cost_of_revenue", "cost of revenues": "cost_of_revenue",
+    "cost of goods sold": "cost_of_revenue", "costs of goods sold": "cost_of_revenue",
+    "cost of products sold": "cost_of_revenue", "cost of sales": "cost_of_revenue",
+    "net cash provided by (used in) operating activities": "operating_cash_flow",
+    "net cash provided by investing activities": "investing_cash_flow",
+    "net cash provided by (used in) investing activities": "investing_cash_flow",
+    "net cash provided by financing activities": "financing_cash_flow",
+    "net cash provided by (used in) financing activities": "financing_cash_flow",
+    "capital expenditures": "capital_expenditures", "dividends paid": "dividends",
+    "cash dividends paid": "dividends", "dividend payments": "dividends",
 }
 _ALIGNED_ROW = re.compile(
     rf"^({'|'.join(re.escape(label) for label in sorted(_ALIGNED_LABELS, key=len, reverse=True))})"
@@ -178,10 +195,16 @@ _VALUE_START = re.compile(rf"^(?:{_CURRENCY_CODE}\b|[$€£]|[−–—-]|\(\s*[
 _BALANCE_LABELS = {
     "accounts receivable, net": "current_net_accounts_receivable",
     "receivables, net": "current_net_accounts_receivable",
+    "net accounts receivable": "current_net_accounts_receivable",
     "total current assets": "current_assets",
     "total noncurrent assets": "noncurrent_assets",
     "total non-current assets": "noncurrent_assets",
     "total current liabilities": "current_liabilities",
+    "accounts payable": "accounts_payable",
+    "trade payables": "accounts_payable",
+    "trade accounts payable": "accounts_payable",
+    "short-term investments": "short_term_investments",
+    "short term investments": "short_term_investments",
     "inventories": "net_inventory",
     "inventory": "net_inventory",
     "property, plant and equipment, net": "net_property_plant_equipment",
@@ -193,6 +216,7 @@ _BALANCE_ROW = re.compile(
     rf"^({'|'.join(re.escape(label) for label in sorted(_BALANCE_LABELS, key=len, reverse=True))})\s+(.+)$", re.I,
 )
 _BALANCE_NOTE_AMOUNTS = rf"\$\s*{_AMOUNT} and \$\s*{_AMOUNT}(?:, respectively)?(?=\s)"
+_DOT_LEADER = re.compile(r"(?:\.{2,}|…+|·{2,})\s*")
 _RECEIVABLE_ALLOWANCES = re.compile(
     rf"^(?:trade accounts receivable, less allowances of|accounts receivable, net of allowance for doubtful accounts of) "
     rf"{_BALANCE_NOTE_AMOUNTS}", re.I,
@@ -220,11 +244,16 @@ class StatementParse:
 
 
 def _statement_kind(line: str) -> PeriodKind | None:
-    match = _FINANCIAL_TITLE.search(line)
+    # A few pinned SEC PDFs contain OCR-inserted spaces inside these title
+    # words. Normalize only known title fragments; keep the source text intact.
+    title_line = line
+    for pattern, replacement in _OCR_FINANCIAL_TITLE_SPLITS:
+        title_line = pattern.sub(replacement, title_line)
+    match = _FINANCIAL_TITLE.search(title_line)
     if match is None:
         return None
-    prefix = line[:match.start()].strip()
-    suffix = re.sub(r"\((?:loss|unaudited)\)", "", line[match.end():], flags=re.I).strip(" :")
+    prefix = title_line[:match.start()].strip()
+    suffix = re.sub(r"\((?:loss|unaudited)\)", "", title_line[match.end():], flags=re.I).strip(" :")
     if suffix.casefold() == "financial table of contents":
         suffix = ""
     if prefix and (len(prefix) > 65 or not _ISSUER_NAME.search(prefix)):
@@ -272,6 +301,21 @@ def statement_report_date(metadata: Mapping[str, object]) -> date | None:
 
 def _parse_dates(header: list[str], years: list[int]) -> list[date | None]:
     joined = " ".join(header)
+    numeric_dates = list(_NUMERIC_DATE.finditer(joined))
+    if len(numeric_dates) == len(years):
+        components = [(int(match[1]), int(match[2]), int(match[3])) for match in numeric_dates]
+        # SEC US registrants use month/day/year. Reject a fully ambiguous date
+        # set such as 4/5/2025 rather than guessing its locale.
+        if not all(1 <= month <= 12 and 1 <= day <= 31 for month, day, _ in components):
+            return [None] * len(years)
+        if all(day <= 12 for _, day, _ in components):
+            return [None] * len(years)
+        if [year for _, _, year in components] != years:
+            return [None] * len(years)
+        try:
+            return [date(year, month, day) for month, day, year in components]
+        except ValueError:
+            return [None] * len(years)
     matches = list(_DATE.finditer(joined))
     if len(matches) == len(years):
         pairs = [(match[1], match[2]) for match in matches]
@@ -400,8 +444,18 @@ def _period_header(line: str) -> bool:
     remaining = line
     for mention in reversed(mentions):
         remaining = remaining[:mention.start] + remaining[mention.end:]
+    remaining = _NUMERIC_DATE_PREFIX.sub("", remaining)
+    remaining = re.sub(
+        r"\bamounts?\s+in\s+(?:thousands|millions|billions)"
+        r"(?:\s*,?\s*except\s+(?:(?:stated\s+)?values?|data|per\s+share\s+(?:amounts?|data)))?\b",
+        "",
+        remaining,
+        flags=re.I,
+    )
+    remaining = re.sub(r"\(\s*,?\s*except\s+[^)]*\)", "", remaining, flags=re.I)
     remaining = re.sub(r"\([^)]*(?:millions|thousands|billions)[^)]*\)", "", remaining, flags=re.I)
     remaining = re.sub(r"\b(?:in )?(?:millions|thousands|billions)\b.*?\b(?:amounts|data)\b", "", remaining, flags=re.I)
+    remaining = re.sub(r"\(?\b(?:52|53)\s+weeks?\b\)?", "", remaining, flags=re.I)
     remaining = _PARTIAL_DATE.sub("", remaining)
     remaining = _CHANGE.sub("", _REVISION.sub("", _DURATION.sub("", _ANNUAL_HEADER.sub("", remaining))))
     remaining = _HEADER_WORD.sub("", re.sub(r"\b(?:at|dollars|amounts|in|USD|EUR|GBP)\b", "", remaining, flags=re.I))
@@ -471,13 +525,13 @@ def _balance_rows(body: list[str]) -> list[tuple[int, str, str]]:
         if match is None or not _VALUE_START.search(match[2]):
             continue
         metric = _BALANCE_LABELS[match[1].casefold()]
-        if metric in {"current_net_accounts_receivable", "net_inventory"} and not current_assets:
+        if metric in {"current_net_accounts_receivable", "net_inventory", "short_term_investments"} and not current_assets:
             continue
         if metric in {"current_assets", "noncurrent_assets", "net_property_plant_equipment"} and assets_complete:
             continue
         if metric in {"noncurrent_assets", "net_property_plant_equipment"} and not current_assets_complete:
             continue
-        if metric == "current_liabilities" and not assets_complete:
+        if metric in {"current_liabilities", "accounts_payable"} and not assets_complete:
             continue
         if metric == "stockholders_equity" and (not assets_complete or has_noncontrolling):
             continue
@@ -540,13 +594,26 @@ def parse_statement_columns(
     top = " ".join(heading_lines)
     scales = {item.casefold() for line in heading_lines
               for item in _TABLE_SCALE.findall(_SHARE_COUNT_SCALE.sub("", line))}
-    body = lines[body_start:]
+    body = [_DOT_LEADER.sub(" ", row) for row in lines[body_start:]]
     if scoped_balance_sheet:
         final_row = next((index for index, line in enumerate(body)
-                          if re.match(r"total liabilities and (?:stockholders['’]? |shareholders['’]? )?equity\b", line, re.I)), None)
-        if final_row is None:
+                          if re.match(
+                              r"total liabilities and (?:stockholders['’]? |shareholders['’]? )?(?:equity|deficit)\b",
+                              line, re.I,
+                          )), None)
+        liabilities_heading = next((index for index, line in enumerate(body)
+                                    if re.fullmatch(
+                                        r"liabilities and (?:stockholders['’]? |shareholders['’]? )?(?:equity|deficit)",
+                                        line, re.I,
+                                    )), None)
+        assets_total = next((index for index, line in enumerate(body)
+                             if re.match(r"total assets\b", line, re.I)), None)
+        if final_row is not None:
+            body = body[:final_row + 1]
+        elif liabilities_heading is not None and assets_total is not None and assets_total < liabilities_heading:
+            body = body[:liabilities_heading]
+        else:
             return StatementParse(True, ambiguous_rows=(AmbiguousStatementRow(None, title, "statement_total_missing"),))
-        body = body[:final_row + 1]
     context = " ".join((top, *body[:18]))
     codes = set(re.findall(rf"\b(?:{_CURRENCY_CODE})\b", context))
     marks = {code for mark, code in _CURRENCY_MARKS.items() if mark in context}

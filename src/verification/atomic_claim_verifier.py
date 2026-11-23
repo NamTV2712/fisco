@@ -15,6 +15,7 @@ from src.decision.filing_disclosures import (
     segment_kind_matches, segment_signature,
 )
 from src.decision.models import CoverageStatus, EvidenceFact, MetricRequirement, QuestionRequirements
+from src.decision.narrative_drivers import NARRATIVE_DRIVER_METRICS, extract_driver_sentence
 from src.decision.percentages import percentage_cells, percentage_statement
 from src.decision.period_value_parser import extract_period_value_mentions, period_matches
 from src.decision.policy import EvidenceDecisionLayer
@@ -127,6 +128,12 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
             )
 
     def _claim_statements(self, answer: str, layer: EvidenceDecisionLayer) -> list[str]:
+        cleaned = _BRACKET_RE.sub("", answer).strip().strip("\"'“”‘’ ")
+        for metric_id in NARRATIVE_DRIVER_METRICS:
+            sentence = extract_driver_sentence(answer, metric_id)
+            if (sentence and " ".join(cleaned.split()).casefold()
+                    == " ".join(sentence.split()).casefold()):
+                return [answer.strip()]
         sentences = _CITED_SENTENCE_END.sub(r"\1\n", answer)
         statements = [part for clause in _split_clauses(sentences) for part in _split_atomic(clause, layer)]
         if len(statements) > 64 or any(len(part) > 2000 or len(_BRACKET_RE.findall(part)) > 32 for part in statements):
@@ -148,9 +155,16 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
         statement = _text(draft.statement)
         asserted_scope = layer.extractor.extract(statement)
         explicit_metrics = asserted_scope.metrics
+        if (len(question_requirements.metrics) == 1
+                and question_requirements.metrics[0].metric_id in NARRATIVE_DRIVER_METRICS):
+            return self._narrative_driver_assessment(
+                draft, question_requirements, catalog, cited_chunks, evidence_ids,
+            )
         if any(metric.metric_id == "customer_concentration" for metric in question_requirements.metrics):
             return self._customer_bound_assessment(draft, question_requirements, layer, cited_chunks, evidence_ids)
-        if any(operation.operation == "percentage" for operation in question_requirements.operations):
+        if (any(operation.operation == "percentage" for operation in question_requirements.operations)
+                and (draft.operation == "percentage"
+                     or any(value.value_kind == "percent" for value in draft.values))):
             return self._percentage_assessment(draft, question_requirements, layer, cited_chunks, evidence_ids)
         consolidated_lookup = question_requirements.fiscal_year_pair is not None or question_requirements.has_filing_instants
         if (requested_amendment_scope(question)
@@ -242,6 +256,65 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
                 }),
             })
         return assessment
+
+    @staticmethod
+    def _narrative_driver_assessment(
+        draft: ClaimDraft,
+        requirements: QuestionRequirements,
+        catalog: CompanyCatalog,
+        chunks: list[dict[str, Any]],
+        evidence_ids: tuple[str, ...],
+    ) -> ClaimAssessment:
+        metric = requirements.metrics[0]
+        slots = [item for item in requirements.evidence if item.metric_id == metric.metric_id]
+
+        def normalized_sentence(value: str) -> str:
+            return " ".join(value.split()).strip(" \t\"'“”‘’").casefold().rstrip(" .?!")
+
+        statement = normalized_sentence(_text(draft.statement))
+        supports: set[str] = set()
+        if (len(slots) == 1 and draft.entity_ids == (slots[0].entity_id,)
+                and draft.metric_ids == (metric.metric_id,) and not draft.values
+                and not draft.has_unparsed_numeric_value):
+            slot = slots[0]
+            for chunk in chunks:
+                chunk_id = chunk.get("chunk_id")
+                if (not isinstance(chunk_id, str)
+                        or catalog.metadata_entity_id(
+                            chunk.get("ticker"), chunk.get("company"),
+                            chunk.get("doc_name"), chunk.get("document_id"),
+                        ) != slot.entity_id):
+                    continue
+                page = chunk.get("page_number")
+                source_url = (chunk.get("source_url") or chunk.get("source_repository_url")
+                              or chunk.get("filing_url"))
+                observed_sentence = extract_driver_sentence(str(chunk.get("text", "")), metric.metric_id)
+                for fact in chunk.get("approved_facts", ()):
+                    if (not isinstance(fact, EvidenceFact) or fact.evidence_id != chunk_id
+                            or fact.entity_id != slot.entity_id or fact.metric_id != metric.metric_id
+                            or fact.value_kind != "topic" or not fact.value
+                            or not period_matches(slot.period, fact.period)
+                            or page != fact.page_number or not isinstance(page, int) or page < 0
+                            or not source_url or str(source_url) != fact.source_url
+                            or observed_sentence != fact.value
+                            or normalized_sentence(fact.value) != statement):
+                        continue
+                    supports.add(chunk_id)
+
+        status = ClaimStatus.SUPPORTED if supports and supports == set(evidence_ids) else ClaimStatus.UNSUPPORTED
+        reason = ("cited_filing_sentence_matches_exact_driver_evidence" if status == ClaimStatus.SUPPORTED
+                  else "exact_period_bound_driver_sentence_missing")
+        return ClaimAssessment(
+            claim_id=draft.claim_id,
+            statement=draft.statement,
+            status=status,
+            citation_status=CitationStatus.VALID,
+            citations=draft.citations,
+            evidence_ids=evidence_ids,
+            supporting_evidence_ids=tuple(sorted(supports)) if status == ClaimStatus.SUPPORTED else (),
+            reason_codes=(reason,),
+            claim_type="qualitative",
+        )
 
     def _facts_for(
         self, *, entity_id: str, metric: MetricRequirement, periods: tuple[str, ...],

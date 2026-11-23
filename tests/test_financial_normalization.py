@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from src.decision.period_value_parser import extract_period_value_mentions, period_matches
 from src.decision.requirement_extractor import EvidenceRequirementExtractor
-from src.decision.statement_columns import parse_statement_columns, statement_report_date
+from src.decision.statement_columns import parse_statement_columns, statement_period_kind, statement_report_date
 from src.ingestion.period_identity import PeriodIdentity, PeriodKind, PeriodScope, YearBasis
 
 
@@ -154,6 +154,44 @@ def test_abbreviated_months_preserve_exact_annual_dates():
     assert not parse_statement_columns(text.replace("Jan 26", "NotJan 26"), **args).values
 
 
+def test_slash_date_statement_headers_use_unambiguous_us_calendar_dates():
+    income = """LA-Z-BOY INCORPORATED
+    CONSOLIDATED STATEMENT OF INCOME
+    Fiscal Year Ended
+    (52 weeks) (52 weeks) (52 weeks)
+    (Amounts in thousands, except per share data) 4/25/2026 4/26/2025 4/27/2024
+    Cost of sales $ 1,190,034 $ 1,182,789 $ 1,165,357
+    Operating income 129,207 135,837 150,796
+    """
+    parsed_income = parse_statement_columns(income, form="10-K", fiscal_year=2026)
+    values = {(item.metric_id, item.period): item.amount for item in parsed_income.values}
+    assert values["cost_of_revenue", "FY2026"] == Decimal(1_190_034)
+    assert values["operating_income", "FY2025"] == Decimal(135_837)
+
+    balance = """LA-Z-BOY INCORPORATED
+    CONSOLIDATED BALANCE SHEET
+    (Amounts in thousands, except par value) 4/25/2026 4/26/2025
+    Current assets
+    Total current assets 773,914 805,688
+    Property, plant and equipment, net 356,717 339,212
+    Total assets $ 2,042,335 $ 1,922,162
+    Current liabilities
+    Accounts payable 101,875 95,984
+    Total current liabilities 429,895 420,791
+    Total liabilities 1,172,688 1,111,329
+    """
+    parsed_balance = parse_statement_columns(balance, form="10-K", fiscal_year=2026, exact_balance_sheet=True)
+    balance_values = {(item.metric_id, item.period): item.amount for item in parsed_balance.values}
+    assert balance_values["net_property_plant_equipment", "FY2026"] == Decimal(356_717)
+    assert balance_values["accounts_payable", "FY2025"] == Decimal(95_984)
+
+    ambiguous = balance.replace("4/25/2026 4/26/2025", "4/5/2026 4/6/2025")
+    ambiguous_values = parse_statement_columns(
+        ambiguous, form="10-K", fiscal_year=2026, exact_balance_sheet=True,
+    ).values
+    assert ambiguous_values and all(item.period_identity.end is None for item in ambiguous_values)
+
+
 def test_separate_share_count_scale_keeps_dollars_and_quarter_columns():
     text = """Condensed Consolidated Statements of Operations (Unaudited)
     (In millions, except number of shares, which are reflected in thousands, and per-share amounts)
@@ -169,3 +207,128 @@ def test_separate_share_count_scale_keeps_dollars_and_quarter_columns():
                       "Q3 YTD FY2025": Decimal(313_695_000_000), "Q3 YTD FY2024": Decimal(296_105_000_000)}
     assert not parse_statement_columns(text.replace("number of shares", "other financial data"), **args).values
     assert not parse_statement_columns(text, **{**args, "confirmed_period_end": date(2025, 6, 29)}).values
+
+
+def test_verified_statement_rows_cover_costs_and_balance_sheet_operands():
+    income = """Consolidated Statements of Income
+    Years Ended December 31
+    (USD in millions) 2024 2023
+    Cost of goods sold $700 $600
+    """
+    cost = parse_statement_columns(income, form="10-K", fiscal_year=2024)
+    assert [(row.metric_id, row.period, row.base_amount) for row in cost.values] == [
+        ("cost_of_revenue", "FY2024", Decimal(700_000_000)),
+        ("cost_of_revenue", "FY2023", Decimal(600_000_000)),
+    ]
+
+    balance = """Consolidated Balance Sheets
+    As of December 31
+    (USD in millions) 2024 2023
+    Current assets:
+    Cash and cash equivalents $100 $90
+    Short-term investments 10 9
+    Total current assets 150 140
+    Property, plant and equipment, net 300 280
+    Total assets 500 480
+    LIABILITIES AND EQUITY
+    Accounts payable 40 35
+    Total current liabilities 100 90
+    Total liabilities 200 190
+    Total stockholders' equity 300 290
+    """
+    parsed = parse_statement_columns(balance, form="10-K", fiscal_year=2024, exact_balance_sheet=True)
+    values = {(row.metric_id, row.period): row.base_amount for row in parsed.values}
+    assert values["current_assets", "FY2024"] == Decimal(150_000_000)
+    assert values["current_liabilities", "FY2024"] == Decimal(100_000_000)
+    assert values["net_property_plant_equipment", "FY2024"] == Decimal(300_000_000)
+    assert values["accounts_payable", "FY2024"] == Decimal(40_000_000)
+    assert values["short_term_investments", "FY2024"] == Decimal(10_000_000)
+
+
+def test_scoped_balance_sheet_accepts_stockholders_deficit_footer():
+    balance = """AutoZone, Inc. Consolidated Balance Sheets
+    August 29, August 30,
+    (in thousands) 2026 2025
+    Assets
+    Current assets
+    Cash and cash equivalents $326,115 $271,803
+    Total current assets 9,106,134 8,341,379
+    Total assets 21,630,510 19,355,324
+    Liabilities
+    Total liabilities 24,132,980 22,769,637
+    Stockholders’ deficit (2,502,470) (3,414,313)
+    Total liabilities and stockholders’ deficit $21,630,510 $19,355,324
+    """
+    parsed = parse_statement_columns(
+        balance, form="10-K", fiscal_year=2026, exact_balance_sheet=True, scoped_balance_sheet=True,
+    )
+    values = {(item.metric_id, item.period): item.base_amount for item in parsed.values}
+    assert values["cash_and_equivalents", "FY2026"] == Decimal(326_115_000)
+    assert values["total_assets", "FY2026"] == Decimal(21_630_510_000)
+    assert not parsed.ambiguous_rows
+
+
+def test_percentage_change_is_treated_as_a_growth_operation():
+    extractor = EvidenceRequirementExtractor.from_document_rows([{"company": "AutoZone, Inc.", "ticker": "AZO"}])
+    requirements = extractor.extract(
+        "What was the percentage change in AutoZone's net sales from FY2025 to FY2026?"
+    )
+    assert requirements.supported
+    assert [item.operation for item in requirements.operations] == ["growth"]
+
+
+def test_unmodeled_geographic_revenue_scope_is_not_a_consolidated_lookup():
+    extractor = EvidenceRequirementExtractor.from_document_rows([{"company": "AutoZone, Inc.", "ticker": "AZO"}])
+    requirements = extractor.extract("How much revenue did AutoZone report from European operations in FY2026?")
+    assert not requirements.supported
+    assert "geographic_revenue_scope_not_supported" in requirements.unsupported_reasons
+
+
+def test_known_ocr_splits_in_sec_statement_titles_preserve_physical_page_kind():
+    assert statement_period_kind("3M Company and Subsidiaries\nConsolidated Statement of Incom e") == PeriodKind.DURATION
+    assert statement_period_kind("3M Company and Subsidiaries\nConsolidated Balance Shee t") == PeriodKind.INSTANT
+    assert statement_period_kind("3M Company and Subsidiaries\nConsolidated Statement of Cash Flow s") == PeriodKind.DURATION
+
+    balance = """3M Company and Subsidiaries
+    Consolidated Balance Shee t
+    At December 31
+    December 31, December 31,
+    (Dollars in millions, except per share amount) 2018 2017
+    Assets
+    Current assets
+    Cash and cash equivalents $ 2,853 $ 3,053
+    Total current assets 13,709 14,277
+    Property, plant and equipment 24,873 24,914
+    Less: Accumulated depreciation (16,135) (16,048)
+    Property, plant and equipment – net 8,738 8,866
+    Other assets 1,345 1,395
+    Total assets $ 36,500 $ 37,987
+    Liabilities
+    Accounts payable 2,266 1,945
+    Total current liabilities 7,244 7,687
+    Total liabilities $ 26,652 $ 26,365
+    """
+    parsed = parse_statement_columns(balance, form="10-K", fiscal_year=2018, exact_balance_sheet=True)
+    values = {(item.metric_id, item.period): item.base_amount for item in parsed.values}
+    assert values["net_property_plant_equipment", "FY2018"] == Decimal(8_738_000_000)
+    assert values["accounts_payable", "FY2018"] == Decimal(2_266_000_000)
+
+
+def test_financebench_financial_aliases_resolve_to_typed_requirements():
+    extractor = EvidenceRequirementExtractor.from_document_rows([
+        {"company": "3M", "ticker": "MMM"},
+        {"company": "Microsoft Corporation", "ticker": "MSFT"},
+        {"company": "Amcor", "ticker": "AMCR"},
+        {"company": "MGM Resorts", "ticker": "MGM"},
+    ])
+    examples = {
+        "What was 3M's net PPNE at year end FY2018?": "net_property_plant_equipment",
+        "What was Microsoft's FY2016 COGS?": "cost_of_revenue",
+        "What was Amcor's FY2020 net AR?": "current_net_accounts_receivable",
+        "What was MGM's accounts payable at year end FY2018?": "accounts_payable",
+    }
+    for question, expected in examples.items():
+        requirements = extractor.extract(question)
+        assert requirements.supported, requirements.unsupported_reasons
+        assert len(requirements.entities) == 1
+        assert tuple(metric.metric_id for metric in requirements.metrics) == (expected,)

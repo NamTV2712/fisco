@@ -103,6 +103,11 @@ def build_generation_messages(
         + f"\n\nQuestion: {question}\n"
         + "If a required fact is absent, use the exact insufficient-evidence response from the system instructions."
     )
+    if evidence_chunks and all(chunk.get("generation_mode") == "verbatim_narrative" for chunk in evidence_chunks):
+        user_message += (
+            " For this narrative disclosure request, return exactly one complete filing sentence verbatim, "
+            "with no paraphrase or added factual wording, followed by its matching source citation."
+        )
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user_message},

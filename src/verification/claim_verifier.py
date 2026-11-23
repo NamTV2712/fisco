@@ -10,6 +10,7 @@ from typing import Any
 from src.decision.company_catalog import CompanyCatalog
 from src.decision.filing_disclosures import AMENDMENT_SCOPE_METRIC, amendment_scope_claim
 from src.decision.models import EvidenceFact
+from src.decision.narrative_drivers import NARRATIVE_DRIVER_METRICS
 from src.decision.period_value_parser import (
     PeriodValueMention,
     extract_period_value_mentions,
@@ -376,6 +377,13 @@ class ClaimLevelVerifier:
         cited_chunks: list[dict[str, Any]],
     ) -> tuple[ClaimDraft, tuple[PeriodValueMention, ...]]:
         claim_requirements = EvidenceDecisionLayer(catalog=catalog).extractor.extract(statement)
+        narrative_driver_claim = any(
+            metric.metric_id in NARRATIVE_DRIVER_METRICS for metric in question_requirements.metrics
+        )
+        if narrative_driver_claim:
+            # Numeric values inside an exact quoted filing sentence are part
+            # of one qualitative source assertion, not new answer operands.
+            claim_requirements = question_requirements
         claim_entities = [entity.entity_id for entity in claim_requirements.entities]
         question_entities = [entity.entity_id for entity in question_requirements.entities]
         known_cited_entities = {
@@ -398,7 +406,7 @@ class ClaimLevelVerifier:
         )
         metrics = claim_requirements.metrics or question_requirements.metrics
         metric_ids = tuple(metric.metric_id for metric in metrics)
-        periods = claim_requirements.periods
+        periods = question_requirements.periods if narrative_driver_claim else claim_requirements.periods
         statement_for_values = _BRACKET_RE.sub(
             lambda match: " " * len(match.group(0)),
             statement,
@@ -432,7 +440,8 @@ class ClaimLevelVerifier:
             for start, end in subjects.values():
                 statement_for_values = statement_for_values[:start] + " " * (end - start) + statement_for_values[end:]
         mentions = (
-            () if metric_ids == (AMENDMENT_SCOPE_METRIC,) and amendment_scope_claim(statement_for_values)
+            () if narrative_driver_claim
+            or (metric_ids == (AMENDMENT_SCOPE_METRIC,) and amendment_scope_claim(statement_for_values))
             else extract_period_value_mentions(statement_for_values, allow_unmarked_attached=True)
         )
         values: list[ClaimValue] = []

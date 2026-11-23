@@ -12,6 +12,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.decision.models import QuestionRequirements
+from src.decision.narrative_drivers import NARRATIVE_DRIVER_METRICS
 from src.decision.requirement_extractor import (
     EvidenceRequirementExtractor, mask_contract_revenue, permits_energy_segment_lookup, requires_nonstandard_reporting_basis,
 )
@@ -281,6 +282,20 @@ class ComplexityRouter:
                         for document in self.corpus_map.documents_for_company(entity.entity_id))
                     for entity in requirements.entities)
         )
+        has_statement_pages = bool(
+            requirements.evidence and self.corpus_map is not None
+            and source_inventory is not None
+            and all(
+                any(
+                    document.document_id in source_inventory.statement_documents
+                    and bool({"10k", "10q", "20f", "40f"}.intersection(document.form_types))
+                    and (not requirement.filing_instant
+                         or document.accessions == (requirement.filing_instant.accession,))
+                    for document in self.corpus_map.documents_for_company(requirement.entity_id)
+                )
+                for requirement in requirements.evidence
+            )
+        )
         if predictive:
             complexity = ComplexityClass.UNSUPPORTED
             path = ExecutionPath.UNSUPPORTED
@@ -305,7 +320,7 @@ class ComplexityRouter:
               and (requirements.fiscal_year_pair is not None
                    or all(metric.metric_id in CONSOLIDATED_METRIC_CONCEPTS for metric in requirements.metrics))
               and not source_inventory.xbrl_entities.intersection(requirements.companies)
-              and not has_balance_sheets):
+              and not has_balance_sheets and not has_statement_pages):
             complexity = ComplexityClass.UNSUPPORTED
             path = ExecutionPath.UNSUPPORTED
             reason_codes.append("required_structured_financial_source_unavailable")
@@ -332,6 +347,11 @@ class ComplexityRouter:
             complexity = ComplexityClass.COMPARATIVE
             path = ExecutionPath.RESEARCH
             reason_codes.append("cross_entity_or_explicit_comparison")
+        elif (entities == 1 and metrics == 1 and periods <= 1
+              and requirements.metrics[0].metric_id in NARRATIVE_DRIVER_METRICS):
+            complexity = ComplexityClass.SINGLE_DOCUMENT
+            path = ExecutionPath.FAST
+            reason_codes.append("period_scoped_narrative_disclosure")
         elif _NUMERICAL_RE.search(question) or any(
             operation.operation in {"growth", "difference", "ratio", "average", "percentage"}
             for operation in requirements.operations

@@ -17,6 +17,7 @@ from src.decision.models import (
     OperationRequirement,
     QuestionRequirements,
 )
+from src.decision.narrative_drivers import requested_narrative_driver_metric
 from src.decision.percentages import percentage_operands, requested_statement_date, requests_percentage
 from src.ingestion.company_facts import (
     CONSOLIDATED_METRIC_CONCEPTS, INSTANT_METRICS, requested_currencies, requested_revision_policies,
@@ -54,7 +55,8 @@ _METRIC_DEFINITIONS: tuple[MetricRequirement, ...] = (
     )),
     MetricRequirement(metric_id="gross_profit", display_name="gross profit", aliases=("gross profit",)),
     MetricRequirement(metric_id="cost_of_revenue", display_name="cost of revenue", aliases=(
-        "cost of revenue", "cost of revenues",
+        "cost of revenue", "cost of revenues", "cost of goods sold", "costs of goods sold", "cogs",
+        "cost of products sold",
     )),
     MetricRequirement(metric_id="income_tax_expense", display_name="income tax expense", aliases=(
         "income tax expense", "provision for income taxes",
@@ -100,7 +102,8 @@ _METRIC_DEFINITIONS: tuple[MetricRequirement, ...] = (
     MetricRequirement(metric_id="total_liabilities", display_name="total liabilities", aliases=("total liabilities",)),
     MetricRequirement(
         metric_id="current_net_accounts_receivable", display_name="current net accounts receivable",
-        aliases=("current net accounts receivable", "net current accounts receivable"),
+        aliases=("current net accounts receivable", "net current accounts receivable", "net accounts receivable",
+                 "accounts receivable, net", "receivables, net", "net ar", "net a/r"),
     ),
     MetricRequirement(metric_id="current_assets", display_name="current assets", aliases=("current assets",)),
     MetricRequirement(metric_id="noncurrent_assets", display_name="noncurrent assets", aliases=("noncurrent assets",)),
@@ -108,7 +111,15 @@ _METRIC_DEFINITIONS: tuple[MetricRequirement, ...] = (
     MetricRequirement(metric_id="net_inventory", display_name="net inventory", aliases=("net inventory",)),
     MetricRequirement(
         metric_id="net_property_plant_equipment", display_name="net property, plant and equipment",
-        aliases=("net property, plant and equipment", "net property, plant, and equipment"),
+        aliases=("net property, plant and equipment", "net property, plant, and equipment", "net ppne", "ppne"),
+    ),
+    MetricRequirement(
+        metric_id="accounts_payable", display_name="accounts payable",
+        aliases=("accounts payable", "trade payables", "trade accounts payable"),
+    ),
+    MetricRequirement(
+        metric_id="short_term_investments", display_name="short-term investments",
+        aliases=("short-term investments", "short term investments", "short-term investment", "short term investment"),
     ),
     MetricRequirement(
         metric_id="stockholders_equity", display_name="stockholders' equity",
@@ -166,6 +177,15 @@ _COMPONENT_SCOPE = re.compile(
     r"|\b(?:products?|services?) cost of revenues?\b",
     re.I,
 )
+_GEOGRAPHIC_REVENUE_SCOPE = re.compile(
+    r"\b(?:revenue|revenues|sales|net sales)\s+(?:from|in|within|across)\s+(?:the\s+)?"
+    r"(?:europe|asia(?:-pacific)?|africa|latin america|north america|south america|"
+    r"middle east|china|japan|india|united states|u\.?s\.?|canada|mexico|brazil)\b"
+    r"|\b(?:european|asian|african|latin american|north american|south american|"
+    r"middle eastern|chinese|japanese|indian|canadian|mexican|brazilian)\s+"
+    r"(?:operations?|revenue|sales|segment)\b",
+    re.I,
+)
 _CURRENT_TAX_COMPONENT = re.compile(
     r"\b(?:current|cash)\s+(?:income tax expense|provision for income taxes)\b"
     r"|\b(?:income tax expense|provision for income taxes)\s*\((?:current|cash)\)",
@@ -183,7 +203,8 @@ _ENERGY_LOOKUP_WORDS = frozenset({
     "as", "filed", "originally", "dollars", "usd", "million", "millions", "billion", "billions",
 })
 _GROWTH_RE = re.compile(
-    r"\b(?:growth|grow(?:s|th|ing)?|increas(?:e|ed|ing)|decreas(?:e|ed|ing)|"
+    r"\b(?:(?:percentage|percent)\s+(?:change|increase|decrease|growth)|"
+    r"growth|grow(?:s|th|ing)?|increas(?:e|ed|ing)|decreas(?:e|ed|ing)|"
     r"trend|year.over.year|yoy|cagr)\b",
     re.I,
 )
@@ -322,6 +343,7 @@ class EvidenceRequirementExtractor:
         # COST is also an issuer ticker. Preserve explicit issuer mentions
         # outside the recognized financial line item.
         amendment = requested_amendment_scope(question)
+        narrative_driver = requested_narrative_driver_metric(question)
         metrics: tuple[MetricRequirement, ...]
         if amendment is not None:
             issuer = amendment[0]
@@ -330,7 +352,7 @@ class EvidenceRequirementExtractor:
             metrics = (_AMENDMENT_SCOPE,)
         else:
             matches = self.catalog.identify(mask_cost_of_revenue(business_disclosure_issuer_text(question)))
-            metrics = _metrics(question)
+            metrics = (narrative_driver,) if narrative_driver is not None else _metrics(question)
         entities = tuple(
             EvidenceEntity(
                 entity_id=match.entity_id,
@@ -345,13 +367,17 @@ class EvidenceRequirementExtractor:
         try:
             interval = requested_reporting_interval(question)
             quarter_ytd = requested_quarter_ytd(question)
-            fiscal_year_pair = requested_fiscal_year_pair(question)
+            fiscal_year_pair = None if narrative_driver is not None else requested_fiscal_year_pair(question)
             instant_parts = requested_filing_instants(question)
         except ValueError as error:
             interval_error = str(error)
         periods = () if interval or quarter_ytd or fiscal_year_pair or instant_parts or interval_error else _periods(
             mask_reported_as_of_dates(question),
         )
+        if narrative_driver is not None and periods:
+            # Driver evidence is a dated disclosure sentence in the later
+            # requested filing, not a two-cell financial growth calculation.
+            periods = periods[-1:]
         cumulative = None if quarter_ytd is not None else _CUMULATIVE_RE.search(question)
         cumulative_unresolved = bool(cumulative and (not periods or any(not period.startswith("Q") for period in periods)))
         if cumulative and (quarter := {"six": "Q2", "nine": "Q3"}.get(cumulative[0].casefold().split()[0])):
@@ -368,13 +394,15 @@ class EvidenceRequirementExtractor:
             periods = (prior_period, period)
         relative_period = bool(_RELATIVE_PERIOD_RE.search(question))
 
-        percentage = percentage_operands(question, metrics)
+        percentage = None if narrative_driver is not None else percentage_operands(question, metrics)
         statement_date = requested_statement_date(question) if metrics and all(
             metric.metric_id in INSTANT_METRICS for metric in metrics
         ) else None
         operations: list[str] = []
         quantitative = any(metric.quantitative for metric in metrics)
-        if _GROWTH_RE.search(question):
+        if narrative_driver is not None:
+            operations.append("explain")
+        elif _GROWTH_RE.search(question):
             operations.append("growth")
         if (len(entities) > 1 and not instant_parts) or _COMPARE_RE.search(question):
             operations.append("compare")
@@ -392,6 +420,11 @@ class EvidenceRequirementExtractor:
             unsupported_reasons.append("company_not_resolved")
         if not metrics:
             unsupported_reasons.append("metric_not_recognized")
+        if narrative_driver is not None and not periods:
+            unsupported_reasons.append("narrative_driver_requires_explicit_fiscal_period")
+        if (any(metric.metric_id in {"revenue", "contract_revenue"} for metric in metrics)
+                and _GEOGRAPHIC_REVENUE_SCOPE.search(question)):
+            unsupported_reasons.append("geographic_revenue_scope_not_supported")
         if any(metric in DISCLOSURE_METRICS for metric in metrics) and re.search(
             r"\bsources?\s*\?|\b(?:what|which)\s+(?:are|were)\s+the\s+sources?\s+of\b", question, re.I,
         ):

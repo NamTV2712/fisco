@@ -86,11 +86,24 @@ def _release_supported(
         return INSUFFICIENT_EVIDENCE_ANSWER, result
     required = {item.requirement_id for item in requirements.evidence}
     covered = {item for claim in supported for item in claim.requirement_ids}
-    if any(operation.operation == "percentage" for operation in requirements.operations) and not (
-        len(supported) == 1 and covered == required and supported[0].calculation is not None
-        and supported[0].calculation.operation == CalculationOperation.PERCENTAGE
-    ):
-        return INSUFFICIENT_EVIDENCE_ANSWER, _disposition(result, ResponseDisposition.ABSTAIN, "percentage_requires_both_operands")
+    if any(operation.operation == "percentage" for operation in requirements.operations):
+        percentage_claims = [
+            claim for claim in supported
+            if claim.calculation is not None and claim.calculation.operation == CalculationOperation.PERCENTAGE
+            and claim.calculation.passed
+        ]
+        operand_requirements = {
+            requirement_id
+            for claim in supported
+            if claim.calculation is None and claim.claim_type == "financial_fact"
+            and len(claim.requirement_ids) == 1
+            for requirement_id in claim.requirement_ids
+        }
+        if (len(percentage_claims) != 1 or covered != required or operand_requirements != required
+                or not required.issubset(set(percentage_claims[0].requirement_ids))):
+            return INSUFFICIENT_EVIDENCE_ANSWER, _disposition(
+                result, ResponseDisposition.ABSTAIN, "percentage_requires_both_cited_operands_and_result",
+            )
     if requirements.reporting_interval is not None and len(supported) != 1:
         result = _disposition(result, ResponseDisposition.ABSTAIN, "explicit_interval_requires_one_claim")
         return INSUFFICIENT_EVIDENCE_ANSWER, result

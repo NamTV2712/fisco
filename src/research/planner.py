@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.decision.filing_disclosures import requested_amendment_scope
 from src.decision.models import QuestionRequirements
+from src.decision.narrative_drivers import NARRATIVE_DRIVER_METRICS, narrative_driver_retrieval_query
 from src.decision.requirement_extractor import EvidenceRequirementExtractor
 from src.research.corpus_map import (
     CorpusDocument,
@@ -102,6 +103,7 @@ class QuestionOnlyPlanner:
                     question,
                     company=entity.canonical_name if entity else None,
                     metric=metric.display_name if metric else requirement.metric_id,
+                    metric_id=requirement.metric_id,
                     period=requirement.period,
                     forms=(),
                     sections=(),
@@ -216,6 +218,7 @@ class CorpusAwarePlanner:
                     question,
                     company=entity.canonical_name,
                     metric=None,
+                    metric_id=None,
                     period=None,
                     forms=_forms_in_documents(candidates),
                     sections=_sections_in_documents(candidates),
@@ -462,9 +465,11 @@ class CorpusAwarePlanner:
                 question,
                 company=company_name,
                 metric=metric_name,
+                metric_id=metric_id,
                 period=period,
                 forms=_forms_in_documents(documents) or requested_forms,
                 sections=_sections_in_documents(documents),
+                source_scope_is_bound=bool(target_ids),
             )
         elif availability == SourceAvailability.UNKNOWN:
             # An incomplete map can still justify a search, but the task makes
@@ -473,9 +478,11 @@ class CorpusAwarePlanner:
                 question,
                 company=company_name,
                 metric=metric_name,
+                metric_id=metric_id,
                 period=period,
                 forms=requested_forms,
                 sections=(),
+                source_scope_is_bound=False,
             )
         return ResearchTask(
             task_id=f"task-{task_number:02d}",
@@ -497,10 +504,16 @@ def _requirement_query(
     *,
     company: str | None,
     metric: str | None,
+    metric_id: str | None,
     period: str | None,
     forms: tuple[str, ...],
     sections: tuple[str, ...],
+    source_scope_is_bound: bool = False,
 ) -> str:
+    if metric_id in NARRATIVE_DRIVER_METRICS:
+        expanded = narrative_driver_retrieval_query(metric_id, question)
+        if expanded:
+            return expanded if source_scope_is_bound or not company else f"{company} {expanded}"
     shaped = shape_retrieval_query(question).retrieval_query.strip()
     additions: list[str] = []
     for value in (company, metric, period):
