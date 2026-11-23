@@ -9,7 +9,7 @@ requests==2.33.0
 beautifulsoup4==4.12.3
 lxml==6.1.1
 tiktoken==0.13.0
-pypdf==7.0.0
+pypdf[crypto]==7.0.0
 fonttools==4.68.0
 
 # Install the PyTorch wheel separately for the intended CPU or CUDA runtime.
