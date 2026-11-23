@@ -29,7 +29,8 @@ _SEGMENT_HEADER = re.compile(
     rf"(?: for (?P<scope>{_SEGMENT_SCOPE}))?(?P<separator>:| are) (?P<names>.+)", re.I,
 )
 _GEOGRAPHIC_SEGMENT_LIST = re.compile(
-    rf"our business is organized into the following (?P<count>{_COUNT}) geographic segments:\s*(?P<names>.+)", re.I,
+    rf"(?:our business is organized into|we conduct business globally and are primarily managed on a geographic basis in) "
+    rf"the following (?P<count>{_COUNT}) geographic segments:\s*(?P<names>.+)", re.I,
 )
 _CONSIST_OF = re.compile(r"(?:the company['’]s|our) reportable segments consist of (?:the )?(?P<names>.+)", re.I)
 _BUSINESS_LINES = re.compile(rf"our company operates in (?P<count>{_COUNT}) lines of business: (?P<names>.+)", re.I)
