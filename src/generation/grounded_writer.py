@@ -30,6 +30,16 @@ from src.verification.response_policy import INSUFFICIENT_EVIDENCE_ANSWER
 
 
 _SOURCE_LABEL = re.compile(r"[A-Za-z0-9_.-]{1,100}")
+_SCALE_EXPONENTS = {"unit": 0, "thousand": 3, "million": 6, "billion": 9}
+
+
+def _format_scaled_value(value: Decimal, source_scale: str, requested_scale: str) -> str | None:
+    if (not value.is_finite() or source_scale not in _SCALE_EXPONENTS
+            or requested_scale not in _SCALE_EXPONENTS):
+        return None
+    scaled = value.scaleb(_SCALE_EXPONENTS[source_scale] - _SCALE_EXPONENTS[requested_scale])
+    rendered = format(scaled, ",f")
+    return rendered.rstrip("0").rstrip(".") if "." in rendered else rendered
 
 
 def _normalized_verbatim_output(text: str) -> str:
@@ -161,13 +171,29 @@ def fact_sentence(requirements: QuestionRequirements, fact: EvidenceFact, revisi
     period = f" for {fact.period}" if fact.period else ""
     if requirements.has_filing_instants and fact.period_identity and fact.period_identity.end:
         period = f" as of {fact.period_identity.end} ({fact.period})"
+    value = fact.value
+    if (
+        requirements.requested_scale is not None
+        and fact.numeric_value is not None
+        and fact.currency is not None
+        and fact.value_kind in (None, "amount")
+        and requirements.requested_currency in (None, fact.currency)
+    ):
+        try:
+            scaled_value = _format_scaled_value(
+                Decimal(fact.numeric_value), fact.scale or "", requirements.requested_scale,
+            )
+        except (ArithmeticError, ValueError):
+            scaled_value = None
+        if scaled_value is not None:
+            value = f"{fact.currency} {scaled_value} {requirements.requested_scale}"
     basis = {
         RevisionKind.ORIGINAL: " in the original filing",
         RevisionKind.REFILED: " in a later filing with the same value",
         RevisionKind.AMENDMENT: " in the amended filing",
         RevisionKind.COMPARATIVE_REVISION: " as revised in a later comparative filing",
     }.get(revision, "")
-    return f"{entity} reported {metric} of {fact.value}{period}{basis}."
+    return f"{entity} reported {metric} of {value}{period}{basis}."
 
 
 def calculation_sentence(calculation: DerivedCalculation, citations: list[int], revision: RevisionPolicy | None,
@@ -194,7 +220,13 @@ def calculation_sentence(calculation: DerivedCalculation, citations: list[int], 
         return (f"{company} {metric} growth was {value}% "
                 f"from {calculation.fiscal_period}{basis}. {markers}")
     unit = calculation.currency or calculation.unit or "units"
-    return f"The absolute {metric} difference for {company} was {unit} {value} across {calculation.fiscal_period}{basis}. {markers}"
+    if requirements and requirements.requested_scale and calculation.currency and calculation.unit != "%":
+        scaled_value = _format_scaled_value(Decimal(value), "unit", requirements.requested_scale)
+        if scaled_value is not None:
+            unit = f"{calculation.currency} {scaled_value} {requirements.requested_scale}"
+            value = ""
+    amount = unit if not value else f"{unit} {value}"
+    return f"The absolute {metric} difference for {company} was {amount} across {calculation.fiscal_period}{basis}. {markers}"
 
 
 def no_answer() -> AnswerGenerationResult:

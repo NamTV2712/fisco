@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_serializer
 
@@ -112,6 +113,7 @@ class QuestionRequirements(BaseModel):
     metrics: tuple[MetricRequirement, ...] = ()
     periods: tuple[str, ...] = ()
     requested_currency: str | None = None
+    requested_scale: Literal["thousand", "million", "billion"] | None = None
     operations: tuple[OperationRequirement, ...] = ()
     evidence: tuple[EvidenceRequirement, ...] = ()
     supported: bool = True
@@ -133,6 +135,8 @@ class QuestionRequirements(BaseModel):
     @model_serializer(mode="wrap")
     def _serialize(self, handler):
         data = handler(self)
+        if self.requested_scale is None:
+            data.pop("requested_scale", None)
         if self.statement_date is None:
             data.pop("statement_date", None)
         if self.reporting_interval is None:

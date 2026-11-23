@@ -228,6 +228,23 @@ _OPERATION_RE = {
     "average": re.compile(r"\b(?:average|mean)\b", re.I),
     "explain": re.compile(r"\b(?:why|what drove|what caused|explain)\b", re.I),
 }
+_REQUESTED_SCALE_RE = re.compile(
+    r"\b(?:in|as)\s+(?:(?:usd|u\.s\.\s*dollars?|dollars?)\s+)?"
+    r"(?P<leading>thousands?|millions?|billions?)\b"
+    r"|\b(?:usd|u\.s\.\s*dollars?|dollars?)\s+in\s+"
+    r"(?P<after>thousands?|millions?|billions?)\b"
+    r"|\b(?P<of>thousands?|millions?|billions?)\s+of\s+(?:usd|u\.s\.\s*dollars?)\b",
+    re.I,
+)
+
+
+def _requested_scales(question: str) -> set[str]:
+    return {
+        scale.rstrip("s").casefold()
+        for match in _REQUESTED_SCALE_RE.finditer(question)
+        for scale in match.groupdict().values()
+        if scale is not None
+    }
 
 
 def _periods(question: str) -> tuple[str, ...]:
@@ -478,6 +495,9 @@ class EvidenceRequirementExtractor:
         currencies = requested_currencies(question)
         if len(currencies) > 1:
             unsupported_reasons.append("multiple_requested_currencies")
+        scales = _requested_scales(question)
+        if len(scales) > 1:
+            unsupported_reasons.append("multiple_requested_scales")
         if any(operation in {"growth", "difference", "ratio", "average"} for operation in operations) and len(periods) == 1:
             unsupported_reasons.append("insufficient_period_scope")
 
@@ -549,6 +569,7 @@ class EvidenceRequirementExtractor:
             metrics=metrics,
             periods=periods,
             requested_currency=next(iter(currencies)) if len(currencies) == 1 else None,
+            requested_scale=next(iter(scales)) if len(scales) == 1 else None,
             operations=operation_requirements,
             evidence=tuple(evidence),
             supported=not unsupported_reasons,
