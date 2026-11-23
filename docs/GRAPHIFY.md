@@ -6,9 +6,9 @@ The project-scoped Codex skill is under `.codex/skills/graphify/`; `AGENTS.md` t
 
 The local build uses `--code-only`. Its graph excludes filing PDFs, benchmark labels and receipts, docs, and user-local model experiments. Read `docs/` directly for architectural decisions, benchmark interpretation, cohort history, and acceptance requirements. Verify graph-reported relationships in source before modifying product behavior.
 
-`graphify-out/` is ignored by Git, so each checkout can build its own local graph. The current build was created with Graphify 0.9.111 and contains 3,861 code nodes, 14,809 edges, and 127 communities. Its HTML visualization was skipped to keep generated output small. A focused query found `answer_question → SpecialistResearchGraph → ComplexityRouter`.
+`graphify-out/` is ignored by Git, so each checkout can build its own local graph. The current build was created with Graphify 0.9.111 and contains 3,866 code nodes, 14,819 post-build edges, and 141 communities. Its HTML visualization was skipped to keep generated output small. A focused query found `answer_question → SpecialistResearchGraph → ComplexityRouter`.
 
-The diagnostic found no missing or dangling endpoints. It also reported 1,077 same-endpoint relation variants collapsed in the post-build graph, so some parallel edge types are not preserved. Graph paths can omit relationship detail; verify them against source.
+The current diagnostic found no missing or dangling endpoints. It reported 1,077 same-endpoint relation variants collapsed in the post-build graph, so some parallel edge types are not preserved. Graph paths can omit relationship detail; verify them against source.
 
 ## Build or refresh
 
