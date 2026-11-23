@@ -769,4 +769,42 @@ outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
   not been pushed.
 - Remaining release gates are reviewer sign-off and frozen PFGC QA, the one
   final Groq answer run and score, browser-driven interaction checks, and a
-  clean-checkout Windows install/restart rehearsal.
+  clean-host Windows install/restart rehearsal.
+
+## Cisco narrative regression and clean-worktree smoke — 2026-11-23
+
+- The Cisco FY2026 PDF uses “managed on a geographic basis in the following
+  three geographic segments” and wraps that sentence across blank lines.
+  `filing_disclosures.py` now recognizes the filing's actual wording and keeps
+  the complete names. The segment parser joins sentence line-wraps while
+  preserving the existing `We operate as` boundary. The UI uses the supported
+  Cisco disclosure as its narrative example when Cisco is in the workspace.
+- Commits on `main`: `d8dc168` adds geographic disclosures and updates the
+  example; `4efd917` matches the actual Cisco filing phrase; `3e98e4a` handles
+  PDF line wraps. The Cisco fixture uses the source sentence at zero-based PDF
+  page 79. Regression coverage rejects the wrong segment count and injected
+  instructions.
+- Final verification: **701 passed, 6 skipped**; Ruff and configured mypy
+  passed. `scripts.run_offline_checks` passed with deterministic disposition
+  and claim-status accuracy both 1.0. The six skips are the three optional
+  Inline XBRL tests without `arelle`, one unavailable same-document fixture,
+  and two unavailable raw AAPL/MSFT PDFs.
+- A detached clean worktree at `3e98e4a` loaded the existing PG/Cisco internal
+  bundle and served the UI/API. Static routes and `/api/workspace` returned
+  HTTP 200. Three English HTTP regression requests produced the expected
+  dispositions: geographic disclosure `VERIFIED` with source page 80 in the
+  one-based API, FY2026 total assets `VERIFIED`, and FY2030 total assets
+  `ABSTAIN`. Receipt:
+  `.local/release-20261220/regression/clean-checkout-pg-cisco-targeted-http-2026-11-23-3e98e4a.json`,
+  SHA-256 `401ed21b45a9028446d4f80b938486b2aeb4bcece8d12d8229b8d598d274c8b8`.
+  This is an exposed-cohort, provider-disabled smoke, not acceptance scoring.
+- A first cold `demo.ps1` run on the clean worktree downloaded and indexed the
+  existing starter bundle. The final HTTP smoke reused that index and did not
+  call Groq because this execution environment had no `GROQ_API_KEY` or local
+  `.env`. The current environment therefore has no new provider-backed
+  bilingual result. Earlier AutoZone Groq results remain development-only.
+- PFGC final inputs remain untouched by prediction or scoring. The independent
+  reviewer must still sign off the exposure audit and freeze 10 bilingual
+  intents, gold and rubric before the one-time Groq run. Browser-driven UI
+  interaction, clean-host rehearsal, final score and final release decision
+  remain open.
