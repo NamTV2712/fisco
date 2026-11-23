@@ -1,0 +1,34 @@
+# Filing data, prediction receipts, and generated graph output are not source context.
+data/
+.local/
+graphify-out/
+tmp/
+.venv/
+venv/
+models/
+.cache/
+.cache-huggingface/
+.huggingface/
+node_modules/
+__pycache__/
+*.py[cod]
+*.pdf
+*.jsonl
+*.sqlite
+*.sqlite3
+*.npy
+*.npz
+*.pt
+*.pth
+*.safetensors
+*.onnx
+*.parquet
+*.csv
+
+# User-local abandoned model experiments; preserve in the worktree but keep them
+# out of the FilingScope product map unless a later architecture decision restores them.
+configs/local_model.py
+scripts/prepare_local_model.py
+src/generation/local_model_process.py
+src/generation/local_translator.py
+tests/test_local_translator.py

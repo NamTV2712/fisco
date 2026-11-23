@@ -22,6 +22,7 @@ models/
 .cache/
 .cache-huggingface/
 .huggingface/
+graphify-out/
 *.pt
 *.pth
 *.safetensors
