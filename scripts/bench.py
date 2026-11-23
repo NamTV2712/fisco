@@ -11,6 +11,8 @@ from decimal import Decimal
 from pathlib import Path
 from time import perf_counter
 
+from src.decision.requirement_extractor import EvidenceRequirementExtractor
+from src.evaluation.answer_metrics import score_numeric_answer_in_requested_units
 from src.evaluation.financebench_v2 import prepare, rank_dense, score_pages
 from src.evaluation.primary_metrics import SCORING_VERSION, ScoredCase, score_primary_metrics
 from src.local_research import public_result
@@ -506,6 +508,8 @@ def _score_public_replay(args) -> None:
     if predictions.keys() != completed:
         raise ValueError("Prediction rows do not cover the frozen questions")
 
+    question_by_id = {item["case_id"]: item["question"] for item in questions}
+    requirement_extractor = EvidenceRequirementExtractor()
     details = {}
     grouped: dict[str, list[dict]] = {"overall": []}
     for case_id in sorted(completed):
@@ -513,6 +517,12 @@ def _score_public_replay(args) -> None:
         prediction = predictions[case_id]
         result = prediction["answer"]
         scored = score_numeric_answer(result["answer"], label["answer"])
+        requirements = requirement_extractor.extract(question_by_id[case_id])
+        requested_unit_scored = score_numeric_answer_in_requested_units(
+            result["answer"], label["answer"],
+            requested_scale=requirements.requested_scale,
+            requested_currency=requirements.requested_currency,
+        )
         gold = {(row["doc_name"], row["evidence_page_num"]) for row in label["evidence"]}
         # Public source receipts use one-based PDF pages; FinanceBench gold uses
         # zero-based physical page indices, matching PDF ingestion.
@@ -528,6 +538,11 @@ def _score_public_replay(args) -> None:
             "numeric_true_positives": scored["true_positive_count"],
             "predicted_numeric_count": scored["predicted_numeric_count"],
             "gold_numeric_count": scored["gold_numeric_count"],
+            "requested_unit_numeric_scored": requested_unit_scored["scored"],
+            "requested_unit_numeric_exact": requested_unit_scored["exact_match"],
+            "requested_unit_numeric_true_positives": requested_unit_scored["true_positive_count"],
+            "requested_unit_predicted_numeric_count": requested_unit_scored["predicted_numeric_count"],
+            "requested_unit_gold_numeric_count": requested_unit_scored["gold_numeric_count"],
             "gold_evidence_page_count": len(gold),
             "source_page_count": len(observed),
             "gold_evidence_pages_found": len(hits),
@@ -541,6 +556,7 @@ def _score_public_replay(args) -> None:
 
     def aggregate(rows: list[dict]) -> dict:
         numeric = [row for row in rows if row["numeric_scored"]]
+        requested_unit_numeric = [row for row in rows if row["requested_unit_numeric_scored"]]
         times = sorted(row["wall_time_ms"] for row in rows)
         status_counts: dict[str, int] = {}
         for row in rows:
@@ -561,6 +577,21 @@ def _score_public_replay(args) -> None:
                 "value": (sum(row["numeric_exact"] is True and row["released"] for row in numeric)
                           / sum(row["released"] for row in numeric) if any(row["released"] for row in numeric) else None),
             },
+            "requested_unit_numeric_exact": {
+                "numerator": sum(row["requested_unit_numeric_exact"] is True for row in requested_unit_numeric),
+                "denominator": len(requested_unit_numeric),
+                "value": (sum(row["requested_unit_numeric_exact"] is True for row in requested_unit_numeric)
+                          / len(requested_unit_numeric) if requested_unit_numeric else None),
+            },
+            "requested_unit_numeric_exact_on_released": {
+                "numerator": sum(row["requested_unit_numeric_exact"] is True and row["released"]
+                                 for row in requested_unit_numeric),
+                "denominator": sum(row["released"] for row in requested_unit_numeric),
+                "value": (sum(row["requested_unit_numeric_exact"] is True and row["released"]
+                              for row in requested_unit_numeric)
+                          / sum(row["released"] for row in requested_unit_numeric)
+                          if any(row["released"] for row in requested_unit_numeric) else None),
+            },
             "final_source_gold_page_recall": sum(row["gold_evidence_page_recall"] or 0 for row in rows) / len(rows),
             "all_gold_evidence_pages_present": sum(row["all_gold_evidence_pages_present"] for row in rows),
             "latency_ms": {
@@ -570,7 +601,7 @@ def _score_public_replay(args) -> None:
         }
 
     score = {
-        "schema": "filingscope-financebench-public-replay-v2",
+        "schema": "filingscope-financebench-public-replay-v3",
         "prediction_sha256": sha256_file(args.predictions),
         "prediction_manifest": manifest,
         "labels_sha256": sha256_file(labels_path),

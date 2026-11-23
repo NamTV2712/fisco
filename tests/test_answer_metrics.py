@@ -1,6 +1,7 @@
 from src.evaluation.answer_metrics import (
     numeric_fact_signatures,
     score_numeric_answer,
+    score_numeric_answer_in_requested_units,
     score_text_answer,
 )
 
@@ -40,6 +41,43 @@ def test_numeric_exact_match_requires_the_same_period() -> None:
 
     assert result["exact_match"] is False
     assert result["true_positive_count"] == 0
+
+
+def test_requested_unit_score_matches_gold_that_omits_the_question_scale():
+    prediction = "Costco reported total assets of USD 59,268 million in FY2021. [Source 1]"
+    gold = "$59268.00"
+
+    legacy = score_numeric_answer(prediction, gold)
+    contextual = score_numeric_answer_in_requested_units(
+        prediction, gold, requested_scale="million", requested_currency="USD",
+    )
+
+    assert legacy["exact_match"] is False
+    assert contextual["exact_match"] is True
+
+
+def test_requested_unit_score_does_not_hide_gold_precision_mismatches():
+    result = score_numeric_answer_in_requested_units(
+        "Netflix reported current liabilities of USD 5,466.312 million for FY2017.",
+        "$5466.00",
+        requested_scale="million",
+        requested_currency="USD",
+    )
+
+    assert result["exact_match"] is False
+    assert result["true_positive_count"] == 0
+
+
+def test_requested_unit_score_matches_legacy_when_question_has_no_default_scale():
+    prediction = "Revenue was USD 100 million in FY2024."
+    gold = "Revenue was USD 100 million in FY2024."
+
+    legacy = score_numeric_answer(prediction, gold)
+    contextual = score_numeric_answer_in_requested_units(
+        prediction, gold, requested_scale=None, requested_currency="USD",
+    )
+
+    assert contextual["exact_match"] == legacy["exact_match"]
 
 
 def test_text_answer_metrics_ignore_punctuation_and_citation_markers() -> None:

@@ -43,6 +43,54 @@ def numeric_fact_signatures(
     return tuple(_signature(mention) for mention in extract_period_value_mentions(clean))
 
 
+def _contextual_signature(
+    mention: Any, requested_scale: str | None, requested_currency: str | None,
+) -> tuple[str, str | None, str, str | None, str | None]:
+    pair = mention.pair
+    value = Decimal(pair.numeric_value)
+    scale = pair.scale or ("unit" if pair.value_kind == "percent" else None)
+    currency = pair.currency
+    if pair.value_kind == "amount":
+        if scale in (None, "unit") and requested_scale is not None:
+            scale = requested_scale
+        currency = currency or requested_currency
+    if scale in _SCALE_FACTORS:
+        value *= _SCALE_FACTORS[scale]
+        normalized_value = format(value.normalize(), "f")
+        normalized_scale = "base"
+    else:
+        normalized_value = format(value.normalize(), "f")
+        normalized_scale = scale
+    period = re.sub(r"\s+", "", pair.period.casefold()) if pair.period else None
+    return pair.value_kind, currency, normalized_value, normalized_scale, period
+
+
+def score_numeric_answer_in_requested_units(
+    prediction: str,
+    gold_answer: str,
+    *,
+    requested_scale: str | None,
+    requested_currency: str | None,
+) -> dict[str, Any]:
+    """Compare numeric facts using the unit named by the question when gold omits it.
+
+    This parallel score keeps the historical exact metric unchanged. It makes
+    explicit that FinanceBench gold may express a number in the requested scale
+    without repeating that scale in the answer text.
+    """
+    clean_prediction = _CITATION_RE.sub(lambda match: " " * len(match.group(0)), prediction)
+    clean_gold = _CITATION_RE.sub(lambda match: " " * len(match.group(0)), gold_answer)
+    predicted = Counter(
+        _contextual_signature(mention, requested_scale, requested_currency)
+        for mention in extract_period_value_mentions(clean_prediction)
+    )
+    gold = Counter(
+        _contextual_signature(mention, requested_scale, requested_currency)
+        for mention in extract_period_value_mentions(clean_gold)
+    )
+    return _score_numeric_signatures(predicted, gold)
+
+
 def _numeric_true_positives(
     predicted: Counter[tuple[str, str | None, str, str | None, str | None]],
     gold: Counter[tuple[str, str | None, str, str | None, str | None]],
@@ -75,6 +123,13 @@ def score_numeric_answer(prediction: str, gold_answer: str) -> dict[str, Any]:
     """Score exact numeric fact equality; return None when the gold has no numbers."""
     predicted = Counter(numeric_fact_signatures(prediction))
     gold = Counter(numeric_fact_signatures(gold_answer))
+    return _score_numeric_signatures(predicted, gold)
+
+
+def _score_numeric_signatures(
+    predicted: Counter[tuple[str, str | None, str, str | None, str | None]],
+    gold: Counter[tuple[str, str | None, str, str | None, str | None]],
+) -> dict[str, Any]:
     if not gold:
         return {
             "scored": False,
