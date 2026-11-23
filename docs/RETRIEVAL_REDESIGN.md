@@ -1,5 +1,15 @@
 # FilingScope — Retrieval Redesign
 
+## Current decision status — 2026-11-23
+
+The user has asked that Hybrid Search and a Reranker be prioritized to improve
+accuracy. The historical P1 results below compare the older Qdrant/RRF pipeline
+on retrieval metrics; they do not evaluate the proposed FTS5 challenger in the
+D8 `statement` answer path. T5 is therefore **open for Astra review**, not
+closed as unnecessary. Keep `statement` as the serving control until a paired
+D8 answer-level and citation evaluation supports promotion. See the
+[Astra decision request](ASTRA_REVIEW_REQUEST_HYBRID_AND_FINAL_FREEZE_2026-11-23.md).
+
 ## Release choice
 
 Keep `Dense + FinancialStatementRanker` as the release default. Keep raw `dense`
@@ -44,7 +54,7 @@ that result is development evidence, not independent acceptance.
    sentence. This two-question development result needs validation on other
    issuers before it supports a general retrieval claim.
 
-## Optional hybrid challenger
+## Proposed hybrid challenger (Astra review pending)
 
 The proposed bounded challenger is an offline SQLite FTS5 sidecar keyed by the
 same `chunk_id` and corpus hash. Use `row_label`, `heading`, and `body` with
@@ -61,7 +71,8 @@ Promote at most one challenger after validation shows at least two additional
 fully grounded answers from two issuers, no increase in incorrect releases, no
 drop in AllEvidence@10, and warm retrieval p95 no more than 1.25x the `statement`
 baseline. Use paired issuer-cluster bootstrap with 10,000 resamples. If this
-gate fails, retain `statement` and defer hybrid work.
+gate fails, retain `statement` as the serving control; Astra should decide
+whether to test a different hybrid candidate or revise the promotion gate.
 
 ## Other candidates
 

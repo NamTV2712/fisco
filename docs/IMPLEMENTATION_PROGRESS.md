@@ -1000,3 +1000,32 @@ benchmark outputs remain under `.local/m0-financebench/` and
 - Remaining gates: clean-host Windows install/restart and browser-driven
   bilingual flows; independent reviewer sign-off and frozen PFGC QA; the
   one-time final benchmark run. See the [Astra lifecycle resolution](ASTRA_HANDOFF_BUNDLE_LIFECYCLE_2026-11-23.md).
+
+## Clean-checkout rehearsal and Astra decision request — 2026-11-23
+
+- Created a detached worktree at `ed211bf` and ran
+  `uv sync --locked --python 3.12`. It created a new venv and installed 94
+  packages. With the already cached Nomic model/tokenizer and the existing
+  label-free PG/Cisco generation copied into the worktree, `demo.ps1` cold
+  start and warm restart succeeded. This is a clean-checkout rehearsal on the
+  same Windows host, not a cold-network or clean-host acceptance run.
+- `/api/workspace` returned the expected two PG/Cisco documents and
+  `statement` policy. `demo.ps1 -Rollback` reactivated the prior generation
+  `pgcisco-c355de5ff404a5fd`; the server loaded it. The prepare command
+  re-promoted `pgcisco-c355de5f-0f4a5ab04ef813bd`. No answer was sent during
+  those startup, restart, rollback, or promotion checks.
+- A subsequent live API smoke attempt stopped at the client harness: it did
+  not capture a terminal NDJSON event for the first lookup and produced no
+  receipt or score. Treat the attempt as inconclusive; do not count a bilingual
+  flow. The local server was stopped. No PFGC final question, label, prediction
+  or score was used.
+- The user clarified that Hybrid Search and Reranker should be prioritized to
+  improve accuracy. T5 is now marked **Astra decision requested**, rather than
+  simply deferred. The old P1 retrieval-only numbers favor Dense, while the
+  planned FTS5 challenger has not been measured on D8 grounded answers. See
+  [`ASTRA_REVIEW_REQUEST_HYBRID_AND_FINAL_FREEZE_2026-11-23.md`](ASTRA_REVIEW_REQUEST_HYBRID_AND_FINAL_FREEZE_2026-11-23.md)
+  for metrics, the proposed paired experiment, promotion criteria and decision
+  questions.
+- The independent PFGC gate is separate: reviewer verification of exposure,
+  then a hash-frozen set of 10 bilingual intents, gold and rubric, before one
+  final prediction run. This review is not complete.
