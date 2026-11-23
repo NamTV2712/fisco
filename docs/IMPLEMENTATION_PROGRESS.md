@@ -932,3 +932,15 @@ benchmark outputs remain under `.local/m0-financebench/` and
   Company Facts hashes match the staged `pfgc-final-v1` inputs, and a load-only
   smoke passed. No PFGC questions, labels, predictions, or scores were read or
   produced. The independent review and final QA freeze remain open.
+
+## Client-disconnect recovery — 2026-11-23
+
+- Added `test_progress_disconnect_releases_request_slot`. It injects a socket
+  reset at the progress write, confirms the disconnected request stops without
+  a terminal write, then sends another request through the same server and
+  receives a normal terminal `result`. This covers the client-disconnect path
+  separately from runtime timeouts.
+- The full suite passed **708 tests with 6 skips**; Ruff and configured mypy
+  passed. The T6 client-disconnect check is complete. Operator instructions,
+  lifecycle/rollback, clean-host setup, and a browser-driven rehearsal remain
+  open.

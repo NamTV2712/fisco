@@ -6,7 +6,8 @@ import sys
 from http.client import HTTPConnection
 from threading import Thread
 
-from scripts.run_local_research import LocalResearchServer
+from scripts.run_local_research import LocalResearchServer, ResearchHandler
+from src.agent.research_progress import ResearchProgress
 from src.agent.specialist_graph import SpecialistResearchGraph
 from src.local_research import _public_url, public_result
 
@@ -115,6 +116,62 @@ def test_runtime_timeout_emits_terminal_ndjson_error() -> None:
                 events = [json.loads(line) for line in response]
                 assert events[-1] == {"type": "error", "message": "Research could not finish. Retry the question."}
                 assert sum(event.get("type") in {"result", "error"} for event in events) == 1
+            finally:
+                connection.close()
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+def test_progress_disconnect_releases_request_slot(monkeypatch) -> None:
+    class DisconnectGraph:
+        def run(self, question, *, force_research=False, on_progress=None, on_stage_trace=None):
+            assert on_progress is not None
+            on_progress(ResearchProgress.UNDERSTANDING_QUESTION)
+            raise AssertionError("the disconnected request must stop at its failed progress write")
+
+    original_event = ResearchHandler._event
+    disconnect_next = True
+    attempted_events = []
+
+    def disconnect_on_first_progress(handler, record):
+        nonlocal disconnect_next
+        attempted_events.append(record)
+        if disconnect_next and record.get("type") == "progress":
+            disconnect_next = False
+            raise ConnectionResetError("injected client disconnect")
+        original_event(handler, record)
+
+    monkeypatch.setattr(ResearchHandler, "_event", disconnect_on_first_progress)
+    with LocalResearchServer(0, DisconnectGraph()) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                connection.request("POST", "/api/research", json.dumps({"question": "What stock should I buy?"}), {
+                    "Content-Type": "application/json",
+                })
+                response = connection.getresponse()
+                assert response.status == 200
+                assert response.read() == b""
+            finally:
+                connection.close()
+
+            assert attempted_events == [{
+                "type": "progress", "stage": ResearchProgress.UNDERSTANDING_QUESTION.value,
+            }]
+            server.graph = SpecialistResearchGraph()
+            connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                connection.request("POST", "/api/research", json.dumps({"question": "What stock should I buy?"}), {
+                    "Content-Type": "application/json",
+                })
+                response = connection.getresponse()
+                assert response.status == 200
+                events = [json.loads(line) for line in response]
+                assert events[-1]["type"] == "result"
+                assert events[-1]["result"]["status"] == "UNSUPPORTED"
             finally:
                 connection.close()
         finally:
