@@ -1,7 +1,7 @@
 # Astra Follow-up — FilingScope Answer Quality and Evaluation Audit
 
-**Date:** 2026-11-23  
-**Purpose:** Record completed fixes, a fresh FinanceBench development replay, and newly verified issues that need a technical decision.  
+**Date:** 2026-11-23
+**Purpose:** Record completed fixes, a fresh FinanceBench development replay, and newly verified issues that need a technical decision.
 **Prior retrieval diagnosis:** [Hybrid, Cross-Encoder, and route attribution](ASTRA_REVIEW_HYBRID_RERANK_DIAGNOSIS_2026-11-23.md).
 
 ## Executive summary
