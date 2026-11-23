@@ -116,5 +116,3 @@ def test_sparse_sidecar_rejects_modified_or_mismatched_generation(frozen_index):
             output_dir, index_id="fixture-index", corpus_fingerprint_value=fingerprint,
             chunks_sha256=chunks_sha, pages_sha256=pages_sha,
         )
-
-\n

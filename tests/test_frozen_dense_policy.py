@@ -98,5 +98,3 @@ def test_empty_sparse_channel_preserves_dense_order_and_can_rerank_only_top_twen
     assert all(row["retrieval_method"] == "hybrid_fts5_cross_encoder" for row in results[:20])
     assert results[0]["cross_encoder_score"] == 20.0
     assert results[0]["score"] == 81.0
-
-\n
