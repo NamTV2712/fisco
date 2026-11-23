@@ -655,3 +655,25 @@ outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
   60-question FinanceBench development candidate or establish broad quality.
   Independent acceptance, the four bilingual UI flows, clean Windows setup,
   and release rehearsal remain open.
+- A fresh post-commit FinanceBench `development` replay used the label-free
+  workspace at
+  `.local/release-20261220/financebench-groq120b-2026-11-23/`. The prediction
+  receipt SHA-256 is
+  `ccb43706ea3ab4dc47a80fc310f80e5f6f0948f7e50c001ace33a2a819a34485`; its
+  source fingerprint points to commit `ae93a33`. Results were unchanged from
+  the prior development candidate: 60/60 complete, 10 `VERIFIED`, 17
+  `ABSTAIN`, 33 `UNSUPPORTED`, and **0/39 legacy numeric exact**. Final source
+  gold-page recall was 0.0583 and only three cases retrieved all annotated
+  evidence pages. There was one Groq answer-writer call and no translation
+  calls.
+- Failure funnel for the 33 `UNSUPPORTED` cases: 25
+  `metric_not_recognized`, six `operation_missing_required_period_scope`, and
+  two `percentage_requires_one_entity_and_period`. Each exited before a
+  worker search. The ten `VERIFIED` outputs also failed FinanceBench answer
+  scoring: two narrative outputs returned adjacent revenue facts instead of
+  the requested explanation, and all eight numeric outputs missed the gold
+  exact value. Examples include amount answers in base USD when the question
+  requested millions/billions, EBITDA answers omitting depreciation and
+  amortization, and a dividend outflow with the wrong sign convention. This
+  broad-coverage work is paused for an architecture/scope decision; see
+  [Astra handoff](ASTRA_HANDOFF_2026-11-23.md).
