@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from scripts.bench import _source_fingerprint
+from scripts.bench import _source_fingerprint, _zero_based_public_source_pages
 
 
 def test_source_fingerprint_tracks_dirty_code_but_not_documentation(tmp_path, monkeypatch):
@@ -28,3 +28,18 @@ def test_source_fingerprint_tracks_dirty_code_but_not_documentation(tmp_path, mo
     after_code_change, _ = _source_fingerprint()
     assert after_code_change != first
     assert revision == "1" * 40
+
+
+def test_public_source_pages_are_normalized_to_zero_based_physical_indices():
+    sources = [
+        {"document": "NETFLIX_2017_10K", "page": 45},
+        {"document": "NETFLIX_2017_10K", "page": 1},
+        {"document": "invalid-zero", "page": 0},
+        {"document": "invalid-bool", "page": True},
+    ]
+
+    assert _zero_based_public_source_pages(sources) == {
+        ("NETFLIX_2017_10K", 44),
+        ("NETFLIX_2017_10K", 0),
+    }
+    assert _zero_based_public_source_pages(None) == set()

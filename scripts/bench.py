@@ -36,6 +36,20 @@ def _read_questions(path: Path) -> list[dict]:
     return rows
 
 
+def _zero_based_public_source_pages(sources: object) -> set[tuple[str, int]]:
+    """Normalize one-based public PDF page numbers to physical page indices."""
+    if not isinstance(sources, list):
+        return set()
+    return {
+        (source["document"], source["page"] - 1)
+        for source in sources
+        if isinstance(source, dict)
+        and isinstance(source.get("document"), str)
+        and type(source.get("page")) is int
+        and source["page"] >= 1
+    }
+
+
 def _source_fingerprint() -> tuple[str, str | None]:
     """Fingerprint dirty and untracked source, falling back when packaged without Git."""
     revision = None
@@ -500,10 +514,9 @@ def _score_public_replay(args) -> None:
         result = prediction["answer"]
         scored = score_numeric_answer(result["answer"], label["answer"])
         gold = {(row["doc_name"], row["evidence_page_num"]) for row in label["evidence"]}
-        observed = {
-            (source.get("document"), source.get("page")) for source in result.get("sources", [])
-            if isinstance(source.get("document"), str) and type(source.get("page")) is int
-        }
+        # Public source receipts use one-based PDF pages; FinanceBench gold uses
+        # zero-based physical page indices, matching PDF ingestion.
+        observed = _zero_based_public_source_pages(result.get("sources", []))
         hits = gold & observed
         row = {
             "case_id": case_id,
@@ -557,7 +570,7 @@ def _score_public_replay(args) -> None:
         }
 
     score = {
-        "schema": "filingscope-financebench-public-replay-v1",
+        "schema": "filingscope-financebench-public-replay-v2",
         "prediction_sha256": sha256_file(args.predictions),
         "prediction_manifest": manifest,
         "labels_sha256": sha256_file(labels_path),
