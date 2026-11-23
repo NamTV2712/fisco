@@ -1069,3 +1069,37 @@ benchmark outputs remain under `.local/m0-financebench/` and
   experiment meets its evidence and answer-level promotion gates. PFGC final
   remains sealed pending reviewer freeze of the 10 bilingual intents, gold,
   and rubric. Clean-host Windows acceptance is also still open.
+
+## Astra handoff: Hybrid, reranker, route, and answer failure attribution — 2026-11-23
+
+- Created
+  [ASTRA_REVIEW_HYBRID_RERANK_DIAGNOSIS_2026-11-23.md](ASTRA_REVIEW_HYBRID_RERANK_DIAGNOSIS_2026-11-23.md)
+  as a complete English decision package. It records source and receipt
+  fingerprints, D8 metrics, confidence intervals, case-level examples, and
+  explicit decisions requested from Astra.
+- JEV is not in the D8 route or retrieval path. The rule-based router produced
+  identical decisions for all five arms: FAST 22, RESEARCH 5, UNSUPPORTED 33.
+  Those 33 no-call cases reduce absolute coverage but cannot explain pairwise
+  Hybrid or reranker differences. Their reason codes were 25
+  metric_not_recognized, six operation_missing_required_period_scope, and
+  two percentage_requires_one_entity_and_period.
+- In the 31 retrieval task calls, statement and statement_rerank retained
+  identical candidate sets; hybrid_statement and
+  hybrid_statement_rerank did too. The Cross-Encoder changed ordering on
+  30/31 calls. It lowered MRR in both comparisons on the 27 called questions.
+  For Amcor FY2020 net receivables, the exact balance-sheet page moved from rank
+  one to rank five, while its Cross-Encoder score was -3.0096.
+- Additional baseline gap: the statement row ranker had at least one
+  nonzero-priority candidate in only 15/31 task calls. In the Amcor example,
+  the parser recognized the balance sheet but omitted Trade receivables, net
+  from parsed rows, so the exact evidence page received priority zero.
+- The D8 answer-level Groq 120B receipt remains at 0/39 legacy numeric exact
+  and 0/8 among released numeric answers. The handoff details all eight
+  VERIFIED failures: five unit/scale or sign defects and three incomplete
+  EBITDA operations. No answer-level comparison by retrieval policy has been
+  run.
+- Evidence and likely explanations are clearly separated in the report. The
+  current FTS5 fusion and Cross-Encoder stay evaluation-only; statement
+  remains the release default until Astra decides sequencing and a candidate
+  passes the paired validation and answer-level gates. PFGC final data remains
+  sealed.
