@@ -7,16 +7,16 @@
 | FinanceBench Public | Frozen public replay; 150 questions with 60 development, 45 validation, 45 held-out; search all 84 pinned PDFs. | Public held-out has appeared in historical reports. Do not describe it as independent acceptance. Keep CC BY-NC files outside the starter demo bundle. |
 | PG/Cisco FY2026 | Permanent 12-question regression for values, filing identity, PDF pages and abstention. | The cohort was used during runtime development. Regression evidence only. Add strict cell-level scoring where multiple operands share one page. |
 | AutoZone FY2026 | Development source candidate: 10 intents, English and Vietnamese variants. | Official PDF hash and physical text presence verified; statement-cell review and questions/gold remain open. |
-| Campbell's FY2026 | Final-source candidate: 10 intents, English and Vietnamese variants. | Official PDF hash and physical text presence verified. Its source metadata and extraction counts were seen by the planning agent; QA questions/gold remain unopened and require independent authoring, review and sign-off. |
+| Performance Food Group FY2026 | Final-source candidate: 10 intents, English and Vietnamese variants. | Official PDF hash and physical text presence verified. Its source metadata and extraction counts were seen by the planning agent; QA questions/gold remain unopened and require independent authoring, review and sign-off. |
 
 For each independent filing, freeze 10 intents: three numeric lookups, two
 calculations, two narrative disclosures, and three negatives. Create equivalent
 English and Vietnamese questions: 20 rows per issuer and 40 total. The final
-Campbell's set must contain 14 answerable language rows and 6 negative language
+Performance Food Group set must contain 14 answerable language rows and 6 negative language
 rows, representing 10 bilingual intents. Keep its gold and rubric outside the
 prediction runtime and require reviewer sign-off before unblinding. AutoZone is
-development; Campbell's remains a candidate until the exposure crosswalk and
-final source review are signed off. See [the source-plan amendment](ACCEPTANCE_PLAN_AMENDMENT_2026-11-23.md).
+development; Performance Food Group remains a candidate until the exposure crosswalk and
+final source review are signed off. See [the source-plan amendment](ASTRA_HANDOFF_RELEASE_COHORT_2026-11-23.md).
 
 ## Metrics
 

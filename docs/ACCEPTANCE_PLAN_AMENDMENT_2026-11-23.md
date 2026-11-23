@@ -1,5 +1,7 @@
 # Acceptance plan amendment — replace unreadable SEC development PDF
 
+> The [subsequent cohort decision](ASTRA_HANDOFF_RELEASE_COHORT_2026-11-23.md) retires Campbell's after runtime exposure and selects Performance Food Group. The evidence below records the earlier decision.
+
 **Decision date:** 2026-11-23  
 **Decision authority:** GPT-6.2 Astra, architecture handoff  
 **Scope:** Replace Hawkins as the December development source; do not add OCR.

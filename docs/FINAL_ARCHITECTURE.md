@@ -59,6 +59,6 @@ launch, independent final acceptance, and all four product flows in both
 languages remain open. FinanceBench answer quality remains a visible
 limitation; see [evaluation status](EVALUATION_AND_ACCEPTANCE.md). GPT-6.2 Astra
 decided to replace the unreadable Hawkins source rather than add OCR. The
-AutoZone development / Campbell's final-source candidate pair and its open
+AutoZone development / Performance Food Group final-source candidate pair and its open
 review gates are recorded in the
-[acceptance amendment](ACCEPTANCE_PLAN_AMENDMENT_2026-11-23.md).
+[acceptance amendment](ASTRA_HANDOFF_RELEASE_COHORT_2026-11-23.md).

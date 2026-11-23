@@ -13,7 +13,7 @@ Read the current source and these documents before continuing:
 - [`LUNA_IMPLEMENTATION_PLAN.md`](LUNA_IMPLEMENTATION_PLAN.md)
 - [`EVALUATION_AND_ACCEPTANCE.md`](EVALUATION_AND_ACCEPTANCE.md)
 - [`ASTRA_DECISION_HANDOFF_2026-11-22.md`](ASTRA_DECISION_HANDOFF_2026-11-22.md)
-- [`ACCEPTANCE_PLAN_AMENDMENT_2026-11-23.md`](ACCEPTANCE_PLAN_AMENDMENT_2026-11-23.md)
+- [`ASTRA_HANDOFF_RELEASE_COHORT_2026-11-23.md`](ASTRA_HANDOFF_RELEASE_COHORT_2026-11-23.md)
 
 The product uses the existing D8 graph, `answer_question`, bounded LangGraph
 workers, Evidence Ledger, typed candidate policy, `Decimal` reasoner, and
@@ -29,7 +29,7 @@ FinanceBench, PG/Cisco regression, and independent SEC acceptance separately.
 
 **T3 decision:** GPT-6.2 Astra chose a text-readable source replacement, not an
 OCR runtime. Hawkins is excluded. Use AutoZone FY2026 as the development target
-and Campbell's FY2026 only as the provisional final-source candidate, each with
+and Performance Food Group FY2026 only as the provisional final-source candidate, each with
 the same PG/Cisco distractors. Run the source-exposure crosswalk and independent
 reviewer sign-off before freezing or unblinding the final cohort. The runtime
 builder creates no QA questions or labels; keep both outside prediction time.

@@ -24,6 +24,8 @@ class Filing(BaseModel):
     accession: Annotated[str, StringConstraints(pattern=r"^\d{10}-\d{2}-\d{6}$")]
     source_url: Annotated[str, StringConstraints(pattern=r"^https://www\.sec\.gov/Archives/")]
     document_sha256: Hash
+    pdf_accession: Annotated[str, StringConstraints(pattern=r"^\d{10}-\d{2}-\d{6}$")] | None = None
+    pdf_url: Annotated[str, StringConstraints(pattern=r"^https://www\.sec\.gov/Archives/")] | None = None
 
     @model_validator(mode="after")
     def validate_locator(self):
@@ -31,6 +33,15 @@ class Filing(BaseModel):
         expected = f"https://www.sec.gov/Archives/edgar/data/{self.cik}/{accession}/"
         if not self.source_url.startswith(expected) or not self.source_url.removeprefix(expected):
             raise ValueError("SEC URL must identify the frozen registrant and accession")
+        if (self.pdf_accession is None) != (self.pdf_url is None):
+            raise ValueError("PDF provenance needs both a PDF accession and URL")
+        if self.pdf_url is not None and self.pdf_accession is not None:
+            pdf_expected = (
+                f"https://www.sec.gov/Archives/edgar/data/{self.cik}/"
+                f"{self.pdf_accession.replace('-', '')}/"
+            )
+            if not self.pdf_url.startswith(pdf_expected) or not self.pdf_url.removeprefix(pdf_expected):
+                raise ValueError("PDF URL must identify the frozen registrant and PDF accession")
         return self
 
 

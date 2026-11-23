@@ -104,6 +104,8 @@ def prepare(bundle: Path, filings: list[FilingInput], cutoff: date, embedder) ->
         pages.extend({"doc_name": filing.document_id, **page} for page in extracted)
         chunks.extend({**row, "dataset_id": "independent_final", "cik": str(filing.cik),
                        "filing_date": filing.filed.isoformat(), "accession_number": filing.accession,
+                       "pdf_accession": filing.pdf_accession, "pdf_url": filing.pdf_url,
+                       "report_accession": filing.accession, "report_source_url": filing.source_url,
                        **({"ticker": filing.ticker} if filing.ticker else {})} for row in source_chunks)
 
     with TemporaryDirectory(prefix=".corpus-", dir=bundle) as temporary:

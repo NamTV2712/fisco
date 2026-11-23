@@ -1,0 +1,107 @@
+{
+  "schema": "filingscope-release-acceptance-source-candidates-v1",
+  "cutoff": "2026-11-22",
+  "selection_order": [
+    "AZO_FY2026_10K",
+    "PFGC_FY2026_10K"
+  ],
+  "roles": {
+    "development": "AZO_FY2026_10K",
+    "final_candidate": "PFGC_FY2026_10K"
+  },
+  "eligibility_basis": "FY2026 SEC Form 10-K and linked official annual-report PDF filed on or before cutoff; issuer absent from the checked 70-CIK exposure draft. Final status remains provisional until the full exposure crosswalk and independent reviewer are signed off.",
+  "exposure_check": {
+    "source_sha256": "sha256:9a9fb4a7b2fc56d5ed9f02a6b7e349386fed3a70813975128866052e60d5e547",
+    "issuer_count": 70,
+    "document_count": 91,
+    "status": "draft, not reviewer-verified"
+  },
+  "distractor_filings": [
+    "PG_FY2026_10K",
+    "CSCO_FY2026_10K"
+  ],
+  "candidates": [
+    {
+      "document_id": "AZO_FY2026_10K",
+      "pdf_filename": "AZO_FY2026_ARS.pdf",
+      "company": "AutoZone, Inc.",
+      "ticker": "AZO",
+      "cik": 866787,
+      "form": "10-K",
+      "fiscal_year": 2026,
+      "filed": "2026-10-26",
+      "accession": "0001104659-26-118791",
+      "source_url": "https://www.sec.gov/Archives/edgar/data/866787/000110465926118791/azo-20260829x10k.htm",
+      "pdf_accession": "0001104659-26-119183",
+      "pdf_filed": "2026-10-27",
+      "pdf_url": "https://www.sec.gov/Archives/edgar/data/866787/000110465926119183/azo-20260829xars.pdf",
+      "report_period": "2026-08-29",
+      "document_sha256": "sha256:69f75f72856408327bd27e8e75123539c003c8b3377e3e196cdb19400a3671ef",
+      "pdf_bytes": 9990951,
+      "readability_only": {
+        "pypdf_pages": 212,
+        "nonempty_text_pages": 209,
+        "median_chars_nonempty": 3574,
+        "p10_chars_all": 1119
+      }
+    },
+    {
+      "document_id": "PFGC_FY2026_10K",
+      "pdf_filename": "PFGC_FY2026_ARS.pdf",
+      "company": "Performance Food Group Company",
+      "ticker": "PFGC",
+      "cik": 1618673,
+      "form": "10-K",
+      "fiscal_year": 2026,
+      "filed": "2026-08-12",
+      "accession": "0001193125-26-346886",
+      "source_url": "https://www.sec.gov/Archives/edgar/data/1618673/000119312526346886/pfgc-20260627.htm",
+      "pdf_accession": "0001193125-26-419157",
+      "pdf_filed": "2026-10-09",
+      "pdf_url": "https://www.sec.gov/Archives/edgar/data/1618673/000119312526419157/pfgc_ars_2026.pdf",
+      "report_period": "2026-06-27",
+      "document_sha256": "sha256:c8fbfeef5da14f5a9857eeb13be360faedf77a4cba4177c1c48d4edd5b047d57",
+      "pdf_bytes": 4168742,
+      "readability_only": {
+        "pypdf_pages": 96,
+        "nonempty_text_pages": 96,
+        "median_chars_nonempty": 4398.5,
+        "p10_chars_all": 1478
+      }
+    }
+  ],
+  "retired_final_documents": {
+    "LAZ_FY2026_10K": "Parser development and published examples",
+    "CPB_FY2026_10K": "Narrative runtime and fixtures at 549f28e"
+  },
+  "distractors": [
+    {
+      "accession": "0000080424-26-000103",
+      "cik": 80424,
+      "company": "The Procter & Gamble Company",
+      "document_id": "PG_FY2026_10K",
+      "document_sha256": "sha256:74b15a515861f0ce04b51950ab33a6e046bdad8c8abbcfa3ea18435ca198aa3c",
+      "filed": "2026-08-04",
+      "fiscal_year": 2026,
+      "form": "10-K",
+      "pdf_accession": "0001193125-26-372220",
+      "pdf_url": "https://www.sec.gov/Archives/edgar/data/80424/000119312526372220/pg_ars_2026.pdf",
+      "source_url": "https://www.sec.gov/Archives/edgar/data/80424/000008042426000103/pg-20260630.htm",
+      "ticker": "PG"
+    },
+    {
+      "accession": "0000858877-26-000132",
+      "cik": 858877,
+      "company": "Cisco Systems, Inc.",
+      "document_id": "CSCO_FY2026_10K",
+      "document_sha256": "sha256:d66831e14c6d15663df5ed9c140a28c64561a1800fdff1f8f89f3430919e9531",
+      "filed": "2026-09-02",
+      "fiscal_year": 2026,
+      "form": "10-K",
+      "pdf_accession": "0001308179-26-000441",
+      "pdf_url": "https://www.sec.gov/Archives/edgar/data/858877/000130817926000441/csco_arsa.pdf",
+      "source_url": "https://www.sec.gov/Archives/edgar/data/858877/000085887726000132/csco-20260725.htm",
+      "ticker": "CSCO"
+    }
+  ]
+}

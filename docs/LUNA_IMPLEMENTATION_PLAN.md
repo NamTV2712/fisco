@@ -10,7 +10,7 @@ decision.
 | T0 — Preserve baseline | **Complete** | Original `HEAD`, staged/unstaged diff, and 21 untracked files saved under `.local/pre-luna-2026-11-22/`. |
 | T1 — Remove PageIndex and fix regressions | **Complete** | PageIndex removed from active code, configs, UI, CLI and dedicated tests. `statement` stays default; `dense` control restored. Walmart January parser regression fixed. Full suite before T3 additions: 666 passed, 3 skipped. |
 | T2 — Comparable FinanceBench baseline | **Complete** | Added label-free 60/45/45 runtime splits, strict workspace validation, fingerprinted append-only predictions, `score-public`, integrity tests and reports. Frozen baseline and current Groq 120B development receipts exist; numeric exact remains 0/39 on the latest 60-case candidate. |
-| T3 — Independent SEC inputs | **In progress** | Astra selected source replacement over OCR. AutoZone FY2026 is development; Campbell's FY2026 is provisional final candidate. SEC hashes and text-presence checks are pinned in config; label-free workspace builder and source tests are added. Company Facts acquisition succeeded; indexed workspace and independent reviewer sign-off remain open. See [decision record](ASTRA_DECISION_HANDOFF_2026-11-22.md) and [amendment](ACCEPTANCE_PLAN_AMENDMENT_2026-11-23.md). |
+| T3 — Independent SEC inputs | **In progress** | Astra selected source replacement over OCR. AutoZone FY2026 is development; Performance Food Group FY2026 is provisional final candidate. SEC hashes and text-presence checks are pinned in config; label-free workspace builder and source tests are added. Company Facts acquisition succeeded; indexed workspace and independent reviewer sign-off remain open. See [decision record](ASTRA_DECISION_HANDOFF_2026-11-22.md) and [amendment](ASTRA_HANDOFF_RELEASE_COHORT_2026-11-23.md). |
 | T4 — Route-to-evidence losses | **Partial** | Added aliases, conditional PDF-statement routing, table/operand fixes, OCR-split title handling, period-scoped narrative-driver retrieval, and exact sentence verification. AutoZone's four development narrative EN/VI rows are 4/4 verified. FinanceBench development numeric exact remains 0/39. Keep the broad-quality limitation visible; validate on unseen issuers. |
 | T5 — Retrieval ablation | **Deferred / optional** | Dense remains best historical P1 arm. Do not spend time on FTS5 or reranking until answer/evidence failures and development value are measured. |
 | T6 — Windows app lifecycle | **Partial** | Groq translation is separated from Qwen modules; localized safe abstentions survive API serialization. Benchmark Groq timeout now fits the FAST route budget. Remaining: terminal NDJSON event on all failures, versioned atomic bundle publication, operator runbook, and lifecycle/rollback checks. |
@@ -19,7 +19,7 @@ decision.
 
 ## Order of work
 
-1. Finish label-free AutoZone development and Campbell's candidate workspaces;
+1. Finish label-free AutoZone development and Performance Food Group candidate workspaces;
    both include the same PG/Cisco distractors and immutable PDF/Company Facts
    hashes. Keep the final candidate's questions and labels outside runtime.
 2. Verify the source-exposure crosswalk, review development statement/table
