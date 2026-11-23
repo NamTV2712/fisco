@@ -19,6 +19,7 @@ from src.evaluation.independent_final import Filing, Membership
 from src.ingestion.sec_client import SECEdgarClient
 from src.ingestion.sec_corpus import MAX_METADATA_BYTES, SourceCache
 from src.retrieval.canonical_json import canonical_json_bytes, canonical_sha256, sha256_file
+from src.runtime.filing_models import FilingInventoryEntry
 
 # FinanceBench company labels use short names, including delisted issuers.
 FINANCEBENCH_TICKERS = {
@@ -59,7 +60,23 @@ def _filing_from_inventory(row: dict[str, object]) -> Filing:
     return Filing.model_validate(fields)
 
 
-def _prepare(financebench: Path, g2: Path, finagent: Path, finrank: Path, external_inventory: Path, ticker_cache: Path):
+def _local_development_exposure(path: Path) -> tuple[list[FilingInventoryEntry], Membership]:
+    rows = [FilingInventoryEntry.model_validate(row) for row in json.loads(path.read_bytes())]
+    if not rows:
+        raise ValueError(f"Local development inventory is empty: {path}")
+    membership = _membership(
+        f"Local_{path.parent.name}",
+        (row.cik for row in rows),
+        (row.document_id for row in rows),
+        max(row.filed.isoformat() for row in rows),
+    )
+    return rows, membership
+
+
+def _prepare(
+    financebench: Path, g2: Path, finagent: Path, finrank: Path, external_inventory: Path, ticker_cache: Path,
+    development_inventories: tuple[Path, ...] = (), final_candidate_cik: int | None = None,
+):
     if sha256_file(financebench) != FINANCEBENCH_MANIFEST_HASH or sha256_file(finrank) != FINRANK_HASH:
         raise ValueError("FinanceBench or FinRank input differs from the recorded snapshot")
     ticker_path, ticker_receipt = SourceCache(ticker_cache, None).source(SECEdgarClient.TICKER_MAP_URL, MAX_METADATA_BYTES)
@@ -97,6 +114,22 @@ def _prepare(financebench: Path, g2: Path, finagent: Path, finrank: Path, extern
         _membership("FinRank_public_and_local_sources", _issuer_group(finrank_ciks, ticker_map) | {row.cik for row in external},
                     (row.document_id for row in external), max(row.filed.isoformat() for row in external)),
     ]
+    local_development = {}
+    for path in development_inventories:
+        rows, membership = _local_development_exposure(path)
+        if membership.cohort in {row.cohort for row in memberships}:
+            raise ValueError(f"Duplicate local development cohort name: {membership.cohort}")
+        memberships.append(membership)
+        local_development[str(path)] = {
+            "sha256": sha256_file(path),
+            "cohort": membership.cohort,
+            "issuer_ciks": list(membership.issuer_ciks),
+            "document_ids": list(membership.document_ids),
+            "through": membership.through.isoformat(),
+        }
+    if final_candidate_cik is not None and not 0 < final_candidate_cik <= 9_999_999_999:
+        raise ValueError("Final candidate CIK must be a positive SEC CIK")
+    exposed_ciks = {cik for member in memberships for cik in member.issuer_ciks}
     return memberships, {
         "status": "DRAFT_FOR_REVIEWER_VERIFICATION",
         "sources": {name: sha256_file(path) for name, path in {
@@ -111,6 +144,11 @@ def _prepare(financebench: Path, g2: Path, finagent: Path, finrank: Path, extern
         "g2_accessions": {row["accession_number"]: row["cik"] for row in g2_filings},
         "g2_revision_accessions": revision_accessions,
         "finagent_issuers": finagent_ciks, "finrank_issuers": finrank_ciks,
+        "local_development_inventories": local_development,
+        "final_candidate_exposure_check": (
+            {"cik": final_candidate_cik, "present_in_exposure": final_candidate_cik in exposed_ciks}
+            if final_candidate_cik is not None else None
+        ),
         "also_excluded_current_ciks": {ticker: ticker_map[ticker] for ticker, cik in HISTORICAL_CIKS.items()
                                        if ticker in ticker_map and ticker_map[ticker] != cik},
         "finrank_local_accessions": {row.accession: row.cik for row in external},
@@ -118,6 +156,7 @@ def _prepare(financebench: Path, g2: Path, finagent: Path, finrank: Path, extern
             "Verify historical aliases, former issuers and corporate-successor groups.",
             "Check actual filing-date ceilings. FinAgent excerpt metadata has no complete accession list. "
             "FinRank year labels do not establish filed dates; its draft date covers locally identified filings only.",
+            "Verify the added local development inventories and ensure they cover every runtime/test exposure.",
             "Add issuers and documents from reviewer-known or undocumented development exposures.",
         ],
         "unique_issuer_count": len({cik for member in memberships for cik in member.issuer_ciks}),
@@ -133,11 +172,16 @@ def main() -> None:
     parser.add_argument("--finrank", type=Path, default=Path("data/independent-final/public-sources/FinRank.jsonl"))
     parser.add_argument("--external-inventory", type=Path, default=Path("data/independent-final/finrank-2025/filing-inventory.json"))
     parser.add_argument("--ticker-cache", type=Path, required=True)
+    parser.add_argument("--development-inventory", type=Path, action="append", default=[],
+                        help="Add a local label-free development filing inventory to the exposure draft")
+    parser.add_argument("--final-candidate-cik", type=int,
+                        help="Report whether the selected final issuer already appears in development exposure")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     with offline_socket_guard():
         memberships, report = _prepare(args.financebench, args.g2, args.finagent, args.finrank,
-                                       args.external_inventory, args.ticker_cache)
+                                       args.external_inventory, args.ticker_cache,
+                                       tuple(args.development_inventory), args.final_candidate_cik)
         args.output.mkdir(parents=True, exist_ok=False)
         draft = args.output / "draft-exposed.jsonl"
         with draft.open("xb") as stream:
