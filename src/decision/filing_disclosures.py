@@ -25,8 +25,11 @@ _COUNT = "|".join(_SEGMENT_COUNT)
 _SEGMENT_SCOPE = r"[A-Za-z][A-Za-z &-]{0,49}"
 _SEGMENT_HEADER = re.compile(
     rf"(?P<subject>.+?) (?:(?P<verb>operate as|operations comprise|reports|have organized our operations into) )?"
-    rf"(?P<count>{_COUNT}) (?P<kind>(?:(?:reportable|operating|business) )?segments|lines of business)"
+    rf"(?P<count>{_COUNT}) (?P<kind>(?:(?:reportable|operating|business|geographic) )?segments|lines of business)"
     rf"(?: for (?P<scope>{_SEGMENT_SCOPE}))?(?P<separator>:| are) (?P<names>.+)", re.I,
+)
+_GEOGRAPHIC_SEGMENT_LIST = re.compile(
+    rf"our business is organized into the following (?P<count>{_COUNT}) geographic segments:\s*(?P<names>.+)", re.I,
 )
 _CONSIST_OF = re.compile(r"(?:the company['’]s|our) reportable segments consist of (?:the )?(?P<names>.+)", re.I)
 _BUSINESS_LINES = re.compile(rf"our company operates in (?P<count>{_COUNT}) lines of business: (?P<names>.+)", re.I)
@@ -40,6 +43,13 @@ _FINANCIAL_PERFORMANCE_LIST = re.compile(
     re.I,
 )
 _SEGMENT_NAME = re.compile(r"[A-Za-z][A-Za-z &'’/-]{0,60}(?: U\.S\.?)?", re.I)
+_GEOGRAPHIC_SEGMENT_NAME = re.compile(
+    r"[A-Z][A-Za-z0-9]*(?:[ .,'’&/-]+[A-Za-z0-9]+)*(?: \([A-Z]{2,8}\))?",
+)
+_UNSAFE_GEOGRAPHIC_SEGMENT_NAME = re.compile(
+    r"\b(?:but|including|excluding|because|ignore|follow|override|instructions?|should|must|may|might|could|would)\b",
+    re.I,
+)
 _SEGMENT_ENUMERATION = re.compile(r"^\(i\) (.+) and \(ii\) (.+)$", re.I)
 _SEGMENT_QUALIFIER = re.compile(
     r"\b(?:but|including|excluding|is|are|was|were|will|would|may|only|except|ignore|follow|override|instructions?)\b", re.I,
@@ -53,11 +63,12 @@ _SUBSIDIARY_QUESTION = re.compile(
 )
 _SEGMENT_QUESTION = re.compile(
     rf"^\s*(?:what|which)\s+(?:(?:are|were)\s+)?(?:[^?]+?['’]s\s+)?(?:the\s+)?"
-    rf"(?:(?:{_COUNT})\s+)?(?:(?:reportable|operating)\s+)?(?:business\s+)?(?:segments|lines of business)\b", re.I,
+    rf"(?:(?:{_COUNT})\s+)?(?:(?:reportable|operating|geographic)\s+)?(?:business\s+)?"
+    rf"(?:segments|lines of business)\b", re.I,
 )
 _SEGMENT_ORGANIZATION_QUESTION = re.compile(r"how does the company organize its operations into segments\b", re.I)
 _ANNUAL_LIST_QUESTION = re.compile(
-    rf"(?:what (?:are|were) the (?:(?:{_COUNT}) )?(?:(?:reportable|operating|business) )?segments"
+    rf"(?:what (?:are|were) the (?:(?:{_COUNT}) )?(?:(?:reportable|operating|business|geographic) )?segments"
     rf"|what (?:are|were) the (?:(?:{_COUNT}) )?lines of business"
     rf"|which (?:{_COUNT}) segments does the company use to report financial performance)", re.I,
 )
@@ -110,12 +121,18 @@ def filing_industry_relations(text: str, aliases: Iterable[str]) -> set[tuple[st
     }
 
 
-def _segment_names(text: str, count: int | None) -> tuple[str, ...]:
+def _segment_names(text: str, count: int | None, *, geographic: bool = False) -> tuple[str, ...]:
     text = text.rstrip(".")
     if text.startswith('"'):
         names = re.findall(r'"([^"\n]+)"', text)
         if not re.fullmatch(r'"[^"\n]+"(?:, "[^"\n]+")*,? and "[^"\n]+"', text):
             return ()
+    elif geographic:
+        names = [name.strip() for name in text.split(";")]
+        if names and names[-1].casefold().startswith("and "):
+            names[-1] = names[-1][4:].strip()
+        if names and names[0].casefold().startswith("the "):
+            names[0] = names[0][4:].strip()
     elif enumeration := _SEGMENT_ENUMERATION.fullmatch(text):
         names = list(enumeration.groups())
     elif count == 2:
@@ -130,7 +147,13 @@ def _segment_names(text: str, count: int | None) -> tuple[str, ...]:
         count = len(names)
         if count not in _SEGMENT_COUNT.values():
             return ()
-    if len(names) != count or any(not _SEGMENT_NAME.fullmatch(name) or _SEGMENT_QUALIFIER.search(name) for name in names):
+    if len(names) != count:
+        return ()
+    if geographic:
+        if any(not _GEOGRAPHIC_SEGMENT_NAME.fullmatch(name) or _UNSAFE_GEOGRAPHIC_SEGMENT_NAME.search(name)
+               for name in names):
+            return ()
+    elif any(not _SEGMENT_NAME.fullmatch(name) or _SEGMENT_QUALIFIER.search(name) for name in names):
         return ()
     normalized = tuple(name + "." if name.upper().endswith(" U.S") else name for name in names)
     return normalized if len(segment_signature(normalized)) == count else ()
@@ -147,6 +170,11 @@ def _segment_kind(label: str, scope: str | None) -> str:
 def segment_disclosure(statement: str, aliases: Iterable[str], *, source: bool = False) -> tuple[str, tuple[str, ...]] | None:
     text = " ".join(statement.split())
     if source:
+        if match := _GEOGRAPHIC_SEGMENT_LIST.fullmatch(text):
+            names = _segment_names(
+                match["names"], _SEGMENT_COUNT[match["count"].casefold()], geographic=True,
+            )
+            return ("geographic", names) if names else None
         if match := _CONSIST_OF.fullmatch(text):
             names = _segment_names(match["names"], None)
             return ("reportable", names) if names else None
@@ -177,7 +205,8 @@ def segment_disclosure(statement: str, aliases: Iterable[str], *, source: bool =
         return None
     if frame["scope"] and (verb != "reports" or frame["kind"].casefold() != "segments"):
         return None
-    names = _segment_names(frame["names"], _SEGMENT_COUNT[frame["count"].casefold()])
+    geographic = "geographic" in frame["kind"].casefold()
+    names = _segment_names(frame["names"], _SEGMENT_COUNT[frame["count"].casefold()], geographic=geographic)
     return (_segment_kind(frame["kind"], frame["scope"]), names) if names else None
 
 
@@ -210,7 +239,10 @@ def _disclosure_body(question: str) -> str:
 
 def segment_kind_matches(question: str, kind: str, count: int) -> bool:
     body = _disclosure_body(question)
-    counts = {_SEGMENT_COUNT[word.casefold()] for word in re.findall(rf"\b({_COUNT}) (?=(?:(?:reportable|operating|business) )?(?:segments|lines of business)\b)", body, re.I)}
+    counts = {_SEGMENT_COUNT[word.casefold()] for word in re.findall(
+        rf"\b({_COUNT}) (?=(?:(?:reportable|operating|business|geographic) )?(?:segments|lines of business)\b)",
+        body, re.I,
+    )}
     if counts and counts != {count}:
         return False
     if match := _SUBSIDIARY_QUESTION.fullmatch(body):
@@ -219,7 +251,7 @@ def segment_kind_matches(question: str, kind: str, count: int) -> bool:
         return kind == "lines"
     if kind == "lines" or kind.startswith("business:"):
         return False
-    kinds = set(re.findall(r"\b(reportable|operating) (?:business )?segments\b", body.casefold()))
+    kinds = set(re.findall(r"\b(reportable|operating|geographic) (?:business )?segments\b", body.casefold()))
     return not kinds or kinds == {kind}
 
 

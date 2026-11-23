@@ -150,14 +150,24 @@ class ResearchHandler(BaseHTTPRequestHandler):
             if first_inventory is not None:
                 company = first_inventory.company
                 year = first_inventory.fiscal_year
+                cisco_annual = next(
+                    (row for row in inventory_rows
+                     if row.ticker and row.ticker.casefold() == "csco" and row.form.casefold() == "10-k"),
+                    None,
+                )
+                segment_question = (
+                    f"What geographic segments does {cisco_annual.company} disclose in its "
+                    f"FY{cisco_annual.fiscal_year} 10-K?"
+                    if cisco_annual is not None
+                    else f"What reportable segments does {company} disclose in its FY{year} 10-K?"
+                )
                 result["examples"] = [
                     {"question": f"What were {company}'s total assets in FY{year}?", "mode": "auto"},
                     {"question": (
                         f"Trong FY{year}, tiền và tương đương tiền chiếm bao nhiêu phần trăm tổng tài sản "
                         f"của {company}?"
                     ), "mode": "research"},
-                    {"question": f"What reportable segments does {company} disclose in its FY{year} 10-K?",
-                     "mode": "research"},
+                    {"question": segment_question, "mode": "research"},
                     {"question": f"What were {company}'s total assets in FY2030?", "mode": "auto"},
                 ]
             else:
