@@ -1,7 +1,7 @@
 # Astra handoff — release acceptance cohort decision
 
-Date: 2026-11-23  
-Branch: `main`  
+Date: 2026-11-23
+Branch: `main`
 HEAD: `549f28e` (`feat: support filing narrative disclosures`)
 
 ## Decision needed before final acceptance work
