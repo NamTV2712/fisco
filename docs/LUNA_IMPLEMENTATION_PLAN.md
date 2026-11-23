@@ -14,7 +14,7 @@
 | T5 — Retrieval ablation | **Deferred / optional** | Keep `statement` as the release default. Do not add FTS5 or reranking unless a paired validation result meets the promotion gate. |
 | T6 — Windows application lifecycle | **Partial** | The UI and CLI share `answer_question`. AutoZone's eight bilingual HTTP flows completed with expected dispositions, and runtime timeouts now emit a terminal NDJSON `error`. Remaining: client-disconnect verification, operator runbook, and lifecycle/rollback checks. |
 | T7 — Freeze and score | **Open; reviewer-dependent** | Do not run PFGC prediction or scoring until an independent reviewer signs the exposure review and freezes 10 bilingual intents, gold, and rubric. Then allow one final Groq 120B prediction run. |
-| T8 — Clean Windows rehearsal | **Open** | A clean worktree launcher smoke exists. A fresh Windows host cold setup, warm restart, interrupted update/restore, and 30-request rehearsal are still required. |
+| T8 — Clean Windows rehearsal | **Partial** | The sequential 30-request local API slice passed on PG/Cisco regression data. A fresh Windows host cold setup, warm restart, interrupted update/restore, and full rehearsal remain open. |
 
 ## Serving boundary and diagnostic finding
 

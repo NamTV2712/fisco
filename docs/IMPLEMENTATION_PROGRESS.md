@@ -871,3 +871,20 @@ benchmark outputs remain under `.local/m0-financebench/` and
   and `scripts.run_offline_checks` passed. Deterministic disposition and claim
   accuracy remained 1.0. Client-disconnect verification, Windows lifecycle
   checks, and the clean-host rehearsal remain open.
+
+## Sequential local API smoke — 2026-11-23
+
+- Sent 30 sequential English requests through the loopback endpoint against the
+  exposed PG/Cisco regression workspace: 10 lookups, 10 percentages, 5
+  narrative disclosures, and 5 unsupported-period controls. All **30/30**
+  ended with one terminal `result` and the expected status (25 `VERIFIED`,
+  5 `ABSTAIN`). There were no provider or translation calls.
+- Warm end-to-end HTTP p50/p95 latency in milliseconds: lookup **32.9/80.1**,
+  percentage **331.2/380.6**, narrative **230.5/252.2**, unsupported **130.3/136.4**.
+  Receipt:
+  `.local/release-20261220/regression/local-api-30-request-smoke-2026-11-23-307ce2d.json`,
+  SHA-256 `670a1e161971c5b9b2cae812baa842930bb0df9bd08d24b5985de4a3c9fc1aa6`.
+- This closes only the sequential local API smoke slice. It is not a FastAPI
+  production-load test or independent acceptance. PFGC remained untouched;
+  clean-host installation, warm restart, browser interaction, and interrupted
+  update/restore remain open.
