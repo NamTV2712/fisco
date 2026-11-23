@@ -747,3 +747,26 @@ outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
   were present. Receipt:
   `.local/release-20261220/regression/pfgc-final-load-only-smoke-2026-11-23.json`,
   SHA-256 `98f822b484dd995f7d09030c96f7db72b743b73569515567ca0a6658a8ba2c89`.
+
+## Implementation commits and current checks — 2026-11-23
+
+- `ccdbff3` binds released claims and operands to filing provenance and checks
+  table, page and accession metadata.
+- `6189259` shares the bilingual `answer_question` path across the UI/API and
+  CLI, adds the Windows launcher, and keeps the SEC runtime Company Facts
+  reader outside evaluation imports.
+- `1b0dfc9` adds a label-free FinanceBench runtime workspace and typed scoring
+  support. `8d764be` pins the pypdf crypto extra required by encrypted PDFs.
+- After the launcher ran `uv sync --locked`, the latest full suite passed
+  **699 tests with 6 skips**. The skips are three optional Inline XBRL tests
+  without `arelle`, one local same-document corpus fixture, and two raw AAPL /
+  MSFT PDF fixtures. Ruff and configured mypy passed. The offline-check script
+  passed with deterministic `disposition_accuracy=1.0` and
+  `claim_status_accuracy=1.0`.
+- No local Qwen model was installed or invoked. Its untracked experiment files,
+  the retrieval comparison helper and temporary page images remain outside the
+  committed runtime. `main` has no modified tracked files; local commits have
+  not been pushed.
+- Remaining release gates are reviewer sign-off and frozen PFGC QA, the one
+  final Groq answer run and score, browser-driven interaction checks, and a
+  clean-checkout Windows install/restart rehearsal.
