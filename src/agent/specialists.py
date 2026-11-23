@@ -585,6 +585,7 @@ class TableEvidenceWorker:
                 filing_date=base.filing_date,
                 fiscal_period=base.fiscal_period,
                 section=base.section,
+                section_path=base.section_path,
                 page=base.page,
                 table_id=base.table_id or str(chunk.get("table_id") or chunk_id),
                 source_type=EvidenceSourceType.TABLE_EVIDENCE,
@@ -1001,6 +1002,7 @@ class EvidenceAnalyst:
 
 def _normalize_filing_statements(runtime: SpecialistRuntime) -> tuple[int, int]:
     source_page = getattr(runtime.retriever, "get_source_page", None)
+    trusted_documents = getattr(runtime.retriever, "trusted_statement_documents", frozenset())
     if not callable(source_page) or runtime.require_structured_facts or not any(
         metric.quantitative for metric in runtime.requirements.metrics
     ):
@@ -1055,17 +1057,24 @@ def _normalize_filing_statements(runtime: SpecialistRuntime) -> tuple[int, int]:
             text, form=form, fiscal_year=fiscal_year, quarter=int(quarter[1]) if quarter else None,
             confirmed_period_end=report_end or xbrl_end,
             infer_annual_starts=runtime.requirements.reporting_interval is not None,
-            exact_balance_sheet=(runtime.requirements.has_filing_instants and report_end is not None
-                                 or runtime.requirements.statement_date is not None and filing_identity_matches(chunk)),
+            exact_balance_sheet=(
+                runtime.requirements.has_filing_instants and report_end is not None
+                or runtime.requirements.statement_date is not None and filing_identity_matches(chunk)
+                or document in trusted_documents
+            ),
             scoped_balance_sheet=runtime.requirements.statement_date is not None,
         )
-        if not statement.recognized and filing_identity_matches(chunk):
+        if not statement.recognized and (
+            filing_identity_matches(chunk) or document in trusted_documents
+        ):
             get_declaration = getattr(runtime.retriever, "get_document_unit_declaration", None)
             declaration = get_declaration(document) if callable(get_declaration) else None
             statement = parse_revenue_table(text, form=form, fiscal_year=fiscal_year, declaration=declaration)
         inspected[key] = statement.recognized
         if not statement.recognized:
             continue
+        if filing_identity_matches(chunk) or document in trusted_documents:
+            chunk["statement_source_verified"] = True
         runtime.ambiguous_statement_rows += len(statement.ambiguous_rows)
         chunk["normalized_facts"] = tuple(
             EvidenceFact(
@@ -1077,7 +1086,7 @@ def _normalize_filing_statements(runtime: SpecialistRuntime) -> tuple[int, int]:
                 scale="unit", original_scale=cell.scale, table_row=cell.row_index, table_column=cell.column_index,
                 table_title=cell.table_title, row_label=cell.row_label, row_group=cell.row_group,
                 unit_source_page=cell.unit_source_page,
-                filing_accession=chunk.get("accession_number") if cell.table_title or runtime.requirements.statement_date else None,
+                filing_accession=chunk.get("accession_number") or chunk.get("accession"),
                 value_kind=cell.value_kind, document_id=document, page_number=page, source_url=chunk["source_url"],
             )
             for cell in statement.values if not cell.restated
@@ -1296,7 +1305,8 @@ def _chunk_mapping(value: Any) -> dict[str, Any]:
     else:
         raise TypeError("retrieval chunks must be mappings or structured objects")
     return {key: item for key, item in data.items()
-            if key not in {"normalized_facts", "approved_facts", "filing_page_checked", "revision_kind", "inline_provenance"}}
+            if key not in {"normalized_facts", "approved_facts", "filing_page_checked", "statement_source_verified",
+                           "revision_kind", "inline_provenance"}}
 
 
 def _score(chunk: dict[str, Any]) -> float:
@@ -1348,8 +1358,12 @@ def _source_record(
         cik=str(chunk["cik"]) if chunk.get("cik") is not None else None,
         form_type=str(chunk.get("filing_type") or chunk.get("form_type") or chunk.get("doc_type") or "") or None,
         filing_date=str(chunk.get("filing_date") or "") or None,
+        filing_accession=(
+            str(chunk.get("accession_number") or chunk.get("accession") or "") or None
+        ),
         fiscal_period=_fiscal_period(chunk),
         section=str(chunk.get("section") or "") or None,
+        section_path=str(chunk.get("section_path") or "") or None,
         page=page,
         table_id=(
             str(chunk.get("table_id") or chunk["chunk_id"])
@@ -1442,6 +1456,7 @@ def _numeric_source_record(
         table_title=fact.table_title, row_label=fact.row_label, row_group=fact.row_group,
         unit_source_page=fact.unit_source_page, filing_accession=fact.filing_accession,
         section=base.section,
+        section_path=base.section_path,
         page=base.page,
         table_id=base.table_id or (f"{base.document_id}:statement:{base.page}" if fact.table_row is not None else None),
         metric=_metric_label(runtime.requirements, fact.metric_id),

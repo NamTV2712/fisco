@@ -1,5 +1,6 @@
 """Revenue cells must retain their subtotal, period and explicit source units."""
 
+from datetime import date
 from decimal import Decimal
 import json
 
@@ -11,6 +12,7 @@ from src.decision.filing_tables import MonetaryDeclaration, filing_identity_matc
 from src.decision.models import EvidenceFact
 from src.decision.evidence_coverage import _normalized_facts
 from src.decision.requirement_extractor import EvidenceRequirementExtractor
+from src.ingestion.period_identity import PeriodIdentity, PeriodKind
 from src.ledger.models import EvidenceRecord, EvidenceSourceType, FinancialFact
 from src.research.corpus_map import CorpusMap
 from src.retrieval.canonical_json import sha256_file
@@ -117,6 +119,25 @@ def test_raw_or_mistagged_normalized_facts_cannot_replace_checked_cells():
                         value="USD 60000000", numeric_value="60000000", currency="USD", scale="unit",
                         document_id=DOCUMENT, source_url=SOURCE)
     assert not _normalized_facts({**source, "normalized_facts": (fact,)}, metric, "EX")
+
+
+def test_consolidated_expense_fact_needs_a_verified_physical_statement_cell():
+    extractor = EvidenceRequirementExtractor.from_document_rows([chunk()])
+    metric = next(metric for metric in extractor.extract(
+        "What was Example Corporation's cost of goods sold for FY2024?"
+    ).metrics if metric.metric_id == "cost_of_revenue")
+    identity = PeriodIdentity.from_label("FY2024", kind=PeriodKind.DURATION, end=date(2024, 12, 31))
+    fact = EvidenceFact(
+        evidence_id="table", entity_id="EX", metric_id="cost_of_revenue", period="FY2024",
+        period_identity=identity, value="USD 700000000", numeric_value="700000000", currency="USD",
+        scale="unit", value_kind="amount", table_row=6, table_column=0,
+        document_id=DOCUMENT, page_number=2, source_url=SOURCE,
+    )
+    source = chunk(source_type="TABLE_EVIDENCE", filing_page_checked=True,
+                   normalized_facts=(fact,))
+    assert not _normalized_facts(source, metric, "EX")
+    verified = {**source, "statement_source_verified": True}
+    assert _normalized_facts(verified, metric, "EX") == (fact,)
 
 
 def test_cell_metadata_contributes_to_ledger_identity_only_when_present():

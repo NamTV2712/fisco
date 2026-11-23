@@ -44,6 +44,8 @@ def _make_index(staging: Path, chunks: list[dict], embedder) -> tuple[str, str]:
 
         for offset in range(0, len(chunks), 8):
             batch = chunks[offset:offset + 8]
+            if offset % 128 == 0:
+                print(f"Embedding chunks {offset + 1}-{offset + len(batch)} of {len(chunks)}", flush=True)
             vectors = embedder.embed_documents([row["text"] for row in batch], batch_size=8, show_progress_bar=False)
             matrix = np.asarray(vectors, dtype=np.float32)
             if (matrix.shape != (len(batch), embedder.dimension) or not np.isfinite(matrix).all()

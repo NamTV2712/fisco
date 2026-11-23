@@ -17,6 +17,7 @@ class FrozenPdfPages:
     def __init__(self, path: Path, *, expected_sha256: str):
         self.path = path
         self._locations: dict[tuple[str, int], tuple[int, int, bytes]] = {}
+        page_numbers: dict[str, list[int]] = defaultdict(list)
         statements: dict[str, list[tuple[int, PeriodKind]]] = defaultdict(list)
         declarations: dict[str, list[MonetaryDeclaration]] = defaultdict(list)
         sha256 = hashlib.sha256()
@@ -29,6 +30,7 @@ class FrozenPdfPages:
                 if key in self._locations:
                     raise ValueError(f"Duplicate extracted physical page: {key}")
                 self._locations[key] = offset, len(line), hashlib.sha256(line).digest()
+                page_numbers[key[0]].append(key[1])
                 if (kind := statement_period_kind(row["text"])) is not None:
                     statements[key[0]].append((key[1], kind))
                 declarations[key[0]].extend(monetary_declarations(row["text"], key[1]))
@@ -36,6 +38,7 @@ class FrozenPdfPages:
         if f"sha256:{sha256.hexdigest()}" != expected_sha256:
             raise ValueError("PDF page cache differs from the pinned extraction")
         self.statements = {doc: tuple(sorted(pages)) for doc, pages in statements.items()}
+        self._page_numbers = {doc: tuple(sorted(pages)) for doc, pages in page_numbers.items()}
         self._monetary_declarations = {
             document: min(items, key=lambda item: item.page)
             for document, items in declarations.items()
@@ -54,6 +57,10 @@ class FrozenPdfPages:
     def get(self, document: str, page_number: int) -> str | None:
         key = document, page_number
         return self._cached_read(key) if key in self._locations else None
+
+    def page_numbers(self, document: str) -> tuple[int, ...]:
+        """Return the zero-based physical pages available for one document."""
+        return self._page_numbers.get(document, ())
 
     def _read_page(self, key: tuple[str, int]) -> str:
         offset, length, expected = self._locations[key]

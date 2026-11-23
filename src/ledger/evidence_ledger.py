@@ -458,6 +458,10 @@ def _merge_evidence(left: EvidenceRecord, right: EvidenceRecord) -> EvidenceReco
         task_id=min(set(left.task_ids) | set(right.task_ids), default=None),
         requirement_ids=tuple(sorted(set(left.requirement_ids) | set(right.requirement_ids))),
         evidence_status=evidence_status,
+        section_path=next(iter(sorted(
+            {path for path in (left.section_path, right.section_path) if path},
+            key=lambda path: (-path.count("/"), len(path), path.casefold()),
+        )), None),
     )
     return EvidenceRecord.model_validate(values)
 

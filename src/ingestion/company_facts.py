@@ -79,7 +79,7 @@ METRIC_CONCEPTS: dict[str, tuple[str, ...]] = {
 INSTANT_METRICS = frozenset({
     "total_assets", "total_liabilities", "cash_and_equivalents", "current_net_accounts_receivable",
     "current_assets", "noncurrent_assets", "current_liabilities", "net_inventory", "net_property_plant_equipment",
-    "stockholders_equity",
+    "stockholders_equity", "accounts_payable", "short_term_investments",
 })
 
 

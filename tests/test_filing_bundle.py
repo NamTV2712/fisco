@@ -61,10 +61,13 @@ def bundle(tmp_path, monkeypatch):
     filing = Filing(document_id="fixture", cik=1234567, filed="2025-02-10", form="10-K",
                     accession="0001234567-25-000001",
                     source_url="https://www.sec.gov/Archives/edgar/data/1234567/000123456725000001/fixture.htm",
-                    document_sha256=sha256_file(pdf))
+                    document_sha256=sha256_file(pdf), pdf_accession="0001234567-25-000002",
+                    pdf_url="https://www.sec.gov/Archives/edgar/data/1234567/000123456725000002/fixture.pdf")
     chunk = {"chunk_id": "fixture_p0", "document_id": "fixture", "doc_name": "fixture", "cik": "1234567",
              "company": "Fixture", "doc_type": "10-K", "reporting_periods": [2024],
              "source_url": filing.source_url, "accession_number": filing.accession,
+             "report_accession": filing.accession, "report_source_url": filing.source_url,
+             "pdf_accession": filing.pdf_accession, "pdf_url": filing.pdf_url,
              "filing_date": "2025-02-10", "page_number": 0, "section": "document", "token_count": 8,
              "text": "We operate in the electronics industry."}
     index = tmp_path / "index"
@@ -111,6 +114,46 @@ def test_empty_company_facts_bundle_has_shared_http_and_graph_output(bundle):
     assert [{key: row[key] for key in fields} for row in actual["sources"]] == [
         {key: row[key] for key in fields} for row in expected["sources"]
     ]
+
+
+@pytest.mark.parametrize("retrieval_policy,uses_statement_ranker", [("dense", False), ("statement", True)])
+def test_retrieval_policy_selects_statement_ranker_only_when_requested(bundle, retrieval_policy, uses_statement_ranker):
+    directory, _ = bundle
+
+    runtime = load_filing_runtime(directory, retrieval_policy=retrieval_policy)
+
+    assert (runtime.retriever.statement_ranker is not None) is uses_statement_ranker
+
+
+def test_workspace_examples_follow_the_registered_filing_inventory(bundle):
+    directory, corpus = bundle
+    filing = corpus.filings[0]
+    inventory = {
+        **filing.model_dump(mode="json"),
+        "company": "Fixture",
+        "ticker": "FXT",
+        "fiscal_year": 2024,
+    }
+    _write(directory / "filing-inventory.json", [inventory])
+    runtime = load_filing_runtime(directory)
+
+    with LocalResearchServer(0, runtime.graph, filing_runtime=runtime) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            with urllib.request.urlopen(server.url + "/api/workspace", timeout=10) as response:
+                workspace = json.loads(response.read())
+        finally:
+            server.shutdown()
+            worker.join(timeout=10)
+
+    examples = workspace["examples"]
+    assert workspace["companies"] == ["Fixture"]
+    assert len(examples) == 4
+    assert all("Apple" not in row["question"] for row in examples)
+    assert any("FY2024" in row["question"] and "total assets" in row["question"] for row in examples)
+    assert any("reportable segments" in row["question"] for row in examples)
+    assert any("FY2030" in row["question"] for row in examples)
 
 
 def test_pdf_link_serves_only_the_verified_workspace_document(bundle):
@@ -173,6 +216,18 @@ def test_filing_after_snapshot_cutoff_is_rejected(bundle):
     filing = corpus.filings[0].model_copy(update={"filed": date(2026, 1, 1)})
     with pytest.raises(ValueError):
         load_filing_runtime(directory, corpus=corpus.model_copy(update={"filings": (filing,)}))
+
+
+def test_pdf_provenance_must_identify_the_same_registrant_and_accession():
+    with pytest.raises(ValueError, match="PDF URL"):
+        Filing(
+            document_id="fixture", cik=1234567, filed="2025-02-10", form="10-K",
+            accession="0001234567-25-000001",
+            source_url="https://www.sec.gov/Archives/edgar/data/1234567/000123456725000001/fixture.htm",
+            document_sha256="sha256:" + "0" * 64,
+            pdf_accession="0001234567-25-000002",
+            pdf_url="https://www.sec.gov/Archives/edgar/data/7654321/000765432125000002/fixture.pdf",
+        )
 
 
 def test_inventory_company_and_period_must_match_indexed_metadata(bundle):

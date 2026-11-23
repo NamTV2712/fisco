@@ -22,6 +22,8 @@ DEFAULT_COMPANY_ALIASES: dict[str, tuple[str, ...]] = {
     "MCD": ("mcdonald's", "mcdonalds"),
     "INTC": ("intel", "intc"),
     "COST": ("costco",),
+    "AXP": ("american express", "amex", "axp"),
+    "MGM": ("mgm resorts", "mgm resorts international", "mgm"),
     "GE": ("general electric", "ge aerospace"),
     "HON": ("honeywell", "hon"),
 }

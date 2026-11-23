@@ -14,7 +14,7 @@ from pydantic import TypeAdapter
 from configs.financebench import P1_EMBEDDING_REVISION
 from src.agent.complexity_router import ComplexityRouter
 from src.agent.specialist_graph import SpecialistResearchGraph
-from src.evaluation.company_facts_replay import CompanyFactsReplay
+from src.runtime.company_facts_replay import CompanyFactsReplay
 from src.research.corpus_map import CorpusMap
 from src.retrieval.canonical_json import sha256_file
 from src.retrieval.financial_statement_ranker import FinancialStatementRanker
@@ -41,18 +41,23 @@ class FilingRuntime:
     pages: FrozenPdfPages
     documents: dict[str, Path]
     document_hashes: dict[str, str]
+    filing_inventory: dict[str, FilingInventoryEntry]
+    retrieval_policy: str = "statement"
 
 
 def load_filing_runtime(
     bundle: Path, *, corpus: Corpus | None = None, cutoff: str | None = None,
     retriever_wrapper: Callable[[FrozenDenseRetriever], Any] | None = None,
-    retrieval_policy: str = "statement", generator=None, provider_limits=None,
+    retrieval_policy: str = "statement",
+    generator=None, provider_limits=None,
     max_correction_passes: int = 1,
 ) -> FilingRuntime:
     """Validate label-free inputs before constructing a local research graph."""
     from src.retrieval.embedder import MODEL_NAME, Embedder
 
     bundle = bundle.resolve()
+    if retrieval_policy not in {"statement", "dense"}:
+        raise ValueError("retrieval_policy must be statement or dense")
     corpus = corpus or Corpus.model_validate_json((bundle / "corpus.json").read_bytes())
     filings = {filing.document_id: filing for filing in corpus.filings}
     if len(filings) != len(corpus.filings) or len({row.accession for row in corpus.filings}) != len(filings):
@@ -83,6 +88,10 @@ def load_filing_runtime(
         if (chunk["doc_name"] != filing.document_id or int(chunk["cik"]) != filing.cik
                 or chunk["source_url"] != filing.source_url
                 or chunk.get("accession_number", filing.accession) != filing.accession
+                or chunk.get("report_accession", filing.accession) != filing.accession
+                or chunk.get("report_source_url", filing.source_url) != filing.source_url
+                or chunk.get("pdf_accession") != filing.pdf_accession
+                or chunk.get("pdf_url") != filing.pdf_url
                 or chunk.get("filing_date", filing.filed.isoformat()) != filing.filed.isoformat()
                 or chunk.get("doc_type", filing.form) != filing.form):
             raise ValueError("Indexed chunk provenance disagrees with the filing corpus")
@@ -99,6 +108,7 @@ def load_filing_runtime(
         if not path.is_relative_to(bundle) or sha256_file(path) != filing.document_sha256:
             raise ValueError("A source PDF differs from the filing corpus")
         documents[filing.document_id] = path
+    document_hashes = {filing.document_id: filing.document_sha256 for filing in corpus.filings}
     pages = FrozenPdfPages(bundle / "pages.jsonl", expected_sha256=corpus.pages_sha256)
     for chunk in chunks:
         if pages.get(chunk["document_id"], chunk["page_number"]) is None:
@@ -127,5 +137,7 @@ def load_filing_runtime(
                                    ticker_by_company={company: ticker for company, ticker in tickers.items() if ticker},
                                    generator=generator, provider_limits=provider_limits,
                                    max_correction_passes=max_correction_passes)
-    return FilingRuntime(corpus, cutoff, graph, router, retriever, sec, pages, documents,
-                         {row.document_id: row.document_sha256 for row in corpus.filings})
+    return FilingRuntime(
+        corpus, cutoff, graph, router, retriever, sec, pages, documents, document_hashes, inventory,
+        retrieval_policy,
+    )

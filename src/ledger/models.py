@@ -149,6 +149,7 @@ class EvidenceRecord(BaseModel):
     unit_source_page: int | None = Field(default=None, ge=0)
     filing_accession: str | None = None
     section: str | None = None
+    section_path: str | None = None
     page: int | None = Field(default=None, ge=0)
     table_id: str | None = None
     metric: str | None = None

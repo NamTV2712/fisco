@@ -23,6 +23,7 @@ class FrozenDenseRetriever:
     def __init__(
         self, chunks: list[dict[str, Any]], vectors: np.ndarray, embedder: Any, *,
         pdf_pages: FrozenPdfPages | None = None, statement_ranker: FinancialStatementRanker | None = None,
+        trusted_statement_documents: frozenset[str] = frozenset(),
     ):
         self.chunks = chunks
         self.vectors = vectors
@@ -31,6 +32,7 @@ class FrozenDenseRetriever:
         self.model_lock = threading.Lock()
         self.pdf_pages = pdf_pages
         self.statement_ranker = statement_ranker
+        self.trusted_statement_documents = trusted_statement_documents
         statement_keys = {
             (doc, page) for doc, pages in pdf_pages.statements.items() for page, _ in pages
         } if pdf_pages else set()

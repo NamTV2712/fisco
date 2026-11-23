@@ -19,9 +19,13 @@ StatementSlots = frozenset[tuple[str, str | None]]
 
 
 class FinancialStatementRanker:
-    def __init__(self, pages: FrozenPdfPages, extractor: EvidenceRequirementExtractor):
+    def __init__(
+        self, pages: FrozenPdfPages, extractor: EvidenceRequirementExtractor,
+        *, trusted_statement_documents: frozenset[str] = frozenset(),
+    ):
         self.pages = pages
         self.extractor = extractor
+        self.trusted_statement_documents = trusted_statement_documents
         self.statement_pages = {(doc, page) for doc, items in pages.statements.items() for page, _ in items}
         self._slots = lru_cache(maxsize=256)(self._read_slots)
 
@@ -37,7 +41,7 @@ class FinancialStatementRanker:
         quarter = re.search(r"(?:19|20)\d{2}Q([1-4])(?:_|$)", document, re.I)
         statement = parse_statement_columns(
             text, form=form, fiscal_year=year, quarter=int(quarter[1]) if quarter else None,
-            confirmed_period_end=report_end,
+            confirmed_period_end=report_end, exact_balance_sheet=document in self.trusted_statement_documents,
         )
         if not statement.recognized:
             statement = parse_revenue_table(
