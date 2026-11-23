@@ -35,6 +35,10 @@ MAX_REQUEST_BYTES = 8192
 MAX_QUESTION_LENGTH = 1000
 
 
+class _ClientDisconnectedError(Exception):
+    """The NDJSON peer closed while the handler was sending progress."""
+
+
 class LocalResearchServer(ThreadingHTTPServer):
     def __init__(self, port: int, graph: SpecialistResearchGraph, *, stage_traces: bool = False,
                  filing_runtime=None, translator: GroqTranslator | None = None):
@@ -282,8 +286,8 @@ class ResearchHandler(BaseHTTPRequestHandler):
                                 translation_after.prompt_tokens - translation_before.prompt_tokens,
                                 translation_after.completion_tokens - translation_before.completion_tokens,
                                 translation_after.estimated_cost_usd - translation_before.estimated_cost_usd)
-                self._event({"type": "result", "result": self._source_links(public_result(execution))})
-            except (ConnectionError, TimeoutError):
+                result = {"type": "result", "result": self._source_links(public_result(execution))}
+            except _ClientDisconnectedError:
                 return
             except Exception as error:
                 LOGGER.error("Local research failed (%s)", type(error).__name__)
@@ -291,11 +295,19 @@ class ResearchHandler(BaseHTTPRequestHandler):
                     self._event({"type": "error", "message": "Research could not finish. Retry the question."})
                 except (ConnectionError, TimeoutError):
                     return
+            else:
+                try:
+                    self._event(result)
+                except (ConnectionError, TimeoutError):
+                    return
         finally:
             self.server.research_lock.release()
 
     def _progress(self, stage: ResearchProgress) -> None:
-        self._event({"type": "progress", "stage": stage.value})
+        try:
+            self._event({"type": "progress", "stage": stage.value})
+        except (ConnectionError, TimeoutError) as error:
+            raise _ClientDisconnectedError from error
 
     @staticmethod
     def _log_stage(trace: StageTrace) -> None:

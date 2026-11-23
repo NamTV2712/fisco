@@ -856,3 +856,18 @@ benchmark outputs remain under `.local/m0-financebench/` and
   offline runs passed. Keep this socket flake visible in T6 tracking.
 - The diagnostic did not score PFGC or read final QA labels. Independent
   reviewer sign-off and the one-time final prediction remain open.
+
+## NDJSON runtime-timeout handling — 2026-11-23
+
+- The loopback handler previously treated every `TimeoutError` from the
+  request body through `answer_question` as a disconnected client, returning
+  without a terminal event. It now marks socket-write disconnects separately;
+  a timeout or connection error from the research runtime emits the existing
+  typed NDJSON `error` event. No provider call is needed for this regression.
+- `tests/test_local_research.py::test_runtime_timeout_emits_terminal_ndjson_error`
+  injects a runtime `TimeoutError` and asserts exactly one terminal `error`.
+  The focused local server suite passed **7/7**.
+- Verification after this T6 change: **705 passed, 6 skipped**; Ruff, mypy,
+  and `scripts.run_offline_checks` passed. Deterministic disposition and claim
+  accuracy remained 1.0. Client-disconnect verification, Windows lifecycle
+  checks, and the clean-host rehearsal remain open.

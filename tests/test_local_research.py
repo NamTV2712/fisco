@@ -94,3 +94,29 @@ def test_loopback_stream_and_request_validation() -> None:
         finally:
             server.shutdown()
             thread.join(timeout=5)
+
+
+def test_runtime_timeout_emits_terminal_ndjson_error() -> None:
+    class TimeoutGraph:
+        def run(self, question, *, force_research=False, on_progress=None, on_stage_trace=None):
+            raise TimeoutError("injected runtime timeout")
+
+    with LocalResearchServer(0, TimeoutGraph()) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                connection.request("POST", "/api/research", json.dumps({"question": "What stock should I buy?"}), {
+                    "Content-Type": "application/json",
+                })
+                response = connection.getresponse()
+                assert response.status == 200
+                events = [json.loads(line) for line in response]
+                assert events[-1] == {"type": "error", "message": "Research could not finish. Retry the question."}
+                assert sum(event.get("type") in {"result", "error"} for event in events) == 1
+            finally:
+                connection.close()
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
