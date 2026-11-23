@@ -888,3 +888,47 @@ benchmark outputs remain under `.local/m0-financebench/` and
   production-load test or independent acceptance. PFGC remained untouched;
   clean-host installation, warm restart, browser interaction, and interrupted
   update/restore remain open.
+
+## AutoZone development r5 and calculation-score correction — 2026-11-23
+
+- Replayed the frozen 20-row AutoZone development set against the indexed v6
+  workspace with `statement` and Groq `openai/gpt-oss-120b`. Prediction
+  receipt:
+  `.local/release-20261220/regression/auto-zone-development-groq120b-2026-11-23-r5.jsonl`,
+  SHA-256
+  `2295153f358cd6a80cf330f29b57b7313435cfa4691fc3cac7c2d61de66fb9f6`.
+  It records 14 `VERIFIED`, two `ABSTAIN`, and four `UNSUPPORTED` outcomes.
+- The first score exposed a scorer defect: `_calculation_correct` handled
+  same-period `percentage` only, so it marked both correct FY2025-to-FY2026
+  growth answers as incorrect. The runtime emits operation `growth`, binds
+  prior and current operands separately, and records formula
+  `(later - earlier) / earlier * 100`. The scorer now recomputes the Decimal
+  result with half-up rounding and verifies each source ID, value, metric or
+  row, scale, page, and period. Regression tests cover a correct growth result,
+  swapped operands, a wrong period end, and a wrong value.
+- Rescoring with the corrected scorer produced
+  `.local/release-20261220/regression/auto-zone-development-groq120b-2026-11-23-r5-score-v3.json`,
+  SHA-256
+  `0598d1e094c4a18e9db39dbc8fc56ed2ec5c919609b3115609614ab293daee38`.
+  Results: 14/20 coverage; **10/10 typed numeric**, **10/10 numeric plus
+  filing**, **10/10 strict numeric with physical-page citations**, **4/4
+  calculations**, **14/14 cited evidence pages**, and **6/6 correct negative
+  dispositions**. Legacy all-number exact remains **6/10** because calculation
+  answers include their two operand values. Four released narrative answers
+  remain pending blinded claim review; they are not included as judged passes.
+- Median/p95 latency was 561.85/2,874.423 ms. Groq made four answer-writer and
+  17 translation calls; estimated combined cost was $0.00460665. This run used
+  the model but did not need a writer call for deterministic financial answers.
+  The AutoZone labels were authored during runtime work, remain provisional,
+  and do not establish independent acceptance or a product-quality gain.
+- Scorer tests passed **10/10**, the full suite passed **707 tests with 6
+  skips**, Ruff and configured mypy passed, and `scripts.run_offline_checks`
+  passed with deterministic disposition and claim/citation accuracy both
+  1.0. The six skips are three optional Inline XBRL tests without `arelle`,
+  one missing local same-document corpus, and two missing raw AAPL/MSFT
+  fixtures.
+- PFGC's indexed label-free runtime derivative is already present at
+  `.local/release-20261220/acceptance/pfgc-final-indexed-v1`. Its source and
+  Company Facts hashes match the staged `pfgc-final-v1` inputs, and a load-only
+  smoke passed. No PFGC questions, labels, predictions, or scores were read or
+  produced. The independent review and final QA freeze remain open.

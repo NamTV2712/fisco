@@ -192,3 +192,66 @@ def test_calculation_scoring_supports_usd_operands_in_thousands() -> None:
     }
 
     assert _calculation_correct(label, result) is True
+
+
+def _growth_calculation_fixture() -> tuple[dict, dict]:
+    label = {
+        "kind": "percent",
+        "value": "7.39",
+        "evidence": [
+            {
+                "role": "current_period", "amount_usd": "20338555000", "scale": "thousands",
+                "row": "Net sales", "column": "August 29, 2026 (52 weeks)",
+                "source": "AZO_FY2026_10K#p161",
+            },
+            {
+                "role": "prior_period", "amount_usd": "18938717000", "scale": "thousands",
+                "row": "Net sales", "column": "August 30, 2025 (52 weeks)",
+                "source": "AZO_FY2026_10K#p161",
+            },
+        ],
+    }
+    result = {
+        "calculations": [{
+            "operation": "growth", "status": "verified", "unit": "%", "result": "7.39",
+            "formula": "(later - earlier) / earlier * 100", "period": "FY2025 to FY2026",
+            "inputs": [
+                {"source_id": "prior-sales", "value": "18938717000"},
+                {"source_id": "current-sales", "value": "20338555000"},
+            ],
+        }],
+        "sources": [
+            {
+                "id": "prior-sales", "document": "AZO_FY2026_10K", "page": 162,
+                "metric": "revenue", "unit": "USD", "original_scale": "thousands",
+                "end": "2025-08-30", "period": "FY2025",
+            },
+            {
+                "id": "current-sales", "document": "AZO_FY2026_10K", "page": 162,
+                "metric": "revenue", "unit": "USD", "original_scale": "thousands",
+                "end": "2026-08-29", "period": "FY2026",
+            },
+        ],
+    }
+    return label, result
+
+
+def test_growth_calculation_scoring_binds_prior_and_current_period_operands() -> None:
+    label, result = _growth_calculation_fixture()
+
+    assert _calculation_correct(label, result) is True
+
+
+def test_growth_calculation_scoring_rejects_swapped_operands_and_wrong_period() -> None:
+    label, result = _growth_calculation_fixture()
+    result["calculations"][0]["inputs"].reverse()
+    assert _calculation_correct(label, result) is False
+
+    label, result = _growth_calculation_fixture()
+    result["sources"][1]["end"] = "2025-08-30"
+    assert _calculation_correct(label, result) is False
+
+    label, result = _growth_calculation_fixture()
+    label["value"] = "7.40"
+    result["calculations"][0]["result"] = "7.40"
+    assert _calculation_correct(label, result) is False

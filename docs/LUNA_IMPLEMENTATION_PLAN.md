@@ -7,10 +7,10 @@
 | Task | Status | Evidence and remaining gate |
 |---|---|---|
 | T0 — Preserve baseline | **Complete** | The initial dirty baseline and untracked files were snapshotted under `.local/pre-luna-2026-11-22/`. Keep the unrelated local-model experiment files outside product commits. |
-| T1 — Remove PageIndex and fix regressions | **Complete** | PageIndex is removed from the active path; `statement` is the default and `dense` is a real control. The Walmart January header regression is fixed. Latest full suite: 704 passed, 6 skipped. |
+| T1 — Remove PageIndex and fix regressions | **Complete** | PageIndex is removed from the active path; `statement` is the default and `dense` is a real control. The Walmart January header regression is fixed. Latest full suite: 707 passed, 6 skipped. |
 | T2 — Comparable FinanceBench baseline | **Complete** | Label-free 60/45/45 workspaces, fingerprinted prediction receipts, scoring, and reports exist. The latest 60-question development replay remains 0/39 legacy numeric exact; report it plainly. |
-| T3 — Independent SEC inputs | **Inputs complete; independent review open** | Indexed label-free workspaces exist at `.local/release-20261220/acceptance/auto-zone-development-v6` and `.local/release-20261220/acceptance/pfgc-final-indexed-v1`. PFGC source hashes and the 72-CIK/94-document exposure draft are recorded. The reviewer still must verify historical exposure and freeze the final questions, gold, and rubric. |
-| T4 — Route-to-evidence losses | **Partial** | AutoZone development and PG/Cisco regression results are recorded. Fixed the Cisco FY2026 percentage case where an FY label omitted statement table identity despite both source cells being present. FinanceBench numeric quality remains an open issue. |
+| T3 — Independent SEC inputs | **Runtime inputs and indexes ready; independent review open** | Label-free indexes exist at `.local/release-20261220/acceptance/auto-zone-development-v6` and `.local/release-20261220/acceptance/pfgc-final-indexed-v1`. The PFGC index uses the staged source manifest and passed a load-only smoke. PFGC source hashes and the 72-CIK/94-document exposure draft are recorded. The reviewer still must verify historical exposure and freeze final questions, gold, and rubric. |
+| T4 — Route-to-evidence losses | **Partial** | Cisco FY2026 percentage retrieval is fixed. AutoZone r5 achieved 10/10 typed numeric, 4/4 calculations, and complete citations; four narrative claims await blinded review. Legacy numeric exact remains 6/10. FinanceBench numeric quality remains open. The AutoZone labels are provisional development labels. |
 | T5 — Retrieval ablation | **Deferred / optional** | Keep `statement` as the release default. Do not add FTS5 or reranking unless a paired validation result meets the promotion gate. |
 | T6 — Windows application lifecycle | **Partial** | The UI and CLI share `answer_question`. AutoZone's eight bilingual HTTP flows completed with expected dispositions, and runtime timeouts now emit a terminal NDJSON `error`. Remaining: client-disconnect verification, operator runbook, and lifecycle/rollback checks. |
 | T7 — Freeze and score | **Open; reviewer-dependent** | Do not run PFGC prediction or scoring until an independent reviewer signs the exposure review and freezes 10 bilingual intents, gold, and rubric. Then allow one final Groq 120B prediction run. |
@@ -31,6 +31,11 @@ If a separate production FastAPI deployment is intended, that application and it
 3. Obtain the independent reviewer’s exposure sign-off and frozen PFGC materials. Prediction processes receive only the label-free questions and freeze receipt.
 4. Freeze runtime, retrieval policy, prompt, scorer, and Groq model; run and score the PFGC final cohort once.
 5. Complete the clean-host Windows rehearsal and publish the demo, runbook, per-case report, and open limitations.
+
+The AutoZone growth-calculation scorer defect is fixed and regression-tested.
+The current r5 score is recorded in `IMPLEMENTATION_PROGRESS.md`. PFGC has an
+indexed, label-free runtime bundle already; do not rebuild it unless its source
+manifest changes. The independent reviewer gate remains open.
 
 ## Reproduction and validation
 

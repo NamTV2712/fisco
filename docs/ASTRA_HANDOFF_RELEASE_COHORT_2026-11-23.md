@@ -14,6 +14,15 @@ The CIK is absent from the 70-issuer exposure draft and the SEC submissions reco
 
 The local receipt at `.local/release-20261220/acceptance/pfgc-final-v1/runtime-inputs.json` binds the three PDFs and the dated Company Facts manifest. This source bundle precedes indexing. To reproduce an indexed workspace, use a fresh destination and the pinned Nomic model cache.
 
+The label-free indexed derivative is already available at
+`.local/release-20261220/acceptance/pfgc-final-indexed-v1`. Its runtime receipt
+records the same source-manifest hash
+(`sha256:b52ab2926d31d6b83d6895b4a1ce277b97db9ce6fdc26097ce3a63149557a920`)
+and Company Facts hash as the staged source bundle. A load-only smoke passed
+against this index. The bundle receipts declare that no QA questions or labels
+are included. Do not run an answer prediction or scorer on PFGC until the
+independent review and final freeze are complete.
+
 ```powershell
 uv run --locked python -m scripts.prepare_release_acceptance --cohort final --bundle .local/release-20261220/acceptance/pfgc-final-indexed-v1 --acquire --index
 ```

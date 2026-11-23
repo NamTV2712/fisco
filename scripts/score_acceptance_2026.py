@@ -7,7 +7,8 @@ import hashlib
 import json
 import re
 from collections import Counter
-from decimal import Decimal, InvalidOperation
+from datetime import datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from pathlib import Path
 
 from src.evaluation.answer_metrics import numeric_fact_signatures, score_numeric_answer
@@ -92,13 +93,81 @@ def _normalized_words(value: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", value.casefold()))
 
 
+def _expected_period_end(evidence: dict, label: dict) -> str | None:
+    period_end = evidence.get("period_end")
+    if period_end:
+        return str(period_end)
+    label_period = label.get("period", "")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", label_period):
+        return label_period
+    column = evidence.get("column", "")
+    match = re.search(r"\b([A-Z][a-z]+ \d{1,2}, \d{4})\b", column)
+    if match:
+        return datetime.strptime(match.group(1), "%B %d, %Y").date().isoformat()
+    return None
+
+
+def _expected_fiscal_period(evidence: dict) -> str | None:
+    period = evidence.get("period")
+    if isinstance(period, str) and period:
+        return period
+    column = evidence.get("column", "")
+    match = re.search(r"\b(?:FY)?(20\d{2})\b", column)
+    return f"FY{match.group(1)}" if match else None
+
+
+def _row_matches_evidence(evidence: dict, source: dict) -> bool:
+    expected_label = str(evidence.get("row") or "")
+    expected_row = " ".join(re.findall(r"[a-z0-9]+", expected_label.casefold()))
+    source_row = _normalized_words(str(source.get("row_label") or ""))
+    expected_words = _normalized_words(expected_label)
+    if expected_words and expected_words <= source_row:
+        return True
+
+    # The table extractor can expose the normalized concept without retaining
+    # the printed row label, as in AutoZone's "Net sales" / revenue row.
+    metric_aliases = {"net sales": {"revenue", "revenues"}}
+    metric_label = str(source.get("metric") or "")
+    source_metric = " ".join(re.findall(r"[a-z0-9]+", metric_label.casefold()))
+    return bool(expected_row and source_metric in metric_aliases.get(expected_row, set()))
+
+
+def _calculation_source_matches(
+    evidence: dict,
+    input_row: dict,
+    source: dict,
+    label: dict,
+    expected_value: Decimal,
+    expected_scale: str,
+) -> bool:
+    try:
+        if Decimal(input_row.get("value", "NaN")) != expected_value:
+            return False
+        page = int(source.get("page", 0))
+        source_locator = f"{source.get('document')}#p{page - 1}"
+        expected_period_end = _expected_period_end(evidence, label)
+        expected_period = _expected_fiscal_period(evidence)
+        return (
+            page > 0
+            and source_locator == evidence.get("source")
+            and _row_matches_evidence(evidence, source)
+            and source.get("unit") == "USD"
+            and source.get("original_scale") == expected_scale
+            and (expected_period_end is None or source.get("end") == expected_period_end)
+            and (expected_period is None or source.get("period") == expected_period)
+            and bool(source.get("period"))
+        )
+    except (InvalidOperation, TypeError, ValueError):
+        return False
+
+
 def _calculation_correct(label: dict, result: dict) -> bool | None:
-    """Check a percentage result and bind each operand to its labeled source cell."""
+    """Check percentage and growth calculations against their labeled source cells."""
     if label.get("kind") != "percent":
         return None
     try:
         expected_result = Decimal(label["value"])
-        expected_inputs = []
+        evidence_by_role = {}
         for item in label["evidence"]:
             if "raw_value_usd_millions" in item:
                 expected_value = Decimal(item["raw_value_usd_millions"]) * Decimal(1_000_000)
@@ -106,48 +175,66 @@ def _calculation_correct(label: dict, result: dict) -> bool | None:
             else:
                 expected_value = Decimal(item["amount_usd"])
                 expected_scale = item["scale"]
-            expected_inputs.append((item, expected_value, expected_scale))
-        calculations = [row for row in result.get("calculations", ()) if row.get("operation") == "percentage"]
-        if len(expected_inputs) != 2 or len(calculations) != 1:
+            role = item.get("role")
+            if role in evidence_by_role:
+                return False
+            evidence_by_role[role] = (item, expected_value, expected_scale)
+
+        if set(evidence_by_role) == {"numerator", "denominator"}:
+            operation = "percentage"
+            ordered_roles = ("numerator", "denominator")
+            expected_formula = "numerator / denominator × 100"
+        elif set(evidence_by_role) == {"current_period", "prior_period"}:
+            operation = "growth"
+            ordered_roles = ("prior_period", "current_period")
+            expected_formula = "(later - earlier) / earlier * 100"
+        else:
+            return False
+
+        calculations = [row for row in result.get("calculations", ()) if row.get("operation") == operation]
+        if len(evidence_by_role) != 2 or len(calculations) != 1:
             return False
         calculation = calculations[0]
         if (calculation.get("status") != "verified" or calculation.get("unit") != "%"
-                or calculation.get("formula") != "numerator / denominator × 100"
+                or calculation.get("formula") != expected_formula
                 or Decimal(calculation.get("result", "NaN")) != expected_result):
             return False
+
         inputs = list(calculation.get("inputs", ()))
         if len(inputs) != 2:
             return False
         sources = {item.get("id"): item for item in result.get("sources", ()) if item.get("id")}
 
-        for evidence, expected_value, expected_scale in expected_inputs:
-            matched_index = None
-            for index, input_row in enumerate(inputs):
-                if Decimal(input_row.get("value", "NaN")) != expected_value:
-                    continue
-                source = sources.get(input_row.get("source_id"))
-                if source is None:
-                    continue
-                source_locator = f"{source.get('document')}#p{source.get('page', 0) - 1}"
-                expected_words = _normalized_words(evidence.get("row", ""))
-                source_words = _normalized_words(source.get("row_label", ""))
-                expected_period_end = evidence.get("period_end")
-                if expected_period_end is None and re.fullmatch(r"\d{4}-\d{2}-\d{2}", label.get("period", "")):
-                    expected_period_end = label["period"]
-                if (source_locator != evidence.get("source")
-                        or not expected_words <= source_words
-                        or source.get("unit") != "USD"
-                        or source.get("original_scale") != expected_scale
-                        or (expected_period_end is not None and source.get("end") != expected_period_end)
-                        or not source.get("period")
-                        or calculation.get("period") != source.get("period")):
-                    continue
-                matched_index = index
-                break
-            if matched_index is None:
+        matched_sources = []
+        matched_values = []
+        for role, input_row in zip(ordered_roles, inputs, strict=True):
+            evidence, expected_value, expected_scale = evidence_by_role[role]
+            source = sources.get(input_row.get("source_id"))
+            if source is None or not _calculation_source_matches(
+                evidence, input_row, source, label, expected_value, expected_scale,
+            ):
                 return False
-            inputs.pop(matched_index)
-        return True
+            matched_sources.append(source)
+            matched_values.append(expected_value)
+
+        with localcontext() as context:
+            context.prec = 50
+            if operation == "percentage":
+                if (matched_sources[0].get("period") != matched_sources[1].get("period")
+                        or calculation.get("period") != matched_sources[0].get("period")
+                        or matched_values[1] == 0):
+                    return False
+                unrounded_result = matched_values[0] / matched_values[1] * Decimal(100)
+            else:
+                first_period, second_period = (source.get("period") for source in matched_sources)
+                if (first_period == second_period
+                        or calculation.get("period") != f"{first_period} to {second_period}"
+                        or matched_values[0] == 0):
+                    return False
+                unrounded_result = (matched_values[1] - matched_values[0]) / matched_values[0] * Decimal(100)
+            quantum = Decimal(1).scaleb(expected_result.as_tuple().exponent)
+            recomputed_result = unrounded_result.quantize(quantum, rounding=ROUND_HALF_UP)
+        return recomputed_result == expected_result
     except (InvalidOperation, TypeError, ValueError):
         return False
 
