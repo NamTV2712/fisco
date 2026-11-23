@@ -10,7 +10,7 @@ from src.decision.models import CoverageStatus, EvidenceFact, EvidenceFinding, M
 
 
 _FORWARD = re.compile(r"\bas (?:a )?(?:percentage|percent|%) of\b", re.I)
-_REVERSE = re.compile(r"\bwhat (?:percentage|percent) of\b", re.I)
+_REVERSE = re.compile(r"\b(?:(?:what|how much)\s+(?:percentage|percent)) of\b", re.I)
 
 
 def requests_percentage(question: str) -> bool:

@@ -1,6 +1,6 @@
 # Implementation progress
 
-Updated: 2026-11-14<br>
+Updated: 2026-11-23<br>
 Branch: `main`<br>
 Remote: `origin` (`https://github.com/NamTV2712/filingscope.git`)<br>
 Deployment: none; explicitly out of scope
@@ -492,7 +492,7 @@ financial facts or final release decisions.
 | M1 — One end-to-end runtime | **Partial** | HTTP and CLI call the shared `answer_question` path. One English numeric case matched across browser/API and CLI and opened the cited PDF page. `demo.ps1` exists and has been syntax-checked; a clean Windows setup and launcher rerun without rebuilding valid assets are not verified yet. |
 | M2 — Retrieval and evidence reading | **Partial** | The existing statement-aware dense retriever, SEC Company Facts path, table reader, financial reasoner, and verifier are active. PageIndex-only and fused retrieval were measured as experiments and did not beat dense; the demo now uses `statement`. The four user flows are not yet all verified. |
 | M3 — Bilingual user experience | **Partial** | English/Vietnamese selection, Groq GPT-OSS 120B translation, dynamic filing examples, evidence cards, and refusal statuses exist. The latest internal 12-case run did not cover narrative questions and did not test all four flows in both languages. Offline completion of every AI-assisted language path is intentionally not claimed because the user excluded local Qwen. |
-| M4 — Locked benchmark and handoff | **Not met** | The Groq 120B FinanceBench answer replay returned 69/150 answers and got 4/116 exact numeric answers (3.45%) on the A0 path. The latest internal PG/Cisco cohort scored 8/8 exact values, 8/8 accessions, 8/8 required pages, and 4/4 correct abstentions, but it was used during runtime work and contains no narrative flow. The planned independent two-10-K, 40-query bilingual cohort, frozen source review, clean-checkout launcher run, and final reproducible report remain open. |
+| M4 — Locked benchmark and handoff | **Not met** | The historical Groq 120B FinanceBench answer replay returned 69/150 answers and got 4/116 exact numeric answers (3.45%) on the A0 path. The latest internal PG/Cisco replay is 8/8 typed numeric, 2/2 calculations, 8/8 accessions, 8/8 required pages, and 4/4 correct abstentions; legacy all-number exact is 6/8 because valid calculation operands are also counted. This cohort was used during runtime work and is not independent acceptance. The planned independent two-10-K, 40-query bilingual cohort, frozen source review, clean-checkout launcher run, and final reproducible report remain open. |
 
 The eligible status is **M0 complete, M1–M3 partial, M4 not met**. This is
 progress toward a local demo release, not a production deployment or a claim
@@ -502,13 +502,11 @@ multi-user production after the December demo.
 
 ### Current evaluation evidence
 
-- The latest internal PG/Cisco score is
-  `.local/acceptance-2026-dense-tree-groq-120b-v6-score.json`: 8/8 exact numeric
-  values, 8/8 correct filing accessions, 8/8 required PDF pages, and 4/4
-  correct abstentions. Coverage is 8/12 (66.7%), p50/p95 is 141/2,034 ms, and
-  answer generation used zero Groq calls; six VI↔EN translation calls cost an
-  estimated $0.00105270. The 12 cases are an internal regression cohort, not
-  independent acceptance evidence.
+- The prior internal PG/Cisco score is
+  `.local/acceptance-2026-dense-tree-groq-120b-v6-score.json`. The latest
+  replay is documented under the 2026-11-23 checkpoint below and supersedes it
+  for current code. Both are internal regression evidence, not independent
+  acceptance.
 - Older files under `data/acceptance-2026-v2/score-groq-120b*.json` are stale
   runs. They include a 0/8 strict-source result from before the PDF-page source
   fixes. Do not treat those as the latest score; the v6 artifact above is the
@@ -616,8 +614,44 @@ outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
   70-issuer exposure draft, which still needs reviewer verification. A
   label-free workspace builder now creates no questions or scoring files.
   Independent questions, labels, and predictions have not been produced.
-- Full-suite status after the slash-date and benchmark-fingerprint additions: 666 passed, 3 skipped;
-  Ruff, configured mypy, `git diff --check`, and `scripts.run_offline_checks`
-  passed. The three skips are missing local companion/raw AAPL and MSFT
-  fixtures. Clean-Windows launch, independent acceptance and the four
-  bilingual UI flows remain open.
+- The earlier full-suite status after slash-date and benchmark-fingerprint
+  additions was 666 passed, 3 skipped. A fresh post-change run and remaining
+  work are recorded below.
+
+## Regression and scorer follow-up — 2026-11-23
+
+- A fresh, label-free PG/Cisco FY2026 replay used `statement`, Groq
+  `openai/gpt-oss-120b`, and one prediction worker. Its immutable receipt is
+  `.local/release-20261220/regression/pg-cisco-groq120b-2026-11-23-r5.jsonl`,
+  SHA-256
+  `3d15547c4a5beda5582d4224c501f83320fb4ded47055574f60cb982931b83c1`.
+  The separate score is
+  `.local/release-20261220/regression/pg-cisco-groq120b-score-2026-11-23-r5.json`.
+- Score: **8/8 typed numeric values**, **2/2 calculations** with both operand
+  cells, same-period units and formula, **8/8 filing accessions**, **8/8
+  required physical pages**, and **4/4 correct abstentions**. Coverage is
+  8/12. p50/p95 was 65.636/2,518.965 ms. Groq made six translation calls,
+  zero answer-generation calls, and the reported translation estimate was
+  $0.00127455. This is a regression cohort, not independent acceptance.
+- The legacy all-number exact metric is **6/8** because percentage answers
+  include the two correct operands as well as the percentage result. The
+  scorer now reports legacy exact, typed numeric value, and calculation
+  accuracy separately, and checks calculation input values against labeled
+  source rows. It accepts v2 benchmark receipts only after validating each
+  answer checksum and the final completion marker; legacy v1 receipts remain
+  readable. Labels were exposed only to the separate scoring process.
+- The Cisco Vietnamese percentage question had been translated as “how much
+  percent of”, which the parser treated as two independent lookups. The
+  percentage parser now binds that wording to numerator and denominator, and
+  the regression test covers the translated phrasing. Earlier partial runs
+  also showed Groq using all 512 translation tokens for reasoning and returning
+  no final text. The translator limit is now 2,048 tokens; the complete r5
+  run localized the multi-line calculation answer successfully.
+- Fresh verification: **690 passed, 3 skipped**; Ruff passed; configured
+  mypy passed; `scripts.run_offline_checks` passed with deterministic claim
+  and citation accuracy both 1.0. The three skips are missing local
+  companion/raw AAPL and MSFT fixtures.
+- This does not change the 0/39 legacy numeric exact result on the latest
+  60-question FinanceBench development candidate or establish broad quality.
+  Independent acceptance, the four bilingual UI flows, clean Windows setup,
+  and release rehearsal remain open.

@@ -163,3 +163,17 @@ def test_routed_percentage_validates_both_source_cells_and_withholds_incompatibl
     assert graph.run(QUESTION.replace("total assets", "total assets in euros")).status != "VERIFIED"
     zero = {**FILING, "text": TABLE.replace("$ 90   $ 100", "$ 90   $ 0")}
     assert SpecialistResearchGraph(router=router, retriever=PageRetriever(zero)).run(QUESTION).status != "VERIFIED"
+
+
+def test_routed_percentage_recognizes_translated_how_much_percent_wording():
+    translated_question = (
+        "As of December 31, 2024, how much percent of Example Corporation's total assets "
+        "was cash and cash equivalents?"
+    )
+    router = ComplexityRouter(CorpusMap.from_chunks([FILING]))
+    graph = SpecialistResearchGraph(router=router, retriever=PageRetriever(FILING))
+
+    result = graph.run(translated_question)
+
+    assert result.status == "VERIFIED", result
+    assert "represented 25.00% of total assets" in result.answer
