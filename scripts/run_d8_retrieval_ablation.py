@@ -272,6 +272,11 @@ def score(args: argparse.Namespace) -> None:
     ]
     groups: dict[str, list[str]] = {split: list(by_case)}
     groups["overall"] = list(by_case)
+    retrieval_called_ids = [
+        case_id for case_id in by_case if cases[case_id]["retrieval_latency_ms"] > 0
+    ]
+    if retrieval_called_ids:
+        groups["retrieval_called"] = retrieval_called_ids
     summary = {}
     for group, ids in groups.items():
         call_latencies = [
@@ -294,7 +299,8 @@ def score(args: argparse.Namespace) -> None:
             **{name: mean(by_case[case_id][name] for case_id in ids) for name in metric_names},
         }
     result = {
-        "schema": "filingscope-d8-retrieval-score-v1",
+        "schema": "filingscope-d8-retrieval-score-v2",
+        "scorer_sha256": sha256_file(Path(__file__)),
         "predictions_sha256": sha256_file(args.predictions),
         "labels_sha256": sha256_file(labels_path),
         "workspace_sha256": manifest["workspace_sha256"],
@@ -314,6 +320,34 @@ def score(args: argparse.Namespace) -> None:
     print(json.dumps({"output": str(args.output), "sha256": sha256_file(args.output), "groups": summary}))
 
 
+def _comparison_case_ids(
+    baseline_cases: dict[str, dict[str, Any]],
+    challenger_cases: dict[str, dict[str, Any]],
+    population: str,
+) -> list[str]:
+    baseline_ids = set(baseline_cases)
+    challenger_ids = set(challenger_cases)
+    if baseline_ids != challenger_ids:
+        raise ValueError("Paired retrieval scores do not cover identical cases")
+    if population == "all":
+        return sorted(baseline_ids)
+    if population != "retrieval_called":
+        raise ValueError(f"Unknown retrieval comparison population: {population}")
+    baseline_retrieved = {
+        case_id for case_id in baseline_ids
+        if baseline_cases[case_id]["retrieval_latency_ms"] > 0
+    }
+    challenger_retrieved = {
+        case_id for case_id in challenger_ids
+        if challenger_cases[case_id]["retrieval_latency_ms"] > 0
+    }
+    if baseline_retrieved != challenger_retrieved:
+        raise ValueError("Paired retrieval policies have different retrieval-called populations")
+    if not baseline_retrieved:
+        raise ValueError("The retrieval-called comparison population is empty")
+    return sorted(baseline_retrieved)
+
+
 def compare(args: argparse.Namespace) -> None:
     baseline = json.loads(args.baseline.read_bytes())
     challenger = json.loads(args.challenger.read_bytes())
@@ -322,9 +356,8 @@ def compare(args: argparse.Namespace) -> None:
             raise ValueError(f"Paired retrieval scores differ in {key}")
     if baseline.get("retrieval_policy") == challenger.get("retrieval_policy"):
         raise ValueError("A retrieval ablation requires two different policies")
-    common_ids = sorted(set(baseline["cases"]) & set(challenger["cases"]))
-    if len(common_ids) != len(baseline["cases"]) or len(common_ids) != len(challenger["cases"]):
-        raise ValueError("Paired retrieval scores do not cover identical cases")
+    population = getattr(args, "population", "all")
+    common_ids = _comparison_case_ids(baseline["cases"], challenger["cases"], population)
     clusters = sorted({baseline["cases"][case_id]["company"] for case_id in common_ids})
     deltas = {
         metric: {case_id: challenger["cases"][case_id][metric] - baseline["cases"][case_id][metric]
@@ -353,11 +386,13 @@ def compare(args: argparse.Namespace) -> None:
             ],
         }
     result = {
-        "schema": "filingscope-d8-retrieval-paired-comparison-v1",
+        "schema": "filingscope-d8-retrieval-paired-comparison-v2",
         "baseline_policy": baseline["retrieval_policy"],
         "challenger_policy": challenger["retrieval_policy"],
+        "population": population,
         "split": baseline["split"],
         "case_count": len(common_ids),
+        "full_case_count": len(baseline["cases"]),
         "issuer_cluster_count": len(clusters),
         "bootstrap_resamples": args.bootstrap_resamples,
         "seed": args.seed,
@@ -394,6 +429,10 @@ def main() -> None:
     paired.add_argument("--challenger", type=Path, required=True)
     paired.add_argument("--bootstrap-resamples", type=int, default=10_000)
     paired.add_argument("--seed", type=int, default=20261123)
+    paired.add_argument(
+        "--population", choices=("all", "retrieval_called"), default="all",
+        help="Compare all questions (including unrouted zeros) or only questions that invoked retrieval",
+    )
     paired.add_argument("--output", type=Path, required=True)
     paired.set_defaults(func=compare)
     args = parser.parse_args()

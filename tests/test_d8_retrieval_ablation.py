@@ -1,4 +1,11 @@
-from scripts.run_d8_retrieval_ablation import _merged_pages, _ndcg, _percentile
+import pytest
+
+from scripts.run_d8_retrieval_ablation import (
+    _comparison_case_ids,
+    _merged_pages,
+    _ndcg,
+    _percentile,
+)
 
 
 def test_retrieval_ablation_page_merge_interleaves_query_slots_and_deduplicates_pages():
@@ -31,3 +38,25 @@ def test_retrieval_latency_percentiles_use_nearest_rank_and_exclude_no_call_rows
     assert _percentile(calls, 0.50) == 5.0
     assert _percentile(calls, 0.95) == 10.0
     assert _percentile([], 0.95) == 0.0
+
+
+def test_retrieval_called_population_excludes_questions_without_retrieval():
+    baseline = {
+        "retrieved": {"retrieval_latency_ms": 10.0},
+        "not_routed": {"retrieval_latency_ms": 0.0},
+    }
+    challenger = {
+        "retrieved": {"retrieval_latency_ms": 11.0},
+        "not_routed": {"retrieval_latency_ms": 0.0},
+    }
+
+    assert _comparison_case_ids(baseline, challenger, "all") == ["not_routed", "retrieved"]
+    assert _comparison_case_ids(baseline, challenger, "retrieval_called") == ["retrieved"]
+
+
+def test_retrieval_called_population_requires_identical_route_execution():
+    baseline = {"question": {"retrieval_latency_ms": 10.0}}
+    challenger = {"question": {"retrieval_latency_ms": 0.0}}
+
+    with pytest.raises(ValueError, match="different retrieval-called populations"):
+        _comparison_case_ids(baseline, challenger, "retrieval_called")
