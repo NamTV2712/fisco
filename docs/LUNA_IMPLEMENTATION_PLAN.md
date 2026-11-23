@@ -35,7 +35,10 @@ If a separate production FastAPI deployment is intended, that application and it
 The AutoZone growth-calculation scorer defect is fixed and regression-tested.
 The current r5 score is recorded in `IMPLEMENTATION_PROGRESS.md`. PFGC has an
 indexed, label-free runtime bundle already; do not rebuild it unless its source
-manifest changes. The independent reviewer gate remains open.
+manifest changes. The independent reviewer gate remains open. The T6 choice
+between explicit startup bundle selection and atomic pointer promotion is
+handed to Astra in
+[`ASTRA_HANDOFF_BUNDLE_LIFECYCLE_2026-11-23.md`](ASTRA_HANDOFF_BUNDLE_LIFECYCLE_2026-11-23.md).
 
 ## Reproduction and validation
 

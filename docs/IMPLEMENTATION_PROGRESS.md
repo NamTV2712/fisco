@@ -954,3 +954,5 @@ benchmark outputs remain under `.local/m0-financebench/` and
   internal PG/Cisco bundle without a bundle-path parameter, and the clean-host
   install, interrupted update/restore and browser-driven acceptance run remain
   open. No runtime behavior changed in this documentation slice.
+- The remaining bundle promotion/rollback architecture choice is captured for
+  Astra in [the lifecycle handoff](ASTRA_HANDOFF_BUNDLE_LIFECYCLE_2026-11-23.md).
