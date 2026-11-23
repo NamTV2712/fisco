@@ -1103,3 +1103,44 @@ benchmark outputs remain under `.local/m0-financebench/` and
   remains the release default until Astra decides sequencing and a candidate
   passes the paired validation and answer-level gates. PFGC final data remains
   sealed.
+
+## FinanceBench answer-scale and scoring follow-up — 2026-11-23
+
+- Commit `5f782ec` records explicit requested thousand/million/billion scales
+  in `QuestionRequirements` and formats deterministic financial facts and
+  absolute differences in the requested display scale. A Netflix FY2017 smoke
+  now returns `USD 5,466.312 million` from the filing row `5,466,312` in
+  thousands. This is one regression smoke, not a quality claim.
+- Commit `0f83094` fixes `score-public` comparing one-based public PDF page
+  numbers with zero-based FinanceBench gold page indices. The same 60-question
+  prediction file changed average final-source page recall from 0.0583 to
+  0.2750 and full gold-page coverage from 3/60 to 16/60. The scorer now emits
+  schema v2 or later; old v1 page scores are invalid.
+- Commit `4eec431` adds `requested_unit_numeric_exact` without changing legacy
+  numeric exact. On the fresh FinanceBench development run the legacy metric
+  remains 0/39 overall and 0/8 for released numeric answers; requested-unit
+  numeric exact is 2/39 and 2/8. The new metric is deterministic and not a
+  blinded quality judgment. The Costco FY2021 and Nike FY2019 numeric outputs
+  match gold in requested display units; Netflix FY2017 differs from public
+  gold by 0.312 million and remains unmatched.
+- The fresh run produced 10 `VERIFIED`, 17 `ABSTAIN`, and 33 `UNSUPPORTED`
+  cases. Answer coverage is 10/60. It used `statement` and Groq
+  `openai/gpt-oss-120b`, with one provider call. No PFGC final questions,
+  labels, predictions or scores were accessed.
+- The cold smoke exposed an embedding provenance gap: the pinned Nomic
+  model/config revision references custom code from `nomic-ai/nomic-bert-2048`,
+  but `Embedder` passes `trust_remote_code=True` without a separate
+  `code_revision`. The current cache resolved external code commit
+  `7710840340a098cfb869c4f65e87cf2b1b70caca`. The first load also downloaded
+  about 547 MB of weights. Pinning the code revision and adding its hashes to
+  manifests requires a decision on whether the frozen vectors share the same
+  historical code.
+- Validation after these changes: tracked Python tests **737 passed, 6
+  skipped**; `scripts.run_offline_checks` **743 passed, 6 skipped** with
+  deterministic claim/citation metrics **1.0 / 1.0**; Ruff and configured
+  mypy passed. Graphify was refreshed. A clean-host Windows rehearsal remains
+  open.
+- The full English decision package is
+  [ASTRA_REVIEW_FOLLOWUP_2026-11-23.md](ASTRA_REVIEW_FOLLOWUP_2026-11-23.md).
+  The `statement` default remains; Hybrid and Cross-Encoder answer-level arms
+  are not newly evaluated. PFGC remains sealed pending reviewer freeze.
