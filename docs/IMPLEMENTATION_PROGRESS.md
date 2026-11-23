@@ -740,3 +740,10 @@ outputs are under `.local/m0-financebench/` and `.local/m2-financebench/`.
   score. Do not run the one-time final Groq prediction until the independent
   reviewer verifies exposure and freezes the 10 bilingual intents, gold and
   rubric. The 70-issuer exposure inventory is still a draft.
+- The indexed PFGC final runtime bundle also loaded successfully in
+  load-only mode. UI, static assets and workspace endpoints returned HTTP 200;
+  the workspace contained PFGC plus the PG/Cisco distractors. No answer request
+  was sent, no provider run was enabled, and no question/label/gold/rubric files
+  were present. Receipt:
+  `.local/release-20261220/regression/pfgc-final-load-only-smoke-2026-11-23.json`,
+  SHA-256 `98f822b484dd995f7d09030c96f7db72b743b73569515567ca0a6658a8ba2c89`.
