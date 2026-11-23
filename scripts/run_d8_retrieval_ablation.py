@@ -108,7 +108,7 @@ def predict(args: argparse.Namespace) -> None:
             route = runtime.graph.router.route(
                 row["question"], source_inventory=runtime.graph.source_inventory,
             )
-            tasks = []
+            tasks: list[dict[str, Any]] = []
             plan = route.research_plan
             if route.selected_path.value != "UNSUPPORTED" and plan is not None:
                 for task in plan.tasks:
@@ -152,7 +152,7 @@ def predict(args: argparse.Namespace) -> None:
                 "planned_retrieval_calls": route.planned_retrieval_calls,
                 "actual_probe_calls": len(tasks),
                 "tasks": tasks,
-                "retrieval_latency_ms": round(sum(task["latency_ms"] for task in tasks), 3),
+                "retrieval_latency_ms": round(sum(float(task["latency_ms"]) for task in tasks), 3),
                 "latency_ms": round((perf_counter() - started) * 1000, 3),
             }
             _append(stream, record, record_digest)
@@ -211,6 +211,14 @@ def _ndcg(ranked: list[tuple[str, int]], gold: set[tuple[str, int]], k: int) -> 
     return dcg / ideal if ideal else 0.0
 
 
+def _percentile(values: list[float], percentile: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    index = min(len(ordered) - 1, max(0, math.ceil(percentile * len(ordered)) - 1))
+    return ordered[index]
+
+
 def score(args: argparse.Namespace) -> None:
     runtime_dir = args.workspace.resolve()
     root = runtime_dir.parent
@@ -264,21 +272,27 @@ def score(args: argparse.Namespace) -> None:
     ]
     groups: dict[str, list[str]] = {split: list(by_case)}
     groups["overall"] = list(by_case)
-    summary = {
-        group: {
+    summary = {}
+    for group, ids in groups.items():
+        call_latencies = [
+            float(task["latency_ms"])
+            for case_id in ids for task in cases[case_id]["tasks"]
+        ]
+        retrieved_cases = [by_case[case_id]["retrieval_latency_ms"] for case_id in ids
+                           if by_case[case_id]["retrieval_latency_ms"] > 0]
+        request_latencies = [by_case[case_id]["request_probe_latency_ms"] for case_id in ids]
+        summary[group] = {
             "n": len(ids),
-            "retrieval_p50_ms": sorted(by_case[case_id]["retrieval_latency_ms"] for case_id in ids)[len(ids) // 2],
-            "retrieval_p95_ms": sorted(by_case[case_id]["retrieval_latency_ms"] for case_id in ids)[
-                min(len(ids) - 1, math.ceil(0.95 * len(ids)) - 1)
-            ],
-            "request_probe_p95_ms": sorted(by_case[case_id]["request_probe_latency_ms"] for case_id in ids)[
-                min(len(ids) - 1, math.ceil(0.95 * len(ids)) - 1)
-            ],
+            "retrieval_question_count": len(retrieved_cases),
+            "retrieval_call_count": len(call_latencies),
+            "retrieval_call_p50_ms": _percentile(call_latencies, 0.50),
+            "retrieval_call_p95_ms": _percentile(call_latencies, 0.95),
+            "per_question_retrieval_p50_ms": _percentile(retrieved_cases, 0.50),
+            "per_question_retrieval_p95_ms": _percentile(retrieved_cases, 0.95),
+            "request_probe_p95_ms": _percentile(request_latencies, 0.95),
             "unsupported_route_count": sum(by_case[case_id]["route"] == "UNSUPPORTED" for case_id in ids),
             **{name: mean(by_case[case_id][name] for case_id in ids) for name in metric_names},
         }
-        for group, ids in groups.items()
-    }
     result = {
         "schema": "filingscope-d8-retrieval-score-v1",
         "predictions_sha256": sha256_file(args.predictions),
