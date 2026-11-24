@@ -302,6 +302,10 @@ def test_unmodeled_geographic_revenue_scope_is_not_a_consolidated_lookup():
     questions = (
         "How much revenue did AutoZone report from European operations in FY2026?",
         "What is AutoZone's reported revenue FY2026 from its operations in Europe?",
+        "For Pfizer, which geographic region had the biggest drop in Q22023 year over year revenues "
+        "(on a percentage basis)?",
+        "Which region had the largest year-over-year drop in Pfizer revenues for Q2 2023?",
+        "How did Pfizer's revenue change across geographic regions in FY2023?",
     )
     for question in questions:
         requirements = extractor.extract(question)
