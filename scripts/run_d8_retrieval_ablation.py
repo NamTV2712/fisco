@@ -13,8 +13,12 @@ from statistics import mean
 from time import perf_counter
 from typing import Any
 
-from configs.financebench import P1_PAGE_CACHE, P1_RUN
+from configs.financebench import (
+    P1_EMBEDDING_CODE_REPOSITORY, P1_EMBEDDING_CODE_REVISION, P1_EMBEDDING_REVISION,
+    P1_PAGE_CACHE, P1_RUN,
+)
 from src.retrieval.canonical_json import canonical_json_bytes, canonical_sha256, sha256_file
+from src.retrieval.embedder import MODEL_NAME as EMBEDDING_MODEL_NAME
 from src.retrieval.frozen_dense import RETRIEVAL_POLICIES
 from src.retrieval.retrieval_timing import STAGE_KEYS, RetrievalTimingRecorder
 from src.runtime.financebench_workspace import load_financebench_runtime
@@ -93,6 +97,10 @@ def predict(args: argparse.Namespace) -> None:
         "index_id": runtime.index_id,
         "input_sha256": runtime.input_sha256,
         "questions_sha256": sha256_file(args.questions),
+        "embedding_model_id": EMBEDDING_MODEL_NAME,
+        "embedding_model_revision": P1_EMBEDDING_REVISION,
+        "embedding_code_repository": P1_EMBEDDING_CODE_REPOSITORY,
+        "embedding_code_revision": P1_EMBEDDING_CODE_REVISION,
         "retrieval_policy": runtime.retrieval_policy,
         "retrieval_manifest_sha256": runtime.retrieval_manifest_sha256,
         "reranker_model_id": runtime.reranker_model_id,

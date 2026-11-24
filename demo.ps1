@@ -17,7 +17,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 uv run --locked python -c "from configs.settings import settings; assert settings.groq_api_key.get_secret_value(), 'Set GROQ_API_KEY in the environment or .env.'"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-uv run --locked python -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); from configs.financebench import P1_EMBEDDING_REVISION; from src.retrieval.embedder import Embedder; Embedder(device='cpu', revision=P1_EMBEDDING_REVISION).embed_query('annual financial statements')"
+uv run --locked python -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); from configs.financebench import P1_EMBEDDING_CODE_REVISION, P1_EMBEDDING_REVISION; from src.retrieval.embedder import Embedder; Embedder(device='cpu', revision=P1_EMBEDDING_REVISION, code_revision=P1_EMBEDDING_CODE_REVISION).embed_query('annual financial statements')"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $env:HF_HUB_OFFLINE = '1'

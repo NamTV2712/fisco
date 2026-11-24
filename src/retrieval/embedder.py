@@ -11,6 +11,9 @@ from sentence_transformers import SentenceTransformer
 logger = logging.getLogger(__name__)
 
 MODEL_NAME = "nomic-ai/nomic-embed-text-v1.5"
+PINNED_MODEL_REVISION = "e9b6763023c676ca8431644204f50c2b100d9aab"
+CODE_REPOSITORY = "nomic-ai/nomic-bert-2048"
+PINNED_CODE_REVISION = "7710840340a098cfb869c4f65e87cf2b1b70caca"
 DOCUMENT_PREFIX = "search_document: "
 QUERY_PREFIX = "search_query: "
 AUTO_DEVICE = "auto"
@@ -29,24 +32,35 @@ class Embedder:
         model_name: str = MODEL_NAME,
         device: str = AUTO_DEVICE,
         revision: str | None = None,
+        code_revision: str | None = None,
     ):
         self.device = resolve_torch_device(device)
         self.model_name = model_name
         self.model_revision = revision
+        resolved_code_revision = (
+            PINNED_CODE_REVISION
+            if code_revision is None and model_name == MODEL_NAME
+            else code_revision
+        )
+        self.code_revision = resolved_code_revision
         self.normalize_embeddings = False
         self.embedding_dtype = "float32"
         logger.info(
-            "Loading embedding model: %s (revision=%s) on %s",
+            "Loading embedding model: %s (revision=%s, code_revision=%s) on %s",
             model_name,
             revision or "unversioned",
+            resolved_code_revision or "unversioned",
             self.device,
         )
-        self.model = SentenceTransformer(
-            model_name,
-            revision=revision,
-            trust_remote_code=True,
-            device=self.device,
-        )
+        kwargs: dict = {
+            "revision": revision,
+            "trust_remote_code": True,
+            "device": self.device,
+        }
+        if resolved_code_revision is not None:
+            kwargs["config_kwargs"] = {"code_revision": resolved_code_revision}
+            kwargs["model_kwargs"] = {"code_revision": resolved_code_revision}
+        self.model = SentenceTransformer(model_name, **kwargs)
         self.dimension = self.model.get_embedding_dimension()
         self.default_document_batch_size = 64 if self.device == "cuda" else 16
 

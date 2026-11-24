@@ -72,3 +72,38 @@ def test_embedder_passes_declared_normalization_policy_to_encode(monkeypatch) ->
 
     assert encode_calls[0][1]["normalize_embeddings"] is False
     assert encode_calls[1][1]["normalize_embeddings"] is False
+
+
+def test_embedder_pins_nomic_custom_code_revision_by_default(monkeypatch) -> None:
+    calls = []
+
+    class FakeSentenceTransformer:
+        def __init__(self, model_name, **kwargs):
+            calls.append((model_name, kwargs))
+
+        def get_embedding_dimension(self):
+            return 768
+
+    monkeypatch.setattr(embedder_module, "SentenceTransformer", FakeSentenceTransformer)
+    monkeypatch.setattr(embedder_module, "resolve_torch_device", lambda device: "cpu")
+
+    embedder = embedder_module.Embedder(
+        device="cpu",
+        revision=embedder_module.PINNED_MODEL_REVISION,
+    )
+
+    assert embedder.model_name == embedder_module.MODEL_NAME
+    assert embedder.model_revision == embedder_module.PINNED_MODEL_REVISION
+    assert embedder.code_revision == embedder_module.PINNED_CODE_REVISION
+    assert calls == [
+        (
+            embedder_module.MODEL_NAME,
+            {
+                "revision": embedder_module.PINNED_MODEL_REVISION,
+                "trust_remote_code": True,
+                "device": "cpu",
+                "config_kwargs": {"code_revision": embedder_module.PINNED_CODE_REVISION},
+                "model_kwargs": {"code_revision": embedder_module.PINNED_CODE_REVISION},
+            },
+        )
+    ]

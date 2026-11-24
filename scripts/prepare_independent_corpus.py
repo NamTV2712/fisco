@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from pydantic import Field, TypeAdapter
 
-from configs.financebench import P1_EMBEDDING_REVISION
+from configs.financebench import P1_EMBEDDING_CODE_REVISION, P1_EMBEDDING_REVISION
 from configs.offline_guard import offline_socket_guard
 from src.evaluation.benchmark_io import write_json_atomic
 from src.evaluation.company_facts_replay import CompanyFactsReplay
@@ -56,9 +56,11 @@ def _make_index(staging: Path, chunks: list[dict], embedder) -> tuple[str, str]:
 
     vector_path = index / "embedded_chunks.jsonl"
     _write_rows(vector_path, embedded_rows())
+    code_revision = getattr(embedder, "code_revision", None)
     embedding = {
         "corpus_fingerprint": fingerprint, "point_count": len(chunks),
         "embedding_model_id": embedder.model_name, "embedding_model_revision": embedder.model_revision,
+        **({"embedding_code_revision": code_revision} if code_revision is not None else {}),
         "vector_dimension": embedder.dimension, "document_prefix": "search_document: ",
         "normalize_embeddings": False, "compute_device": embedder.device,
         "embedded_file_sha256": sha256_file(vector_path),

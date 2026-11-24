@@ -11,7 +11,7 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
-from configs.financebench import P1_EMBEDDING_REVISION
+from configs.financebench import P1_EMBEDDING_CODE_REVISION, P1_EMBEDDING_REVISION
 from src.agent.complexity_router import ComplexityRouter
 from src.agent.specialist_graph import SpecialistResearchGraph
 from src.runtime.company_facts_replay import CompanyFactsReplay
@@ -84,6 +84,9 @@ def load_filing_runtime(
     embedding = json.loads(_read_pinned(index / "embedding_manifest.json", corpus.embedding_manifest_sha256))
     if embedding["embedding_model_id"] != MODEL_NAME or embedding["embedding_model_revision"] != P1_EMBEDDING_REVISION:
         raise ValueError("Filing bundle must use the pinned Nomic model and revision")
+    recorded_code_revision = embedding.get("embedding_code_revision")
+    if recorded_code_revision is not None and recorded_code_revision != P1_EMBEDDING_CODE_REVISION:
+        raise ValueError("Filing bundle must use the pinned Nomic custom code revision")
     if embedding.get("document_prefix", "search_document: ") != "search_document: " or embedding.get("normalize_embeddings", False):
         raise ValueError("Filing bundle must use the pinned document embedding protocol")
     _read_pinned(index / "corpus_chunks.jsonl", corpus.chunks_sha256)

@@ -137,6 +137,10 @@ def _manifest(
         "max_evidence_tokens": provider_limits.max_evidence_tokens,
     }
     from configs.end_to_end import PROMPT_VERSION
+    from configs.financebench import (
+        P1_EMBEDDING_CODE_REPOSITORY, P1_EMBEDDING_CODE_REVISION, P1_EMBEDDING_REVISION,
+    )
+    from src.retrieval.embedder import MODEL_NAME as EMBEDDING_MODEL_NAME
 
     return {
         "type": "manifest",
@@ -151,6 +155,10 @@ def _manifest(
         "index_manifest_sha256": sha256_file((p1_run or Path("data/financebench/runs") / index_id)
                                               / "index_manifest.json") if workspace_kind == "financebench" else index_sha,
         "embedding_manifest_sha256": p1_manifest.get("embedding_manifest_sha256"),
+        "embedding_model_id": EMBEDDING_MODEL_NAME,
+        "embedding_model_revision": P1_EMBEDDING_REVISION,
+        "embedding_code_repository": P1_EMBEDDING_CODE_REPOSITORY,
+        "embedding_code_revision": P1_EMBEDDING_CODE_REVISION,
         "page_cache_sha256": page_sha,
         "questions_sha256": sha256_file(questions),
         "questions_file": str(questions.resolve()),
