@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
+import warnings
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Iterable
 
-from bs4 import BeautifulSoup, Tag
+from bs4 import BeautifulSoup, Tag, XMLParsedAsHTMLWarning
 
 
 _WS_RE = re.compile(r"\s+")
@@ -90,7 +91,9 @@ def parse_sec_html_blocks(
 ) -> tuple[HtmlEvidenceBlock, ...]:
     """Parse an official SEC HTML filing or exhibit into explicit section-located blocks and tables."""
     html_text = html_bytes.decode("utf-8", errors="replace")
-    soup = BeautifulSoup(html_text, "lxml")
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+        soup = BeautifulSoup(html_text, "lxml")
     for junk in soup.find_all(["script", "style", "noscript"]):
         junk.decompose()
     for hidden in soup.find_all(re.compile(r"hidden$", re.I)):
@@ -298,26 +301,101 @@ def _sentence_is_accordion_or_sublimit(sentence: str) -> bool:
     return bool(_OPTIONAL_ACCORDION_RE.search(sentence) or _DRAWN_OR_SUBLIMIT_RE.search(sentence))
 
 
+_TERMINATED_FACILITY_RE = re.compile(
+    r"\bterminated\s+(?:the\s+|its\s+)?(?:USD|US\$|\$)\s*(?P<num>\d[\d,]*(?:\.\d+)?)\s*(?P<unit>billion|million|thousand)?\s+"
+    r"(?P<name>(?:five[- ]year|5[- ]year|364[- ]day)\s+(?:unsecured\s+)?(?:revolving\s+)?credit\s+(?:agreement|facility))",
+    re.I,
+)
+_ENTERED_FACILITY_RE = re.compile(
+    r"\bentered\s+into\s+(?:a\s+)?(?:new\s+)?(?:USD|US\$|\$)\s*(?P<num>\d[\d,]*(?:\.\d+)?)\s*(?P<unit>billion|million|thousand)?\s+"
+    r"(?P<name>(?:five[- ]year|5[- ]year|364[- ]day)\s+(?:unsecured\s+)?(?:revolving\s+)?credit\s+(?:agreement|facility))",
+    re.I,
+)
+
+
+def _facility_term_key(name: str) -> str:
+    low = name.casefold()
+    if "five" in low or "5" in low:
+        return "five_year"
+    if "364" in low:
+        return "364_day"
+    return "revolving"
+
+
 def extract_credit_facility_change(
     blocks: Iterable[HtmlEvidenceBlock],
     *,
     target_date: str | None = None,
     facility_qualifier: str | None = None,
 ) -> CreditFacilityChangeEvidence | None:
-    """Extract committed credit-facility increase (new - old) while excluding accordions, drawn amounts, and subfacilities."""
+    """Extract committed credit-facility increase (new - old) across single or paired paragraphs, excluding accordions/drawn/subfacilities."""
     qualifier_re = re.compile(facility_qualifier, re.I) if facility_qualifier else None
+    block_list = list(blocks)
 
-    for block in blocks:
+    # Pass 1: Paired terminated + entered paragraphs (standard SEC 8-K Item 8.01 format, e.g. PepsiCo May 30, 2023).
+    terminated_by_term: dict[str, tuple[Decimal, str, str, str | None, HtmlEvidenceBlock]] = {}
+    entered_by_term: dict[str, tuple[Decimal, str, str, str | None, HtmlEvidenceBlock, bool]] = {}
+
+    for block in block_list:
         text = block.text
         if "credit" not in text.casefold():
             continue
         if qualifier_re and not qualifier_re.search(text):
             continue
-        # Check sentence-level context so accordion sentences cannot masquerade as committed base capacity.
+        dates_in_block = {
+            f"{int(m.group('year')):04d}-{_MONTHS[m.group('month').casefold()]:02d}-{int(m.group('day')):02d}"
+            for m in _DATE_PHRASE_RE.finditer(text)
+        }
+        if target_date and target_date not in dates_in_block:
+            continue
+        eff = target_date or _normalize_date_phrase(text)
+        sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z])", text)
+        accordion_seen = any(_OPTIONAL_ACCORDION_RE.search(s) for s in sentences)
+        # Inspect first/non-accordion sentence for primary commitment entry/termination.
+        for sentence in sentences:
+            if _OPTIONAL_ACCORDION_RE.search(sentence):
+                continue
+            tm = _TERMINATED_FACILITY_RE.search(sentence)
+            if tm:
+                amt = _to_usd(tm.group("num"), tm.group("unit"))
+                if amt is not None:
+                    term = _facility_term_key(tm.group("name"))
+                    raw = f"USD {tm.group('num')} {tm.group('unit') or ''}".strip()
+                    terminated_by_term.setdefault(term, (amt, raw, tm.group("name"), eff, block))
+            em = _ENTERED_FACILITY_RE.search(sentence)
+            if em:
+                amt = _to_usd(em.group("num"), em.group("unit"))
+                if amt is not None:
+                    term = _facility_term_key(em.group("name"))
+                    raw = f"USD {em.group('num')} {em.group('unit') or ''}".strip()
+                    entered_by_term.setdefault(term, (amt, raw, em.group("name"), eff, block, accordion_seen))
+
+    for term, (new_usd, new_raw, fac_name, eff, new_block, acc_seen) in entered_by_term.items():
+        if term in terminated_by_term:
+            old_usd, old_raw, _, old_eff, _ = terminated_by_term[term]
+            return CreditFacilityChangeEvidence(
+                facility_name=fac_name,
+                effective_date=eff or old_eff,
+                old_commitment_usd=old_usd,
+                new_commitment_usd=new_usd,
+                increase_usd=new_usd - old_usd,
+                currency="USD",
+                old_raw=old_raw,
+                new_raw=new_raw,
+                source_block=new_block,
+                optional_accordion_excluded=acc_seen,
+            )
+
+    # Pass 2: Single-paragraph "from $X to $Y" or "new $Y replacing prior $X" phrasing.
+    for block in block_list:
+        text = block.text
+        if "credit" not in text.casefold():
+            continue
+        if qualifier_re and not qualifier_re.search(text):
+            continue
         sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z])", text)
         block_date = _normalize_date_phrase(text)
         if target_date and block_date and block_date != target_date:
-            # Allow multi-sentence paragraphs where target_date appears anywhere in the block.
             if target_date not in {
                 f"{int(m.group('year')):04d}-{_MONTHS[m.group('month').casefold()]:02d}-{int(m.group('day')):02d}"
                 for m in _DATE_PHRASE_RE.finditer(text)
@@ -328,7 +406,6 @@ def extract_credit_facility_change(
 
         accordion_seen = any(_OPTIONAL_ACCORDION_RE.search(s) for s in sentences)
 
-        # Pattern 1: explicit "from $X billion to $Y billion" in a non-accordion sentence.
         for sentence in sentences:
             if _sentence_is_accordion_or_sublimit(sentence):
                 continue
@@ -360,8 +437,6 @@ def extract_credit_facility_change(
                 optional_accordion_excluded=accordion_seen,
             )
 
-        # Pattern 2: "entered into a new Five-Year Credit Agreement ... $4.2 billion ... replaced prior $3.8 billion"
-        # Search across non-accordion clauses of the paragraph.
         non_accordion = " ".join(s for s in sentences if not _sentence_is_accordion_or_sublimit(s))
         m2 = _INCREASE_NEW_OLD_RE.search(non_accordion)
         if m2:
