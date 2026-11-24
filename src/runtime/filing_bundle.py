@@ -141,7 +141,7 @@ def load_filing_runtime(
     router = ComplexityRouter(CorpusMap.from_chunks(chunks, index_generation_id=corpus.index_id))
     ranker = FinancialStatementRanker(pages, router.extractor) if retrieval_policy != "dense" else None
     sparse_index = None
-    if retrieval_policy in {"hybrid_statement", "hybrid_statement_rerank"}:
+    if retrieval_policy in {"hybrid_statement", "hybrid_statement_rerank", "adaptive_no_rerank", "adaptive"}:
         sidecar_dir = (retrieval_sidecar_dir or index).resolve()
         if not sidecar_dir.is_relative_to(bundle) and retrieval_sidecar_dir is None:
             raise ValueError("The default sparse sidecar must be inside the verified filing bundle")
@@ -150,7 +150,7 @@ def load_filing_runtime(
             chunks_sha256=corpus.chunks_sha256, pages_sha256=corpus.pages_sha256,
         )
     reranker = None
-    if retrieval_policy in {"statement_rerank", "hybrid_statement_rerank"}:
+    if retrieval_policy in {"statement_rerank", "hybrid_statement_rerank", "adaptive"}:
         from sentence_transformers import CrossEncoder
 
         reranker = CrossEncoder(CROSS_ENCODER_MODEL, revision=CROSS_ENCODER_REVISION, device="cpu")

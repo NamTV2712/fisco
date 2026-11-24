@@ -25,8 +25,10 @@ CROSS_ENCODER_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 CROSS_ENCODER_REVISION = "233902d25c440f23af6f7d6e94d2946bac0bee0a"
 RETRIEVAL_POLICIES = frozenset({
     "statement", "dense", "statement_rerank", "hybrid_statement", "hybrid_statement_rerank",
+    "adaptive_no_rerank", "adaptive",
 })
 RERANK_POOL_SIZE = 20
+ADAPTIVE_RERANK_LIMIT = 8
 HYBRID_DENSE_CANDIDATES = 100
 HYBRID_SPARSE_CANDIDATES = 20
 
@@ -127,6 +129,9 @@ class FrozenDenseRetriever:
                 "dense_pool_size": timing.get("dense_pool_size", 0),
                 "sparse_hit_count": timing.get("sparse_hit_count", 0),
                 "rerank_pair_count": timing.get("rerank_pair_count", 0),
+                **({"escalation_trigger": timing["escalation_trigger"],
+                    "escalation_outcome": timing.get("escalation_outcome")}
+                   if "escalation_trigger" in timing else {}),
                 "total_ms": round((perf_counter() - started) * 1000, 3),
                 "stages_ms": rounded_stages(timing),
                 "candidates": candidate_identities(results),
@@ -170,14 +175,15 @@ class FrozenDenseRetriever:
         industry_lookup = "industry" in topics
         segment_lookup = len(topics) == 1 and topics <= BUSINESS_DISCLOSURE_METRICS and is_segment_list_question(query)
         bound_lookup = topics == {"customer_concentration"}
+        is_adaptive = self.retrieval_policy in {"adaptive_no_rerank", "adaptive"}
         is_hybrid = self.retrieval_policy in {"hybrid_statement", "hybrid_statement_rerank"}
         use_reranker = self.retrieval_policy in {"statement_rerank", "hybrid_statement_rerank"}
-        if is_hybrid and self.sparse_index is None:
-            raise RuntimeError("The selected hybrid retrieval policy requires its verified FTS5 sidecar")
-        if use_reranker and self.reranker is None:
+        if (is_hybrid or is_adaptive) and self.sparse_index is None:
+            raise RuntimeError("The selected hybrid/adaptive retrieval policy requires its verified FTS5 sidecar")
+        if (use_reranker or self.retrieval_policy == "adaptive") and self.reranker is None:
             raise RuntimeError("The selected retrieval policy requires the pinned Cross-Encoder")
         specialized_lookup = industry_lookup or segment_lookup or bound_lookup
-        if is_hybrid or use_reranker:
+        if is_hybrid or use_reranker or is_adaptive:
             pool_size = max(top_k, HYBRID_DENSE_CANDIDATES)
         else:
             pool_size = max(top_k, STATEMENT_CANDIDATE_POOL) if wanted or specialized_lookup else top_k
@@ -223,6 +229,14 @@ class FrozenDenseRetriever:
                 {**self.chunks[position], "score": float(dense_scores[position]), "score_kind": "dense"}
                 for position in order[:top_k]
             ]
+        if is_adaptive and not specialized_lookup:
+            return self._retrieve_adaptive(
+                query, top_k, order, dense_scores, query_vector, scope,
+                document_ids=document_ids, wanted=wanted,
+                allow_rerank=self.retrieval_policy == "adaptive",
+                timing=timing, has_eligible_mask=eligible is not None,
+                branch_started=branch_started,
+            )
         if (is_hybrid or use_reranker) and not specialized_lookup:
             timing["branch"] = "policy_candidates"
             return self._rank_policy_candidates(
@@ -384,5 +398,195 @@ class FrozenDenseRetriever:
             if position in reranker_scores:
                 row["cross_encoder_score"] = reranker_scores[position]
                 row["retrieval_method"] = "hybrid_fts5_cross_encoder" if use_hybrid else "cross_encoder_rerank"
+            result.append(row)
+        return result
+
+    def _retrieve_adaptive(
+        self,
+        query: str,
+        top_k: int,
+        dense_order: list[int],
+        dense_scores: dict[int, float],
+        query_vector: np.ndarray,
+        scope: np.ndarray | None,
+        *,
+        document_ids: tuple[str, ...],
+        wanted: frozenset[tuple[str, str | None]],
+        allow_rerank: bool,
+        timing: dict[str, Any],
+        has_eligible_mask: bool,
+        branch_started: float,
+    ) -> list[dict[str, Any]]:
+        """Start with statement; escalate once to scoped FTS5, and bounded MiniLM <=8 only on cutoff competition."""
+        ranker = self.statement_ranker if document_ids else None
+        if ranker is not None and wanted:
+            ranked = sorted(dense_order, key=lambda position: -ranker.priority(self.chunks[position], wanted))
+            timing["statement_rank_ms"] = (perf_counter() - branch_started) * 1000
+            covered: set[tuple[str, str | None]] = set()
+            for position in ranked[:top_k]:
+                covered.update(ranker.matched_slots(self.chunks[position], wanted))
+            if wanted.issubset(covered):
+                timing["branch"] = "adaptive_statement_direct"
+                timing["escalation_trigger"] = "none"
+                timing["escalation_outcome"] = "statement_satisfied"
+                if ranked[:top_k] != dense_order[:top_k]:
+                    return [
+                        {
+                            **self.chunks[position],
+                            "score": float(len(ranked) - rank),
+                            "score_kind": "rank",
+                            "dense_score": float(dense_scores[position]),
+                            "retrieval_policy": self.retrieval_policy,
+                            "retrieval_method": "statement_slot_rank",
+                            "escalation_trigger": "none",
+                        }
+                        for rank, position in enumerate(ranked[:top_k])
+                    ]
+                return [
+                    {
+                        **self.chunks[position],
+                        "score": float(dense_scores[position]),
+                        "score_kind": "dense",
+                        "retrieval_policy": self.retrieval_policy,
+                        "escalation_trigger": "none",
+                    }
+                    for position in ranked[:top_k]
+                ]
+
+        # Escalation stage 1: reuse dense scores + scoped FTS5 once for missing named requirement.
+        scope_started = perf_counter()
+        eligible_ids = None
+        if has_eligible_mask and scope is not None:
+            eligible_ids = frozenset(
+                self.chunks[int(position)]["chunk_id"] for position in np.flatnonzero(scope)
+            )
+        sparse_index = self.sparse_index
+        if sparse_index is None:
+            raise RuntimeError("Adaptive retrieval requires its verified FTS5 sidecar")
+        search_started = perf_counter()
+        timing["sparse_scope_ms"] = (search_started - scope_started) * 1000
+        sparse_hits = sparse_index.search(
+            query,
+            document_ids=document_ids,
+            eligible_chunk_ids=eligible_ids,
+            top_k=HYBRID_SPARSE_CANDIDATES,
+        )
+        timing["sparse_search_ms"] = (perf_counter() - search_started) * 1000
+        timing["sparse_hit_count"] = len(sparse_hits)
+
+        fusion_started = perf_counter()
+        candidates = list(dense_order[:HYBRID_DENSE_CANDIDATES])
+        channel_scores: dict[int, float] = {}
+        for hit in sparse_hits:
+            position = self._position_by_chunk_id[hit["chunk_id"]]
+            channel_scores[position] = float(hit["score"])
+            if position not in dense_scores:
+                dense_scores[position] = float(self.vectors[position] @ query_vector)
+                candidates.append(position)
+
+        dense_values = {position: float(dense_scores[position]) for position in candidates}
+        dense_min = min(dense_values.values(), default=0.0)
+        dense_max = max(dense_values.values(), default=dense_min)
+        dense_span = dense_max - dense_min
+        dense_normalized = {
+            position: (dense_values[position] - dense_min) / dense_span if dense_span > 0 else 0.0
+            for position in candidates
+        }
+        sparse_values = {position: -score for position, score in channel_scores.items()}
+        sparse_min = min(sparse_values.values(), default=0.0)
+        sparse_max = max(sparse_values.values(), default=sparse_min)
+        sparse_span = sparse_max - sparse_min
+        sparse_normalized = {
+            position: (value - sparse_min) / sparse_span if sparse_span > 0 else 0.0
+            for position, value in sparse_values.items()
+        }
+        fused_scores = {
+            position: 0.8 * dense_normalized[position] + 0.2 * sparse_normalized.get(position, 0.0)
+            for position in candidates
+        }
+        priorities = {
+            position: ranker.priority(self.chunks[position], wanted) if ranker is not None and wanted else 0
+            for position in candidates
+        }
+        candidates.sort(key=lambda position: (
+            -priorities[position], -fused_scores[position], self.chunks[position]["chunk_id"],
+        ))
+        timing["fusion_ms"] = (perf_counter() - fusion_started) * 1000
+
+        # Check if FTS5 escalation alone satisfied all named requirements cleanly.
+        hybrid_satisfied = False
+        if ranker is not None and wanted:
+            hybrid_covered: set[tuple[str, str | None]] = set()
+            for position in candidates[:top_k]:
+                hybrid_covered.update(ranker.matched_slots(self.chunks[position], wanted))
+            hybrid_satisfied = wanted.issubset(hybrid_covered)
+
+        # Escalation stage 2: rerank <=8 competing same-priority candidates straddling the top_k cutoff.
+        reranker_scores: dict[int, float] = {}
+        trigger = "missing_requirement"
+        outcome = "hybrid_only"
+        if allow_rerank and not hybrid_satisfied and len(candidates) > top_k:
+            cutoff_priority = priorities[candidates[top_k - 1]]
+            tier_indices = [idx for idx, pos in enumerate(candidates) if priorities[pos] == cutoff_priority]
+            above = [idx for idx in tier_indices if idx < top_k]
+            below = [idx for idx in tier_indices if idx >= top_k]
+            if above and below:
+                half = ADAPTIVE_RERANK_LIMIT // 2
+                take_above = min(len(above), half)
+                take_below = min(len(below), ADAPTIVE_RERANK_LIMIT - take_above)
+                if take_above + take_below < ADAPTIVE_RERANK_LIMIT and len(above) > take_above:
+                    take_above = min(len(above), ADAPTIVE_RERANK_LIMIT - take_below)
+                window_indices = above[-take_above:] + below[:take_below]
+                window_positions = [candidates[idx] for idx in window_indices]
+                reranker = self.reranker
+                if reranker is None:
+                    raise RuntimeError("Adaptive retrieval requires the pinned Cross-Encoder")
+                pairs = [(query, str(self.chunks[pos].get("text", ""))) for pos in window_positions]
+                timing["rerank_pair_count"] = len(pairs)
+                rerank_lock_started = perf_counter()
+                with self.model_lock:
+                    rerank_started = perf_counter()
+                    scores = reranker.predict(pairs, batch_size=4)
+                timing["cross_encoder_lock_wait_ms"] = (rerank_started - rerank_lock_started) * 1000
+                timing["cross_encoder_ms"] = (perf_counter() - rerank_started) * 1000
+                score_values = np.asarray(scores, dtype=np.float64).reshape(-1)
+                if len(score_values) != len(window_positions) or not np.all(np.isfinite(score_values)):
+                    raise ValueError("The pinned Cross-Encoder returned invalid candidate scores")
+                reranker_scores = {
+                    pos: float(score) for pos, score in zip(window_positions, score_values, strict=True)
+                }
+                reranked_window = sorted(
+                    window_positions,
+                    key=lambda pos: (-reranker_scores[pos], self.chunks[pos]["chunk_id"]),
+                )
+                for idx, pos in zip(window_indices, reranked_window, strict=True):
+                    candidates[idx] = pos
+                trigger = "missing_requirement_cutoff_competition"
+                outcome = "hybrid_plus_bounded_rerank"
+
+        timing["branch"] = f"adaptive_{outcome}"
+        timing["escalation_trigger"] = trigger
+        timing["escalation_outcome"] = outcome
+
+        result = []
+        for position in candidates[:top_k]:
+            row = {
+                **self.chunks[position],
+                "score": dense_values[position],
+                "score_kind": "dense",
+                "dense_score": dense_values[position],
+                "dense_score_normalized": dense_normalized[position],
+                "sparse_score": channel_scores.get(position),
+                "sparse_score_normalized": sparse_normalized.get(position, 0.0),
+                "fusion_score": fused_scores[position],
+                "retrieval_policy": self.retrieval_policy,
+                "retrieval_method": (
+                    "adaptive_fts5_cross_encoder" if position in reranker_scores else "adaptive_fts5"
+                ),
+                "escalation_trigger": trigger,
+                "escalation_outcome": outcome,
+            }
+            if position in reranker_scores:
+                row["cross_encoder_score"] = reranker_scores[position]
             result.append(row)
         return result

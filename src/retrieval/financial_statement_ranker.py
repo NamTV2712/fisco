@@ -53,6 +53,24 @@ class FinancialStatementRanker:
             if not cell.restated
         )
 
+    def matched_slots(self, chunk: Mapping[str, Any], wanted: StatementSlots) -> frozenset[tuple[str, str | None]]:
+        if not wanted:
+            return frozenset()
+        document, page = chunk.get("doc_name"), chunk.get("page_number")
+        periods, form = chunk.get("reporting_periods"), chunk.get("doc_type")
+        if (not isinstance(document, str) or chunk.get("document_id") != document
+                or type(page) is not int or not isinstance(form, str)
+                or not isinstance(periods, (list, tuple)) or len(periods) != 1
+                or not re.fullmatch(r"(?:19|20)\d{2}", str(periods[0]))):
+            return frozenset()
+        observed = self._slots(document, page, form, int(periods[0]), statement_report_date(chunk))
+        return frozenset(
+            (metric, period)
+            for metric, period in wanted
+            if any(metric == candidate and (period is None or period == observed_period)
+                   for candidate, observed_period, _ in observed)
+        )
+
     def priority(self, chunk: Mapping[str, Any], wanted: StatementSlots) -> int:
         if not wanted:
             return 0

@@ -142,3 +142,97 @@ def test_timing_recorder_preserves_retrieval_ordering_and_records_stages(policy:
         assert {"cross_encoder_lock_wait_ms", "cross_encoder_ms"} <= set(stages)
         assert calls[0]["rerank_pair_count"] == 5
     assert recorder.drain() == []
+
+
+def test_adaptive_policy_skips_escalation_when_statement_satisfies_slots_and_bounds_rerank_to_eight():
+    from src.retrieval.retrieval_timing import RetrievalTimingRecorder
+
+    chunks = [
+        {"chunk_id": f"c-{i}", "document_id": "DOC", "doc_name": "DOC", "page_number": i, "text": f"chunk {i}"}
+        for i in range(12)
+    ]
+    vectors = np.eye(12, dtype=np.float32)
+
+    class _Embedder:
+        def embed_query(self, query):
+            v = np.linspace(1.0, 0.1, 12, dtype=np.float32)
+            return v / np.linalg.norm(v)
+
+    class _Sparse:
+        def __init__(self):
+            self.calls = 0
+
+        def search(self, query, *, document_ids=(), eligible_chunk_ids=None, top_k=20):
+            self.calls += 1
+            return [{"chunk_id": "c-7", "document_id": "DOC", "score": -5.0}]
+
+    class _Reranker:
+        def __init__(self):
+            self.pair_counts: list[int] = []
+
+        def predict(self, pairs, batch_size=4):
+            self.pair_counts.append(len(pairs))
+            # Promote the last candidate in the competing window to the top.
+            return [float(i) for i in range(len(pairs))]
+
+    class _Ranker:
+        def __init__(self, satisfied: bool):
+            self.satisfied = satisfied
+            self.extractor = type("E", (), {"extract": lambda self, q: type("R", (), {"metrics": ()})()})()
+
+        def requirements(self, query):
+            return frozenset({("revenue", "FY2024")})
+
+        def priority(self, chunk, wanted):
+            return 1 if (self.satisfied and chunk["chunk_id"] == "c-0") else 0
+
+        def matched_slots(self, chunk, wanted):
+            return wanted if (self.satisfied and chunk["chunk_id"] == "c-0") else frozenset()
+
+    # Case 1: Statement already covers the requested slot -> 0 FTS5 calls, 0 reranker calls!
+    sparse_ok, reranker_ok = _Sparse(), _Reranker()
+    ret_ok = FrozenDenseRetriever(
+        chunks, vectors, _Embedder(), statement_ranker=_Ranker(satisfied=True),
+        retrieval_policy="adaptive", sparse_index=sparse_ok, reranker=reranker_ok,
+    )
+    rec_ok = RetrievalTimingRecorder()
+    ret_ok.timing_recorder = rec_ok
+    res_ok = ret_ok.retrieve("Acme FY2024 revenue", top_k=5, document_ids=("DOC",))
+    assert res_ok[0]["chunk_id"] == "c-0"
+    assert sparse_ok.calls == 0
+    assert reranker_ok.pair_counts == []
+    calls_ok = rec_ok.drain()
+    assert calls_ok[0]["escalation_trigger"] == "none"
+    assert calls_ok[0]["escalation_outcome"] == "statement_satisfied"
+
+    # Case 2: Missing named requirement + same-priority cutoff competition -> 1 FTS5 call, <=8 rerank pairs!
+    sparse_esc, reranker_esc = _Sparse(), _Reranker()
+    ret_esc = FrozenDenseRetriever(
+        chunks, vectors, _Embedder(), statement_ranker=_Ranker(satisfied=False),
+        retrieval_policy="adaptive", sparse_index=sparse_esc, reranker=reranker_esc,
+    )
+    rec_esc = RetrievalTimingRecorder()
+    ret_esc.timing_recorder = rec_esc
+    res_esc = ret_esc.retrieve("Acme FY2024 revenue", top_k=5, document_ids=("DOC",))
+    assert len(res_esc) == 5
+    assert sparse_esc.calls == 1
+    assert reranker_esc.pair_counts == [8]
+    calls_esc = rec_esc.drain()
+    assert calls_esc[0]["escalation_trigger"] == "missing_requirement_cutoff_competition"
+    assert calls_esc[0]["escalation_outcome"] == "hybrid_plus_bounded_rerank"
+    assert calls_esc[0]["rerank_pair_count"] == 8
+
+    # Case 3: adaptive_no_rerank -> 1 FTS5 call, 0 reranker calls!
+    sparse_nr = _Sparse()
+    ret_nr = FrozenDenseRetriever(
+        chunks, vectors, _Embedder(), statement_ranker=_Ranker(satisfied=False),
+        retrieval_policy="adaptive_no_rerank", sparse_index=sparse_nr, reranker=None,
+    )
+    rec_nr = RetrievalTimingRecorder()
+    ret_nr.timing_recorder = rec_nr
+    ret_nr.retrieve("Acme FY2024 revenue", top_k=5, document_ids=("DOC",))
+    assert sparse_nr.calls == 1
+    calls_nr = rec_nr.drain()
+    assert calls_nr[0]["escalation_trigger"] == "missing_requirement"
+    assert calls_nr[0]["escalation_outcome"] == "hybrid_only"
+    assert calls_nr[0]["rerank_pair_count"] == 0
