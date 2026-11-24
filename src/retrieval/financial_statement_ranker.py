@@ -35,7 +35,7 @@ class FinancialStatementRanker:
 
     def _read_slots(
         self, document: str, page: int, form: str, year: int, report_end: date | None,
-    ) -> frozenset[tuple[str, str]]:
+    ) -> frozenset[tuple[str, str, bool]]:
         if (text := self.pages.get(document, page)) is None:
             return frozenset()
         quarter = re.search(r"(?:19|20)\d{2}Q([1-4])(?:_|$)", document, re.I)
@@ -47,7 +47,11 @@ class FinancialStatementRanker:
             statement = parse_revenue_table(
                 text, form=form, fiscal_year=year, declaration=self.pages.monetary_declaration(document),
             )
-        return frozenset((cell.metric_id, cell.period) for cell in statement.values if not cell.restated)
+        return frozenset(
+            (cell.metric_id, cell.period, bool(cell.table_title and "cash flow" in cell.table_title.casefold()))
+            for cell in statement.values
+            if not cell.restated
+        )
 
     def priority(self, chunk: Mapping[str, Any], wanted: StatementSlots) -> int:
         if not wanted:
@@ -60,5 +64,12 @@ class FinancialStatementRanker:
                 or not re.fullmatch(r"(?:19|20)\d{2}", str(periods[0]))):
             return 0
         observed = self._slots(document, page, form, int(periods[0]), statement_report_date(chunk))
-        return sum(any(metric == candidate and (period is None or period == observed_period)
-                       for candidate, observed_period in observed) for metric, period in wanted)
+        score = 0
+        for metric, period in wanted:
+            matches = [
+                is_cf for candidate, observed_period, is_cf in observed
+                if metric == candidate and (period is None or period == observed_period)
+            ]
+            if matches:
+                score += 2 if (metric == "depreciation_and_amortization" and any(matches)) else 1
+        return score

@@ -29,6 +29,7 @@ from src.decision.policy import EvidenceDecisionLayer
 from src.decision.percentages import percentage_cells, percentage_value
 from src.decision.requirement_extractor import permits_energy_segment_lookup
 from src.decision.filing_tables import filing_identity_matches, parse_revenue_table
+from src.decision.financial_formulas import COMPOUND_FORMULA_OPERATIONS, compute_formula, select_formula_cells
 from src.decision.statement_columns import parse_statement_columns, statement_report_date
 from src.generation.answer_generator import (
     AnswerGenerationResult,
@@ -1166,6 +1167,58 @@ class FinancialReasoner:
                     task_ids=tuple(sorted({task for record in records for task in record.task_ids})),
                     requirement_ids=tuple(sorted({slot.requirement_id for slot in runtime.requirements.evidence
                                                   if slot.metric_id in {numerator.metric_id, denominator.metric_id}})),
+                )
+                runtime.ledger.add_calculation(calculation)
+                calculations.append(calculation)
+                continue
+            if operation.operation in COMPOUND_FORMULA_OPERATIONS:
+                cells = select_formula_cells(operation, runtime.coverage.findings)
+                if cells is None:
+                    continue
+                ordered_cells = tuple(cells[metric_id] for metric_id in operation.operand_metric_ids)
+                records = [
+                    next(
+                        (
+                            record for record in snapshot.evidence_records
+                            if record.chunk_id == cell.evidence_id
+                            and record.metric_id == cell.metric_id
+                            and (
+                                (record.table_row == cell.table_row and record.table_column == cell.table_column)
+                                if cell.table_row is not None
+                                else True
+                            )
+                        ),
+                        None,
+                    )
+                    for cell in ordered_cells
+                ]
+                if any(record is None for record in records):
+                    continue
+                computed = compute_formula(operation, cells)
+                if computed is None:
+                    continue
+                first_cell = ordered_cells[0]
+                entity = next(item for item in runtime.requirements.entities if item.entity_id == first_cell.entity_id)
+                calculation = DerivedCalculation.create(
+                    request_id=runtime.request_id,
+                    operation=computed.operation,
+                    formula=computed.formula,
+                    input_evidence_ids=tuple(record.evidence_id for record in records if record is not None),
+                    normalized_inputs=tuple(cell.numeric_value or "" for cell in ordered_cells),
+                    result=computed.result,
+                    metric_id=computed.operation,
+                    company=entity.canonical_name,
+                    fiscal_period=first_cell.period,
+                    unit=computed.unit,
+                    currency=computed.currency,
+                    rounding_policy=computed.rounding_policy,
+                    validation_status=CalculationValidationStatus.VALID,
+                    task_ids=tuple(sorted({task for record in records if record is not None for task in record.task_ids})),
+                    requirement_ids=tuple(sorted({
+                        slot.requirement_id
+                        for slot in runtime.requirements.evidence
+                        if slot.metric_id in operation.operand_metric_ids
+                    })),
                 )
                 runtime.ledger.add_calculation(calculation)
                 calculations.append(calculation)

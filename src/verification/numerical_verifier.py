@@ -39,7 +39,12 @@ class NumericalOperationVerifier:
 
     def verify(self, request: CalculationRequest) -> CalculationVerification:
         operation = request.operation
-        required_operands = 2 if operation != CalculationOperation.ADDITION else None
+        if operation in {CalculationOperation.EBITDA_MARGIN, CalculationOperation.EBITDA_LESS_CAPEX}:
+            required_operands: int | None = 3
+        elif operation == CalculationOperation.ADDITION:
+            required_operands = None
+        else:
+            required_operands = 2
         if required_operands is not None and len(request.operands) != required_operands:
             return _unverifiable(request, "wrong_operand_count")
         if operation == CalculationOperation.ADDITION and len(request.operands) < 2:
@@ -79,6 +84,17 @@ class NumericalOperationVerifier:
                     return _unverifiable(request, "nonpositive_percentage_denominator")
                 expected = base_values[0] / base_values[1] * Decimal(100)
                 expected_kind = "percent"
+            elif operation == CalculationOperation.UNADJUSTED_EBITDA:
+                expected = base_values[0] + base_values[1]
+                expected_kind = "amount"
+            elif operation == CalculationOperation.EBITDA_MARGIN:
+                if base_values[2] <= 0:
+                    return _unverifiable(request, "nonpositive_percentage_denominator")
+                expected = (base_values[0] + base_values[1]) / base_values[2] * Decimal(100)
+                expected_kind = "percent"
+            elif operation == CalculationOperation.EBITDA_LESS_CAPEX:
+                expected = (base_values[0] + base_values[1]) - abs(base_values[2])
+                expected_kind = "amount"
             else:
                 baseline = base_values[0]
                 if baseline <= 0:

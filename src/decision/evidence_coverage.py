@@ -16,6 +16,7 @@ from src.decision.filing_disclosures import (
     is_segment_list_question, requested_amendment_scope, sec_accession_matches, segment_kind_matches, segment_signature,
 )
 from src.decision.filing_tables import DISCLOSURE_METRIC_IDS, disclosure_cell_matches, filing_identity_matches
+from src.decision.financial_formulas import COMPOUND_FORMULA_OPERATIONS, select_formula_cells
 from src.decision.models import (
     CoverageStatus,
     EvidenceCoverage,
@@ -445,6 +446,11 @@ class EvidenceCoverageAnalyzer:
             usable_chunks = 0
             revision_mismatch = False
             unit_mismatch = False
+            cash_flow_source_mismatch = False
+            require_cf_da = (
+                metric.metric_id == "depreciation_and_amortization"
+                and any(op.requires_cash_flow_da for op in requirements.operations)
+            )
             for chunk in deduplicated:
                 if energy_segment and not is_energy_evidence(chunk):
                     continue
@@ -528,6 +534,10 @@ class EvidenceCoverageAnalyzer:
                                     continue
                         period_seen[requirement.requirement_id] = True
                         number_seen[requirement.requirement_id] = True
+                        if require_cf_da and chunk.get("source_type") != "XBRL_FACT":
+                            if not fact.table_title or "cash flow" not in fact.table_title.casefold():
+                                cash_flow_source_mismatch = True
+                                continue
                         if requirements.requested_currency is None or fact.currency == requirements.requested_currency:
                             candidate_facts.append(fact)
                         elif fact.currency is not None:
@@ -643,6 +653,9 @@ class EvidenceCoverageAnalyzer:
             elif unit_mismatch:
                 status = CoverageStatus.MISSING
                 reason = "unit_mismatch"
+            elif cash_flow_source_mismatch:
+                status = CoverageStatus.MISSING
+                reason = "cash_flow_statement_source_missing"
             else:
                 status = CoverageStatus.MISSING
                 reason = "numerical_value_or_period_alignment_missing"
@@ -718,6 +731,10 @@ class EvidenceCoverageAnalyzer:
 
                 if percentage_cells(operation, findings) is None:
                     gaps.append("percentage:incompatible_or_missing_filing_cells")
+                continue
+            if operation.operation in COMPOUND_FORMULA_OPERATIONS:
+                if select_formula_cells(operation, findings) is None:
+                    gaps.append(f"{operation.operation}:incompatible_or_missing_operands")
                 continue
             if not operation.requires_period_alignment and not operation.requires_unit_compatibility:
                 continue

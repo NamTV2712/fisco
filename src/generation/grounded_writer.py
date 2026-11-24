@@ -17,6 +17,7 @@ from src.decision.filing_disclosures import (
     AMENDMENT_SCOPE_METRIC, BUSINESS_DISCLOSURE_METRICS, amendment_scope_sentence, business_disclosure_sentence,
     filing_amendment_scopes, filing_industry_relations, filing_segment_disclosures, segment_kind_matches, segment_signature,
 )
+from src.decision.financial_formulas import COMPOUND_FORMULA_OPERATIONS, formula_statement
 from src.decision.models import EvidenceCoverage, EvidenceFact, QuestionRequirements
 from src.decision.narrative_drivers import NARRATIVE_DRIVER_METRICS, extract_driver_sentence
 from src.generation.answer_generator import (
@@ -172,16 +173,33 @@ def fact_sentence(requirements: QuestionRequirements, fact: EvidenceFact, revisi
     if requirements.has_filing_instants and fact.period_identity and fact.period_identity.end:
         period = f" as of {fact.period_identity.end} ({fact.period})"
     value = fact.value
+    display_decimal: Decimal | None = None
+    if fact.numeric_value is not None and fact.value_kind in (None, "amount"):
+        try:
+            display_decimal = Decimal(fact.numeric_value)
+            if (
+                requirements.sign_convention == "positive_magnitude"
+                and fact.metric_id in {"dividends", "capital_expenditures"}
+                and display_decimal < 0
+            ):
+                display_decimal = abs(display_decimal)
+                if requirements.requested_scale is None and fact.currency is not None:
+                    rendered = format(display_decimal, ",f")
+                    if "." in rendered:
+                        rendered = rendered.rstrip("0").rstrip(".")
+                    value = f"{fact.currency} {rendered}"
+        except (ArithmeticError, ValueError):
+            display_decimal = None
     if (
         requirements.requested_scale is not None
-        and fact.numeric_value is not None
+        and display_decimal is not None
         and fact.currency is not None
         and fact.value_kind in (None, "amount")
         and requirements.requested_currency in (None, fact.currency)
     ):
         try:
             scaled_value = _format_scaled_value(
-                Decimal(fact.numeric_value), fact.scale or "", requirements.requested_scale,
+                display_decimal, fact.scale or "", requirements.requested_scale,
             )
         except (ArithmeticError, ValueError):
             scaled_value = None
@@ -210,6 +228,16 @@ def calculation_sentence(calculation: DerivedCalculation, citations: list[int], 
         sentence = percentage_statement(
             company, metrics[calculation.metric_id],
             metrics[calculation.denominator_metric_id], calculation.result, calculation.fiscal_period or "",
+        )
+        return f"{sentence} {markers}"
+    if calculation.operation in COMPOUND_FORMULA_OPERATIONS:
+        sentence = formula_statement(
+            operation=calculation.operation,
+            company=company,
+            result=calculation.result,
+            period=calculation.fiscal_period or "",
+            currency=calculation.currency,
+            requested_scale=requirements.requested_scale if requirements is not None else None,
         )
         return f"{sentence} {markers}"
     basis = ""
@@ -243,6 +271,11 @@ class DeterministicWriter:
             calculation.operation == "percentage" for calculation in report.calculations
         ):
             return no_answer()
+        for operation in report.requirements.operations:
+            if operation.operation in COMPOUND_FORMULA_OPERATIONS and not any(
+                calculation.operation == operation.operation for calculation in report.calculations
+            ):
+                return no_answer()
         arithmetic = report.arithmetic
         if arithmetic:
             calculated = {(item.operation, item.company, item.metric_id) for item in report.calculations}
@@ -301,6 +334,8 @@ class DeterministicWriter:
                 metric = metric_names.get(record.metric_id or calculation.metric_id, calculation.metric_id.replace("_", " "))
                 if record.raw_value:
                     raw_value = record.raw_value.strip().replace("$", "").replace("€", "").replace("£", "").strip()
+                    if raw_value.startswith("(") and raw_value.endswith(")"):
+                        raw_value = f"-{raw_value[1:-1].strip()}"
                     currency = record.currency or calculation.currency
                     scale = {
                         "thousands": "thousand", "millions": "million", "billions": "billion",

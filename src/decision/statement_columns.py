@@ -171,20 +171,31 @@ _CELL_VALUE = re.compile(
 )
 _ALIGNED_LABELS = {
     **_LABELS, "total net revenue": "revenue", "total operating revenues": "revenue",
-    "net revenues": "revenue", "operating revenues": "revenue",
+    "net revenue": "revenue", "net revenues": "revenue", "operating revenues": "revenue",
     "operating income (loss)": "operating_income", "operating income/(loss)": "operating_income",
     "net income (loss)": "net_income", "net income/(loss)": "net_income",
     "operating margin": "operating_margin", "gross margin": "gross_margin",
     "diluted earnings per share": "earnings_per_share", "diluted eps": "earnings_per_share",
+    "total cost of revenue": "cost_of_revenue",
     "cost of revenue": "cost_of_revenue", "cost of revenues": "cost_of_revenue",
     "cost of goods sold": "cost_of_revenue", "costs of goods sold": "cost_of_revenue",
     "cost of products sold": "cost_of_revenue", "cost of sales": "cost_of_revenue",
+    "depreciation and amortization": "depreciation_and_amortization",
+    "depreciation and amortization of property, equipment and intangibles": "depreciation_and_amortization",
+    "depreciation, amortization and accretion": "depreciation_and_amortization",
     "net cash provided by (used in) operating activities": "operating_cash_flow",
     "net cash provided by investing activities": "investing_cash_flow",
     "net cash provided by (used in) investing activities": "investing_cash_flow",
     "net cash provided by financing activities": "financing_cash_flow",
     "net cash provided by (used in) financing activities": "financing_cash_flow",
-    "capital expenditures": "capital_expenditures", "dividends paid": "dividends",
+    "capital expenditures": "capital_expenditures",
+    "capital spending": "capital_expenditures",
+    "purchases of property, plant and equipment": "capital_expenditures",
+    "purchases of property, plant and equipment (pp&e)": "capital_expenditures",
+    "purchases of property and equipment": "capital_expenditures",
+    "additions to property, plant and equipment": "capital_expenditures",
+    "dividends paid": "dividends",
+    "dividends paid to shareholders": "dividends",
     "cash dividends paid": "dividends", "dividend payments": "dividends",
 }
 _ALIGNED_ROW = re.compile(
@@ -194,6 +205,7 @@ _ALIGNED_ROW = re.compile(
 _VALUE_START = re.compile(rf"^(?:{_CURRENCY_CODE}\b|[$€£]|[−–—-]|\(\s*[$€£]?\s*\d|\d)", re.I)
 _BALANCE_LABELS = {
     "accounts receivable, net": "current_net_accounts_receivable",
+    "trade receivables, net": "current_net_accounts_receivable",
     "receivables, net": "current_net_accounts_receivable",
     "net accounts receivable": "current_net_accounts_receivable",
     "total current assets": "current_assets",
@@ -687,7 +699,7 @@ def parse_statement_columns(
                     metric, period.label, amount, "%" if percent else currency, scale if value_kind == "amount" else "units",
                     body[row_index], top, period, physical_rows[source_row] if scoped_balance_sheet else source_row,
                     column, value_kind, cell, restated,
-                    table_title=lines[title] if scoped_balance_sheet else None,
+                    table_title=lines[title],
                     row_label=row_label,
                 ))
     return StatementParse(True, tuple(results), tuple(ambiguous))

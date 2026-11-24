@@ -569,7 +569,13 @@ class ClaimLevelVerifier:
                 layer=layer,
                 chunks=cited_chunks,
             )
-            value_status, value_reason = self._compare_value(value, facts)
+            allow_positive_magnitude = (
+                getattr(question_requirements, "sign_convention", "as_reported") == "positive_magnitude"
+                and value.metric_id in {"dividends", "capital_expenditures"}
+            )
+            value_status, value_reason = self._compare_value(
+                value, facts, allow_positive_magnitude=allow_positive_magnitude,
+            )
             statuses.append(value_status)
             reasons.append(value_reason)
             if value_status == ClaimStatus.SUPPORTED:
@@ -620,7 +626,12 @@ class ClaimLevelVerifier:
         return tuple(unique.values())
 
     @staticmethod
-    def _compare_value(value: ClaimValue, facts: tuple[EvidenceFact, ...]) -> tuple[ClaimStatus, str]:
+    def _compare_value(
+        value: ClaimValue,
+        facts: tuple[EvidenceFact, ...],
+        *,
+        allow_positive_magnitude: bool = False,
+    ) -> tuple[ClaimStatus, str]:
         if value.period:
             facts = tuple(fact for fact in facts if period_matches(value.period, fact.period))
         if not facts:
@@ -652,13 +663,19 @@ class ClaimLevelVerifier:
             return ClaimStatus.CONTRADICTED, "claimed_currency_conflicts_with_evidence"
         claim_base = value.numeric_value * _SCALE_FACTORS[claim_scale]
         fact_base = source_value * _SCALE_FACTORS[fact_scale]
-        if claim_base != fact_base:
+        positive_magnitude_match = (
+            allow_positive_magnitude and fact_base < 0 and claim_base == abs(fact_base)
+        )
+        if claim_base != fact_base and not positive_magnitude_match:
             return ClaimStatus.CONTRADICTED, "claimed_value_conflicts_with_evidence"
         if value.value_kind != "percent" and (not value.currency or not fact.currency):
             return ClaimStatus.PARTIALLY_SUPPORTED, "currency_not_fully_specified"
         if value.value_kind != "percent" and (value.scale is None or fact.scale is None):
             return ClaimStatus.PARTIALLY_SUPPORTED, "scale_not_fully_specified"
-        return ClaimStatus.SUPPORTED, "numeric_claim_matches_cited_fact"
+        return (
+            ClaimStatus.SUPPORTED,
+            "positive_magnitude_matches_cash_outflow" if positive_magnitude_match else "numeric_claim_matches_cited_fact",
+        )
 
     def _growth_assessment(
         self,

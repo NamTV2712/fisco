@@ -37,6 +37,9 @@ class CalculationOperation(StrEnum):
     DIFFERENCE = "difference"
     PERCENTAGE_GROWTH = "percentage_growth"
     PERCENTAGE = "percentage"
+    UNADJUSTED_EBITDA = "unadjusted_ebitda"
+    EBITDA_MARGIN = "ebitda_margin"
+    EBITDA_LESS_CAPEX = "ebitda_less_capex"
 
 
 class CalculationOperand(BaseModel):

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 
 from src.decision.company_catalog import CompanyCatalog, normalize_entity
 from src.decision.filing_disclosures import (
     AMENDMENT_SCOPE_METRIC, business_disclosure_issuer_text, requested_amendment_scope,
 )
 from src.decision.filing_tables import DISCLOSURE_METRICS, commodity_split_question
+from src.decision.financial_formulas import detect_compound_formula
 from src.decision.models import (
     EvidenceEntity,
     EvidenceRequirement,
@@ -47,8 +48,17 @@ _METRIC_DEFINITIONS: tuple[MetricRequirement, ...] = (
         "revenue from contract with customer excluding assessed tax",
     )),
     MetricRequirement(metric_id="operating_income", display_name="operating income", aliases=(
-        "operating income", "income from operations",
+        "operating income", "income from operations", "operating profit",
     )),
+    MetricRequirement(
+        metric_id="depreciation_and_amortization",
+        display_name="depreciation and amortization",
+        aliases=(
+            "depreciation and amortization",
+            "depreciation & amortization",
+            "d&a",
+        ),
+    ),
     MetricRequirement(metric_id="operating_expenses", display_name="operating expenses", aliases=("operating expenses",)),
     MetricRequirement(metric_id="net_income", display_name="net income", aliases=(
         "net income", "net earnings", "net profit", "net profits",
@@ -173,8 +183,20 @@ _COST_OF_REVENUE = re.compile(r"\bcost of (?:revenues?|sales)\b", re.I)
 _CONTRACT_REVENUE = re.compile(r"\brevenues? from contracts? with customers?(?:,? excluding assessed tax)?\b", re.I)
 _CONTRACT_REVENUE_OTHER_BASIS = re.compile(r"\bincluding (?:assessed |sales )?tax(?:es)?\b", re.I)
 _COMPONENT_SCOPE = re.compile(
-    r"\b(?:excluding|adjusted|discontinued operations|domestic|foreign|federal|state|deferred|subsidiar(?:y|ies))\b"
+    r"\b(?:excluding|adjusted|discontinued operations|domestic|foreign|federal|"
+    r"state\s+(?:and\s+local\s+)?(?:income\s+)?tax(?:es)?|deferred|subsidiar(?:y|ies))\b"
     r"|\b(?:products?|services?) cost of revenues?\b",
+    re.I,
+)
+_EXCLUSION_CLAUSE_RE = re.compile(
+    r"\b(?:exclude|excluding|excludes|excluded)\s+(?:the\s+)?(?:impact(?:s)?\s+of\s+)?([^?.!;]{3,120})",
+    re.I,
+)
+_POSITIVE_MAGNITUDE_METRICS = frozenset({"dividends", "capital_expenditures"})
+_SIGNED_CASH_FLOW_RE = re.compile(r"\b(?:net cash (?:used in|provided by)|signed cash flow)\b", re.I)
+_POSITIVE_MAGNITUDE_PHRASING_RE = re.compile(
+    r"\b(?:pay\s+out|paid|payout|cash\s+dividends?|dividend\s+payments?|"
+    r"capital\s+expenditure(?:s)?|capex|capital\s+spending)\b",
     re.I,
 )
 _GEOGRAPHIC_REVENUE_SCOPE = re.compile(
@@ -250,6 +272,32 @@ def _requested_scales(question: str) -> set[str]:
         for scale in match.groupdict().values()
         if scale is not None
     }
+
+
+def _requested_exclusions(question: str) -> tuple[str, ...]:
+    masked = mask_contract_revenue(question)
+    items = [
+        " ".join(match.group(1).strip(" ,.;:").split())
+        for match in _EXCLUSION_CLAUSE_RE.finditer(masked)
+        if match.group(1).strip(" ,.;:")
+    ]
+    return tuple(dict.fromkeys(items))
+
+
+def _sign_convention(
+    question: str,
+    metrics: tuple[MetricRequirement, ...],
+    operations: Sequence[str] | list[str],
+) -> str:
+    if (
+        metrics
+        and all(metric.metric_id in _POSITIVE_MAGNITUDE_METRICS for metric in metrics)
+        and all(op == "lookup" for op in operations)
+        and not _SIGNED_CASH_FLOW_RE.search(question)
+        and _POSITIVE_MAGNITUDE_PHRASING_RE.search(question)
+    ):
+        return "positive_magnitude"
+    return "as_reported"
 
 
 def _periods(question: str) -> tuple[str, ...]:
@@ -426,6 +474,16 @@ class EvidenceRequirementExtractor:
         relative_period = bool(_RELATIVE_PERIOD_RE.search(question))
 
         percentage = None if narrative_driver is not None else percentage_operands(question, metrics)
+        formula_spec = (
+            None
+            if amendment is not None or narrative_driver is not None or interval is not None
+            or quarter_ytd is not None or fiscal_year_pair is not None or instant_parts
+            else detect_compound_formula(question)
+        )
+        if formula_spec is not None:
+            metric_by_id = {metric.metric_id: metric for metric in _METRIC_DEFINITIONS}
+            metrics = tuple(metric_by_id[metric_id] for metric_id in formula_spec.operand_metric_ids)
+            percentage = None
         statement_date = requested_statement_date(question) if metrics and all(
             metric.metric_id in INSTANT_METRICS for metric in metrics
         ) else None
@@ -443,8 +501,13 @@ class EvidenceRequirementExtractor:
         if not operations:
             operations.append("lookup")
         operations = list(dict.fromkeys(operations))
-        if percentage is not None:
+        if formula_spec is not None:
+            operations = [formula_spec.operation]
+        elif percentage is not None:
             operations = ["percentage"]
+
+        exclusions = _requested_exclusions(question) if quantitative else ()
+        sign_convention = _sign_convention(question, metrics, operations)
 
         unsupported_reasons: list[str] = []
         if not entities:
@@ -453,6 +516,8 @@ class EvidenceRequirementExtractor:
             unsupported_reasons.append("metric_not_recognized")
         if narrative_driver is not None and not periods:
             unsupported_reasons.append("narrative_driver_requires_explicit_fiscal_period")
+        if exclusions and not (len(metrics) == 1 and metrics[0].metric_id == ENERGY_METRIC):
+            unsupported_reasons.append("requested_exclusions_not_supported")
         if (any(metric.metric_id in {"revenue", "contract_revenue"} for metric in metrics)
                 and _GEOGRAPHIC_REVENUE_SCOPE.search(question)):
             unsupported_reasons.append("geographic_revenue_scope_not_supported")
@@ -493,9 +558,11 @@ class EvidenceRequirementExtractor:
             or requires_nonstandard_reporting_basis(question, metrics, consolidated_only=True)
         ):
             unsupported_reasons.append("as_of_filing_scope_unresolved")
+        if formula_spec is not None and (len(entities) != 1 or len(periods) != 1):
+            unsupported_reasons.append(f"{formula_spec.operation}_requires_one_entity_and_period")
         if percentage is not None and (len(entities) != 1 or len(periods) != 1):
             unsupported_reasons.append("percentage_requires_one_entity_and_period")
-        if percentage is None and quantitative and operations == ["lookup"] and requests_percentage(question):
+        if formula_spec is None and percentage is None and quantitative and operations == ["lookup"] and requests_percentage(question):
             unsupported_reasons.append("percentage_operands_unresolved")
         currencies = requested_currencies(question)
         if len(currencies) > 1:
@@ -555,14 +622,36 @@ class EvidenceRequirementExtractor:
         operation_requirements = tuple(
             OperationRequirement(
                 operation=operation,
-                metric_id=percentage[0] if operation == "percentage" else metrics[0].metric_id if len(metrics) == 1 else None,
+                metric_id=(
+                    formula_spec.operation
+                    if formula_spec is not None and operation == formula_spec.operation
+                    else percentage[0] if operation == "percentage"
+                    else metrics[0].metric_id if len(metrics) == 1 else None
+                ),
                 numerator_metric_id=percentage[0] if operation == "percentage" else None,
                 denominator_metric_id=percentage[1] if operation == "percentage" else None,
+                operand_metric_ids=(
+                    formula_spec.operand_metric_ids
+                    if formula_spec is not None and operation == formula_spec.operation
+                    else ()
+                ),
+                requires_cash_flow_da=(
+                    formula_spec.requires_cash_flow_da
+                    if formula_spec is not None and operation == formula_spec.operation
+                    else False
+                ),
                 requires_period_alignment=(
-                    quantitative and (operation == "compare" or operation in {"growth", "difference", "ratio", "average", "percentage"})
+                    quantitative and (
+                        operation == "compare"
+                        or operation in {"growth", "difference", "ratio", "average", "percentage"}
+                        or (formula_spec is not None and operation == formula_spec.operation)
+                    )
                 ),
                 requires_unit_compatibility=(
-                    quantitative and operation in {"compare", "growth", "difference", "ratio", "average", "percentage"}
+                    quantitative and (
+                        operation in {"compare", "growth", "difference", "ratio", "average", "percentage"}
+                        or (formula_spec is not None and operation == formula_spec.operation)
+                    )
                 ),
             )
             for operation in operations
@@ -575,6 +664,8 @@ class EvidenceRequirementExtractor:
             periods=periods,
             requested_currency=next(iter(currencies)) if len(currencies) == 1 else None,
             requested_scale=next(iter(scales)) if len(scales) == 1 else None,
+            requested_exclusions=exclusions,
+            sign_convention=sign_convention,
             operations=operation_requirements,
             evidence=tuple(evidence),
             supported=not unsupported_reasons,

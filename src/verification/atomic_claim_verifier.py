@@ -14,6 +14,12 @@ from src.decision.filing_disclosures import (
     industry_relation, is_segment_list_question, requested_amendment_scope, segment_disclosure,
     segment_kind_matches, segment_signature,
 )
+from src.decision.financial_formulas import (
+    COMPOUND_FORMULA_OPERATIONS,
+    detect_compound_formula,
+    formula_statement,
+    select_formula_cells,
+)
 from src.decision.models import CoverageStatus, EvidenceFact, MetricRequirement, QuestionRequirements
 from src.decision.narrative_drivers import NARRATIVE_DRIVER_METRICS, extract_driver_sentence
 from src.decision.percentages import percentage_cells, percentage_statement
@@ -166,6 +172,16 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
                 and (draft.operation == "percentage"
                      or any(value.value_kind == "percent" for value in draft.values))):
             return self._percentage_assessment(draft, question_requirements, layer, cited_chunks, evidence_ids)
+        formula_ops = [
+            operation for operation in question_requirements.operations
+            if operation.operation in COMPOUND_FORMULA_OPERATIONS
+        ]
+        if formula_ops:
+            claimed_formula = detect_compound_formula(statement)
+            if claimed_formula is not None and claimed_formula.operation == formula_ops[0].operation:
+                return self._compound_formula_assessment(
+                    draft, question_requirements, formula_ops[0], layer, cited_chunks, evidence_ids,
+                )
         consolidated_lookup = question_requirements.fiscal_year_pair is not None or question_requirements.has_filing_instants
         if (requested_amendment_scope(question)
                 or (len(draft.metric_ids) == 1 and draft.metric_ids[0] in BUSINESS_DISCLOSURE_METRICS
@@ -469,7 +485,12 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
         layer: EvidenceDecisionLayer, catalog: CompanyCatalog, cited_chunks: list[dict[str, Any]],
     ) -> ClaimAssessment:
         calculation = draft.operation is not None or assessment.calculation is not None
-        if assessment.calculation is not None and assessment.calculation.operation == CalculationOperation.PERCENTAGE:
+        if assessment.calculation is not None and assessment.calculation.operation in {
+            CalculationOperation.PERCENTAGE,
+            CalculationOperation.UNADJUSTED_EBITDA,
+            CalculationOperation.EBITDA_MARGIN,
+            CalculationOperation.EBITDA_LESS_CAPEX,
+        }:
             return assessment.model_copy(update={"claim_type": "calculation"})
         if "disclosed_customer_relation_matches" in assessment.reason_codes:
             return assessment.model_copy(update={"claim_type": "qualitative"})
@@ -501,8 +522,14 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
                 entity_id=value.entity_id, metric=metric, periods=(value.period,) if value.period else (),
                 layer=layer, chunks=cited_chunks,
             )
+            allow_positive_magnitude = (
+                question_requirements.sign_convention == "positive_magnitude"
+                and value.metric_id in {"dividends", "capital_expenditures"}
+            )
             sources = tuple(sorted({fact.evidence_id for fact in facts if
-                self._compare_value(value, (fact,))[0] == ClaimStatus.SUPPORTED}))
+                self._compare_value(
+                    value, (fact,), allow_positive_magnitude=allow_positive_magnitude,
+                )[0] == ClaimStatus.SUPPORTED}))
         elif calculation or comparison:
             sources = self._calculation_sources(draft, question_requirements, layer, cited_chunks)
 
@@ -568,6 +595,86 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
             supporting_evidence_ids=evidence_ids if supported else (), calculation=check,
             requirement_ids=tuple(item.requirement_id for item in requirements.evidence) if supported else (),
             reason_codes=("percentage_verified" if supported else "percentage_operands_or_result_not_supported",),
+        )
+
+    @staticmethod
+    def _compound_formula_assessment(
+        draft, requirements, operation, layer, chunks, evidence_ids,
+    ) -> ClaimAssessment:
+        coverage = layer.analyzer.analyze(requirements, chunks)
+        cells = select_formula_cells(operation, coverage.findings) if coverage.sufficient else None
+        statement = _text(draft.statement)
+        check = None
+        scale_exponents = {"unit": 0, "thousand": 3, "million": 6, "billion": 9}
+        if cells and len(requirements.entities) == 1:
+            ordered_cells = tuple(cells[metric_id] for metric_id in operation.operand_metric_ids)
+            expected_ids = {cell.evidence_id for cell in ordered_cells}
+            company = requirements.entities[0].canonical_name
+            period = ordered_cells[0].period or ""
+            reported_value: Decimal | None = None
+            reported_currency: str | None = None
+            reported_scale: str | None = None
+            reported_kind: str = "amount"
+            sentence_value: Decimal | None = None
+            if operation.operation == "ebitda_margin":
+                match = re.search(r"\bwas\s+(-?\d{1,12}(?:\.\d{1,4})?)%\s+for\b", statement, re.I)
+                if match:
+                    reported_value = Decimal(match[1])
+                    sentence_value = reported_value
+                    reported_kind = "percent"
+            else:
+                match = re.search(
+                    r"\bwas\s+([A-Z]{3})\s+(-?\d[\d,]*(?:\.\d+)?)(?:\s+(thousand|million|billion))?\s+for\b",
+                    statement,
+                    re.I,
+                )
+                if match:
+                    reported_currency = match[1].upper()
+                    reported_value = Decimal(match[2].replace(",", ""))
+                    reported_scale = match[3].casefold() if match[3] else "unit"
+                    sentence_value = reported_value.scaleb(scale_exponents[reported_scale])
+                    reported_kind = "amount"
+            if reported_value is not None and sentence_value is not None and set(evidence_ids) == expected_ids:
+                expected_sentence = formula_statement(
+                    operation=operation.operation,
+                    company=company,
+                    result=sentence_value,
+                    period=period,
+                    currency=reported_currency,
+                    requested_scale=requirements.requested_scale,
+                )
+                if statement.casefold() == _text(expected_sentence).casefold():
+                    check = NumericalOperationVerifier().verify(CalculationRequest(
+                        operation=CalculationOperation(operation.operation),
+                        operands=tuple(
+                            CalculationOperand(
+                                value=Decimal(cell.numeric_value),
+                                currency=cell.currency,
+                                scale=cell.scale,
+                            )
+                            for cell in ordered_cells
+                        ),
+                        reported_value=reported_value,
+                        reported_currency=reported_currency,
+                        reported_scale=reported_scale,
+                        reported_kind=reported_kind,  # type: ignore[arg-type]
+                    ))
+        supported = check is not None and check.passed
+        return ClaimAssessment(
+            claim_id=draft.claim_id,
+            statement=draft.statement,
+            status=ClaimStatus.SUPPORTED if supported else ClaimStatus.UNSUPPORTED,
+            citation_status=CitationStatus.VALID,
+            citations=draft.citations,
+            evidence_ids=evidence_ids,
+            supporting_evidence_ids=evidence_ids if supported else (),
+            calculation=check,
+            requirement_ids=tuple(item.requirement_id for item in requirements.evidence) if supported else (),
+            reason_codes=(
+                f"{operation.operation}_verified"
+                if supported
+                else f"{operation.operation}_operands_or_result_not_supported",
+            ),
         )
 
     @staticmethod

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.decision.company_catalog import CompanyCatalog
+from src.decision.financial_formulas import COMPOUND_FORMULA_OPERATIONS
 from src.decision.models import QuestionRequirements
 from src.decision.policy import EvidenceDecisionLayer
 from src.verification.atomic_claim_verifier import AtomicClaimVerifier
@@ -79,6 +80,10 @@ def _release_supported(
 ) -> tuple[str, VerificationResult]:
     if result.disposition in {ResponseDisposition.REJECTED, ResponseDisposition.ABSTAIN}:
         return INSUFFICIENT_EVIDENCE_ANSWER, result
+    if requirements.requested_exclusions:
+        return INSUFFICIENT_EVIDENCE_ANSWER, _disposition(
+            result, ResponseDisposition.ABSTAIN, "requested_exclusions_not_verified",
+        )
     supported = [claim for claim in result.claims if
         claim.status == ClaimStatus.SUPPORTED and claim.supporting_evidence_ids]
     if len(supported) != len(result.claims) or not supported:
@@ -103,6 +108,27 @@ def _release_supported(
                 or not required.issubset(set(percentage_claims[0].requirement_ids))):
             return INSUFFICIENT_EVIDENCE_ANSWER, _disposition(
                 result, ResponseDisposition.ABSTAIN, "percentage_requires_both_cited_operands_and_result",
+            )
+    for operation in requirements.operations:
+        if operation.operation not in COMPOUND_FORMULA_OPERATIONS:
+            continue
+        expected_op = CalculationOperation(operation.operation)
+        formula_claims = [
+            claim for claim in supported
+            if claim.calculation is not None and claim.calculation.operation == expected_op
+            and claim.calculation.passed
+        ]
+        operand_requirements = {
+            requirement_id
+            for claim in supported
+            if claim.calculation is None and claim.claim_type == "financial_fact"
+            and len(claim.requirement_ids) == 1
+            for requirement_id in claim.requirement_ids
+        }
+        if (len(formula_claims) != 1 or covered != required or operand_requirements != required
+                or not required.issubset(set(formula_claims[0].requirement_ids))):
+            return INSUFFICIENT_EVIDENCE_ANSWER, _disposition(
+                result, ResponseDisposition.ABSTAIN, f"{operation.operation}_requires_all_cited_operands_and_result",
             )
     if requirements.reporting_interval is not None and len(supported) != 1:
         result = _disposition(result, ResponseDisposition.ABSTAIN, "explicit_interval_requires_one_claim")

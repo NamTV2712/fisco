@@ -519,6 +519,8 @@ def _requirement_query(
     for value in (company, metric, period):
         if value and value.casefold() not in shaped.casefold():
             additions.append(value)
+    if metric_id == "depreciation_and_amortization" and "cash flow" not in shaped.casefold():
+        additions.append("cash flow statement")
     for form in forms:
         label = _FORM_LABELS.get(form.casefold(), form)
         if label.casefold() not in shaped.casefold():

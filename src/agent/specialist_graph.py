@@ -36,6 +36,7 @@ from src.agent.specialists import (
     _normalize_filing_statements,
     filing_scope,
 )
+from src.decision.financial_formulas import COMPOUND_FORMULA_OPERATIONS
 from src.decision.models import CoverageStatus, DecisionResult, EvidenceCoverage, EvidenceFact
 from src.decision.company_catalog import DEFAULT_COMPANY_ALIASES
 from src.decision.policy import EvidenceDecisionLayer
@@ -747,6 +748,7 @@ class SpecialistResearchGraph:
             state["route"].selected_path == ExecutionPath.FAST
             and any(
                 item.operation in {"growth", "difference", "percentage"}
+                or item.operation in COMPOUND_FORMULA_OPERATIONS
                 for item in context.requirements.operations
             )
         ):

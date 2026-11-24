@@ -11,6 +11,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.decision.financial_formulas import COMPOUND_FORMULA_OPERATIONS
 from src.decision.models import QuestionRequirements
 from src.decision.narrative_drivers import NARRATIVE_DRIVER_METRICS
 from src.decision.requirement_extractor import (
@@ -354,6 +355,7 @@ class ComplexityRouter:
             reason_codes.append("period_scoped_narrative_disclosure")
         elif _NUMERICAL_RE.search(question) or any(
             operation.operation in {"growth", "difference", "ratio", "average", "percentage"}
+            or operation.operation in COMPOUND_FORMULA_OPERATIONS
             for operation in requirements.operations
         ):
             complexity = ComplexityClass.NUMERICAL

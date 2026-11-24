@@ -93,6 +93,8 @@ class OperationRequirement(BaseModel):
     requires_unit_compatibility: bool = False
     numerator_metric_id: str | None = None
     denominator_metric_id: str | None = None
+    operand_metric_ids: tuple[str, ...] = ()
+    requires_cash_flow_da: bool = False
 
     @model_serializer(mode="wrap")
     def _serialize(self, handler):
@@ -101,6 +103,10 @@ class OperationRequirement(BaseModel):
             data.pop("numerator_metric_id", None)
         if self.denominator_metric_id is None:
             data.pop("denominator_metric_id", None)
+        if not self.operand_metric_ids:
+            data.pop("operand_metric_ids", None)
+        if not self.requires_cash_flow_da:
+            data.pop("requires_cash_flow_da", None)
         return data
 
 
@@ -114,6 +120,8 @@ class QuestionRequirements(BaseModel):
     periods: tuple[str, ...] = ()
     requested_currency: str | None = None
     requested_scale: Literal["thousand", "million", "billion"] | None = None
+    requested_exclusions: tuple[str, ...] = ()
+    sign_convention: Literal["as_reported", "positive_magnitude"] = "as_reported"
     operations: tuple[OperationRequirement, ...] = ()
     evidence: tuple[EvidenceRequirement, ...] = ()
     supported: bool = True
@@ -137,6 +145,10 @@ class QuestionRequirements(BaseModel):
         data = handler(self)
         if self.requested_scale is None:
             data.pop("requested_scale", None)
+        if not self.requested_exclusions:
+            data.pop("requested_exclusions", None)
+        if self.sign_convention == "as_reported":
+            data.pop("sign_convention", None)
         if self.statement_date is None:
             data.pop("statement_date", None)
         if self.reporting_interval is None:
