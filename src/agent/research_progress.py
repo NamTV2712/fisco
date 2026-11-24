@@ -6,6 +6,9 @@ from enum import StrEnum
 class ResearchProgress(StrEnum):
     UNDERSTANDING_QUESTION = "understanding_question"
     IDENTIFYING_REQUIREMENTS = "identifying_requirements"
+    CHECKING_SEC = "checking_sec"
+    ACQUIRING_FILING = "acquiring_filing"
+    INDEXING_FILING = "indexing_filing"
     SEARCHING_FILINGS = "searching_filings"
     SEARCHING_STRUCTURED_FACTS = "searching_structured_facts"
     INSPECTING_TABLES = "inspecting_tables"

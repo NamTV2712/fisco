@@ -399,6 +399,7 @@ class CompanyFactsResolver:
         fiscal_year_pair: FiscalYearPair | None = None,
         period_end: date | None = None,
         filing_instant: FilingInstant | None = None,
+        knowledge_as_of: date | None = None,
     ) -> CompanyFactResolution:
         concepts = METRIC_CONCEPTS.get(metric_id)
         if concepts is None:
@@ -414,7 +415,12 @@ class CompanyFactsResolver:
         if currency and requested_currency is None:
             return CompanyFactResolution("unsupported_currency")
         requested_forms = {item.upper().replace("-", "") for item in form_types}
-        rows = tuple(row for concept in concepts for row in self._observations(concept))
+        rows = tuple(
+            row
+            for concept in concepts
+            for row in self._observations(concept)
+            if knowledge_as_of is None or row.filed <= knowledge_as_of
+        )
         eligible = [
             row for row in rows
             if (requested_currency is None or row.currency == requested_currency)
@@ -549,6 +555,149 @@ class CompanyFactsResolver:
                 original_accession=original.accession,
                 history=tuple(FactRevision(
                     accession=row.accession, filing_date=row.filed.isoformat(), form=row.form,
+                    raw_value=row.raw_value,
+                ) for row in history),
+            ),
+        ))
+
+    def resolve_latest(
+        self,
+        metric_id: str,
+        *,
+        knowledge_as_of: date,
+        currency: str | None = None,
+        form_types: tuple[str, ...] = ("10-K", "10-Q", "10-K/A", "10-Q/A"),
+        allowed_accessions: frozenset[str] | None = None,
+    ) -> CompanyFactResolution:
+        """Resolve the most recent periodic filing observation filed on or before knowledge_as_of."""
+        concepts = METRIC_CONCEPTS.get(metric_id)
+        if concepts is None:
+            return CompanyFactResolution("unsupported_concept")
+        instant = metric_id in INSTANT_METRICS
+        requested_currency = normalize_currency(currency) if currency else None
+        if currency and requested_currency is None:
+            return CompanyFactResolution("unsupported_currency")
+        requested_forms = {item.upper().replace("-", "") for item in form_types}
+
+        # Filter strictly by knowledge_as_of BEFORE ranking or revision linking.
+        rows = [
+            row
+            for concept in concepts
+            for row in self._observations(concept)
+            if row.filed <= knowledge_as_of
+            and (requested_currency is None or row.currency == requested_currency)
+            and (not requested_forms or row.form.replace("-", "") in requested_forms)
+            and (allowed_accessions is None or row.accession in allowed_accessions)
+            and instant == (row.start is None)
+        ]
+        if not rows:
+            return CompanyFactResolution("no_observation_on_or_before_cutoff")
+
+        # Keep rows aligned to the filing's own reporting period (not prior-year comparative rows).
+        primary_candidates: list[_Observation] = []
+        for row in rows:
+            report_end = self.report_dates.get(row.accession)
+            if report_end is not None:
+                if row.end.isoformat() != report_end:
+                    continue
+                if not instant and row.start is not None:
+                    days = (row.end - row.start).days + 1
+                    is_annual = row.form.removesuffix("/A") in _ANNUAL_FORMS
+                    min_days, max_days = (330, 400) if is_annual else (70, 110)
+                    if not min_days <= days <= max_days:
+                        continue
+                primary_candidates.append(row)
+            else:
+                base_form = row.form.removesuffix("/A")
+                is_annual = base_form in _ANNUAL_FORMS
+                if not 0 <= (row.filed - row.end).days <= (180 if is_annual else 75):
+                    continue
+                if not instant and row.start is not None:
+                    days = (row.end - row.start).days + 1
+                    min_days, max_days = (330, 400) if is_annual else (70, 110)
+                    if not min_days <= days <= max_days:
+                        continue
+                primary_candidates.append(row)
+
+        if not primary_candidates:
+            return CompanyFactResolution("no_aligned_observation_on_or_before_cutoff")
+
+        latest_end = max(row.end for row in primary_candidates)
+        at_latest_end = [row for row in primary_candidates if row.end == latest_end]
+        if len({row.currency for row in at_latest_end}) != 1:
+            return CompanyFactResolution("ambiguous_currency")
+        if len({row.concept.split(":")[0] for row in at_latest_end}) != 1:
+            return CompanyFactResolution("ambiguous_taxonomy")
+
+        latest_filed = max(row.filed for row in at_latest_end)
+        latest_rows = [row for row in at_latest_end if row.filed == latest_filed]
+        if len({row.value for row in latest_rows}) != 1:
+            return CompanyFactResolution("conflicting_latest_values")
+        if len({row.accession for row in latest_rows}) != 1:
+            return CompanyFactResolution("ambiguous_latest_accession")
+
+        selected = min(latest_rows, key=lambda row: (concepts.index(row.concept), _revision_order(row)))
+
+        # Build point-in-time revision history strictly <= knowledge_as_of.
+        history = sorted(
+            {
+                row
+                for row in rows
+                if row.interval == selected.interval
+                and row.currency == selected.currency
+                and row.concept == selected.concept
+            },
+            key=_revision_order,
+        )
+        original = history[0] if history else selected
+        kind = RevisionKind.ORIGINAL
+        if selected.accession != original.accession:
+            if selected.value == original.value:
+                kind = RevisionKind.REFILED
+            elif selected.form.endswith("/A"):
+                kind = RevisionKind.AMENDMENT
+            else:
+                kind = RevisionKind.COMPARATIVE_REVISION
+
+        period_label = (
+            f"FY{selected.fiscal_year}"
+            if selected.fiscal_focus in {"FY", "Q4"} and selected.form.removesuffix("/A") in _ANNUAL_FORMS
+            else f"{selected.fiscal_focus} FY{selected.fiscal_year}"
+        )
+        taxonomy, tag = selected.concept.split(":")
+        accession_path = selected.accession.replace("-", "")
+        return CompanyFactResolution("resolved", ResolvedCompanyFact(
+            value=selected.value,
+            raw_value=selected.raw_value,
+            currency=selected.currency,
+            fiscal_period=period_label,
+            filing_date=selected.filed.isoformat(),
+            form=selected.form,
+            filing_url=(
+                f"https://www.sec.gov/Archives/edgar/data/{int(self.cik)}/"
+                f"{accession_path}/{selected.accession}-index.html"
+            ),
+            provenance=XbrlProvenance(
+                taxonomy=taxonomy,
+                tag=tag,
+                label=selected.label,
+                period_start=selected.start.isoformat() if selected.start else None,
+                period_end=selected.end.isoformat(),
+                period_alignment=(
+                    "filing_report_date" if selected.accession in self.report_dates else "filing_focus_and_dates"
+                ),
+                raw_unit=selected.raw_unit,
+                accession=selected.accession,
+                filing_fiscal_year=selected.fiscal_year,
+                filing_fiscal_period=selected.fiscal_focus,
+                company_facts_url=f"https://data.sec.gov/api/xbrl/companyfacts/CIK{self.cik}.json",
+                revision_policy=RevisionPolicy.LATEST,
+                revision_kind=kind,
+                original_accession=original.accession,
+                history=tuple(FactRevision(
+                    accession=row.accession,
+                    filing_date=row.filed.isoformat(),
+                    form=row.form,
                     raw_value=row.raw_value,
                 ) for row in history),
             ),
