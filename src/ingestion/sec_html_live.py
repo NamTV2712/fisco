@@ -465,3 +465,448 @@ def extract_credit_facility_change(
                 )
 
     return None
+
+
+# --- Strict Fact-to-HTML-Cell Binding (M6.3: No Loose HTML Block Fallback) ---
+
+@dataclass(frozen=True)
+class FactHtmlCellLocator:
+    """Verified HTML table cell bound strictly to an XBRL/financial fact."""
+
+    locator_type: str  # "html_table_cell"
+    accession: str
+    form: str
+    filing_date: str
+    report_date: str
+    official_url: str
+    content_sha256: str
+    section_heading: str
+    table_index: int
+    table_row: int
+    table_column: int
+    row_label: str
+    column_header: str
+    cell_text: str
+    quoted_span: str
+    xbrl_concept: str
+    context_period: str
+    unit: str
+    normalized_value: str
+    scale_multiplier: int
+    binding_method: str  # "inline_xbrl_cell" | "verified_table_cell"
+
+
+_TABLE_SCALE_PATTERNS: tuple[tuple[re.Pattern[str], int], ...] = (
+    (re.compile(r"\bin\s+billions\b", re.I), 1_000_000_000),
+    (re.compile(r"\bin\s+millions\b", re.I), 1_000_000),
+    (re.compile(r"\bin\s+thousands\b", re.I), 1_000),
+)
+_CELL_NUMBER_RE = re.compile(r"^\s*\$?\s*(?P<neg>\()?\s*(?P<num>-?\d[\d,]*(?:\.\d+)?)\s*(?P<neg_close>\))?\s*$")
+
+_METRIC_ROW_ALIASES: dict[str, tuple[str, ...]] = {
+    "total_assets": ("total assets",),
+    "total_liabilities": ("total liabilities",),
+    "cash_and_equivalents": ("cash and cash equivalents", "cash and equivalents"),
+    "current_assets": ("total current assets", "current assets"),
+    "current_liabilities": ("total current liabilities", "current liabilities"),
+    "stockholders_equity": (
+        "total stockholders' equity",
+        "total shareholders' equity",
+        "total equity",
+        "stockholders' equity",
+        "shareholders' equity",
+    ),
+    "revenue": (
+        "total revenue",
+        "total revenues",
+        "net revenue",
+        "net revenues",
+        "net sales",
+        "revenue",
+        "revenues",
+    ),
+    "cost_of_revenue": (
+        "total cost of sales",
+        "total cost of revenue",
+        "cost of sales",
+        "cost of revenue",
+        "cost of goods sold",
+        "cost of products sold",
+    ),
+    "gross_profit": ("gross margin", "gross profit"),
+    "operating_income": (
+        "operating income",
+        "income from operations",
+        "operating profit",
+    ),
+    "net_income": ("net income", "net earnings", "net income attributable to"),
+    "operating_cash_flow": (
+        "net cash provided by operating activities",
+        "net cash provided by (used in) operating activities",
+        "net cash used in operating activities",
+        "cash flows from operating activities",
+        "operating cash flow",
+    ),
+    "capital_expenditures": (
+        "capital spending",
+        "capital expenditures",
+        "additions to property, plant and equipment",
+        "acquisition of property and equipment",
+        "purchases of property and equipment",
+    ),
+}
+
+_MONTH_ABBR = {
+    1: ("january", "jan"),
+    2: ("february", "feb"),
+    3: ("march", "mar"),
+    4: ("april", "apr"),
+    5: ("may",),
+    6: ("june", "jun"),
+    7: ("july", "jul"),
+    8: ("august", "aug"),
+    9: ("september", "sep", "sept"),
+    10: ("october", "oct"),
+    11: ("november", "nov"),
+    12: ("december", "dec"),
+}
+
+
+def _detect_table_scale(text: str) -> int:
+    for pat, mult in _TABLE_SCALE_PATTERNS:
+        if pat.search(text):
+            return mult
+    return 1
+
+
+def _parse_cell_decimal(text: str) -> Decimal | None:
+    cleaned = _clean_text(text).replace("USD", "").replace("US$", "").strip()
+    m = _CELL_NUMBER_RE.match(cleaned)
+    if not m:
+        return None
+    if bool(m.group("neg")) != bool(m.group("neg_close")):
+        return None
+    try:
+        val = Decimal(m.group("num").replace(",", ""))
+    except InvalidOperation:
+        return None
+    if m.group("neg"):
+        val = -abs(val)
+    return val
+
+
+def _values_match_at_scale(cell_val: Decimal, normalized_value: Decimal, scale: int) -> bool:
+    scaled = cell_val * Decimal(scale)
+    if scaled == normalized_value:
+        return True
+    tolerance = Decimal(scale) / Decimal(2) if scale > 1 else Decimal("0.01")
+    return abs(scaled - normalized_value) <= tolerance
+
+
+def _header_matches_period(header_text: str, period_start: str | None, period_end: str) -> bool:
+    low = _clean_text(header_text).casefold()
+    if not low:
+        return False
+    if period_end in low:
+        return True
+    try:
+        end_y, end_m, end_d = (int(p) for p in period_end.split("-"))
+    except ValueError:
+        return False
+    month_tokens = _MONTH_ABBR.get(end_m, ())
+    has_year = str(end_y) in low
+    has_month = any(re.search(rf"\b{tok}\.?\b", low) for tok in month_tokens)
+    has_day = bool(re.search(rf"\b0?{end_d}\b", low))
+    if has_year and has_month and has_day:
+        return True
+    if has_year and not any(
+        re.search(rf"\b{tok}\.?\b", low)
+        for m_num, toks in _MONTH_ABBR.items()
+        if m_num != end_m
+        for tok in toks
+    ):
+        if period_start is not None:
+            try:
+                from datetime import date as _dt_date
+                sy, sm, sd = (int(p) for p in period_start.split("-"))
+                days = (_dt_date(end_y, end_m, end_d) - _dt_date(sy, sm, sd)).days + 1
+                if days >= 330 and re.search(rf"\b(?:fy\s*)?{end_y}\b", low):
+                    return True
+            except ValueError:
+                pass
+        if has_month:
+            return True
+    return False
+
+
+def _row_label_matches_metric(row_label: str, metric_id: str, metric_label: str) -> bool:
+    norm = re.sub(r"[^a-z0-9'\s]+", " ", _clean_text(row_label).casefold()).strip()
+    norm = _WS_RE.sub(" ", norm)
+    if not norm:
+        return False
+    aliases = list(_METRIC_ROW_ALIASES.get(metric_id, ()))
+    ml_norm = re.sub(r"[^a-z0-9'\s]+", " ", metric_label.casefold()).strip()
+    if ml_norm and ml_norm not in aliases:
+        aliases.append(ml_norm)
+    for alias in aliases:
+        alias_norm = _WS_RE.sub(" ", re.sub(r"[^a-z0-9'\s]+", " ", alias.casefold()).strip())
+        if norm == alias_norm or norm.startswith(alias_norm + " "):
+            return True
+    return False
+
+
+def _parse_ixbrl_contexts_and_units(soup: BeautifulSoup) -> tuple[dict[str, tuple[str | None, str]], dict[str, str]]:
+    contexts: dict[str, tuple[str | None, str]] = {}
+    for ctx in soup.find_all(re.compile(r"(?:^|:)context$", re.I)):
+        cid = ctx.get("id")
+        if not cid:
+            continue
+        if ctx.find(re.compile(r"(?:^|:)(?:segment|explicitMember|typedMember)$", re.I)) is not None:
+            continue
+        inst = ctx.find(re.compile(r"(?:^|:)instant$", re.I))
+        if inst is not None:
+            end_txt = _clean_text(inst.get_text())
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", end_txt):
+                contexts[str(cid)] = (None, end_txt)
+                continue
+        start_el = ctx.find(re.compile(r"(?:^|:)startDate$", re.I))
+        end_el = ctx.find(re.compile(r"(?:^|:)endDate$", re.I))
+        if start_el is not None and end_el is not None:
+            s_txt = _clean_text(start_el.get_text())
+            e_txt = _clean_text(end_el.get_text())
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s_txt) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", e_txt):
+                contexts[str(cid)] = (s_txt, e_txt)
+    units: dict[str, str] = {}
+    for u in soup.find_all(re.compile(r"(?:^|:)unit$", re.I)):
+        uid = u.get("id")
+        if not uid:
+            continue
+        measure = u.find(re.compile(r"(?:^|:)measure$", re.I))
+        if measure is not None:
+            m_txt = _clean_text(measure.get_text()).upper().removeprefix("ISO4217:")
+            units[str(uid)] = m_txt
+    return contexts, units
+
+
+def _find_preceding_heading(table_tag: Tag, *, default: str) -> str:
+    prev = table_tag.find_previous(["h1", "h2", "h3", "h4", "p", "div"])
+    checked = 0
+    while prev is not None and checked < 12:
+        checked += 1
+        txt = _clean_text(prev.get_text(" ", strip=True))
+        if 3 <= len(txt) <= 180 and (
+            prev.name in {"h1", "h2", "h3", "h4"}
+            or _STATEMENT_HEADING_RE.match(txt)
+            or _ITEM_HEADING_RE.match(txt)
+            or re.search(r"\b(?:in\s+millions|in\s+thousands|in\s+billions)\b", txt, re.I)
+        ):
+            return txt
+        prev = prev.find_previous(["h1", "h2", "h3", "h4", "p", "div"])
+    return default
+
+
+def bind_fact_to_html_cell(
+    html_bytes: bytes,
+    *,
+    accession: str,
+    form: str,
+    filing_date: str,
+    report_date: str,
+    official_url: str,
+    content_sha256: str,
+    xbrl_concept: str,
+    metric_id: str,
+    metric_label: str,
+    period_start: str | None,
+    period_end: str,
+    unit: str,
+    normalized_value: Decimal,
+) -> FactHtmlCellLocator | None:
+    """Strictly bind a verified XBRL fact to its exact HTML table row & column, or return None.
+
+    Never attaches an unverified or loosely matching HTML block.
+    """
+    html_text = html_bytes.decode("utf-8", errors="replace")
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+        soup = BeautifulSoup(html_text, "lxml")
+
+    contexts, units = _parse_ixbrl_contexts_and_units(soup)
+    for junk in soup.find_all(["script", "style", "noscript"]):
+        junk.decompose()
+
+    context_period = f"{period_start}..{period_end}" if period_start else period_end
+    target_unit = unit.strip().upper().removeprefix("ISO4217:")
+    concept_cf = xbrl_concept.strip().casefold()
+
+    tables = soup.find_all("table")
+    table_to_idx = {id(tbl): idx for idx, tbl in enumerate(tables)}
+
+    # Pass 1: Strict Inline XBRL <ix:nonFraction> match inside an HTML table cell.
+    ix_matches: list[FactHtmlCellLocator] = []
+    for ix in soup.find_all(re.compile(r"(?:^|:)nonfraction$", re.I)):
+        name_attr = str(ix.get("name") or "").strip().casefold()
+        if name_attr != concept_cf:
+            continue
+        ctx_ref = str(ix.get("contextref") or ix.get("contextRef") or "")
+        unit_ref = str(ix.get("unitref") or ix.get("unitRef") or "")
+        if contexts:
+            if ctx_ref not in contexts or contexts[ctx_ref] != (period_start, period_end):
+                continue
+        if units and unit_ref in units and units[unit_ref] != target_unit:
+            continue
+        raw_num = _parse_cell_decimal(ix.get_text(" ", strip=True))
+        if raw_num is None:
+            continue
+        if str(ix.get("sign") or "").strip() == "-":
+            raw_num = -abs(raw_num)
+        try:
+            scale_pow = int(ix.get("scale") or 0)
+        except ValueError:
+            scale_pow = 0
+        scale_mult = int(Decimal(10) ** scale_pow) if scale_pow >= 0 else 1
+        scaled_val = raw_num * (Decimal(10) ** scale_pow)
+        if scaled_val != normalized_value:
+            continue
+        td = ix.find_parent(["td", "th"])
+        tr = td.find_parent("tr") if td is not None else None
+        tbl = tr.find_parent("table") if tr is not None else None
+        if td is None or tr is None or tbl is None:
+            continue
+        t_idx = table_to_idx.get(id(tbl), 0)
+        trs = tbl.find_all("tr")
+        r_idx = next((i for i, row in enumerate(trs) if row is tr), 0)
+        tds = tr.find_all(["th", "td"])
+        c_idx = next((i for i, cell in enumerate(tds) if cell is td), 0)
+        row_label = _clean_text(tds[0].get_text(" ", strip=True)) if tds else metric_label
+        col_header = ""
+        if trs:
+            hdr_cells = trs[0].find_all(["th", "td"])
+            if c_idx < len(hdr_cells):
+                col_header = _clean_text(hdr_cells[c_idx].get_text(" ", strip=True))
+        sec_heading = _find_preceding_heading(tbl, default=f"Form {form}")
+        cell_text = _clean_text(td.get_text(" ", strip=True))
+        ix_matches.append(
+            FactHtmlCellLocator(
+                locator_type="html_table_cell",
+                accession=accession,
+                form=form,
+                filing_date=filing_date,
+                report_date=report_date,
+                official_url=official_url,
+                content_sha256=content_sha256,
+                section_heading=sec_heading,
+                table_index=t_idx,
+                table_row=r_idx,
+                table_column=c_idx,
+                row_label=row_label[:140],
+                column_header=col_header[:140],
+                cell_text=cell_text,
+                quoted_span=f"{row_label} | {col_header}: {cell_text}"[:480],
+                xbrl_concept=xbrl_concept,
+                context_period=context_period,
+                unit=target_unit,
+                normalized_value=str(normalized_value),
+                scale_multiplier=scale_mult,
+                binding_method="inline_xbrl_cell",
+            )
+        )
+    if ix_matches:
+        return ix_matches[0]
+
+    # Pass 2: Strict HTML table cell match (row label + column period header + scale-verified value).
+    table_matches: list[FactHtmlCellLocator] = []
+    for t_idx, tbl in enumerate(tables):
+        trs = tbl.find_all("tr")
+        if len(trs) < 2:
+            continue
+        sec_heading = _find_preceding_heading(tbl, default=f"Form {form}")
+        header_rows_text: list[str] = []
+        col_headers: dict[int, str] = {}
+        data_start = 0
+        for r_idx, tr in enumerate(trs[:4]):
+            cells = tr.find_all(["th", "td"])
+            texts = [_clean_text(c.get_text(" ", strip=True)) for c in cells]
+            row_joined = " ".join(t for t in texts if t)
+            has_th = any(c.name == "th" for c in cells)
+            looks_header = has_th or bool(
+                re.search(r"\b(?:19|20)\d{2}\b|in\s+(?:millions|thousands|billions)|months\s+ended|weeks\s+ended|as\s+of", row_joined, re.I)
+            )
+            if looks_header and not _row_label_matches_metric(texts[0] if texts else "", metric_id, metric_label):
+                header_rows_text.append(row_joined)
+                col_pos = 0
+                for cell, txt in zip(cells, texts, strict=True):
+                    try:
+                        span = max(1, int(cell.get("colspan") or 1))
+                    except ValueError:
+                        span = 1
+                    for offset in range(span):
+                        if txt:
+                            prev = col_headers.get(col_pos + offset, "")
+                            col_headers[col_pos + offset] = f"{prev} {txt}".strip()
+                    col_pos += span
+                data_start = r_idx + 1
+            else:
+                break
+
+        scale_context = f"{sec_heading} {' '.join(header_rows_text)}"
+        scale = _detect_table_scale(scale_context)
+
+        for r_idx in range(data_start, len(trs)):
+            cells = trs[r_idx].find_all(["th", "td"])
+            if len(cells) < 2:
+                continue
+            row_label = _clean_text(cells[0].get_text(" ", strip=True))
+            if not _row_label_matches_metric(row_label, metric_id, metric_label):
+                continue
+            col_pos = 0
+            for raw_col_idx, cell in enumerate(cells):
+                try:
+                    span = max(1, int(cell.get("colspan") or 1))
+                except ValueError:
+                    span = 1
+                if raw_col_idx == 0:
+                    col_pos += span
+                    continue
+                cell_text = _clean_text(cell.get_text(" ", strip=True))
+                cell_dec = _parse_cell_decimal(cell_text)
+                if cell_dec is None:
+                    col_pos += span
+                    continue
+                col_hdr = col_headers.get(col_pos, "") or col_headers.get(raw_col_idx, "")
+                if not _header_matches_period(col_hdr, period_start, period_end):
+                    col_pos += span
+                    continue
+                if _values_match_at_scale(cell_dec, normalized_value, scale):
+                    table_matches.append(
+                        FactHtmlCellLocator(
+                            locator_type="html_table_cell",
+                            accession=accession,
+                            form=form,
+                            filing_date=filing_date,
+                            report_date=report_date,
+                            official_url=official_url,
+                            content_sha256=content_sha256,
+                            section_heading=sec_heading,
+                            table_index=t_idx,
+                            table_row=r_idx,
+                            table_column=raw_col_idx,
+                            row_label=row_label[:140],
+                            column_header=col_hdr[:140],
+                            cell_text=cell_text,
+                            quoted_span=f"{row_label} | {col_hdr}: {cell_text}"[:480],
+                            xbrl_concept=xbrl_concept,
+                            context_period=context_period,
+                            unit=target_unit,
+                            normalized_value=str(normalized_value),
+                            scale_multiplier=scale,
+                            binding_method="verified_table_cell",
+                        )
+                    )
+                col_pos += span
+
+    if len(table_matches) == 1:
+        return table_matches[0]
+    if len(table_matches) > 1 and len({m.cell_text for m in table_matches}) == 1:
+        return table_matches[0]
+    return None

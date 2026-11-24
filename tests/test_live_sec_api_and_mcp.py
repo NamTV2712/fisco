@@ -102,14 +102,20 @@ def test_mcp_stdio_tools_and_exact_app_cli_mcp_parity(tmp_path: Path) -> None:
     resps = [json.loads(line) for line in out_buf.getvalue().splitlines() if line.strip()]
     assert len(resps) == 3
     tool_names = {t["name"] for t in resps[1]["result"]["tools"]}
-    assert tool_names == {"sec_find_filings", "sec_search_evidence", "sec_read_evidence"}
+    assert tool_names == {"sec_find_filings", "sec_search_evidence", "sec_read_evidence", "sec_answer_question"}
     pfgc_res = resps[2]["result"]["structuredContent"]
     assert pfgc_res["status"] == "reserved"
     assert pfgc_res["reason_code"] == "pfgc_reserved_for_independent_acceptance"
 
-    # Full App == CLI == MCP subprocess parity with zero Groq API key!
+    # Full App == Real CLI subprocess == Official MCP SDK parity with zero Groq API key!
     parity = verify_parity(service=svc, knowledge_as_of="2026-11-24", mcp_offline=True)
     assert parity["parity_verified"] is True
+    assert parity["sdk_used"] is True
+    assert parity["cli_subprocess_used"] is True
     assert parity["groq_api_key_used"] is False
     assert parity["selected_accession"] == "0000858877-26-000185"
     assert parity["source_sha256"].startswith("sha256:")
+    assert parity["evidence_fingerprint"].startswith("sha256:")
+    assert parity["evidence_locator"]["locator_type"] == "html_table_cell"
+    assert parity["evidence_locator"]["table_row"] == 1
+    assert parity["evidence_locator"]["table_column"] == 1

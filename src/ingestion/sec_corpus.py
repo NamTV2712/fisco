@@ -101,10 +101,16 @@ class SourceCache:
     ) -> tuple[Path, dict]:
         cached = self._read_verified_cached(url, max_bytes)
         if cached is not None and not force_revalidate and self._is_fresh(cached[1], max_age_seconds):
-            return cached
+            rec = dict(cached[1])
+            rec["cache_event"] = "offline_cache_replay" if self.client is None else "cache_hit"
+            rec["network_fetched"] = False
+            return cached[0], rec
         if self.client is None:
             if cached is not None:
-                return cached
+                rec = dict(cached[1])
+                rec["cache_event"] = "offline_cache_replay"
+                rec["network_fetched"] = False
+                return cached[0], rec
             raise FileNotFoundError(f"SEC source is absent from the offline cache: {url}")
 
         # Shared in-flight deduplication across concurrent app / MCP callers.
@@ -120,7 +126,10 @@ class SourceCache:
             event.wait(timeout=65.0)
             after = self._read_verified_cached(url, max_bytes)
             if after is not None and self._is_fresh(after[1], max_age_seconds if max_age_seconds is not None else 60):
-                return after
+                rec = dict(after[1])
+                rec["cache_event"] = "inflight_shared"
+                rec["network_fetched"] = False
+                return after[0], rec
 
         try:
             key = hashlib.sha256(url.encode("utf-8")).hexdigest()
@@ -148,7 +157,17 @@ class SourceCache:
             if not path.is_file() or sha256_file(path) != f"sha256:{digest}":
                 self._atomic_write(path, payload)
             self._atomic_write(receipt, canonical_json_bytes(record))
-            return path, record
+            ret = dict(record)
+            if cached is not None:
+                ret["cache_event"] = (
+                    "revalidated_not_modified"
+                    if cached[1].get("sha256") == record["sha256"]
+                    else "revalidated_updated"
+                )
+            else:
+                ret["cache_event"] = "fetched_live"
+            ret["network_fetched"] = True
+            return path, ret
         finally:
             if owner:
                 with _INFLIGHT_LOCK:

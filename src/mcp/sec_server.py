@@ -6,11 +6,9 @@ MCP JSON-RPC 2.0 stdio transport using the exact same typed tool registry and
 schemas so offline and locked environments remain fully testable.
 """
 
-from __future__ import annotations
-
 import json
 import sys
-from typing import Any, TextIO
+from typing import Any, Optional, TextIO
 
 from src.runtime.live_sec import LiveSecService
 
@@ -90,6 +88,24 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
             "additionalProperties": False,
         },
     },
+    {
+        "name": "sec_answer_question",
+        "description": (
+            "Answer a point-in-time SEC financial question (single-issuer, multi-issuer comparison, "
+            "explicit period or latest, or credit-facility 8-K disclosure) with verified cells, "
+            "fact-bound evidence locators, source hashes, and a stable evidence fingerprint."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "description": "English or Vietnamese financial question."},
+                "knowledge_as_of": {"type": "string", "description": "ISO date cutoff YYYY-MM-DD."},
+                "language": {"type": "string", "enum": ["auto", "en", "vi"], "default": "auto"},
+            },
+            "required": ["question"],
+            "additionalProperties": False,
+        },
+    },
 )
 
 
@@ -132,6 +148,12 @@ class FilingScopeSecMcpServer:
                 query=args.get("query"),
                 max_blocks=int(args.get("max_blocks", 8)),
                 knowledge_as_of=args.get("knowledge_as_of"),
+            )
+        if name == "sec_answer_question":
+            return self.service.answer_live_question(
+                str(args["question"]),
+                knowledge_as_of=args.get("knowledge_as_of"),
+                language=str(args.get("language", "auto")),
             )
         raise KeyError(f"Unknown MCP tool: {name}")
 
@@ -277,6 +299,18 @@ def run_mcp_stdio(service: LiveSecService, *, prefer_official_sdk: bool = True) 
                     query=query,
                     max_blocks=max_blocks,
                     knowledge_as_of=knowledge_as_of,
+                )
+
+            @mcp.tool()
+            def sec_answer_question(
+                question: str,
+                knowledge_as_of: str | None = None,
+                language: str = "auto",
+            ) -> dict[str, Any]:
+                return service.answer_live_question(
+                    question,
+                    knowledge_as_of=knowledge_as_of,
+                    language=language,
                 )
 
             mcp.run(transport="stdio")

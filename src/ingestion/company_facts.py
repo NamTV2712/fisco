@@ -329,7 +329,7 @@ class CompanyFactsResolver:
             if year_to_date:
                 minimum, maximum = {"Q1": (70, 110), "Q2": (155, 210), "Q3": (240, 300), "Q4": (330, 400)}[quarter]
             else:
-                minimum, maximum = (330, 400) if quarter is None else (70, 110)
+                minimum, maximum = (330, 400) if quarter is None else (70, 120 if quarter == "Q4" else 110)
             if not minimum <= days <= maximum:
                 return False
         report_end = self.report_dates.get(row.accession)
@@ -400,6 +400,7 @@ class CompanyFactsResolver:
         period_end: date | None = None,
         filing_instant: FilingInstant | None = None,
         knowledge_as_of: date | None = None,
+        allowed_accessions: frozenset[str] | None = None,
     ) -> CompanyFactResolution:
         concepts = METRIC_CONCEPTS.get(metric_id)
         if concepts is None:
@@ -419,7 +420,8 @@ class CompanyFactsResolver:
             row
             for concept in concepts
             for row in self._observations(concept)
-            if knowledge_as_of is None or row.filed <= knowledge_as_of
+            if (knowledge_as_of is None or row.filed <= knowledge_as_of)
+            and (allowed_accessions is None or row.accession in allowed_accessions)
         )
         eligible = [
             row for row in rows

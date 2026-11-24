@@ -20,9 +20,13 @@ from src.agent.research_progress import ResearchProgress
 from src.generation.translation_common import is_vietnamese
 from src.ingestion.company_facts import (
     CompanyFactsResolver,
+    INSTANT_METRICS,
     METRIC_CONCEPTS,
+    ResolvedCompanyFact,
     RevisionKind,
+    RevisionPolicy,
     normalize_cik,
+    normalize_currency,
 )
 from src.ingestion.sec_client import (
     EdgarClientError,
@@ -46,11 +50,38 @@ from src.ingestion.sec_corpus import (
 from src.ingestion.sec_efts import DEFAULT_EFTS_FORMS, SecEftsAdapter
 from src.ingestion.sec_html_live import (
     HtmlEvidenceBlock,
+    bind_fact_to_html_cell,
     extract_credit_facility_change,
     parse_sec_html_blocks,
     search_html_blocks,
 )
 from src.retrieval.canonical_json import canonical_json_bytes, sha256_file
+from src.runtime.live_sec_planner import (
+    DERIVED_METRICS,
+    LiveSecCellPlan,
+    LiveSecPeriodSpec,
+    LiveSecPlan,
+    METRIC_LABELS,
+    compute_evidence_fingerprint,
+    detect_reporting_basis,
+    extract_entity_candidates,
+    extract_metrics_from_question,
+    extract_periods_from_question,
+    extract_requested_currency,
+    is_comparison_question,
+    is_credit_facility_question,
+)
+from src.runtime.sec_fact_engine import (
+    BoundOperand,
+    ResolvedCell,
+    build_revision_info,
+    compute_duration_days,
+    cross_entity_comparability_flags,
+    detect_period_comparability_flags,
+    extract_filing_html_table_fallback,
+    format_kpi_value,
+    resolve_standalone_or_derived_period,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -692,7 +723,259 @@ class LiveSecService:
             "blocks": [b.to_citation_dict() for b in selected],
         }
 
-    # --- End-to-End Live SEC Question Answering (Cisco + PepsiCo + General EDGAR) ---
+    # --- Truthful Telemetry & Fact Binding Helpers (M6.3 & M6.4) ---
+
+    def _summarize_freshness(self, cache_events: list[dict[str, Any]], *, fallback: str = "served_from_cache") -> str:
+        if self.client is None:
+            return "offline_cache_replay"
+        events = [str(e.get("cache_event") or "") for e in cache_events]
+        if any(ev in {"revalidated_not_modified", "revalidated_updated"} for ev in events):
+            return "revalidated_live_sec"
+        if any(ev == "fetched_live" for ev in events):
+            return "fresh_from_sec"
+        if any(ev in {"cache_hit", "inflight_shared"} for ev in events):
+            return "served_from_cache"
+        return fallback
+
+    def _bind_company_fact(
+        self,
+        *,
+        fact: ResolvedCompanyFact,
+        metric_id: str,
+        periodic_filings: list[FilingMetadata],
+        cache_events: list[dict[str, Any]],
+        acquired_filings: dict[str, dict[str, Any]],
+        amendment_links: dict[str, dict[str, Any]],
+        emit: Callable[[ResearchProgress], None],
+    ) -> tuple[BoundOperand | None, str | None]:
+        """Acquire official filing HTML and strictly bind fact -> HTML cell or explicit XBRL-only locator."""
+        selected_meta = next((f for f in periodic_filings if f.accession_number == fact.provenance.accession), None)
+        if selected_meta is None:
+            return None, "accession_metadata_missing"
+
+        amendment_info = amendment_links.get(selected_meta.accession_number)
+        if (
+            selected_meta.form_type.endswith("/A")
+            and amendment_info
+            and amendment_info.get("status") == "AMBIGUOUS_MULTIPLE_ORIGINALS"
+        ):
+            return None, "ambiguous_amendment"
+
+        acc = selected_meta.accession_number
+        if acc not in acquired_filings:
+            emit(ResearchProgress.ACQUIRING_FILING)
+            html_bytes, doc_rec, official_url = self._acquire_filing_document(selected_meta)
+            cache_events.append({
+                "url": doc_rec.get("url"),
+                "sha256": doc_rec.get("sha256"),
+                "cache_event": doc_rec.get("cache_event", "cache_hit"),
+                "network_fetched": bool(doc_rec.get("network_fetched", False)),
+            })
+            acquired_filings[acc] = {
+                "meta": selected_meta,
+                "html_bytes": html_bytes,
+                "doc_rec": doc_rec,
+                "official_url": official_url,
+                "amendment_info": amendment_info,
+            }
+        acq = acquired_filings[acc]
+        doc_rec = acq["doc_rec"]
+        official_url = acq["official_url"]
+        html_bytes = acq["html_bytes"]
+
+        emit(ResearchProgress.INDEXING_FILING)
+        label_en = METRIC_LABELS.get(metric_id, (metric_id, metric_id))[0]
+        xbrl_concept = f"{fact.provenance.taxonomy}:{fact.provenance.tag}"
+        html_loc = bind_fact_to_html_cell(
+            html_bytes,
+            accession=selected_meta.accession_number,
+            form=selected_meta.form_type,
+            filing_date=selected_meta.filing_date,
+            report_date=selected_meta.report_date,
+            official_url=official_url,
+            content_sha256=doc_rec["sha256"],
+            xbrl_concept=xbrl_concept,
+            metric_id=metric_id,
+            metric_label=label_en,
+            period_start=fact.provenance.period_start,
+            period_end=fact.provenance.period_end,
+            unit=fact.currency,
+            normalized_value=fact.value,
+        )
+
+        hist = tuple(
+            {
+                "accession": h.accession,
+                "filing_date": h.filing_date,
+                "form": h.form,
+                "raw_value": h.raw_value,
+            }
+            for h in fact.provenance.history
+        )
+        return (
+            BoundOperand(
+                metric_id=metric_id,
+                fiscal_period=fact.fiscal_period,
+                value=fact.value,
+                raw_value=fact.raw_value,
+                unit=fact.currency,
+                period_start=fact.provenance.period_start,
+                period_end=fact.provenance.period_end,
+                duration_days=compute_duration_days(fact.provenance.period_start, fact.provenance.period_end),
+                accession=selected_meta.accession_number,
+                original_accession=fact.provenance.original_accession,
+                form=selected_meta.form_type,
+                filing_date=selected_meta.filing_date,
+                official_url=official_url,
+                content_sha256=doc_rec["sha256"],
+                taxonomy=fact.provenance.taxonomy,
+                tag=fact.provenance.tag,
+                label=fact.provenance.label,
+                revision_kind=str(fact.provenance.revision_kind),
+                revision_policy=str(fact.provenance.revision_policy),
+                facts_url=fact.provenance.company_facts_url,
+                history=hist,
+                html_locator=html_loc,
+            ),
+            None,
+        )
+
+    def plan_live_question(
+        self,
+        question: str,
+        *,
+        knowledge_as_of: date | str | None = None,
+    ) -> tuple[LiveSecPlan, dict[str, IssuerMatch], list[IssuerResolution], dict[str, Any]]:
+        """Build a language-independent typed LiveSecPlan across all requested entities, metrics, and periods."""
+        cutoff = parse_cutoff_date(knowledge_as_of)
+        candidate_queries = extract_entity_candidates(question)
+        resolved_by_cik: dict[str, IssuerMatch] = {}
+        ambiguous_resolutions: list[IssuerResolution] = []
+        reserved_resolution: IssuerResolution | None = None
+        unresolved_entities: list[str] = []
+        cache_events: list[dict[str, Any]] = []
+
+        for cand in candidate_queries:
+            res = self.resolve_issuer(cand, force_revalidate=False)
+            if res.status == "reserved":
+                reserved_resolution = res
+                break
+            if res.status == "ambiguous":
+                ambiguous_resolutions.append(res)
+            elif res.status == "resolved" and res.match is not None:
+                norm_cik = normalize_cik(res.match.cik)
+                resolved_by_cik.setdefault(norm_cik, res.match)
+            else:
+                # Preserve missing/unknown peer query so comparisons never silently drop it.
+                if cand not in unresolved_entities:
+                    unresolved_entities.append(cand)
+
+        if reserved_resolution is not None:
+            plan = LiveSecPlan(
+                operation="unsupported",
+                entities=(),
+                metrics=(),
+                periods=(),
+                requested_currency=None,
+                reporting_basis="latest_known_by_cutoff",
+                knowledge_as_of=cutoff.isoformat(),
+                required_cells=(),
+                unresolved_entities=(),
+            )
+            return plan, {}, [], {"reserved": reserved_resolution, "cache_events": cache_events}
+
+        # Canonical entity ordering so EN/VI paraphrases produce identical plans.
+        ordered_issuers = sorted(resolved_by_cik.values(), key=lambda m: (m.ticker, normalize_cik(m.cik)))
+        resolved_by_ticker = {m.ticker: m for m in ordered_issuers}
+        canonical_entities = tuple([m.ticker for m in ordered_issuers] + sorted(unresolved_entities))
+
+        if is_credit_facility_question(question):
+            plan = LiveSecPlan(
+                operation="disclosure_credit_facility",
+                entities=canonical_entities,
+                metrics=("credit_facility_commitment_change",),
+                periods=(),
+                requested_currency=extract_requested_currency(question),
+                reporting_basis="latest_known_by_cutoff",
+                knowledge_as_of=cutoff.isoformat(),
+                required_cells=(),
+                unresolved_entities=tuple(sorted(unresolved_entities)),
+            )
+            return plan, resolved_by_ticker, ambiguous_resolutions, {"cache_events": cache_events}
+
+        metrics = extract_metrics_from_question(question)
+        periods = extract_periods_from_question(question)
+        requested_ccy = extract_requested_currency(question)
+        reporting_basis, rev_policy = detect_reporting_basis(question)
+        total_entity_count = len(ordered_issuers) + len(unresolved_entities)
+        operation = (
+            "compare"
+            if is_comparison_question(question, total_entity_count)
+            else ("lookup" if metrics and total_entity_count > 0 else "unsupported")
+        )
+
+        cells: list[LiveSecCellPlan] = []
+        cell_idx = 0
+        for ticker in [m.ticker for m in ordered_issuers]:
+            issuer = resolved_by_ticker[ticker]
+            norm_cik = normalize_cik(issuer.cik)
+            for metric_id in metrics:
+                label_en, label_vi = METRIC_LABELS.get(metric_id, (metric_id, metric_id))
+                for pspec in periods:
+                    cell_idx += 1
+                    cells.append(
+                        LiveSecCellPlan(
+                            cell_id=f"cell_{cell_idx}",
+                            issuer_query=ticker,
+                            cik=norm_cik,
+                            ticker=ticker,
+                            company=issuer.title,
+                            metric_id=metric_id,
+                            metric_label_en=label_en,
+                            metric_label_vi=label_vi,
+                            period=pspec,
+                            requested_currency=requested_ccy,
+                            revision_policy=str(rev_policy),
+                            entity_status="resolved",
+                        )
+                    )
+        for missing_ent in sorted(unresolved_entities):
+            for metric_id in metrics:
+                label_en, label_vi = METRIC_LABELS.get(metric_id, (metric_id, metric_id))
+                for pspec in periods:
+                    cell_idx += 1
+                    cells.append(
+                        LiveSecCellPlan(
+                            cell_id=f"cell_{cell_idx}",
+                            issuer_query=missing_ent,
+                            cik=None,
+                            ticker=None,
+                            company=None,
+                            metric_id=metric_id,
+                            metric_label_en=label_en,
+                            metric_label_vi=label_vi,
+                            period=pspec,
+                            requested_currency=requested_ccy,
+                            revision_policy=str(rev_policy),
+                            entity_status="missing",
+                            entity_reason="missing_peer" if operation == "compare" else "issuer_not_resolved",
+                        )
+                    )
+
+        plan = LiveSecPlan(
+            operation=operation,
+            entities=canonical_entities,
+            metrics=metrics,
+            periods=periods,
+            requested_currency=requested_ccy,
+            reporting_basis=reporting_basis,
+            knowledge_as_of=cutoff.isoformat(),
+            required_cells=tuple(cells),
+            unresolved_entities=tuple(sorted(unresolved_entities)),
+        )
+        return plan, resolved_by_ticker, ambiguous_resolutions, {"cache_events": cache_events}
+
+    # --- End-to-End Live SEC Question Answering (M3 + M6 Multi-Issuer/Explicit-Period) ---
 
     def answer_live_question(
         self,
@@ -702,7 +985,7 @@ class LiveSecService:
         language: str = "auto",
         on_progress: Callable[[ResearchProgress], None] | None = None,
     ) -> dict[str, Any]:
-        """Run one financial question directly through live SEC discovery + official evidence verification."""
+        """Run one financial question through typed Live SEC planning, strict fact binding, and cell+question verification."""
         started = time.perf_counter()
         cutoff = parse_cutoff_date(knowledge_as_of)
         input_vi = is_vietnamese(question)
@@ -713,40 +996,64 @@ class LiveSecService:
                 on_progress(stage)
 
         _emit(ResearchProgress.UNDERSTANDING_QUESTION)
-        latest_req = is_latest_requested(question)
-        is_credit_facility = bool(_CREDIT_FACILITY_RE.search(question))
-        event_date = _extract_event_date(question)
-
-        # 1. Resolve issuer
         _emit(ResearchProgress.IDENTIFYING_REQUIREMENTS)
-        candidate_queries = _extract_candidate_issuer_queries(question)
-        resolution: IssuerResolution | None = None
-        for cand in candidate_queries:
-            try:
-                res = self.resolve_issuer(cand, force_revalidate=False)
-            except SecUnavailableWithCacheError as exc:
-                return self._unavailable_result(
-                    question=question,
-                    cutoff=cutoff,
-                    last_checked_at=exc.cached_record.get("checked_at"),
-                    cached_note="SEC issuer directory revalidation failed.",
-                    elapsed_ms=int((time.perf_counter() - started) * 1000),
-                    out_lang=out_lang,
-                )
-            except (EdgarClientError, Exception) as exc:
-                return self._unavailable_result(
-                    question=question,
-                    cutoff=cutoff,
-                    last_checked_at=None,
-                    cached_note=f"SEC EDGAR unavailable ({type(exc).__name__}).",
-                    elapsed_ms=int((time.perf_counter() - started) * 1000),
-                    out_lang=out_lang,
-                )
-            if res.status in {"resolved", "ambiguous", "reserved"}:
-                resolution = res
-                break
+        try:
+            plan, resolved_by_ticker, ambiguous_resolutions, plan_meta = self.plan_live_question(
+                question,
+                knowledge_as_of=cutoff,
+            )
+        except SecUnavailableWithCacheError as exc:
+            return self._unavailable_result(
+                question=question,
+                cutoff=cutoff,
+                last_checked_at=exc.cached_record.get("checked_at"),
+                cached_note="SEC issuer directory revalidation failed.",
+                elapsed_ms=int((time.perf_counter() - started) * 1000),
+                out_lang=out_lang,
+            )
+        except (EdgarClientError, Exception) as exc:
+            return self._unavailable_result(
+                question=question,
+                cutoff=cutoff,
+                last_checked_at=None,
+                cached_note=f"SEC EDGAR unavailable ({type(exc).__name__}).",
+                elapsed_ms=int((time.perf_counter() - started) * 1000),
+                out_lang=out_lang,
+            )
 
-        if resolution is None or resolution.status == "not_found":
+        if "reserved" in plan_meta:
+            res_reserved: IssuerResolution = plan_meta["reserved"]
+            return self._abstain_result(
+                question=question,
+                status="UNSUPPORTED",
+                cutoff=cutoff,
+                freshness_outcome="reserved_issuer_excluded",
+                reason_codes=(res_reserved.reason_code or "pfgc_reserved_for_independent_acceptance",),
+                message_en="Performance Food Group (PFGC) is reserved for independent acceptance evaluation and excluded from live SEC discovery.",
+                message_vi="Performance Food Group (PFGC) được giữ riêng cho kiểm định độc lập và không thuộc phạm vi truy xuất SEC trực tiếp.",
+                elapsed_ms=int((time.perf_counter() - started) * 1000),
+                out_lang=out_lang,
+                plan=plan.to_canonical_dict(),
+            )
+
+        if ambiguous_resolutions and not resolved_by_ticker:
+            amb = ambiguous_resolutions[0]
+            opts = "; ".join(f"{m.title} ({m.ticker}, CIK {normalize_cik(m.cik)})" for m in amb.matches)
+            return self._abstain_result(
+                question=question,
+                status="ABSTAIN",
+                cutoff=cutoff,
+                freshness_outcome="ambiguous_issuer_clarification_required",
+                reason_codes=("ambiguous_issuer_clarification_required",),
+                message_en=f"Multiple SEC registrants match '{amb.query}'. Please specify a ticker or CIK: {opts}.",
+                message_vi=f"Có nhiều doanh nghiệp SEC trùng khớp với '{amb.query}'. Vui lòng chỉ rõ mã cổ phiếu hoặc CIK: {opts}.",
+                elapsed_ms=int((time.perf_counter() - started) * 1000),
+                out_lang=out_lang,
+                extra={"issuer_candidates": [asdict(m) for m in amb.matches]},
+                plan=plan.to_canonical_dict(),
+            )
+
+        if not resolved_by_ticker:
             return self._abstain_result(
                 question=question,
                 status="UNSUPPORTED",
@@ -757,66 +1064,30 @@ class LiveSecService:
                 message_vi="Không thể xác định doanh nghiệp SEC EDGAR duy nhất từ câu hỏi.",
                 elapsed_ms=int((time.perf_counter() - started) * 1000),
                 out_lang=out_lang,
+                plan=plan.to_canonical_dict(),
             )
 
-        if resolution.status == "reserved":
-            return self._abstain_result(
-                question=question,
-                status="UNSUPPORTED",
-                cutoff=cutoff,
-                freshness_outcome="reserved_issuer_excluded",
-                reason_codes=(resolution.reason_code or "pfgc_reserved_for_independent_acceptance",),
-                message_en="Performance Food Group (PFGC) is reserved for independent acceptance evaluation and excluded from live SEC discovery.",
-                message_vi="Performance Food Group (PFGC) được giữ riêng cho kiểm định độc lập và không thuộc phạm vi truy xuất SEC trực tiếp.",
-                elapsed_ms=int((time.perf_counter() - started) * 1000),
-                out_lang=out_lang,
-            )
-
-        if resolution.status == "ambiguous" or resolution.match is None:
-            opts = "; ".join(f"{m.title} ({m.ticker}, CIK {normalize_cik(m.cik)})" for m in resolution.matches)
-            return self._abstain_result(
-                question=question,
-                status="ABSTAIN",
-                cutoff=cutoff,
-                freshness_outcome="ambiguous_issuer_clarification_required",
-                reason_codes=("ambiguous_issuer_clarification_required",),
-                message_en=f"Multiple SEC registrants match '{resolution.query}'. Please specify a ticker or CIK: {opts}.",
-                message_vi=f"Có nhiều doanh nghiệp SEC trùng khớp với '{resolution.query}'. Vui lòng chỉ rõ mã cổ phiếu hoặc CIK: {opts}.",
-                elapsed_ms=int((time.perf_counter() - started) * 1000),
-                out_lang=out_lang,
-                extra={"issuer_candidates": [asdict(m) for m in resolution.matches]},
-            )
-
-        issuer = resolution.match
-
-        # 2. Topical 8-K credit-facility route (e.g., PepsiCo May 26, 2023 five-year credit facility increase)
-        if is_credit_facility:
+        # 1. Topical 8-K credit-facility route
+        if plan.operation == "disclosure_credit_facility":
+            first_issuer = next(iter(resolved_by_ticker.values()))
             return self._answer_credit_facility_question(
                 question=question,
-                issuer=issuer,
+                issuer=first_issuer,
                 cutoff=cutoff,
-                event_date=event_date,
+                event_date=_extract_event_date(question),
                 out_lang=out_lang,
                 started=started,
                 emit=_emit,
+                plan_dict=plan.to_canonical_dict(),
             )
 
-        # 3. Latest periodic financial statement metric route (e.g., Cisco latest reported total assets)
-        detected_metric: tuple[str, str, str] | None = None
-        for metric_id, label_en, label_vi, pat in _LIVE_METRIC_PATTERNS:
-            if pat.search(question):
-                detected_metric = (metric_id, label_en, label_vi)
-                break
-
-        if detected_metric is not None and detected_metric[0] in METRIC_CONCEPTS:
-            return self._answer_latest_periodic_metric(
+        # 2. Periodic financial metrics (single or multi-issuer, explicit period or latest)
+        if plan.required_cells:
+            return self._execute_metric_plan(
                 question=question,
-                issuer=issuer,
-                metric_id=detected_metric[0],
-                label_en=detected_metric[1],
-                label_vi=detected_metric[2],
+                plan=plan,
+                resolved_by_ticker=resolved_by_ticker,
                 cutoff=cutoff,
-                force_revalidate=latest_req,
                 out_lang=out_lang,
                 started=started,
                 emit=_emit,
@@ -828,274 +1099,778 @@ class LiveSecService:
             cutoff=cutoff,
             freshness_outcome="unsupported_live_question_route",
             reason_codes=("metric_not_recognized",),
-            message_en="Live SEC mode currently verifies periodic financial statement metrics and bounded credit-facility filing disclosures.",
-            message_vi="Chế độ Live SEC hiện hỗ trợ các chỉ tiêu báo cáo tài chính định kỳ và công bố hạn mức tín dụng có giới hạn.",
+            message_en="Live SEC mode currently verifies periodic financial statement metrics, peer comparisons, and bounded credit-facility filing disclosures.",
+            message_vi="Chế độ Live SEC hiện hỗ trợ các chỉ tiêu báo cáo tài chính định kỳ, so sánh doanh nghiệp cùng ngành và công bố hạn mức tín dụng có giới hạn.",
             elapsed_ms=int((time.perf_counter() - started) * 1000),
             out_lang=out_lang,
+            plan=plan.to_canonical_dict(),
         )
 
-    def _answer_latest_periodic_metric(
+    def _resolve_single_metric_operand(
+        self,
+        *,
+        resolver: CompanyFactsResolver,
+        metric_id: str,
+        period_spec: LiveSecPeriodSpec,
+        cutoff: date,
+        revision: RevisionPolicy,
+        requested_currency: str | None,
+        periodic_filings: list[FilingMetadata],
+        allowed_accessions: frozenset[str],
+        amendment_links: dict[str, dict[str, Any]],
+        cache_events: list[dict[str, Any]],
+        acquired_filings: dict[str, dict[str, Any]],
+        emit: Callable[[ResearchProgress], None],
+    ) -> tuple[
+        Decimal | None,
+        str | None,
+        str | None,
+        str | None,
+        str | None,
+        bool,
+        str | None,
+        str | None,
+        tuple[BoundOperand, ...],
+        dict[str, Any] | None,
+        str | None,
+    ]:
+        """Resolve one non-derived metric cell.
+
+        Returns:
+          (value, unit, fiscal_period, period_start, period_end, derived,
+           derivation_method, formula_expr, operands, revision_info, error_reason)
+        """
+        form_types = ("10-K", "10-Q", "10-K/A", "10-Q/A")
+        if period_spec.mode == "unspecified":
+            return None, None, None, None, None, False, None, None, (), None, "explicit_period_or_latest_required"
+
+        if period_spec.mode == "latest":
+            # Use latest-value resolver STRICTLY for latest-value requests.
+            res = resolver.resolve_latest(
+                metric_id,
+                knowledge_as_of=cutoff,
+                currency=requested_currency,
+                form_types=form_types,
+                allowed_accessions=allowed_accessions,
+            )
+            if res.fact is None:
+                if requested_currency is not None:
+                    any_ccy = resolver.resolve_latest(
+                        metric_id,
+                        knowledge_as_of=cutoff,
+                        currency=None,
+                        form_types=form_types,
+                        allowed_accessions=allowed_accessions,
+                    )
+                    if any_ccy.fact is not None and any_ccy.fact.currency != normalize_currency(requested_currency):
+                        return None, None, None, None, None, False, None, None, (), None, "currency_mismatch"
+                return None, None, None, None, None, False, None, None, (), None, res.reason
+            bound, err = self._bind_company_fact(
+                fact=res.fact,
+                metric_id=metric_id,
+                periodic_filings=periodic_filings,
+                cache_events=cache_events,
+                acquired_filings=acquired_filings,
+                amendment_links=amendment_links,
+                emit=emit,
+            )
+            if err is not None or bound is None:
+                return None, None, None, None, None, False, None, None, (), None, err or "fact_binding_failed"
+            return (
+                bound.value,
+                bound.unit,
+                bound.fiscal_period,
+                bound.period_start,
+                bound.period_end,
+                False,
+                None,
+                None,
+                (bound,),
+                build_revision_info(res.fact),
+                None,
+            )
+
+        # Explicit period -> STRICTLY period-aware resolver (NEVER calls resolve_latest!).
+        assert period_spec.year is not None
+        direct_fact, derived_pair, derived_start, err = resolve_standalone_or_derived_period(
+            resolver,
+            metric_id,
+            quarter=period_spec.quarter,
+            year=period_spec.year,
+            year_to_date=period_spec.year_to_date,
+            cutoff=cutoff,
+            revision=revision,
+            allowed_accessions=allowed_accessions,
+            requested_currency=requested_currency,
+        )
+        if direct_fact is not None:
+            bound, b_err = self._bind_company_fact(
+                fact=direct_fact,
+                metric_id=metric_id,
+                periodic_filings=periodic_filings,
+                cache_events=cache_events,
+                acquired_filings=acquired_filings,
+                amendment_links=amendment_links,
+                emit=emit,
+            )
+            if b_err is not None or bound is None:
+                return None, None, None, None, None, False, None, None, (), None, b_err or "fact_binding_failed"
+            return (
+                bound.value,
+                bound.unit,
+                bound.fiscal_period,
+                bound.period_start,
+                bound.period_end,
+                False,
+                None,
+                None,
+                (bound,),
+                build_revision_info(direct_fact),
+                None,
+            )
+        if derived_pair is not None and derived_start is not None:
+            m_fact, s_fact = derived_pair
+            m_bound, m_err = self._bind_company_fact(
+                fact=m_fact,
+                metric_id=metric_id,
+                periodic_filings=periodic_filings,
+                cache_events=cache_events,
+                acquired_filings=acquired_filings,
+                amendment_links=amendment_links,
+                emit=emit,
+            )
+            s_bound, s_err = self._bind_company_fact(
+                fact=s_fact,
+                metric_id=metric_id,
+                periodic_filings=periodic_filings,
+                cache_events=cache_events,
+                acquired_filings=acquired_filings,
+                amendment_links=amendment_links,
+                emit=emit,
+            )
+            if m_err or s_err or m_bound is None or s_bound is None:
+                return None, None, None, None, None, False, None, None, (), None, m_err or s_err or "fact_binding_failed"
+            derived_val = m_bound.value - s_bound.value
+            return (
+                derived_val,
+                m_bound.unit,
+                period_spec.fiscal_period,
+                derived_start,
+                m_bound.period_end,
+                True,
+                "ytd_difference",
+                f"{m_bound.value} - ({s_bound.value})",
+                (m_bound, s_bound),
+                build_revision_info(m_fact),
+                None,
+            )
+        return None, None, period_spec.fiscal_period, None, None, False, None, None, (), None, err or "original_period_unavailable"
+
+    def _resolve_cell_plan(
+        self,
+        *,
+        cell_plan: LiveSecCellPlan,
+        issuer: IssuerMatch,
+        resolver: CompanyFactsResolver,
+        periodic_filings: list[FilingMetadata],
+        allowed_accessions: frozenset[str],
+        amendment_links: dict[str, dict[str, Any]],
+        cutoff: date,
+        cache_events: list[dict[str, Any]],
+        acquired_filings: dict[str, dict[str, Any]],
+        emit: Callable[[ResearchProgress], None],
+    ) -> ResolvedCell:
+        rev_policy = RevisionPolicy(cell_plan.revision_policy)
+        metric_id = cell_plan.metric_id
+        pspec = cell_plan.period
+        req_ccy = cell_plan.requested_currency
+
+        if metric_id not in DERIVED_METRICS:
+            val, unit, f_period, p_start, p_end, derived, d_method, formula, ops, rev_info, err = (
+                self._resolve_single_metric_operand(
+                    resolver=resolver,
+                    metric_id=metric_id,
+                    period_spec=pspec,
+                    cutoff=cutoff,
+                    revision=rev_policy,
+                    requested_currency=req_ccy,
+                    periodic_filings=periodic_filings,
+                    allowed_accessions=allowed_accessions,
+                    amendment_links=amendment_links,
+                    cache_events=cache_events,
+                    acquired_filings=acquired_filings,
+                    emit=emit,
+                )
+            )
+            if err is not None or val is None or unit is None:
+                status = "incomparable" if err in {"currency_mismatch", "accounting_basis_mismatch", "fiscal_start_mismatch"} else "missing"
+                return ResolvedCell(
+                    cell_id=cell_plan.cell_id,
+                    issuer_query=cell_plan.issuer_query,
+                    cik=cell_plan.cik,
+                    ticker=issuer.ticker,
+                    company=issuer.title,
+                    metric_id=metric_id,
+                    fiscal_period=f_period or pspec.fiscal_period,
+                    status=status,
+                    reason=err or "fact_unresolved",
+                )
+            flags = detect_period_comparability_flags(
+                period_start=p_start,
+                period_end=p_end,
+                fiscal_period=f_period,
+            )
+            return ResolvedCell(
+                cell_id=cell_plan.cell_id,
+                issuer_query=cell_plan.issuer_query,
+                cik=cell_plan.cik,
+                ticker=issuer.ticker,
+                company=issuer.title,
+                metric_id=metric_id,
+                fiscal_period=f_period,
+                status="verified",
+                value=val,
+                display_value=format_kpi_value(metric_id, val, unit),
+                unit=unit,
+                period_start=p_start,
+                period_end=p_end,
+                duration_days=compute_duration_days(p_start, p_end),
+                derived=derived,
+                derivation_method=d_method,
+                formula_expression=formula,
+                operands=ops,
+                comparability_flags=flags,
+                revision_info=rev_info,
+            )
+
+        # Derived ratios & YoY growth computed strictly from period-matched verified Decimal operands.
+        if metric_id == "operating_margin":
+            num_id, den_id = "operating_income", "revenue"
+        elif metric_id == "gross_margin":
+            num_id, den_id = "gross_profit", "revenue"
+        else:  # yoy_revenue_growth
+            num_id, den_id = "revenue", "revenue"
+
+        if metric_id in {"operating_margin", "gross_margin"}:
+            den = self._resolve_single_metric_operand(
+                resolver=resolver, metric_id=den_id, period_spec=pspec, cutoff=cutoff,
+                revision=rev_policy, requested_currency=req_ccy, periodic_filings=periodic_filings,
+                allowed_accessions=allowed_accessions, amendment_links=amendment_links,
+                cache_events=cache_events, acquired_filings=acquired_filings, emit=emit,
+            )
+            if den[10] is not None or den[0] is None:
+                err = den[10] or "missing_revenue_operand"
+                return ResolvedCell(
+                    cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
+                    ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+                    fiscal_period=pspec.fiscal_period,
+                    status="incomparable" if err == "currency_mismatch" else "missing",
+                    reason=err,
+                )
+            num = self._resolve_single_metric_operand(
+                resolver=resolver, metric_id=num_id, period_spec=pspec, cutoff=cutoff,
+                revision=rev_policy, requested_currency=req_ccy, periodic_filings=periodic_filings,
+                allowed_accessions=allowed_accessions, amendment_links=amendment_links,
+                cache_events=cache_events, acquired_filings=acquired_filings, emit=emit,
+            )
+            formula_expr: str
+            all_ops: tuple[BoundOperand, ...]
+            if metric_id == "gross_margin" and (num[10] is not None or num[0] is None):
+                # Fallback to (revenue - cost_of_revenue) / revenue when GrossProfit tag is absent.
+                cogs = self._resolve_single_metric_operand(
+                    resolver=resolver, metric_id="cost_of_revenue", period_spec=pspec, cutoff=cutoff,
+                    revision=rev_policy, requested_currency=req_ccy, periodic_filings=periodic_filings,
+                    allowed_accessions=allowed_accessions, amendment_links=amendment_links,
+                    cache_events=cache_events, acquired_filings=acquired_filings, emit=emit,
+                )
+                if cogs[10] is not None or cogs[0] is None:
+                    err = cogs[10] or "missing_gross_margin_operands"
+                    return ResolvedCell(
+                        cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
+                        ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+                        fiscal_period=den[2] or pspec.fiscal_period,
+                        status="incomparable" if err == "currency_mismatch" else "missing",
+                        reason=err,
+                    )
+                if cogs[1] != den[1] or (cogs[3], cogs[4]) != (den[3], den[4]):
+                    return ResolvedCell(
+                        cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
+                        ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+                        fiscal_period=den[2] or pspec.fiscal_period,
+                        status="incomparable", reason="operand_period_or_currency_mismatch",
+                    )
+                if den[0] == Decimal(0):
+                    return ResolvedCell(
+                        cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
+                        ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+                        fiscal_period=den[2] or pspec.fiscal_period,
+                        status="incomparable", reason="zero_denominator",
+                    )
+                ratio_val = (den[0] - cogs[0]) / den[0]
+                formula_expr = f"({den[0]} - {cogs[0]}) / {den[0]}"
+                all_ops = (*den[8], *cogs[8])
+            else:
+                if num[10] is not None or num[0] is None:
+                    err = num[10] or f"missing_{num_id}_operand"
+                    return ResolvedCell(
+                        cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
+                        ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+                        fiscal_period=den[2] or pspec.fiscal_period,
+                        status="incomparable" if err == "currency_mismatch" else "missing",
+                        reason=err,
+                    )
+                if num[1] != den[1] or (num[3], num[4]) != (den[3], den[4]):
+                    return ResolvedCell(
+                        cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
+                        ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+                        fiscal_period=den[2] or pspec.fiscal_period,
+                        status="incomparable", reason="operand_period_or_currency_mismatch",
+                    )
+                if den[0] == Decimal(0):
+                    return ResolvedCell(
+                        cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
+                        ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+                        fiscal_period=den[2] or pspec.fiscal_period,
+                        status="incomparable", reason="zero_denominator",
+                    )
+                ratio_val = num[0] / den[0]
+                formula_expr = f"{num[0]} / {den[0]}"
+                all_ops = (*num[8], *den[8])
+            flags = detect_period_comparability_flags(
+                period_start=den[3], period_end=den[4], fiscal_period=den[2],
+            )
+            return ResolvedCell(
+                cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
+                ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+                fiscal_period=den[2], status="verified", value=ratio_val,
+                display_value=format_kpi_value(metric_id, ratio_val, "percent"),
+                unit="percent", period_start=den[3], period_end=den[4],
+                duration_days=compute_duration_days(den[3], den[4]),
+                derived=True, derivation_method="margin_ratio", formula_expression=formula_expr,
+                operands=all_ops, comparability_flags=flags, revision_info=den[9],
+            )
+
+        # YoY revenue growth
+        if pspec.mode != "explicit" or pspec.year is None:
+            return ResolvedCell(
+                cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
+                ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+                fiscal_period=pspec.fiscal_period, status="missing", reason="explicit_period_required_for_yoy",
+            )
+        cur = self._resolve_single_metric_operand(
+            resolver=resolver, metric_id="revenue", period_spec=pspec, cutoff=cutoff,
+            revision=rev_policy, requested_currency=req_ccy, periodic_filings=periodic_filings,
+            allowed_accessions=allowed_accessions, amendment_links=amendment_links,
+            cache_events=cache_events, acquired_filings=acquired_filings, emit=emit,
+        )
+        prior_spec = LiveSecPeriodSpec(
+            mode="explicit",
+            fiscal_period=f"{pspec.quarter} {'YTD ' if pspec.year_to_date else ''}FY{pspec.year - 1}" if pspec.quarter else f"FY{pspec.year - 1}",
+            quarter=pspec.quarter,
+            year=pspec.year - 1,
+            year_to_date=pspec.year_to_date,
+        )
+        prev = self._resolve_single_metric_operand(
+            resolver=resolver, metric_id="revenue", period_spec=prior_spec, cutoff=cutoff,
+            revision=rev_policy, requested_currency=req_ccy, periodic_filings=periodic_filings,
+            allowed_accessions=allowed_accessions, amendment_links=amendment_links,
+            cache_events=cache_events, acquired_filings=acquired_filings, emit=emit,
+        )
+        if cur[10] is not None or cur[0] is None or prev[10] is not None or prev[0] is None:
+            err = cur[10] or prev[10] or "yoy_operands_unavailable"
+            return ResolvedCell(
+                cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
+                ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+                fiscal_period=pspec.fiscal_period,
+                status="incomparable" if err == "currency_mismatch" else "missing",
+                reason=err,
+            )
+        if cur[1] != prev[1]:
+            return ResolvedCell(
+                cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
+                ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+                fiscal_period=pspec.fiscal_period, status="incomparable", reason="currency_mismatch",
+            )
+        if prev[0] == Decimal(0):
+            return ResolvedCell(
+                cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
+                ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+                fiscal_period=pspec.fiscal_period, status="incomparable", reason="zero_denominator",
+            )
+        growth = (cur[0] - prev[0]) / prev[0]
+        flags = detect_period_comparability_flags(period_start=cur[3], period_end=cur[4], fiscal_period=cur[2])
+        return ResolvedCell(
+            cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
+            ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+            fiscal_period=cur[2], status="verified", value=growth,
+            display_value=format_kpi_value(metric_id, growth, "percent"),
+            unit="percent", period_start=cur[3], period_end=cur[4],
+            duration_days=compute_duration_days(cur[3], cur[4]),
+            derived=True, derivation_method="yoy_growth",
+            formula_expression=f"({cur[0]} - {prev[0]}) / {prev[0]}",
+            operands=(*cur[8], *prev[8]), comparability_flags=flags, revision_info=cur[9],
+        )
+
+    def _execute_metric_plan(
         self,
         *,
         question: str,
-        issuer: IssuerMatch,
-        metric_id: str,
-        label_en: str,
-        label_vi: str,
+        plan: LiveSecPlan,
+        resolved_by_ticker: dict[str, IssuerMatch],
         cutoff: date,
-        force_revalidate: bool,
         out_lang: str,
         started: float,
         emit: Callable[[ResearchProgress], None],
     ) -> dict[str, Any]:
         emit(ResearchProgress.CHECKING_SEC)
-        try:
-            sub_payload, sub_rec, hist_tables, _ = self._load_submissions(
-                issuer.cik,
-                force_revalidate=force_revalidate,
-                knowledge_as_of=cutoff,
-            )
-            facts_payload, facts_rec = self._load_company_facts(
-                issuer.cik,
-                force_revalidate=force_revalidate,
-            )
-        except SecUnavailableWithCacheError as exc:
-            # Show last successful check and cached filing date honestly without claiming figures are current.
-            cached_filing_date = None
+        force_revalidate = any(p.mode == "latest" for p in plan.periods)
+        cache_events: list[dict[str, Any]] = []
+        issuer_contexts: dict[str, dict[str, Any]] = {}
+        checked_at_values: list[str] = []
+
+        for ticker, issuer in resolved_by_ticker.items():
             try:
-                cached_sub = json.loads(exc.cached_path.read_text(encoding="utf-8"))
-                dates = cached_sub.get("filings", {}).get("recent", {}).get("filingDate") or []
-                if dates:
-                    cached_filing_date = max(d for d in dates if d <= cutoff.isoformat())
-            except Exception:
-                pass
-            return self._unavailable_result(
-                question=question,
-                cutoff=cutoff,
-                last_checked_at=exc.cached_record.get("checked_at"),
-                cached_filing_date=cached_filing_date,
-                cached_note="SEC EDGAR could not be revalidated; cached filing figures are not asserted as current.",
-                elapsed_ms=int((time.perf_counter() - started) * 1000),
-                out_lang=out_lang,
-            )
-        except (EdgarClientError, Exception) as exc:
-            return self._unavailable_result(
-                question=question,
-                cutoff=cutoff,
-                last_checked_at=None,
-                cached_note=f"SEC EDGAR is unavailable ({type(exc).__name__}).",
-                elapsed_ms=int((time.perf_counter() - started) * 1000),
-                out_lang=out_lang,
-            )
+                sub_payload, sub_rec, hist_tables, _ = self._load_submissions(
+                    issuer.cik,
+                    force_revalidate=force_revalidate,
+                    knowledge_as_of=cutoff,
+                )
+                facts_payload, facts_rec = self._load_company_facts(
+                    issuer.cik,
+                    force_revalidate=force_revalidate,
+                )
+            except SecUnavailableWithCacheError as exc:
+                cached_filing_date = None
+                try:
+                    cached_sub = json.loads(exc.cached_path.read_text(encoding="utf-8"))
+                    dates = cached_sub.get("filings", {}).get("recent", {}).get("filingDate") or []
+                    if dates:
+                        cached_filing_date = max(d for d in dates if d <= cutoff.isoformat())
+                except Exception:
+                    pass
+                return self._unavailable_result(
+                    question=question,
+                    cutoff=cutoff,
+                    last_checked_at=exc.cached_record.get("checked_at"),
+                    cached_filing_date=cached_filing_date,
+                    cached_note="SEC EDGAR could not be revalidated; cached filing figures are not asserted as current.",
+                    elapsed_ms=int((time.perf_counter() - started) * 1000),
+                    out_lang=out_lang,
+                    plan=plan.to_canonical_dict(),
+                )
+            except (EdgarClientError, Exception) as exc:
+                return self._unavailable_result(
+                    question=question,
+                    cutoff=cutoff,
+                    last_checked_at=None,
+                    cached_note=f"SEC EDGAR is unavailable ({type(exc).__name__}).",
+                    elapsed_ms=int((time.perf_counter() - started) * 1000),
+                    out_lang=out_lang,
+                    plan=plan.to_canonical_dict(),
+                )
 
-        checked_at = sub_rec.get("checked_at") or datetime.now(UTC).isoformat()
+            for rec in (sub_rec, facts_rec):
+                cache_events.append({
+                    "url": rec.get("url"),
+                    "sha256": rec.get("sha256"),
+                    "cache_event": rec.get("cache_event", "cache_hit"),
+                    "network_fetched": bool(rec.get("network_fetched", False)),
+                })
+                if rec.get("checked_at"):
+                    checked_at_values.append(str(rec["checked_at"]))
 
-        # Periodic filings ONLY (10-K, 10-Q, /A) — a newer unrelated 8-K must NEVER supersede a periodic balance sheet!
-        periodic_filings = discover_filings(
-            sub_payload,
-            cik=issuer.cik,
-            ticker=issuer.ticker,
-            cutoff=cutoff,
-            forms=PERIODIC_FORMS,
-            first_filed=None,
-            historical_tables=hist_tables,
-        )
-        if not periodic_filings:
-            return self._abstain_result(
-                question=question,
-                status="ABSTAIN",
+            periodic_filings = discover_filings(
+                sub_payload,
+                cik=issuer.cik,
+                ticker=issuer.ticker,
                 cutoff=cutoff,
-                freshness_outcome="no_periodic_filing_on_or_before_cutoff",
-                reason_codes=("no_filing_on_or_before_cutoff",),
-                message_en=f"No periodic 10-K or 10-Q filing for {issuer.title} was filed on or before {cutoff.isoformat()}.",
-                message_vi=f"Không có báo cáo định kỳ 10-K hoặc 10-Q nào của {issuer.title} được nộp trước hoặc vào ngày {cutoff.isoformat()}.",
-                elapsed_ms=int((time.perf_counter() - started) * 1000),
-                out_lang=out_lang,
-                checked_at=checked_at,
+                forms=PERIODIC_FORMS,
+                first_filed=None,
+                historical_tables=hist_tables,
             )
-
-        links = revision_links(periodic_filings)
-        report_dates = {f.accession_number: f.report_date for f in periodic_filings if f.report_date}
-        allowed_accessions = frozenset(f.accession_number for f in periodic_filings)
+            links = revision_links(periodic_filings)
+            report_dates = {f.accession_number: f.report_date for f in periodic_filings if f.report_date}
+            allowed_accessions = frozenset(f.accession_number for f in periodic_filings)
+            resolver = CompanyFactsResolver(
+                facts_payload,
+                expected_cik=issuer.cik,
+                report_dates=report_dates,
+            )
+            issuer_contexts[ticker] = {
+                "issuer": issuer,
+                "sub_rec": sub_rec,
+                "facts_rec": facts_rec,
+                "periodic_filings": periodic_filings,
+                "links": links,
+                "allowed_accessions": allowed_accessions,
+                "resolver": resolver,
+                "acquired_filings": {},
+            }
 
         emit(ResearchProgress.SEARCHING_STRUCTURED_FACTS)
-        resolver = CompanyFactsResolver(
-            facts_payload,
-            expected_cik=issuer.cik,
-            report_dates=report_dates,
-        )
-        resolution = resolver.resolve_latest(
-            metric_id,
-            knowledge_as_of=cutoff,
-            form_types=("10-K", "10-Q", "10-K/A", "10-Q/A"),
-            allowed_accessions=allowed_accessions,
-        )
-        if resolution.fact is None:
-            return self._abstain_result(
-                question=question,
-                status="ABSTAIN",
-                cutoff=cutoff,
-                freshness_outcome="structured_fact_unresolved",
-                reason_codes=(resolution.reason,),
-                message_en=f"Could not verify {label_en} for {issuer.title} as of {cutoff.isoformat()} ({resolution.reason}).",
-                message_vi=f"Không thể xác minh {label_vi} của {issuer.title} tính đến ngày {cutoff.isoformat()} ({resolution.reason}).",
-                elapsed_ms=int((time.perf_counter() - started) * 1000),
-                out_lang=out_lang,
+        resolved_cells: list[ResolvedCell] = []
+        for cell_plan in plan.required_cells:
+            if cell_plan.entity_status != "resolved" or cell_plan.ticker not in issuer_contexts:
+                resolved_cells.append(
+                    ResolvedCell(
+                        cell_id=cell_plan.cell_id,
+                        issuer_query=cell_plan.issuer_query,
+                        cik=cell_plan.cik,
+                        ticker=cell_plan.ticker,
+                        company=cell_plan.company,
+                        metric_id=cell_plan.metric_id,
+                        fiscal_period=cell_plan.period.fiscal_period,
+                        status="missing",
+                        reason=cell_plan.entity_reason or "missing_peer",
+                    )
+                )
+                continue
+
+            ctx = issuer_contexts[cell_plan.ticker]
+            if not ctx["periodic_filings"]:
+                resolved_cells.append(
+                    ResolvedCell(
+                        cell_id=cell_plan.cell_id,
+                        issuer_query=cell_plan.issuer_query,
+                        cik=cell_plan.cik,
+                        ticker=ctx["issuer"].ticker,
+                        company=ctx["issuer"].title,
+                        metric_id=cell_plan.metric_id,
+                        fiscal_period=cell_plan.period.fiscal_period,
+                        status="missing",
+                        reason="no_filing_on_or_before_cutoff",
+                    )
+                )
+                continue
+
+            try:
+                cell = self._resolve_cell_plan(
+                    cell_plan=cell_plan,
+                    issuer=ctx["issuer"],
+                    resolver=ctx["resolver"],
+                    periodic_filings=ctx["periodic_filings"],
+                    allowed_accessions=ctx["allowed_accessions"],
+                    amendment_links=ctx["links"],
+                    cutoff=cutoff,
+                    cache_events=cache_events,
+                    acquired_filings=ctx["acquired_filings"],
+                    emit=emit,
+                )
+            except Exception as exc:
+                return self._unavailable_result(
+                    question=question,
+                    cutoff=cutoff,
+                    last_checked_at=max(checked_at_values) if checked_at_values else None,
+                    cached_note=f"Could not acquire official filing HTML ({type(exc).__name__}).",
+                    elapsed_ms=int((time.perf_counter() - started) * 1000),
+                    out_lang=out_lang,
+                    plan=plan.to_canonical_dict(),
+                )
+            resolved_cells.append(cell)
+
+        checked_at = max(checked_at_values) if checked_at_values else datetime.now(UTC).isoformat()
+
+        # Publish immutable snapshots for issuers whose filings were acquired.
+        last_snapshot_id: str | None = None
+        for ctx in issuer_contexts.values():
+            if not ctx["acquired_filings"]:
+                continue
+            filings_manifest = [
+                {
+                    "accession": acq["meta"].accession_number,
+                    "form": acq["meta"].form_type,
+                    "filing_date": acq["meta"].filing_date,
+                    "report_date": acq["meta"].report_date,
+                    "document": acq["meta"].primary_document,
+                    "official_url": acq["official_url"],
+                    "content_sha256": acq["doc_rec"]["sha256"],
+                    "amendment_relationship": acq["amendment_info"],
+                }
+                for acq in ctx["acquired_filings"].values()
+            ]
+            snap = self.publish_snapshot(
+                issuer=ctx["issuer"],
+                knowledge_as_of=cutoff,
                 checked_at=checked_at,
+                filings=filings_manifest,
+                company_facts_record={k: v for k, v in ctx["facts_rec"].items() if k not in {"cache_event", "network_fetched"}},
+                submissions_record={k: v for k, v in ctx["sub_rec"].items() if k not in {"cache_event", "network_fetched"}},
             )
+            last_snapshot_id = snap["snapshot_id"]
 
-        fact = resolution.fact
-        selected_meta = next((f for f in periodic_filings if f.accession_number == fact.provenance.accession), None)
-        if selected_meta is None:
-            return self._abstain_result(
-                question=question,
-                status="ABSTAIN",
-                cutoff=cutoff,
-                freshness_outcome="accession_metadata_missing",
-                reason_codes=("accession_metadata_missing",),
-                message_en=f"Selected accession {fact.provenance.accession} is absent from verified submissions metadata.",
-                message_vi=f"Hồ sơ {fact.provenance.accession} không tồn tại trong siêu dữ liệu SEC đã xác minh.",
-                elapsed_ms=int((time.perf_counter() - started) * 1000),
-                out_lang=out_lang,
-                checked_at=checked_at,
-            )
+        # Deduplicate bound operands into deterministic numbered sources.
+        sources: list[dict[str, Any]] = []
+        source_id_map: dict[tuple[str, str, str], str] = {}
+        for cell in resolved_cells:
+            if cell.ticker not in issuer_contexts:
+                continue
+            issuer = issuer_contexts[cell.ticker]["issuer"]
+            for op in cell.operands:
+                key = (op.accession, op.metric_id, f"{op.period_start}..{op.period_end}")
+                if key in source_id_map:
+                    continue
+                cit_num = len(sources) + 1
+                sid = f"live_xbrl_{cit_num}"
+                source_id_map[key] = sid
+                sources.append(op.to_source_dict(source_id=sid, citation=cit_num, issuer=issuer, checked_at=checked_at))
 
-        # Check amendment ambiguity explicitly.
-        amendment_info = links.get(selected_meta.accession_number)
-        if selected_meta.form_type.endswith("/A") and amendment_info and amendment_info.get("status") == "AMBIGUOUS_MULTIPLE_ORIGINALS":
-            return self._abstain_result(
-                question=question,
-                status="ABSTAIN",
-                cutoff=cutoff,
-                freshness_outcome="ambiguous_amendment",
-                reason_codes=("ambiguous_amendment",),
-                message_en=(
-                    f"Amendment {selected_meta.accession_number} ({selected_meta.form_type}) matches multiple prior filings "
-                    f"for period ending {selected_meta.report_date}; withholding until amendment scope is resolved."
-                ),
-                message_vi=(
-                    f"Báo cáo sửa đổi {selected_meta.accession_number} ({selected_meta.form_type}) khớp với nhiều hồ sơ gốc; "
-                    f"tạm dừng trả lời do phạm vi sửa đổi chưa rõ ràng."
-                ),
-                elapsed_ms=int((time.perf_counter() - started) * 1000),
-                out_lang=out_lang,
-                checked_at=checked_at,
-            )
+        cell_dicts = [c.to_dict(source_id_map=source_id_map) for c in resolved_cells]
+        cross_flags, ranking_suppressed = cross_entity_comparability_flags(resolved_cells)
 
-        # Acquire official primary HTML filing & stage atomic generation snapshot so app/CLI/MCP share exact source hash.
-        emit(ResearchProgress.ACQUIRING_FILING)
-        try:
-            html_bytes, doc_rec, official_url = self._acquire_filing_document(selected_meta)
-        except Exception as exc:
-            return self._unavailable_result(
-                question=question,
-                cutoff=cutoff,
-                last_checked_at=checked_at,
-                cached_note=f"Could not acquire official filing HTML ({type(exc).__name__}).",
-                elapsed_ms=int((time.perf_counter() - started) * 1000),
-                out_lang=out_lang,
-            )
-
-        emit(ResearchProgress.INDEXING_FILING)
-        html_blocks = parse_sec_html_blocks(
-            html_bytes,
-            accession=selected_meta.accession_number,
-            form=selected_meta.form_type,
-            filing_date=selected_meta.filing_date,
-            report_date=selected_meta.report_date,
-            official_url=official_url,
-            content_sha256=doc_rec["sha256"],
-            checked_at=doc_rec.get("checked_at") or checked_at,
-        )
-        matched_html = search_html_blocks(html_blocks, f"{label_en} balance sheet", max_blocks=1)
-        html_loc = matched_html[0] if matched_html else (html_blocks[0] if html_blocks else None)
-
-        snap = self.publish_snapshot(
-            issuer=issuer,
-            knowledge_as_of=cutoff,
-            checked_at=checked_at,
-            filings=[{
-                "accession": selected_meta.accession_number,
-                "form": selected_meta.form_type,
-                "filing_date": selected_meta.filing_date,
-                "report_date": selected_meta.report_date,
-                "document": selected_meta.primary_document,
-                "official_url": official_url,
-                "content_sha256": doc_rec["sha256"],
-                "amendment_relationship": amendment_info,
-            }],
-            company_facts_record=facts_rec,
-            submissions_record=sub_rec,
-        )
+        # Question-level verification gate: VERIFIED only when ALL required cells and entities are verified.
+        all_verified = bool(resolved_cells) and all(c.status == "verified" for c in resolved_cells) and not plan.unresolved_entities
+        if "currency_mismatch" in cross_flags:
+            all_verified = False
 
         emit(ResearchProgress.CHECKING_CLAIMS)
-        human_amount = _format_usd_human(fact.value) if fact.currency == "USD" else f"{fact.currency} {fact.value:,}"
-        amend_note_en = ""
-        amend_note_vi = ""
-        if fact.provenance.revision_kind == RevisionKind.AMENDMENT and fact.provenance.original_accession != fact.provenance.accession:
-            orig_row = fact.provenance.history[0] if fact.provenance.history else None
-            orig_val = _format_usd_human(Decimal(orig_row.raw_value)) if orig_row else "prior reported value"
-            amend_note_en = (
-                f" This {selected_meta.form_type} amended original accession {fact.provenance.original_accession}"
-                f" (originally {orig_val})."
-            )
-            amend_note_vi = (
-                f" Báo cáo {selected_meta.form_type} này sửa đổi hồ sơ gốc {fact.provenance.original_accession}"
-                f" (giá trị ban đầu {orig_val})."
-            )
+        calculations: list[dict[str, Any]] = []
+        for idx, cell in enumerate(resolved_cells, start=1):
+            if cell.status == "verified" and cell.derived and cell.formula_expression:
+                calculations.append({
+                    "id": f"calc_live_{idx}",
+                    "operation": cell.derivation_method or "derived",
+                    "formula": cell.formula_expression,
+                    "result": str(cell.value),
+                    "unit": cell.unit,
+                    "period": cell.fiscal_period,
+                    "status": "VERIFIED",
+                    "rounding": "exact_decimal",
+                    "inputs": [
+                        {
+                            "value": str(op.value),
+                            "source_id": source_id_map.get((op.accession, op.metric_id, f"{op.period_start}..{op.period_end}")),
+                        }
+                        for op in cell.operands
+                    ],
+                })
 
-        if out_lang == "vi":
-            answer_text = (
-                f"{label_vi.capitalize()} mới nhất được báo cáo của {issuer.title} tính đến "
-                f"{_format_vietnamese_date(fact.provenance.period_end)} là {human_amount} "
-                f"(theo Form {selected_meta.form_type} nộp ngày {selected_meta.filing_date}, "
-                f"mã hồ sơ {selected_meta.accession_number}).{amend_note_vi} [Source 1]"
-            )
-        else:
-            answer_text = (
-                f"{issuer.title}'s latest reported {label_en} as of {_format_english_date(fact.provenance.period_end)} "
-                f"was {human_amount}, reported in Form {selected_meta.form_type} filed on {selected_meta.filing_date} "
-                f"(accession {selected_meta.accession_number}).{amend_note_en} [Source 1]"
-            )
-
-        source_xbrl = {
-            "id": "live_xbrl_1",
-            "citation": 1,
-            "company": issuer.title,
-            "document": f"{issuer.ticker}_{selected_meta.form_type}_{selected_meta.filing_date}",
-            "type": "xbrl_fact",
-            "locator_type": "xbrl_fact",
-            "form": selected_meta.form_type,
-            "page": None,
-            "period": fact.fiscal_period,
-            "filed": selected_meta.filing_date,
-            "section": html_loc.section_heading if html_loc else f"Form {selected_meta.form_type}",
-            "section_path": None,
-            "quoted_span": html_loc.quoted_span if html_loc else None,
-            "metric": label_en,
-            "value": human_amount,
-            "raw_value": fact.raw_value,
-            "unit": fact.currency,
-            "original_scale": None,
-            "table_title": None,
-            "row_label": html_loc.row_label if html_loc else None,
-            "row_group": None,
-            "table_row": html_loc.table_row if html_loc else None,
-            "table_column": html_loc.table_column if html_loc else None,
-            "unit_source_page": None,
-            "url": official_url,
-            "accession": selected_meta.accession_number,
-            "original_accession": fact.provenance.original_accession,
-            "revision": str(fact.provenance.revision_kind),
-            "revision_policy": str(fact.provenance.revision_policy),
-            "tag": fact.provenance.tag,
-            "start": fact.provenance.period_start,
-            "end": fact.provenance.period_end,
-            "facts_url": fact.provenance.company_facts_url,
-            "content_sha256": doc_rec["sha256"],
+        freshness_label = self._summarize_freshness(cache_events)
+        wall_ms = int((time.perf_counter() - started) * 1000)
+        telemetry = {
+            "wall_time_ms": wall_ms,
             "checked_at": checked_at,
+            "freshness_label": freshness_label,
+            "network_checks": [e for e in cache_events if e.get("network_fetched")],
+            "cache_events": cache_events,
+            "retrieval_calls": 0,
+            "tool_calls": max(1, len(cache_events)),
+            "llm_calls": 0,
         }
 
+        if not all_verified:
+            reasons = tuple(
+                dict.fromkeys(
+                    [c.reason for c in resolved_cells if c.status != "verified" and c.reason]
+                    + (["currency_mismatch"] if "currency_mismatch" in cross_flags else [])
+                )
+            ) or ("required_operands_incomplete",)
+            verified_count = sum(1 for c in resolved_cells if c.status == "verified")
+            missing_parts = [
+                f"{c.company or c.issuer_query} {c.metric_id} ({c.fiscal_period or 'unspecified'}): {c.reason}"
+                for c in resolved_cells
+                if c.status != "verified"
+            ]
+            msg_en = (
+                f"Withheld comparative/question release ({verified_count}/{len(resolved_cells)} cells verified). "
+                f"Unresolved cells: {'; '.join(missing_parts)}."
+            )
+            msg_vi = (
+                f"Tạm dừng phát hành câu trả lời ({verified_count}/{len(resolved_cells)} ô đã xác minh). "
+                f"Các ô chưa đủ điều kiện: {'; '.join(missing_parts)}."
+            )
+            answer_text = msg_vi if out_lang == "vi" else msg_en
+            fp = compute_evidence_fingerprint(
+                status="ABSTAIN",
+                plan=plan.to_canonical_dict(),
+                answer=answer_text,
+                cells=cell_dicts,
+                sources=sources,
+                knowledge_as_of=cutoff.isoformat(),
+                policy="live_sec_xbrl",
+                revision_policy=plan.reporting_basis,
+            )
+            emit(ResearchProgress.CLAIM_CHECKS_COMPLETE)
+            emit(ResearchProgress.FINALIZING_ANSWER)
+            return {
+                "status": "ABSTAIN",
+                "route": "live_sec_xbrl",
+                "source_mode": "live_sec",
+                "knowledge_as_of": cutoff.isoformat(),
+                "freshness_outcome": reasons[0] if reasons[0] in {"no_filing_on_or_before_cutoff", "ambiguous_amendment"} else freshness_label,
+                "checked_at": checked_at,
+                "selected_accession": sources[0]["accession"] if len(sources) == 1 else None,
+                "original_accession": sources[0].get("original_accession") if len(sources) == 1 else None,
+                "source_sha256": sources[0]["content_sha256"] if len(sources) == 1 else None,
+                "snapshot_id": last_snapshot_id,
+                "source_capability": "live_sec_edgar",
+                "plan": plan.to_canonical_dict(),
+                "plan_sha256": plan.plan_sha256(),
+                "cells": cell_dicts,
+                "comparability_flags": list(cross_flags),
+                "ranking_suppressed": ranking_suppressed,
+                "evidence_fingerprint": fp,
+                "telemetry": telemetry,
+                "answer": answer_text,
+                "sources": sources,
+                "coverage": [
+                    {
+                        "id": c["cell_id"],
+                        "company": c["company"] or c["issuer_query"],
+                        "metric": METRIC_LABELS.get(c["metric_id"], (c["metric_id"], c["metric_id"]))[0],
+                        "period": c["fiscal_period"],
+                        "status": "found" if c["status"] == "verified" else "missing",
+                        "reason": c["reason"],
+                        "source_ids": c["source_ids"],
+                    }
+                    for c in cell_dicts
+                ],
+                "coverage_sufficient": False,
+                "coverage_issues": reasons,
+                "calculations": calculations,
+                "verification": {
+                    "disposition": "ABSTAIN",
+                    "reason_codes": reasons,
+                    "claims": [],
+                },
+                "attempts": [{
+                    "stage": "Live SEC EDGAR",
+                    "status": "abstained",
+                    "searches": len(issuer_contexts),
+                    "tools": telemetry["tool_calls"],
+                    "candidates": sum(len(ctx["periodic_filings"]) for ctx in issuer_contexts.values()),
+                    "issues": list(reasons),
+                }],
+                "scopes": [],
+                "usage": {
+                    "retrieval_calls": 0,
+                    "tool_calls": telemetry["tool_calls"],
+                    "llm_calls": 0,
+                    "wall_time_ms": wall_ms,
+                },
+            }
+
+        # All required cells verified -> render single-cell or multi-cell verified answer.
+        answer_text = self._render_verified_cells_answer(
+            resolved_cells=resolved_cells,
+            plan=plan,
+            source_id_map=source_id_map,
+            sources=sources,
+            cross_flags=cross_flags,
+            ranking_suppressed=ranking_suppressed,
+            out_lang=out_lang,
+        )
+        fp = compute_evidence_fingerprint(
+            status="VERIFIED",
+            plan=plan.to_canonical_dict(),
+            answer=answer_text,
+            cells=cell_dicts,
+            sources=sources,
+            knowledge_as_of=cutoff.isoformat(),
+            policy="live_sec_xbrl",
+            revision_policy=plan.reporting_basis,
+        )
+
+        primary_source = sources[0] if sources else None
         emit(ResearchProgress.CLAIM_CHECKS_COMPLETE)
         emit(ResearchProgress.FINALIZING_ANSWER)
         return {
@@ -1103,64 +1878,167 @@ class LiveSecService:
             "route": "live_sec_xbrl",
             "source_mode": "live_sec",
             "knowledge_as_of": cutoff.isoformat(),
-            "freshness_outcome": "revalidated_live_sec" if force_revalidate else "fresh_live_sec",
+            "freshness_outcome": freshness_label,
             "checked_at": checked_at,
-            "selected_accession": selected_meta.accession_number,
-            "original_accession": fact.provenance.original_accession,
-            "source_sha256": doc_rec["sha256"],
-            "snapshot_id": snap["snapshot_id"],
+            "selected_accession": primary_source["accession"] if primary_source else None,
+            "original_accession": primary_source.get("original_accession") if primary_source else None,
+            "source_sha256": primary_source["content_sha256"] if primary_source else None,
+            "snapshot_id": last_snapshot_id,
             "source_capability": "live_sec_edgar",
+            "plan": plan.to_canonical_dict(),
+            "plan_sha256": plan.plan_sha256(),
+            "cells": cell_dicts,
+            "comparability_flags": list(cross_flags),
+            "ranking_suppressed": ranking_suppressed,
+            "evidence_fingerprint": fp,
+            "telemetry": telemetry,
             "answer": answer_text,
-            "sources": [source_xbrl],
-            "coverage": [{
-                "id": "req_live_1",
-                "company": issuer.title,
-                "metric": label_en,
-                "period": fact.fiscal_period,
-                "status": "found",
-                "reason": None,
-                "source_ids": ["live_xbrl_1"],
-            }],
+            "sources": sources,
+            "coverage": [
+                {
+                    "id": c["cell_id"],
+                    "company": c["company"] or c["issuer_query"],
+                    "metric": METRIC_LABELS.get(c["metric_id"], (c["metric_id"], c["metric_id"]))[0],
+                    "period": c["fiscal_period"],
+                    "status": "found",
+                    "reason": None,
+                    "source_ids": c["source_ids"],
+                }
+                for c in cell_dicts
+            ],
             "coverage_sufficient": True,
             "coverage_issues": (),
-            "calculations": [],
+            "calculations": calculations,
             "verification": {
                 "disposition": "VERIFIED",
                 "reason_codes": ("all_claims_supported", "numeric_claim_matches_cited_fact"),
                 "claims": [{
-                    "id": "claim_live_1",
-                    "statement": answer_text,
+                    "id": f"claim_live_{i}",
+                    "statement": answer_text if len(cell_dicts) == 1 else f"{c['company']} {c['metric_id']} ({c['fiscal_period']}): {c['display_value']}",
                     "status": "SUPPORTED",
-                    "type": "numeric",
+                    "type": "calculated" if c["derived"] else "numeric",
                     "citation_status": "VALID",
-                    "source_ids": ["live_xbrl_1"],
-                    "requirement_ids": ["req_live_1"],
+                    "source_ids": c["source_ids"],
+                    "requirement_ids": [c["cell_id"]],
                     "calculation_id": None,
                     "reason_codes": ("numeric_claim_matches_cited_fact",),
-                }],
+                } for i, c in enumerate(cell_dicts, start=1)],
             },
             "attempts": [{
                 "stage": "Live SEC EDGAR",
                 "status": "succeeded",
-                "searches": 1,
-                "tools": 3,
-                "candidates": len(periodic_filings),
+                "searches": len(issuer_contexts),
+                "tools": telemetry["tool_calls"],
+                "candidates": sum(len(ctx["periodic_filings"]) for ctx in issuer_contexts.values()),
                 "issues": [],
             }],
-            "scopes": [{
-                "company": issuer.title,
-                "metric": label_en,
-                "period": fact.fiscal_period,
-                "availability": "live_sec",
-                "documents": 1,
-            }],
+            "scopes": [
+                {
+                    "company": c["company"] or c["issuer_query"],
+                    "metric": METRIC_LABELS.get(c["metric_id"], (c["metric_id"], c["metric_id"]))[0],
+                    "period": c["fiscal_period"],
+                    "availability": "live_sec",
+                    "documents": len(c["operand_accessions"]),
+                }
+                for c in cell_dicts
+            ],
             "usage": {
                 "retrieval_calls": 0,
-                "tool_calls": 3,
+                "tool_calls": telemetry["tool_calls"],
                 "llm_calls": 0,
-                "wall_time_ms": int((time.perf_counter() - started) * 1000),
+                "wall_time_ms": wall_ms,
             },
         }
+
+    def _render_verified_cells_answer(
+        self,
+        *,
+        resolved_cells: list[ResolvedCell],
+        plan: LiveSecPlan,
+        source_id_map: dict[tuple[str, str, str], str],
+        sources: list[dict[str, Any]],
+        cross_flags: tuple[str, ...],
+        ranking_suppressed: bool,
+        out_lang: str,
+    ) -> str:
+        cit_by_sid = {s["id"]: s["citation"] for s in sources}
+
+        def _cits(cell: ResolvedCell) -> str:
+            nums: list[int] = []
+            for op in cell.operands:
+                sid = source_id_map.get((op.accession, op.metric_id, f"{op.period_start}..{op.period_end}"))
+                if sid and sid in cit_by_sid and cit_by_sid[sid] not in nums:
+                    nums.append(cit_by_sid[sid])
+            return " ".join(f"[Source {n}]" for n in nums)
+
+        # Single-cell latest or explicit lookup preserves natural EN/VI phrasing.
+        if len(resolved_cells) == 1:
+            cell = resolved_cells[0]
+            label_en, label_vi = METRIC_LABELS.get(cell.metric_id, (cell.metric_id, cell.metric_id))
+            op = cell.operands[0]
+            amend_note_en = ""
+            amend_note_vi = ""
+            if cell.revision_info and cell.revision_info.get("revision_kind") == str(RevisionKind.AMENDMENT) and cell.revision_info.get("original_accession") != op.accession:
+                orig_val = _format_usd_human(Decimal(str(cell.revision_info["original_value"])))
+                amend_note_en = (
+                    f" This {op.form} amended original accession {cell.revision_info['original_accession']}"
+                    f" (originally {orig_val})."
+                )
+                amend_note_vi = (
+                    f" Báo cáo {op.form} này sửa đổi hồ sơ gốc {cell.revision_info['original_accession']}"
+                    f" (giá trị ban đầu {orig_val})."
+                )
+            is_latest = plan.periods[0].mode == "latest"
+            if out_lang == "vi":
+                if is_latest and cell.period_end:
+                    return (
+                        f"{label_vi.capitalize()} mới nhất được báo cáo của {cell.company} tính đến "
+                        f"{_format_vietnamese_date(cell.period_end)} là {cell.display_value} "
+                        f"(theo Form {op.form} nộp ngày {op.filing_date}, "
+                        f"mã hồ sơ {op.accession}).{amend_note_vi} {_cits(cell)}"
+                    )
+                span_txt = f"{cell.period_start} đến {cell.period_end}" if cell.period_start else str(cell.period_end)
+                return (
+                    f"{label_vi.capitalize()} của {cell.company} cho kỳ {cell.fiscal_period} ({span_txt}) là "
+                    f"{cell.display_value} (theo Form {op.form} nộp ngày {op.filing_date}, "
+                    f"mã hồ sơ {op.accession}).{amend_note_vi} {_cits(cell)}"
+                )
+            if is_latest and cell.period_end:
+                return (
+                    f"{cell.company}'s latest reported {label_en} as of {_format_english_date(cell.period_end)} "
+                    f"was {cell.display_value}, reported in Form {op.form} filed on {op.filing_date} "
+                    f"(accession {op.accession}).{amend_note_en} {_cits(cell)}"
+                )
+            span_txt = f"{cell.period_start} to {cell.period_end}, {cell.duration_days}d" if cell.period_start else f"as of {cell.period_end}"
+            derived_note = " (derived from consecutive YTD filings)" if cell.derived and cell.derivation_method == "ytd_difference" else ""
+            return (
+                f"{cell.company}'s {label_en} for {cell.fiscal_period} ({span_txt}) was {cell.display_value}{derived_note}, "
+                f"per Form {op.form} filed on {op.filing_date} (accession {op.accession}).{amend_note_en} {_cits(cell)}"
+            )
+
+        # Multi-cell / multi-issuer comparison: explicit fiscal dates per issuer + comparability notice.
+        lines: list[str] = []
+        for cell in resolved_cells:
+            label_en, label_vi = METRIC_LABELS.get(cell.metric_id, (cell.metric_id, cell.metric_id))
+            label = label_vi if out_lang == "vi" else label_en
+            span = (
+                f"{cell.period_start} to {cell.period_end}, {cell.duration_days}d"
+                if cell.period_start
+                else f"as of {cell.period_end}"
+            )
+            tag = " [derived]" if cell.derived else ""
+            lines.append(
+                f"- {cell.company} ({cell.ticker}) — {label} ({cell.fiscal_period}, {span}): "
+                f"{cell.display_value}{tag} {_cits(cell)}"
+            )
+        if ranking_suppressed and cross_flags:
+            note = (
+                f"Comparability note: {', '.join(cross_flags)} detected; peer figures are shown side-by-side without ranking."
+                if out_lang != "vi"
+                else f"Lưu ý khả năng so sánh: phát hiện {', '.join(cross_flags)}; số liệu được trình bày song song không xếp hạng."
+            )
+            lines.append(note)
+        return "\n".join(lines)
 
     def _answer_credit_facility_question(
         self,
@@ -1172,6 +2050,7 @@ class LiveSecService:
         out_lang: str,
         started: float,
         emit: Callable[[ResearchProgress], None],
+        plan_dict: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         emit(ResearchProgress.CHECKING_SEC)
         if event_date is not None and event_date > cutoff:
@@ -1185,6 +2064,7 @@ class LiveSecService:
                 message_vi=f"Ngày sự kiện {event_date.isoformat()} nằm sau mốc thông tin {cutoff.isoformat()}.",
                 elapsed_ms=int((time.perf_counter() - started) * 1000),
                 out_lang=out_lang,
+                plan=plan_dict,
             )
 
         start_window = (event_date - timedelta(days=7)) if event_date is not None else date(cutoff.year - 2, 1, 1)
@@ -1216,6 +2096,7 @@ class LiveSecService:
                 cached_note=f"SEC EDGAR search failed ({type(exc).__name__}).",
                 elapsed_ms=int((time.perf_counter() - started) * 1000),
                 out_lang=out_lang,
+                plan=plan_dict,
             )
 
         checked_at = search_res.get("checked_at") or datetime.now(UTC).isoformat()
@@ -1238,6 +2119,7 @@ class LiveSecService:
                 elapsed_ms=int((time.perf_counter() - started) * 1000),
                 out_lang=out_lang,
                 checked_at=checked_at,
+                plan=plan_dict,
             )
 
         emit(ResearchProgress.INDEXING_FILING)
@@ -1324,6 +2206,52 @@ class LiveSecService:
                 "content_sha256": blob_sha,
                 "checked_at": checked_at,
             }
+            cf_cell = {
+                "cell_id": "cell_cf_1",
+                "issuer_query": issuer.ticker,
+                "cik": normalize_cik(issuer.cik),
+                "ticker": issuer.ticker,
+                "company": issuer.title,
+                "metric_id": "credit_facility_commitment_change",
+                "fiscal_period": eff_date,
+                "status": "verified",
+                "reason": None,
+                "value": str(extracted.increase_usd),
+                "display_value": increase_human,
+                "unit": extracted.currency,
+                "period_start": None,
+                "period_end": eff_date,
+                "duration_days": None,
+                "derived": True,
+                "derivation_method": "credit_facility_difference",
+                "formula_expression": f"{extracted.new_commitment_usd} - {extracted.old_commitment_usd}",
+                "operand_accessions": [filing_info["accession"]],
+                "source_ids": ["live_html_1"],
+                "comparability_flags": [],
+                "revision_info": None,
+            }
+            fp = compute_evidence_fingerprint(
+                status="VERIFIED",
+                plan=plan_dict,
+                answer=answer_text,
+                cells=[cf_cell],
+                sources=[source_html],
+                knowledge_as_of=cutoff.isoformat(),
+                policy="live_sec_disclosure",
+                revision_policy="latest_known_by_cutoff",
+            )
+            wall_ms = int((time.perf_counter() - started) * 1000)
+            freshness_label = "offline_cache_replay" if self.client is None else "acquired_live_sec_filing"
+            telemetry = {
+                "wall_time_ms": wall_ms,
+                "checked_at": checked_at,
+                "freshness_label": freshness_label,
+                "network_checks": [],
+                "cache_events": [],
+                "retrieval_calls": 0,
+                "tool_calls": 2 + len(acquired),
+                "llm_calls": 0,
+            }
 
             emit(ResearchProgress.CLAIM_CHECKS_COMPLETE)
             emit(ResearchProgress.FINALIZING_ANSWER)
@@ -1332,12 +2260,18 @@ class LiveSecService:
                 "route": "live_sec_disclosure",
                 "source_mode": "live_sec",
                 "knowledge_as_of": cutoff.isoformat(),
-                "freshness_outcome": "acquired_live_sec_filing",
+                "freshness_outcome": freshness_label,
                 "checked_at": checked_at,
                 "selected_accession": filing_info["accession"],
                 "source_sha256": blob_sha,
                 "snapshot_id": search_res.get("snapshot_id"),
                 "source_capability": "live_sec_edgar",
+                "plan": plan_dict,
+                "cells": [cf_cell],
+                "comparability_flags": [],
+                "ranking_suppressed": False,
+                "evidence_fingerprint": fp,
+                "telemetry": telemetry,
                 "answer": answer_text,
                 "sources": [source_html],
                 "coverage": [{
@@ -1399,7 +2333,7 @@ class LiveSecService:
                     "retrieval_calls": 0,
                     "tool_calls": 2 + len(acquired),
                     "llm_calls": 0,
-                    "wall_time_ms": int((time.perf_counter() - started) * 1000),
+                    "wall_time_ms": wall_ms,
                 },
             }
 
@@ -1420,6 +2354,7 @@ class LiveSecService:
             elapsed_ms=int((time.perf_counter() - started) * 1000),
             out_lang=out_lang,
             checked_at=checked_at,
+            plan=plan_dict,
         )
 
     @staticmethod
@@ -1436,7 +2371,29 @@ class LiveSecService:
         out_lang: str,
         checked_at: str | None = None,
         extra: dict[str, Any] | None = None,
+        plan: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        answer_text = message_vi if out_lang == "vi" else message_en
+        fp = compute_evidence_fingerprint(
+            status=status,
+            plan=plan,
+            answer=answer_text,
+            cells=[],
+            sources=[],
+            knowledge_as_of=cutoff.isoformat(),
+            policy="live_sec",
+            revision_policy=None,
+        )
+        telemetry = {
+            "wall_time_ms": elapsed_ms,
+            "checked_at": checked_at,
+            "freshness_label": freshness_outcome,
+            "network_checks": [],
+            "cache_events": [],
+            "retrieval_calls": 0,
+            "tool_calls": 1,
+            "llm_calls": 0,
+        }
         payload: dict[str, Any] = {
             "status": status,
             "route": "live_sec",
@@ -1448,7 +2405,13 @@ class LiveSecService:
             "source_sha256": None,
             "snapshot_id": None,
             "source_capability": "live_sec_edgar",
-            "answer": message_vi if out_lang == "vi" else message_en,
+            "plan": plan,
+            "cells": [],
+            "comparability_flags": [],
+            "ranking_suppressed": False,
+            "evidence_fingerprint": fp,
+            "telemetry": telemetry,
+            "answer": answer_text,
             "sources": [],
             "coverage": [],
             "coverage_sufficient": False,
@@ -1482,6 +2445,7 @@ class LiveSecService:
         elapsed_ms: int,
         out_lang: str,
         cached_filing_date: str | None = None,
+        plan: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         details = []
         if last_checked_at:
@@ -1504,4 +2468,5 @@ class LiveSecService:
                 "last_checked_at": last_checked_at,
                 "cached_filing_date": cached_filing_date,
             },
+            plan=plan,
         )
