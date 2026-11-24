@@ -258,7 +258,8 @@ def calculation_sentence(calculation: DerivedCalculation, citations: list[int], 
     basis = ""
     if revision is not None:
         basis = " using the revised filing values" if revision == RevisionPolicy.LATEST else " using the original filing values"
-    metric = calculation.metric_id.replace("_", " ")
+    metrics_map = {m.metric_id: m.display_name for m in requirements.metrics} if requirements is not None else {}
+    metric = metrics_map.get(calculation.metric_id, calculation.metric_id.replace("_", " "))
     if calculation.operation == "growth":
         return (f"{company} {metric} growth was {value}% "
                 f"from {calculation.fiscal_period}{basis}. {markers}")

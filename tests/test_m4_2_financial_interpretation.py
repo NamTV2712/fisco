@@ -236,6 +236,24 @@ Total current liabilities 200 180
     assert len(ap_2023) == 1
     assert ap_2023[0].base_amount == Decimal("88000000")
 
+    # Non-registrant Exhibit 99.3 unconsolidated affiliate statement must be excluded as nonregistrant_scope!
+    exhibit_99 = """Exhibit
+99.3
+CITYCENTER HOLDINGS, LLC
+CONSOLIDATED
+BALANCE
+SHEETS
+(In thousands)
+December 31,
+2018
+2017
+LIABILITIES
+Accounts payable 25,758 19,000
+"""
+    ex_parsed = parse_statement_columns(exhibit_99, form="10-K", fiscal_year=2018, exact_balance_sheet=True)
+    assert ex_parsed.values == ()
+    assert any(r.reason == "nonregistrant_scope" for r in ex_parsed.ambiguous_rows)
+
 
 def test_abbreviated_fy20_fy21_resolution_and_century_guard():
     mentions = period_mentions("Did Pfizer grow its PPNE between FY20 and FY21?")

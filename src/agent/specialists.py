@@ -941,6 +941,21 @@ class EvidenceAnalyst:
             raise ValueError("Evidence analyst requirements belong to a different question")
         runtime.register_plan()
         normalized_pages, ambiguous_rows = _normalize_filing_statements(runtime)
+        # Hydrate full physical page text for already-retrieved structured disclosure pages
+        # so multi-paragraph Item 8.01 / Item 5.07 disclosures are never truncated mid-page.
+        if any(
+            m.metric_id in {"credit_facility_increase", "credit_facility_capacity", "shareholder_vote_outcome"}
+            for m in runtime.requirements.metrics
+        ):
+            source_page = getattr(runtime.retriever, "get_source_page", None)
+            if callable(source_page):
+                for chunk in runtime.source_chunks.values():
+                    doc = chunk.get("doc_name") or chunk.get("document_id")
+                    pg = chunk.get("page_number")
+                    if isinstance(doc, str) and type(pg) is int:
+                        full_page = source_page(doc, pg)
+                        if isinstance(full_page, str) and len(full_page) > len(str(chunk.get("text") or "")):
+                            chunk["text"] = full_page
         chunks = [
             runtime.source_chunks[chunk_id] for chunk_id in sorted(runtime.source_chunks)
             if not runtime.require_structured_facts or chunk_id in runtime.xbrl_chunk_ids
