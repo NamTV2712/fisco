@@ -67,10 +67,41 @@ Each comparison runs the serving baseline (`statement` — statement-aware dense
 
 ---
 
-## Run this comparison live on Windows
+## 5. Automatic Live SEC Discovery & Point-in-Time Freshness (`.\demo.ps1 -LiveSEC`)
+
+Recorded directly from official SEC EDGAR APIs on **2026-11-24** (`scripts/verify_live_sec_parity.py` & `LiveSecService`, zero Groq API key required, replayed offline byte-identically from `SourceCache`):
+
+### 5a. Cisco Systems latest reported total assets — Sep 2 bundle vs Nov 24 Live SEC
+**Question (EN / VI):** *"What were Cisco's latest reported total assets?"* / *"Tổng tài sản báo cáo gần nhất của Cisco là bao nhiêu?"*
+
+| Mode / Cutoff | Disposition | Official SEC Filing Selected | Verified Result | Source SHA-256 (prefix) |
+|---|---|---|---|---|
+| **Pinned bundle / `knowledge_as_of = 2026-09-02`** | `VERIFIED` | `10-K` filed `2026-09-02` (`0000858877-26-000132`) | **USD 129,637 million** (as of July 25, 2026) | `sha256:cd590eef023d...` |
+| **Live SEC / `knowledge_as_of = 2026-11-24`** | `VERIFIED` | `10-Q` filed `2026-11-17` (`0000858877-26-000185`) | **USD 129,458 million** (as of October 24, 2026) | `sha256:184dbb1f0f15...` |
+
+**Takeaway:** Starting from the September 2 bundle, Live SEC automatically discovers Cisco's November 17 `10-Q`, verifies `USD 129,458 million` with explicit SEC HTML/XBRL provenance, and produces identical results across the Web UI (`/api/research`), CLI, and local stdio MCP server (`docs/MCP_SERVER.md`). Setting `knowledge_as_of = 2026-09-02` cleanly reverts to the September `10-K` (`USD 129,637 million`) with zero look-ahead leakage.
+
+### 5b. PepsiCo May 26, 2023 `8-K` credit facility increase + cutoff exclusion guard
+**Question:** *"By how much did PepsiCo increase its unsecured five-year revolving credit agreement on May 26, 2023?"*
+
+| Cutoff (`knowledge_as_of`) | Disposition | Official SEC Filing Selected | Verified Result / Freshness Outcome |
+|---|---|---|---|
+| `2026-11-24` | `VERIFIED` | `8-K` filed `2023-05-30`, Item 8.01 (`0001104659-23-066134`) | **USD 400 million** (`$4,200M` new − `$3,800M` terminated; `sha256:c0b3f04bd02b...`) |
+| `2023-05-26` | `ABSTAIN` | `null` | `freshness_outcome: no_filing_on_or_before_cutoff` (excludes filing dated `2023-05-30`) |
+
+---
+
+## Run live on Windows
 
 ```powershell
+# Side-by-side retrieval comparison on pinned PG & Cisco FY2026 bundle
 .\demo.ps1 -ResearchLab
+
+# Automatic SEC EDGAR discovery (any EDGAR issuer 10-K / 10-Q / 8-K / amendments; PFGC blocked)
+.\demo.ps1 -LiveSEC
+
+# Verify App == CLI == Local MCP parity (zero Groq API key)
+.venv\Scripts\python.exe -m scripts.verify_live_sec_parity --knowledge-as-of 2026-11-24
 ```
 
-Then open the local URL printed by the server, choose a challenger policy in **Compare against**, and click **Compare retrieval**.
+Then open the local URL printed by the server, choose a challenger policy in **Compare against** or toggle **Source mode** (`Pinned bundle` / `Live SEC EDGAR`) and **Knowledge as-of** date.

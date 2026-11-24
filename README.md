@@ -47,18 +47,26 @@ flowchart TD
    ```powershell
    .\demo.ps1 -ResearchLab
    ```
-   Open the printed loopback URL, pick a challenger policy in **Compare against**, and click **Compare retrieval** to inspect route, stages executed, page rank deltas, isolated latency, and both release decisions side by side.
+   Open the printed loopback URL, pick a challenger policy (`adaptive_v2_no_rerank`, `adaptive_v2`, `hybrid_statement`, `hybrid_statement_rerank`, `dense`) in **Compare against**, and click **Compare retrieval** to inspect route, stages executed, page rank deltas, isolated latency, and both release decisions side by side.
+3. **Live SEC EDGAR discovery + Local stdio MCP server (any EDGAR issuer `10-K`, `10-Q`, `8-K`, and `/A` amendments; PFGC sealed/blocked):**
+   Configure `SEC_USER_AGENT` in `.env` (no SEC API key required) and launch:
+   ```powershell
+   .\demo.ps1 -LiveSEC
+   ```
+   Ask a question once (e.g., *"What were Cisco's latest reported total assets?"* or PepsiCo's May 26, 2023 `8-K` credit facility increase) and optionally set a point-in-time **Knowledge as-of** cutoff (`2026-09-02` vs `2026-11-24`). External agents can connect to the exact same cached SEC service over stdio MCP (`sec_find_filings`, `sec_search_evidence`, `sec_read_evidence`); see [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md).
 
 ## Live demo vs recorded benchmark results
 
-- **Live Windows demo (PG & Cisco FY2026, generation `pgcisco-c355de5f-0f4a5ab04ef813bd`):**
-  Label-free runtime allowlisted strictly to `PG_FY2026_10K` and `CSCO_FY2026_10K` (PFGC is sealed for independent final acceptance and rejected even if renamed). Replay captured in [`docs/DEMO_COMPARISON_REPLAY.md`](docs/DEMO_COMPARISON_REPLAY.md).
+- **Live Windows demo (PG & Cisco FY2026, generation `pgcisco-c355de5f-0f4a5ab04ef813bd`) & Live SEC EDGAR (`2026-11-24`):**
+  - Pinned UI workspace is strictly allowlisted to `PG_FY2026_10K` and `CSCO_FY2026_10K` (PFGC is sealed for independent final acceptance and rejected in both pinned and Live SEC modes).
+  - Live SEC smoke verified Cisco's auto-discovered November 17, 2026 `10-Q` (`0000858877-26-000185`, `USD 129,458 million`) vs September 2 `10-K` (`0000858877-26-000132`, `USD 129,637 million`), PepsiCo's May 30, 2023 `8-K` (`0001104659-23-066134`, `USD 400 million` increase + May 26 cutoff guard), App == CLI == MCP parity with zero Groq calls, and byte-identical offline replay. Replay captured in [`docs/DEMO_COMPARISON_REPLAY.md`](docs/DEMO_COMPARISON_REPLAY.md).
 - **Recorded FinanceBench development replay (60 questions, `statement` policy, offline CPU):**
   - Baseline (`24c0963`): 9 `VERIFIED` releases (4 genuinely grounded, 4 incorrect releases, 1 sign defect), 17 `ABSTAIN`, 34 `UNSUPPORTED`; isolated retriever call p50/p95 `103.0 / 150.7 ms` (`statement`), `135.3 / 196.4 ms` (`hybrid_statement`), `1,269.1 / 1,427.7 ms` (`hybrid_statement_rerank`). Full diagnosis in [`docs/M1_DEVELOPMENT_60_CASE_DIAGNOSIS.md`](docs/M1_DEVELOPMENT_60_CASE_DIAGNOSIS.md).
-  - Post-M1.3 (`2716ee5`, compound EBITDA formulas, exclusion guards, payout sign convention, statement row labels): **13 / 13 genuinely grounded `VERIFIED` releases across 6 issuers with 0 incorrect releases and 0 sign defects** (all 4 prior incorrect releases resolved: 3 EBITDA/margin formulas computed & verified in `Decimal`, 1 FX/passthrough exclusion request withheld as `UNSUPPORTED`).
+  - Post-M1.3 (`2716ee5`, compound EBITDA formulas, exclusion guards, payout sign convention, statement row labels): **13 / 13 genuinely grounded `VERIFIED` releases across 6 issuers with 0 incorrect releases and 0 sign defects**.
   - Post-M1.4 (`3c7c3ca`, scoped FTS5 `rowid` range pushdown): **100% bit-for-bit parity across 120 scoped queries (60 dev questions)** with **2.44× p50 / 2.08× p95** single-document SQLite FTS5 speedup (`22.86 → 9.36 ms` p50, `41.61 → 20.00 ms` p95).
-  - Post-Milestone 2 (`c0b50e4`, `working_capital` + `mean_annual_ratio` + 7-policy paired evaluation including `adaptive` & `adaptive_no_rerank`): **16 / 16 genuinely grounded `VERIFIED` releases across 9 issuers (100% citation complete, 0 incorrect releases)**; `adaptive` matched full `hybrid_statement_rerank` page coverage (`AllEv@10` 13/20) with **84.5% fewer MiniLM pairs** and **5.1× lower isolated p95**, while `adaptive_no_rerank` matched `hybrid_statement` (`AllEv@10` 12/20) at **0.93× `statement` p95**. Because no challenger cleared the pre-registered `+2` grounded-answer promotion gate, **`statement` is retained as the serving default** ([M2 decision report](docs/M2_ADAPTIVE_RETRIEVAL_DECISION_2026-11-24.md)).
-- **Offline verification suite:** `python -m scripts.run_offline_checks` (**766 passed**, deterministic claim/citation disposition & claim accuracy `1.0 / 1.0`).
+  - Post-M2 (`c0b50e4`, `working_capital` + `mean_annual_ratio` + 7-policy paired evaluation): **16 / 16 genuinely grounded `VERIFIED` releases across 9 issuers (100% citation complete, 0 incorrect releases)** ([M2 decision & M4.1 audit](docs/M2_ADAPTIVE_RETRIEVAL_DECISION_2026-11-24.md)).
+  - **Post-M3–M5 (`5d1570f`, matched deterministic writer, `inventory_turnover`, single-stage `Decimal` rounding, Exhibit 99 affiliate exclusion, 8-K credit-facility & AGM shareholder-vote routes, `adaptive_v2` challengers):** **22 / 22 genuinely grounded `VERIFIED` releases across 10 issuers (`+6` newly grounded over `c0b50e4`, `100%` citation complete, `19/19` requested-format adherence, `21/60` claim-linked all-gold pages, `0` incorrect releases)**. `adaptive_v2_no_rerank` cut FTS5 calls by **75%** (`52 → 13`) at **`0.93×`** `statement` p95 (`162.5 ms` vs `174.0 ms`), and `adaptive_v2` cut MiniLM pairs by **95%** (`1,040 → 52`, **9.2×** faster p95 than `hybrid_statement_rerank`). Because no retrieval challenger cleared the pre-registered `+2` grounded-answer promotion gate (`10,000`-sample issuer-cluster bootstrap CI `[0, 0]`), **`statement` is retained as the serving default** and the 45-question validation split remains untouched ([M5 evaluation & Live SEC report](docs/M5_EVALUATION_AND_LIVE_SEC_REPORT_2026-11-24.md)).
+- **Offline verification suite:** `python -m scripts.run_offline_checks` (**790 passed**, deterministic claim/citation disposition & claim accuracy `1.0 / 1.0`).
 
 For historical milestones, SEC Inline XBRL replay (`docs/G2_SEC_INLINE_TRANSFORMS.md`), offline demo release (`docs/D8_OFFLINE_DEMO_RESULTS.md`), research report (`docs/G7_RESEARCH_REPORT.md`), and implementation progress (`docs/IMPLEMENTATION_PROGRESS.md`), see the sections below.
 

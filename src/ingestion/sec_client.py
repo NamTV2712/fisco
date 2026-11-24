@@ -225,7 +225,13 @@ class SECEdgarClient:
             response.close()
             raise EdgarNotFoundError(f"Resource not found: {url}")
         if response.status_code == 429:
-            retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+            headers = getattr(response, "headers", None)
+            retry_after_raw = (
+                headers.get("Retry-After")
+                if headers is not None and hasattr(headers, "get")
+                else None
+            )
+            retry_after = _parse_retry_after(retry_after_raw)
             response.close()
             raise EdgarRateLimitError(
                 f"Rate-limited when calling: {url}",
