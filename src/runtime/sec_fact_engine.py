@@ -293,13 +293,13 @@ def format_usd_human(amount: Decimal) -> str:
 
 
 def format_kpi_value(metric_id: str, value: Decimal, unit: str) -> str:
-    if unit == "percent" or metric_id in {"gross_margin", "operating_margin", "yoy_revenue_growth"}:
-        pct = (value * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        return f"{pct}%"
     if unit == "pp":
         pts = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         sign = "+" if pts > 0 else ""
         return f"{sign}{pts} pp"
+    if unit == "percent" or metric_id in {"gross_margin", "operating_margin", "yoy_revenue_growth"}:
+        pct = (value * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return f"{pct}%"
     if unit == "USD":
         return format_usd_human(value)
     return f"{unit} {value:,}"

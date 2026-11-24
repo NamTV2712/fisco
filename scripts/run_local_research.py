@@ -120,6 +120,12 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if self.path == "/api/workspace":
             self._workspace()
             return
+        if self.path == "/api/watchlists":
+            self._handle_list_watchlists()
+            return
+        if self.path.startswith("/api/watchlists/") and self.path.endswith("/brief"):
+            self._handle_watchlist_brief()
+            return
         if self.path.startswith("/api/filings/"):
             self._filing_pdf()
             return
@@ -355,6 +361,18 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if self.path == "/api/research/compare":
             self._handle_compare()
             return
+        if self.path == "/api/peer-grid":
+            self._handle_peer_grid(as_xlsx=False)
+            return
+        if self.path == "/api/peer-grid.xlsx":
+            self._handle_peer_grid(as_xlsx=True)
+            return
+        if self.path == "/api/watchlists":
+            self._handle_save_watchlist()
+            return
+        if self.path == "/api/watchlists/poll":
+            self._handle_poll_watchlists()
+            return
         if self.path != "/api/research":
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
             return
@@ -479,6 +497,126 @@ class ResearchHandler(BaseHTTPRequestHandler):
     @staticmethod
     def _log_stage(trace: StageTrace) -> None:
         LOGGER.info("stage_trace %s", trace.model_dump_json())
+
+    def _read_json_body(self) -> dict[str, Any] | None:
+        if self.headers.get_content_type() != "application/json":
+            self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Send the request as JSON.")
+            return None
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= size <= MAX_REQUEST_BYTES:
+                raise ValueError
+            raw = self.rfile.read(size) if size > 0 else b"{}"
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError
+            return data
+        except (ValueError, RecursionError, TimeoutError):
+            self._error(HTTPStatus.BAD_REQUEST, "Invalid JSON request body.")
+            return None
+
+    def _send_json(self, payload: Any, status: HTTPStatus = HTTPStatus.OK) -> None:
+        content = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        self._headers(status, "application/json; charset=utf-8", len(content))
+        self.wfile.write(content)
+
+    def _handle_peer_grid(self, *, as_xlsx: bool) -> None:
+        live_svc = self.server.live_sec_service
+        if live_svc is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        issuers = data.get("issuers")
+        if not isinstance(issuers, list) or not issuers or not all(isinstance(x, str) and x.strip() for x in issuers):
+            self._error(HTTPStatus.BAD_REQUEST, "Provide a non-empty list of issuer tickers or CIKs.")
+            return
+        kpis = data.get("kpis")
+        if kpis is not None and (not isinstance(kpis, list) or not all(isinstance(x, str) for x in kpis)):
+            self._error(HTTPStatus.BAD_REQUEST, "kpis must be a list of KPI names.")
+            return
+        try:
+            grid = live_svc.build_peer_grid(
+                issuers,
+                kpis=kpis,
+                display_quarters=int(data.get("display_quarters", 8)),
+                history_quarters=int(data.get("history_quarters", 12)),
+                knowledge_as_of=data.get("knowledge_as_of"),
+                revision_policy=str(data.get("revision_policy", "latest_known_by_cutoff")),
+                requested_currency=data.get("requested_currency"),
+            )
+            if as_xlsx:
+                xlsx_bytes = live_svc.export_peer_grid_xlsx(grid)
+                self._headers(
+                    HTTPStatus.OK,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    len(xlsx_bytes),
+                    disposition='attachment; filename="filingscope-peer-grid.xlsx"',
+                )
+                self.wfile.write(xlsx_bytes)
+                return
+            self._send_json(grid)
+        except ValueError as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+        except Exception as exc:
+            LOGGER.error("Peer grid generation failed (%s)", type(exc).__name__)
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Peer grid generation failed.")
+
+    def _handle_list_watchlists(self) -> None:
+        live_svc = self.server.live_sec_service
+        if live_svc is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
+            return
+        self._send_json({"watchlists": live_svc.watchlist_monitor().list_watchlists()})
+
+    def _handle_save_watchlist(self) -> None:
+        live_svc = self.server.live_sec_service
+        if live_svc is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        name = data.get("name")
+        issuers = data.get("issuers")
+        if not isinstance(name, str) or not name.strip() or not isinstance(issuers, list) or not issuers:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide watchlist name and a non-empty list of issuers.")
+            return
+        try:
+            wl = live_svc.watchlist_monitor().save_watchlist(name, [str(x) for x in issuers])
+            self._send_json(wl)
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+
+    def _handle_poll_watchlists(self) -> None:
+        live_svc = self.server.live_sec_service
+        if live_svc is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        try:
+            res = live_svc.watchlist_monitor().poll_watchlists(
+                knowledge_as_of=data.get("knowledge_as_of"),
+                force=bool(data.get("force", False)),
+            )
+            self._send_json(res)
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+
+    def _handle_watchlist_brief(self) -> None:
+        live_svc = self.server.live_sec_service
+        if live_svc is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
+            return
+        wid = unquote(self.path.removeprefix("/api/watchlists/").removesuffix("/brief")).strip("/")
+        try:
+            brief = live_svc.watchlist_monitor().build_evidence_brief(wid)
+            self._send_json(brief)
+        except KeyError:
+            self._error(HTTPStatus.NOT_FOUND, f"Watchlist not found: {wid}")
 
     def _event(self, record: dict[str, Any]) -> None:
         body = json.dumps(record, ensure_ascii=False, allow_nan=False).encode("utf-8")

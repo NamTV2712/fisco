@@ -9,6 +9,8 @@ FilingScope exposes its unified SEC discovery and official-evidence service (`sr
 | `sec_find_filings` | Point-in-time filing discovery (`10-K`, `10-Q`, `8-K`, and `/A` amendments) with historical `filings.files` pagination and amendment links. |
 | `sec_search_evidence` | Bounded topical search (EFTS + official submissions fallback; max 2 accessions + 2 exhibits) returning official HTML citations (`section`, `quoted_span`, `official_url`, `content_sha256`). |
 | `sec_read_evidence` | Read verified HTML evidence blocks from one official SEC accession with explicit HTML locators (`page: null`). |
+| `sec_answer_question` | Answer a point-in-time SEC financial question (single-issuer, multi-issuer comparison, explicit period or latest, or 8-K disclosure) with verified cells, fact-bound HTML/XBRL locators, source hashes, and a stable `evidence_fingerprint`. |
+| `sec_peer_grid` | Build an 8-quarter (12-quarter history) verified peer grid across 8 KPIs with standalone-quarter YTD derivation, fiscal comparability flags, and amendment policies. |
 
 ## Windows MCP Client Configuration (Copyable)
 

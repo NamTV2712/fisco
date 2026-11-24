@@ -765,12 +765,7 @@ class LiveSecService:
         if acc not in acquired_filings:
             emit(ResearchProgress.ACQUIRING_FILING)
             html_bytes, doc_rec, official_url = self._acquire_filing_document(selected_meta)
-            cache_events.append({
-                "url": doc_rec.get("url"),
-                "sha256": doc_rec.get("sha256"),
-                "cache_event": doc_rec.get("cache_event", "cache_hit"),
-                "network_fetched": bool(doc_rec.get("network_fetched", False)),
-            })
+            cache_events.append(self.cache.last_event_for(str(doc_rec.get("url") or official_url)))
             acquired_filings[acc] = {
                 "meta": selected_meta,
                 "html_bytes": html_bytes,
@@ -1570,12 +1565,7 @@ class LiveSecService:
                 )
 
             for rec in (sub_rec, facts_rec):
-                cache_events.append({
-                    "url": rec.get("url"),
-                    "sha256": rec.get("sha256"),
-                    "cache_event": rec.get("cache_event", "cache_hit"),
-                    "network_fetched": bool(rec.get("network_fetched", False)),
-                })
+                cache_events.append(self.cache.last_event_for(str(rec.get("url") or "")))
                 if rec.get("checked_at"):
                     checked_at_values.append(str(rec["checked_at"]))
 
@@ -2470,3 +2460,44 @@ class LiveSecService:
             },
             plan=plan,
         )
+
+    # --- M7 Eight-Quarter Peer Grid & XLSX Export ---
+
+    def build_peer_grid(
+        self,
+        issuers: list[str] | tuple[str, ...],
+        *,
+        kpis: list[str] | tuple[str, ...] | None = None,
+        display_quarters: int = 8,
+        history_quarters: int = 12,
+        knowledge_as_of: date | str | None = None,
+        revision_policy: str = "latest_known_by_cutoff",
+        requested_currency: str | None = None,
+    ) -> dict[str, Any]:
+        """Build a verified multi-issuer 8-quarter (12-quarter history) peer grid."""
+        from src.runtime.peer_grid import build_peer_grid as _build_peer_grid
+        from src.runtime.sec_fact_engine import PEER_GRID_KPIS
+
+        return _build_peer_grid(
+            self,
+            issuers,
+            kpis=tuple(kpis) if kpis else PEER_GRID_KPIS,
+            display_quarters=display_quarters,
+            history_quarters=history_quarters,
+            knowledge_as_of=knowledge_as_of,
+            revision_policy=revision_policy,
+            requested_currency=requested_currency,
+        )
+
+    @staticmethod
+    def export_peer_grid_xlsx(grid: dict[str, Any], output_path: Path | None = None) -> bytes:
+        from src.runtime.peer_grid_export import export_peer_grid_xlsx as _export_xlsx
+
+        return _export_xlsx(grid, output_path=output_path)
+
+    # --- M8 Watchlists & Filing Monitor ---
+
+    def watchlist_monitor(self, *, poll_interval_seconds: int = 15 * 60) -> Any:
+        from src.runtime.watchlist_monitor import WatchlistMonitor
+
+        return WatchlistMonitor(self, poll_interval_seconds=poll_interval_seconds)

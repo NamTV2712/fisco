@@ -102,7 +102,13 @@ def test_mcp_stdio_tools_and_exact_app_cli_mcp_parity(tmp_path: Path) -> None:
     resps = [json.loads(line) for line in out_buf.getvalue().splitlines() if line.strip()]
     assert len(resps) == 3
     tool_names = {t["name"] for t in resps[1]["result"]["tools"]}
-    assert tool_names == {"sec_find_filings", "sec_search_evidence", "sec_read_evidence", "sec_answer_question"}
+    assert tool_names == {
+        "sec_find_filings",
+        "sec_search_evidence",
+        "sec_read_evidence",
+        "sec_answer_question",
+        "sec_peer_grid",
+    }
     pfgc_res = resps[2]["result"]["structuredContent"]
     assert pfgc_res["status"] == "reserved"
     assert pfgc_res["reason_code"] == "pfgc_reserved_for_independent_acceptance"

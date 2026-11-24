@@ -53,6 +53,29 @@ class SourceCache:
     def __init__(self, root: Path, client: SECEdgarClient | None):
         self.root = root
         self.client = client
+        self._telemetry_lock = threading.Lock()
+        self._last_events: dict[str, dict] = {}
+
+    def _record_event(self, url: str, *, cache_event: str, network_fetched: bool, sha256: str) -> None:
+        with self._telemetry_lock:
+            self._last_events[url] = {
+                "url": url,
+                "sha256": sha256,
+                "cache_event": cache_event,
+                "network_fetched": network_fetched,
+            }
+
+    def last_event_for(self, url: str) -> dict:
+        with self._telemetry_lock:
+            ev = self._last_events.get(url)
+            if ev is not None:
+                return dict(ev)
+        return {
+            "url": url,
+            "sha256": None,
+            "cache_event": "offline_cache_replay" if self.client is None else "cache_hit",
+            "network_fetched": False,
+        }
 
     @staticmethod
     def _atomic_write(path: Path, payload: bytes) -> None:
@@ -101,16 +124,22 @@ class SourceCache:
     ) -> tuple[Path, dict]:
         cached = self._read_verified_cached(url, max_bytes)
         if cached is not None and not force_revalidate and self._is_fresh(cached[1], max_age_seconds):
-            rec = dict(cached[1])
-            rec["cache_event"] = "offline_cache_replay" if self.client is None else "cache_hit"
-            rec["network_fetched"] = False
-            return cached[0], rec
+            self._record_event(
+                url,
+                cache_event="offline_cache_replay" if self.client is None else "cache_hit",
+                network_fetched=False,
+                sha256=str(cached[1]["sha256"]),
+            )
+            return cached
         if self.client is None:
             if cached is not None:
-                rec = dict(cached[1])
-                rec["cache_event"] = "offline_cache_replay"
-                rec["network_fetched"] = False
-                return cached[0], rec
+                self._record_event(
+                    url,
+                    cache_event="offline_cache_replay",
+                    network_fetched=False,
+                    sha256=str(cached[1]["sha256"]),
+                )
+                return cached
             raise FileNotFoundError(f"SEC source is absent from the offline cache: {url}")
 
         # Shared in-flight deduplication across concurrent app / MCP callers.
@@ -126,10 +155,13 @@ class SourceCache:
             event.wait(timeout=65.0)
             after = self._read_verified_cached(url, max_bytes)
             if after is not None and self._is_fresh(after[1], max_age_seconds if max_age_seconds is not None else 60):
-                rec = dict(after[1])
-                rec["cache_event"] = "inflight_shared"
-                rec["network_fetched"] = False
-                return after[0], rec
+                self._record_event(
+                    url,
+                    cache_event="inflight_shared",
+                    network_fetched=False,
+                    sha256=str(after[1]["sha256"]),
+                )
+                return after
 
         try:
             key = hashlib.sha256(url.encode("utf-8")).hexdigest()
@@ -157,17 +189,16 @@ class SourceCache:
             if not path.is_file() or sha256_file(path) != f"sha256:{digest}":
                 self._atomic_write(path, payload)
             self._atomic_write(receipt, canonical_json_bytes(record))
-            ret = dict(record)
             if cached is not None:
-                ret["cache_event"] = (
+                ev_name = (
                     "revalidated_not_modified"
                     if cached[1].get("sha256") == record["sha256"]
                     else "revalidated_updated"
                 )
             else:
-                ret["cache_event"] = "fetched_live"
-            ret["network_fetched"] = True
-            return path, ret
+                ev_name = "fetched_live"
+            self._record_event(url, cache_event=ev_name, network_fetched=True, sha256=record["sha256"])
+            return path, record
         finally:
             if owner:
                 with _INFLIGHT_LOCK:

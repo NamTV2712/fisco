@@ -106,6 +106,32 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
             "additionalProperties": False,
         },
     },
+    {
+        "name": "sec_peer_grid",
+        "description": (
+            "Build an eight-quarter (12-quarter history) verified SEC peer grid across up to 8 KPIs "
+            "with standalone-quarter YTD derivation, fiscal comparability flags, amendment policies, "
+            "and fact-bound evidence locators."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "issuers": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                "kpis": {"type": "array", "items": {"type": "string"}},
+                "display_quarters": {"type": "integer", "minimum": 1, "maximum": 12, "default": 8},
+                "history_quarters": {"type": "integer", "minimum": 4, "maximum": 16, "default": 12},
+                "knowledge_as_of": {"type": "string", "description": "ISO date cutoff YYYY-MM-DD."},
+                "revision_policy": {
+                    "type": "string",
+                    "enum": ["latest_known_by_cutoff", "as_originally_reported"],
+                    "default": "latest_known_by_cutoff",
+                },
+                "requested_currency": {"type": "string"},
+            },
+            "required": ["issuers"],
+            "additionalProperties": False,
+        },
+    },
 )
 
 
@@ -154,6 +180,16 @@ class FilingScopeSecMcpServer:
                 str(args["question"]),
                 knowledge_as_of=args.get("knowledge_as_of"),
                 language=str(args.get("language", "auto")),
+            )
+        if name == "sec_peer_grid":
+            return self.service.build_peer_grid(
+                [str(x) for x in args["issuers"]],
+                kpis=[str(x) for x in args["kpis"]] if args.get("kpis") else None,
+                display_quarters=int(args.get("display_quarters", 8)),
+                history_quarters=int(args.get("history_quarters", 12)),
+                knowledge_as_of=args.get("knowledge_as_of"),
+                revision_policy=str(args.get("revision_policy", "latest_known_by_cutoff")),
+                requested_currency=args.get("requested_currency"),
             )
         raise KeyError(f"Unknown MCP tool: {name}")
 
@@ -311,6 +347,26 @@ def run_mcp_stdio(service: LiveSecService, *, prefer_official_sdk: bool = True) 
                     question,
                     knowledge_as_of=knowledge_as_of,
                     language=language,
+                )
+
+            @mcp.tool()
+            def sec_peer_grid(
+                issuers: list[str],
+                kpis: list[str] | None = None,
+                display_quarters: int = 8,
+                history_quarters: int = 12,
+                knowledge_as_of: str | None = None,
+                revision_policy: str = "latest_known_by_cutoff",
+                requested_currency: str | None = None,
+            ) -> dict[str, Any]:
+                return service.build_peer_grid(
+                    issuers,
+                    kpis=kpis,
+                    display_quarters=display_quarters,
+                    history_quarters=history_quarters,
+                    knowledge_as_of=knowledge_as_of,
+                    revision_policy=revision_policy,
+                    requested_currency=requested_currency,
                 )
 
             mcp.run(transport="stdio")
