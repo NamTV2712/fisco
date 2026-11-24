@@ -148,7 +148,7 @@ def load_financebench_runtime(
         pages, router.extractor, trusted_statement_documents=trusted_documents,
     ) if pages is not None and retrieval_policy != "dense" else None)
     sparse_index = None
-    if retrieval_policy in {"hybrid_statement", "hybrid_statement_rerank", "adaptive_no_rerank", "adaptive"}:
+    if retrieval_policy in {"hybrid_statement", "hybrid_statement_rerank", "adaptive_no_rerank", "adaptive", "adaptive_v2_no_rerank", "adaptive_v2"}:
         if retrieval_sidecar_dir is None:
             raise ValueError("Hybrid/adaptive retrieval requires --retrieval-sidecar-dir")
         if page_path is None:
@@ -161,7 +161,7 @@ def load_financebench_runtime(
             pages_sha256=sha256_file(page_path),
         )
     reranker = None
-    if retrieval_policy in {"statement_rerank", "hybrid_statement_rerank", "adaptive"}:
+    if retrieval_policy in {"statement_rerank", "hybrid_statement_rerank", "adaptive", "adaptive_v2"}:
         from sentence_transformers import CrossEncoder
 
         reranker = CrossEncoder(CROSS_ENCODER_MODEL, revision=CROSS_ENCODER_REVISION, device="cpu")

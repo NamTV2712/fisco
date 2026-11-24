@@ -23,6 +23,8 @@ POLICY_LABELS: dict[str, str] = {
     "hybrid_statement_rerank": "FTS5 hybrid + statement ranking + MiniLM Cross-Encoder",
     "adaptive_no_rerank": "Adaptive escalation (FTS5 only, no rerank)",
     "adaptive": "Adaptive escalation (FTS5 + bounded MiniLM ≤8)",
+    "adaptive_v2_no_rerank": "Adaptive v2 (typed requirements, FTS5 only)",
+    "adaptive_v2": "Adaptive v2 (typed requirements, FTS5 + MiniLM ≤4)",
 }
 
 CHALLENGER_POLICIES: tuple[str, ...] = (
@@ -32,6 +34,8 @@ CHALLENGER_POLICIES: tuple[str, ...] = (
     "hybrid_statement_rerank",
     "adaptive_no_rerank",
     "adaptive",
+    "adaptive_v2_no_rerank",
+    "adaptive_v2",
 )
 
 
@@ -56,9 +60,9 @@ def describe_policy_availability(
             reason = "Dense retrieval index is not loaded in this server mode."
         elif policy != "dense" and not has_pages:
             reason = "Pinned filing page cache is required for statement-aware retrieval."
-        elif policy in {"hybrid_statement", "hybrid_statement_rerank", "adaptive_no_rerank", "adaptive"} and not has_sparse:
+        elif policy in {"hybrid_statement", "hybrid_statement_rerank", "adaptive_no_rerank", "adaptive", "adaptive_v2_no_rerank", "adaptive_v2"} and not has_sparse:
             reason = "Verified FTS5 sidecar is not loaded. Launch with .\\demo.ps1 -ResearchLab."
-        elif policy in {"statement_rerank", "hybrid_statement_rerank", "adaptive"} and not has_reranker:
+        elif policy in {"statement_rerank", "hybrid_statement_rerank", "adaptive", "adaptive_v2"} and not has_reranker:
             reason = "Pinned MiniLM Cross-Encoder is not loaded. Launch with .\\demo.ps1 -ResearchLab."
 
         if reason is None:
@@ -93,8 +97,8 @@ def _retriever_view(
         statement_ranker=ranker,
         trusted_statement_documents=base.trusted_statement_documents,
         retrieval_policy=policy,
-        sparse_index=sparse_index if policy in {"hybrid_statement", "hybrid_statement_rerank", "adaptive_no_rerank", "adaptive"} else None,
-        reranker=reranker if policy in {"statement_rerank", "hybrid_statement_rerank", "adaptive"} else None,
+        sparse_index=sparse_index if policy in {"hybrid_statement", "hybrid_statement_rerank", "adaptive_no_rerank", "adaptive", "adaptive_v2_no_rerank", "adaptive_v2"} else None,
+        reranker=reranker if policy in {"statement_rerank", "hybrid_statement_rerank", "adaptive", "adaptive_v2"} else None,
     )
     view.model_lock = base.model_lock
     view.timing_recorder = recorder

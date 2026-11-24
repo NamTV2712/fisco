@@ -8,10 +8,12 @@ from typing import Any
 
 import numpy as np
 
+from src.decision.credit_facilities import CREDIT_FACILITY_METRICS, evaluate_credit_facility_question
 from src.decision.filing_disclosures import (
     BUSINESS_DISCLOSURE_METRICS, filing_industry_relations, filing_segment_disclosures,
     is_segment_list_question, segment_kind_matches,
 )
+from src.decision.shareholder_votes import SHAREHOLDER_VOTE_METRIC, match_shareholder_proposal
 from src.ingestion.period_identity import PeriodKind
 from src.retrieval.financial_statement_ranker import STATEMENT_CANDIDATE_POOL, FinancialStatementRanker
 from src.retrieval.pdf_page_cache import FrozenPdfPages
@@ -25,10 +27,12 @@ CROSS_ENCODER_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 CROSS_ENCODER_REVISION = "233902d25c440f23af6f7d6e94d2946bac0bee0a"
 RETRIEVAL_POLICIES = frozenset({
     "statement", "dense", "statement_rerank", "hybrid_statement", "hybrid_statement_rerank",
-    "adaptive_no_rerank", "adaptive",
+    "adaptive_no_rerank", "adaptive", "adaptive_v2_no_rerank", "adaptive_v2",
 })
 RERANK_POOL_SIZE = 20
 ADAPTIVE_RERANK_LIMIT = 8
+ADAPTIVE_V2_RERANK_LIMIT = 4
+ADAPTIVE_V2_COMPETITION_MARGIN = 0.15
 HYBRID_DENSE_CANDIDATES = 100
 HYBRID_SPARSE_CANDIDATES = 20
 
@@ -132,6 +136,10 @@ class FrozenDenseRetriever:
                 **({"escalation_trigger": timing["escalation_trigger"],
                     "escalation_outcome": timing.get("escalation_outcome")}
                    if "escalation_trigger" in timing else {}),
+                **({"triggering_requirement": timing["triggering_requirement"]}
+                   if "triggering_requirement" in timing else {}),
+                **({"added_evidence_count": timing["added_evidence_count"]}
+                   if "added_evidence_count" in timing else {}),
                 "total_ms": round((perf_counter() - started) * 1000, 3),
                 "stages_ms": rounded_stages(timing),
                 "candidates": candidate_identities(results),
@@ -176,14 +184,15 @@ class FrozenDenseRetriever:
         segment_lookup = len(topics) == 1 and topics <= BUSINESS_DISCLOSURE_METRICS and is_segment_list_question(query)
         bound_lookup = topics == {"customer_concentration"}
         is_adaptive = self.retrieval_policy in {"adaptive_no_rerank", "adaptive"}
+        is_adaptive_v2 = self.retrieval_policy in {"adaptive_v2_no_rerank", "adaptive_v2"}
         is_hybrid = self.retrieval_policy in {"hybrid_statement", "hybrid_statement_rerank"}
         use_reranker = self.retrieval_policy in {"statement_rerank", "hybrid_statement_rerank"}
-        if (is_hybrid or is_adaptive) and self.sparse_index is None:
+        if (is_hybrid or is_adaptive or is_adaptive_v2) and self.sparse_index is None:
             raise RuntimeError("The selected hybrid/adaptive retrieval policy requires its verified FTS5 sidecar")
-        if (use_reranker or self.retrieval_policy == "adaptive") and self.reranker is None:
+        if (use_reranker or self.retrieval_policy in {"adaptive", "adaptive_v2"}) and self.reranker is None:
             raise RuntimeError("The selected retrieval policy requires the pinned Cross-Encoder")
         specialized_lookup = industry_lookup or segment_lookup or bound_lookup
-        if is_hybrid or use_reranker or is_adaptive:
+        if is_hybrid or use_reranker or is_adaptive or is_adaptive_v2:
             pool_size = max(top_k, HYBRID_DENSE_CANDIDATES)
         else:
             pool_size = max(top_k, STATEMENT_CANDIDATE_POOL) if wanted or specialized_lookup else top_k
@@ -229,6 +238,14 @@ class FrozenDenseRetriever:
                 {**self.chunks[position], "score": float(dense_scores[position]), "score_kind": "dense"}
                 for position in order[:top_k]
             ]
+        if is_adaptive_v2 and not specialized_lookup:
+            return self._retrieve_adaptive_v2(
+                query, top_k, order, dense_scores, query_vector, scope,
+                document_ids=document_ids, wanted=wanted, topics=topics,
+                allow_rerank=self.retrieval_policy == "adaptive_v2",
+                timing=timing, has_eligible_mask=eligible is not None,
+                branch_started=branch_started,
+            )
         if is_adaptive and not specialized_lookup:
             return self._retrieve_adaptive(
                 query, top_k, order, dense_scores, query_vector, scope,
@@ -588,5 +605,271 @@ class FrozenDenseRetriever:
             }
             if position in reranker_scores:
                 row["cross_encoder_score"] = reranker_scores[position]
+            result.append(row)
+        return result
+
+    def _disclosure_requirement_satisfied(
+        self,
+        *,
+        query: str,
+        topics: set[str],
+        positions: list[int],
+        ranker: FinancialStatementRanker | None,
+    ) -> bool:
+        """Check whether structured disclosure requirements (credit facilities, shareholder votes) are already satisfied."""
+        if not topics:
+            return True
+        disclosure_topics = topics & (CREDIT_FACILITY_METRICS | {SHAREHOLDER_VOTE_METRIC})
+        if not disclosure_topics:
+            return True
+        company = "company"
+        if ranker is not None:
+            req = ranker.extractor.extract(query)
+            if req.entities:
+                company = req.entities[0].canonical_name
+        for pos in positions:
+            text = str(self.chunks[pos].get("text") or "")
+            for metric_id in disclosure_topics:
+                if metric_id in CREDIT_FACILITY_METRICS:
+                    if evaluate_credit_facility_question(question=query, company=company, text=text) is not None:
+                        return True
+                elif metric_id == SHAREHOLDER_VOTE_METRIC:
+                    if match_shareholder_proposal(question=query, company=company, text=text) is not None:
+                        return True
+        return False
+
+    def _retrieve_adaptive_v2(
+        self,
+        query: str,
+        top_k: int,
+        dense_order: list[int],
+        dense_scores: dict[int, float],
+        query_vector: np.ndarray,
+        scope: np.ndarray | None,
+        *,
+        document_ids: tuple[str, ...],
+        wanted: frozenset[tuple[str, str | None]],
+        topics: set[str],
+        allow_rerank: bool,
+        timing: dict[str, Any],
+        has_eligible_mask: bool,
+        branch_started: float,
+    ) -> list[dict[str, Any]]:
+        """M4.4 targeted adaptive challenger: typed numeric+disclosure requirements, <=4 MiniLM cap, 0 rerank on empty requirements."""
+        ranker = self.statement_ranker if document_ids else None
+        disclosure_reqs = tuple(sorted(topics & (CREDIT_FACILITY_METRICS | {SHAREHOLDER_VOTE_METRIC})))
+        has_typed_reqs = bool(wanted or disclosure_reqs)
+
+        # Compute statement baseline order first.
+        if ranker is not None and wanted:
+            statement_order = sorted(dense_order, key=lambda pos: -ranker.priority(self.chunks[pos], wanted))
+            timing["statement_rank_ms"] = (perf_counter() - branch_started) * 1000
+        else:
+            statement_order = list(dense_order)
+
+        def _return_statement(trigger: str, outcome: str) -> list[dict[str, Any]]:
+            timing["branch"] = f"adaptive_v2_{outcome}"
+            timing["escalation_trigger"] = trigger
+            timing["escalation_outcome"] = outcome
+            timing["triggering_requirement"] = None
+            timing["added_evidence_count"] = 0
+            if ranker is not None and wanted and statement_order[:top_k] != dense_order[:top_k]:
+                return [
+                    {
+                        **self.chunks[pos],
+                        "score": float(len(statement_order) - rank),
+                        "score_kind": "rank",
+                        "dense_score": float(dense_scores[pos]),
+                        "retrieval_policy": self.retrieval_policy,
+                        "retrieval_method": "statement_slot_rank",
+                        "escalation_trigger": trigger,
+                        "escalation_outcome": outcome,
+                    }
+                    for rank, pos in enumerate(statement_order[:top_k])
+                ]
+            return [
+                {
+                    **self.chunks[pos],
+                    "score": float(dense_scores[pos]),
+                    "score_kind": "dense",
+                    "retrieval_policy": self.retrieval_policy,
+                    "escalation_trigger": trigger,
+                    "escalation_outcome": outcome,
+                }
+                for pos in statement_order[:top_k]
+            ]
+
+        # Rule 1: ZERO escalation and ZERO reranker calls when typed requirement list is empty!
+        if not has_typed_reqs:
+            return _return_statement("empty_requirements", "statement_direct_no_requirements")
+
+        # Rule 2: Check whether statement top_k already satisfies ALL typed numeric + disclosure requirements.
+        missing_numeric: list[str] = []
+        if ranker is not None and wanted:
+            covered: set[tuple[str, str | None]] = set()
+            for pos in statement_order[:top_k]:
+                covered.update(ranker.matched_slots(self.chunks[pos], wanted))
+            for slot in sorted(wanted, key=lambda s: (s[0], s[1] or "")):
+                if slot not in covered:
+                    missing_numeric.append(f"{slot[0]}:{slot[1] or 'any'}")
+        disclosure_ok = self._disclosure_requirement_satisfied(
+            query=query, topics=topics, positions=statement_order[:top_k], ranker=ranker,
+        )
+        missing_disclosures = [] if disclosure_ok else list(disclosure_reqs)
+        missing_all = missing_numeric + missing_disclosures
+        if not missing_all:
+            return _return_statement("none", "statement_satisfied")
+
+        triggering_req = missing_all[0]
+        statement_top_set = set(statement_order[:top_k])
+
+        # Stage 1 escalation: scoped FTS5 + Nomic fusion once for missing named requirement.
+        scope_started = perf_counter()
+        eligible_ids = None
+        if has_eligible_mask and scope is not None:
+            eligible_ids = frozenset(
+                self.chunks[int(pos)]["chunk_id"] for pos in np.flatnonzero(scope)
+            )
+        sparse_index = self.sparse_index
+        if sparse_index is None:
+            raise RuntimeError("Adaptive v2 retrieval requires its verified FTS5 sidecar")
+        search_started = perf_counter()
+        timing["sparse_scope_ms"] = (search_started - scope_started) * 1000
+        sparse_hits = sparse_index.search(
+            query,
+            document_ids=document_ids,
+            eligible_chunk_ids=eligible_ids,
+            top_k=HYBRID_SPARSE_CANDIDATES,
+        )
+        timing["sparse_search_ms"] = (perf_counter() - search_started) * 1000
+        timing["sparse_hit_count"] = len(sparse_hits)
+
+        fusion_started = perf_counter()
+        candidates = list(dense_order[:HYBRID_DENSE_CANDIDATES])
+        channel_scores: dict[int, float] = {}
+        for hit in sparse_hits:
+            pos = self._position_by_chunk_id[hit["chunk_id"]]
+            channel_scores[pos] = float(hit["score"])
+            if pos not in dense_scores:
+                dense_scores[pos] = float(self.vectors[pos] @ query_vector)
+                candidates.append(pos)
+
+        dense_values = {pos: float(dense_scores[pos]) for pos in candidates}
+        dense_min = min(dense_values.values(), default=0.0)
+        dense_max = max(dense_values.values(), default=dense_min)
+        dense_span = dense_max - dense_min
+        dense_normalized = {
+            pos: (dense_values[pos] - dense_min) / dense_span if dense_span > 0 else 0.0
+            for pos in candidates
+        }
+        sparse_values = {pos: -score for pos, score in channel_scores.items()}
+        sparse_min = min(sparse_values.values(), default=0.0)
+        sparse_max = max(sparse_values.values(), default=sparse_min)
+        sparse_span = sparse_max - sparse_min
+        sparse_normalized = {
+            pos: (val - sparse_min) / sparse_span if sparse_span > 0 else 0.0
+            for pos, val in sparse_values.items()
+        }
+        fused_scores = {
+            pos: 0.8 * dense_normalized[pos] + 0.2 * sparse_normalized.get(pos, 0.0)
+            for pos in candidates
+        }
+        priorities = {
+            pos: ranker.priority(self.chunks[pos], wanted) if ranker is not None and wanted else 0
+            for pos in candidates
+        }
+        candidates.sort(key=lambda pos: (-priorities[pos], -fused_scores[pos], self.chunks[pos]["chunk_id"]))
+        timing["fusion_ms"] = (perf_counter() - fusion_started) * 1000
+
+        # Re-check missing requirement after FTS5 fusion.
+        hybrid_numeric_ok = True
+        if ranker is not None and wanted:
+            h_cov: set[tuple[str, str | None]] = set()
+            for pos in candidates[:top_k]:
+                h_cov.update(ranker.matched_slots(self.chunks[pos], wanted))
+            hybrid_numeric_ok = wanted.issubset(h_cov)
+        hybrid_disc_ok = self._disclosure_requirement_satisfied(
+            query=query, topics=topics, positions=candidates[:top_k], ranker=ranker,
+        )
+        hybrid_satisfied = hybrid_numeric_ok and hybrid_disc_ok
+
+        # Stage 2 escalation: invoke MiniLM ONLY if requirement remains unresolved AND genuinely competing candidates straddle cutoff (<=4 pairs).
+        reranker_scores: dict[int, float] = {}
+        trigger = f"missing_requirement:{triggering_req}"
+        outcome = "hybrid_satisfied" if hybrid_satisfied else "hybrid_only"
+
+        if allow_rerank and not hybrid_satisfied and len(candidates) > top_k:
+            cutoff_priority = priorities[candidates[top_k - 1]]
+            cutoff_score = fused_scores[candidates[top_k - 1]]
+            next_score = fused_scores[candidates[top_k]]
+            genuinely_competing = (
+                priorities[candidates[top_k]] == cutoff_priority
+                and abs(cutoff_score - next_score) <= ADAPTIVE_V2_COMPETITION_MARGIN
+            )
+            if genuinely_competing:
+                tier_indices = [idx for idx, pos in enumerate(candidates) if priorities[pos] == cutoff_priority]
+                above = [idx for idx in tier_indices if idx < top_k]
+                below = [idx for idx in tier_indices if idx >= top_k]
+                if above and below:
+                    half = ADAPTIVE_V2_RERANK_LIMIT // 2
+                    take_above = min(len(above), half)
+                    take_below = min(len(below), ADAPTIVE_V2_RERANK_LIMIT - take_above)
+                    if take_above + take_below < ADAPTIVE_V2_RERANK_LIMIT and len(above) > take_above:
+                        take_above = min(len(above), ADAPTIVE_V2_RERANK_LIMIT - take_below)
+                    window_indices = above[-take_above:] + below[:take_below]
+                    window_positions = [candidates[idx] for idx in window_indices]
+                    reranker = self.reranker
+                    if reranker is None:
+                        raise RuntimeError("Adaptive v2 retrieval requires the pinned Cross-Encoder")
+                    pairs = [(query, str(self.chunks[pos].get("text", ""))) for pos in window_positions]
+                    timing["rerank_pair_count"] = len(pairs)
+                    rerank_lock_started = perf_counter()
+                    with self.model_lock:
+                        rerank_started = perf_counter()
+                        scores = reranker.predict(pairs, batch_size=4)
+                    timing["cross_encoder_lock_wait_ms"] = (rerank_started - rerank_lock_started) * 1000
+                    timing["cross_encoder_ms"] = (perf_counter() - rerank_started) * 1000
+                    score_values = np.asarray(scores, dtype=np.float64).reshape(-1)
+                    if len(score_values) != len(window_positions) or not np.all(np.isfinite(score_values)):
+                        raise ValueError("The pinned Cross-Encoder returned invalid candidate scores")
+                    reranker_scores = {
+                        pos: float(score) for pos, score in zip(window_positions, score_values, strict=True)
+                    }
+                    reranked_window = sorted(
+                        window_positions,
+                        key=lambda pos: (-reranker_scores[pos], self.chunks[pos]["chunk_id"]),
+                    )
+                    for idx, pos in zip(window_indices, reranked_window, strict=True):
+                        candidates[idx] = pos
+                    outcome = "hybrid_plus_bounded_rerank_4"
+
+        added_evidence = len(set(candidates[:top_k]) - statement_top_set)
+        timing["branch"] = f"adaptive_v2_{outcome}"
+        timing["escalation_trigger"] = trigger
+        timing["escalation_outcome"] = outcome
+        timing["triggering_requirement"] = triggering_req
+        timing["added_evidence_count"] = added_evidence
+
+        result = []
+        for pos in candidates[:top_k]:
+            row = {
+                **self.chunks[pos],
+                "score": dense_values[pos],
+                "score_kind": "dense",
+                "dense_score": dense_values[pos],
+                "dense_score_normalized": dense_normalized[pos],
+                "sparse_score": channel_scores.get(pos),
+                "sparse_score_normalized": sparse_normalized.get(pos, 0.0),
+                "fusion_score": fused_scores[pos],
+                "retrieval_policy": self.retrieval_policy,
+                "retrieval_method": (
+                    "adaptive_v2_fts5_cross_encoder" if pos in reranker_scores else "adaptive_v2_fts5"
+                ),
+                "escalation_trigger": trigger,
+                "escalation_outcome": outcome,
+                "triggering_requirement": triggering_req,
+            }
+            if pos in reranker_scores:
+                row["cross_encoder_score"] = reranker_scores[pos]
             result.append(row)
         return result

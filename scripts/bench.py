@@ -165,10 +165,10 @@ def _manifest(
         "retrieval_policy": retrieval_policy,
         "retrieval_manifest_sha256": retrieval_manifest_sha,
         "reranker_model_id": CROSS_ENCODER_MODEL if retrieval_policy in {
-            "statement_rerank", "hybrid_statement_rerank",
+            "statement_rerank", "hybrid_statement_rerank", "adaptive", "adaptive_v2",
         } else None,
         "reranker_revision": CROSS_ENCODER_REVISION if retrieval_policy in {
-            "statement_rerank", "hybrid_statement_rerank",
+            "statement_rerank", "hybrid_statement_rerank", "adaptive", "adaptive_v2",
         } else None,
         "answer_model_id": model_id or "filingscope-deterministic-report-writer",
         "translation_model_id": model_id,
