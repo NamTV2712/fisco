@@ -10,11 +10,13 @@ from decimal import Decimal
 from typing import Any
 
 from src.decision.company_catalog import CompanyCatalog
+from src.decision.credit_facilities import CREDIT_FACILITY_METRICS, evaluate_credit_facility_question
 from src.decision.filing_disclosures import (
     AMENDMENT_SCOPE_METRIC, BUSINESS_DISCLOSURE_METRICS, AmendmentScope, amendment_source_matches,
     business_disclosure_source_matches, filing_amendment_scopes, filing_industry_relations, filing_segment_disclosures,
     is_segment_list_question, requested_amendment_scope, sec_accession_matches, segment_kind_matches, segment_signature,
 )
+from src.decision.shareholder_votes import SHAREHOLDER_VOTE_METRIC, match_shareholder_proposal
 from src.decision.filing_tables import DISCLOSURE_METRIC_IDS, disclosure_cell_matches, filing_identity_matches
 from src.decision.financial_formulas import (
     COMPOUND_FORMULA_OPERATIONS,
@@ -262,6 +264,42 @@ def _facts_from_chunk(
             metric_id=metric.metric_id,
             period=period,
             value=sentence,
+            value_kind="topic",
+            document_id=document_id,
+            page_number=page_number,
+            source_url=str(source_url),
+        ),)
+    if metric.metric_id in CREDIT_FACILITY_METRICS:
+        if page_number is None or page_number < 0 or not source_url:
+            return ()
+        company_name = issuer_aliases[-1] if issuer_aliases else entity_id
+        cf_ans = evaluate_credit_facility_question(question=question, company=company_name, text=text)
+        if cf_ans is None:
+            return ()
+        return (EvidenceFact(
+            evidence_id=chunk_id,
+            entity_id=entity_id,
+            metric_id=metric.metric_id,
+            period=_period_from_metadata(chunk),
+            value=cf_ans.canonical_sentence,
+            value_kind="topic",
+            document_id=document_id,
+            page_number=page_number,
+            source_url=str(source_url),
+        ),)
+    if metric.metric_id == SHAREHOLDER_VOTE_METRIC:
+        if page_number is None or page_number < 0 or not source_url:
+            return ()
+        company_name = issuer_aliases[-1] if issuer_aliases else entity_id
+        prop = match_shareholder_proposal(question=question, company=company_name, text=text)
+        if prop is None:
+            return ()
+        return (EvidenceFact(
+            evidence_id=chunk_id,
+            entity_id=entity_id,
+            metric_id=metric.metric_id,
+            period=_period_from_metadata(chunk),
+            value=prop.canonical_sentence(company_name),
             value_kind="topic",
             document_id=document_id,
             page_number=page_number,

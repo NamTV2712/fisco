@@ -8,12 +8,14 @@ from decimal import Decimal
 from typing import Any
 
 from src.decision.company_catalog import CompanyCatalog
+from src.decision.credit_facilities import CREDIT_FACILITY_METRICS, evaluate_credit_facility_question
 from src.decision.filing_disclosures import (
     AMENDMENT_SCOPE_METRIC, BUSINESS_DISCLOSURE_METRICS, amendment_scope_claim, amendment_source_matches,
     business_disclosure_source_matches, filing_amendment_scopes, filing_industry_relations, filing_segment_disclosures,
     industry_relation, is_segment_list_question, requested_amendment_scope, segment_disclosure,
     segment_kind_matches, segment_signature,
 )
+from src.decision.shareholder_votes import SHAREHOLDER_VOTE_METRIC, match_shareholder_proposal
 from src.decision.financial_formulas import (
     COMPOUND_FORMULA_OPERATIONS,
     detect_compound_formula,
@@ -168,6 +170,11 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
             return self._narrative_driver_assessment(
                 draft, question_requirements, catalog, cited_chunks, evidence_ids,
             )
+        if (len(question_requirements.metrics) == 1
+                and question_requirements.metrics[0].metric_id in (CREDIT_FACILITY_METRICS | {SHAREHOLDER_VOTE_METRIC})):
+            return self._structured_disclosure_assessment(
+                draft, question_requirements, catalog, cited_chunks, evidence_ids,
+            )
         if any(metric.metric_id == "customer_concentration" for metric in question_requirements.metrics):
             return self._customer_bound_assessment(draft, question_requirements, layer, cited_chunks, evidence_ids)
         if (any(operation.operation == "percentage" for operation in question_requirements.operations)
@@ -286,6 +293,60 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
                 }),
             })
         return assessment
+
+    @staticmethod
+    def _structured_disclosure_assessment(
+        draft: ClaimDraft,
+        requirements: QuestionRequirements,
+        catalog: CompanyCatalog,
+        chunks: list[dict[str, Any]],
+        evidence_ids: tuple[str, ...],
+    ) -> ClaimAssessment:
+        metric = requirements.metrics[0]
+        slots = [item for item in requirements.evidence if item.metric_id == metric.metric_id]
+        entity = requirements.entities[0] if len(requirements.entities) == 1 else None
+        statement_norm = " ".join(_text(draft.statement).split()).casefold().rstrip(" .?!")
+        supports: set[str] = set()
+        if entity is not None and len(slots) == 1:
+            company = entity.canonical_name.rstrip(".")
+            for chunk in chunks:
+                chunk_id = chunk.get("chunk_id")
+                if (
+                    not isinstance(chunk_id, str)
+                    or catalog.metadata_entity_id(
+                        chunk.get("ticker"), chunk.get("company"),
+                        chunk.get("doc_name"), chunk.get("document_id"),
+                    ) != entity.entity_id
+                ):
+                    continue
+                text = str(chunk.get("text") or "")
+                if metric.metric_id in CREDIT_FACILITY_METRICS:
+                    ans = evaluate_credit_facility_question(
+                        question=requirements.question, company=company, text=text,
+                    )
+                    expected = ans.canonical_sentence if ans is not None else None
+                else:
+                    prop = match_shareholder_proposal(
+                        question=requirements.question, company=company, text=text,
+                    )
+                    expected = prop.canonical_sentence(company) if prop is not None else None
+                if expected and " ".join(expected.split()).casefold().rstrip(" .?!") == statement_norm:
+                    supports.add(chunk_id)
+        matches = bool(supports and set(evidence_ids) == supports)
+        return ClaimAssessment(
+            claim_id=draft.claim_id,
+            statement=draft.statement,
+            status=ClaimStatus.SUPPORTED if matches else ClaimStatus.UNSUPPORTED,
+            citation_status=CitationStatus.VALID,
+            citations=draft.citations,
+            evidence_ids=evidence_ids,
+            supporting_evidence_ids=tuple(sorted(supports)) if matches else (),
+            requirement_ids=tuple(item.requirement_id for item in requirements.evidence) if matches else (),
+            claim_type="qualitative",
+            reason_codes=(
+                f"{metric.metric_id}_verified" if matches else f"{metric.metric_id}_not_supported",
+            ),
+        )
 
     @staticmethod
     def _narrative_driver_assessment(
@@ -509,7 +570,17 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
             CalculationOperation.INVENTORY_TURNOVER,
         }:
             return assessment.model_copy(update={"claim_type": "calculation"})
-        if "disclosed_customer_relation_matches" in assessment.reason_codes:
+        if (
+            "disclosed_customer_relation_matches" in assessment.reason_codes
+            or any(
+                code in {
+                    "credit_facility_increase_verified",
+                    "credit_facility_capacity_verified",
+                    "shareholder_vote_outcome_verified",
+                }
+                for code in assessment.reason_codes
+            )
+        ):
             return assessment.model_copy(update={"claim_type": "qualitative"})
         comparison = "growth_direction_matches_cited_values" in assessment.reason_codes
         if assessment.status != ClaimStatus.SUPPORTED and _UNCERTAINTY.search(draft.statement):

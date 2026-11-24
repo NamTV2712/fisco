@@ -6,9 +6,11 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 
 from src.decision.company_catalog import CompanyCatalog, normalize_entity
+from src.decision.credit_facilities import CREDIT_FACILITY_METRICS, detect_credit_facility_metric
 from src.decision.filing_disclosures import (
     AMENDMENT_SCOPE_METRIC, business_disclosure_issuer_text, requested_amendment_scope,
 )
+from src.decision.shareholder_votes import SHAREHOLDER_VOTE_METRIC, is_shareholder_vote_question
 from src.decision.filing_tables import DISCLOSURE_METRICS, commodity_split_question
 from src.decision.financial_formulas import (
     detect_compound_formula,
@@ -39,6 +41,27 @@ from src.ingestion.segment_revenue import ENERGY_ALIASES, ENERGY_FILING, ENERGY_
 _AMENDMENT_SCOPE = MetricRequirement(
     metric_id=AMENDMENT_SCOPE_METRIC, display_name="explanatory note", aliases=("explanatory note",),
     quantitative=False, expected_value_kind="topic",
+)
+_CREDIT_FACILITY_INCREASE = MetricRequirement(
+    metric_id="credit_facility_increase",
+    display_name="credit facility commitment increase",
+    aliases=("credit facility", "credit agreement", "revolving credit agreement"),
+    quantitative=False,
+    expected_value_kind="topic",
+)
+_CREDIT_FACILITY_CAPACITY = MetricRequirement(
+    metric_id="credit_facility_capacity",
+    display_name="credit facility committed borrowing capacity",
+    aliases=("credit facility", "credit agreement", "revolving credit agreements"),
+    quantitative=False,
+    expected_value_kind="topic",
+)
+_SHAREHOLDER_VOTE_OUTCOME = MetricRequirement(
+    metric_id=SHAREHOLDER_VOTE_METRIC,
+    display_name="shareholder vote outcome",
+    aliases=("shareholder proposal", "shareholder vote", "voting results"),
+    quantitative=False,
+    expected_value_kind="topic",
 )
 
 
@@ -448,12 +471,28 @@ class EvidenceRequirementExtractor:
         # outside the recognized financial line item.
         amendment = requested_amendment_scope(question)
         narrative_driver = requested_narrative_driver_metric(question)
+        credit_facility_metric = detect_credit_facility_metric(question) if amendment is None else None
+        shareholder_vote = (
+            is_shareholder_vote_question(question)
+            if amendment is None and credit_facility_metric is None
+            else False
+        )
         metrics: tuple[MetricRequirement, ...]
         if amendment is not None:
             issuer = amendment[0]
             matches = tuple(match for match in self.catalog.identify(issuer)
                             if normalize_entity(match.matched_alias) == normalize_entity(issuer))
             metrics = (_AMENDMENT_SCOPE,)
+        elif credit_facility_metric is not None:
+            matches = self.catalog.identify(mask_cost_of_revenue(business_disclosure_issuer_text(question)))
+            metrics = (
+                _CREDIT_FACILITY_INCREASE
+                if credit_facility_metric == "credit_facility_increase"
+                else _CREDIT_FACILITY_CAPACITY,
+            )
+        elif shareholder_vote:
+            matches = self.catalog.identify(mask_cost_of_revenue(business_disclosure_issuer_text(question)))
+            metrics = (_SHAREHOLDER_VOTE_OUTCOME,)
         else:
             matches = self.catalog.identify(mask_cost_of_revenue(business_disclosure_issuer_text(question)))
             metrics = (narrative_driver,) if narrative_driver is not None else _metrics(question)
@@ -530,13 +569,16 @@ class EvidenceRequirementExtractor:
         quantitative = any(metric.quantitative for metric in metrics)
         if narrative_driver is not None:
             operations.append("explain")
+        elif credit_facility_metric is not None or shareholder_vote:
+            operations.append("lookup")
         elif _GROWTH_RE.search(question) or _PERCENT_CHANGE_RE.search(question):
             operations.append("growth")
         if (len(entities) > 1 and not instant_parts) or _COMPARE_RE.search(question):
             operations.append("compare")
-        for name, pattern in _OPERATION_RE.items():
-            if pattern.search(question):
-                operations.append(name)
+        if credit_facility_metric is None and not shareholder_vote:
+            for name, pattern in _OPERATION_RE.items():
+                if pattern.search(question):
+                    operations.append(name)
         if not operations:
             operations.append("lookup")
         operations = list(dict.fromkeys(operations))

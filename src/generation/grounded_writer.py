@@ -13,10 +13,12 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from configs.end_to_end import GENERATOR_MAX_INPUT_TOKENS, GENERATOR_MAX_OUTPUT_TOKENS, GENERATOR_MODEL_ID
+from src.decision.credit_facilities import CREDIT_FACILITY_METRICS, evaluate_credit_facility_question
 from src.decision.filing_disclosures import (
     AMENDMENT_SCOPE_METRIC, BUSINESS_DISCLOSURE_METRICS, amendment_scope_sentence, business_disclosure_sentence,
     filing_amendment_scopes, filing_industry_relations, filing_segment_disclosures, segment_kind_matches, segment_signature,
 )
+from src.decision.shareholder_votes import SHAREHOLDER_VOTE_METRIC, match_shareholder_proposal
 from src.decision.financial_formulas import COMPOUND_FORMULA_OPERATIONS, formula_statement
 from src.decision.models import EvidenceCoverage, EvidenceFact, QuestionRequirements
 from src.decision.narrative_drivers import NARRATIVE_DRIVER_METRICS, extract_driver_sentence
@@ -151,6 +153,15 @@ def _topic_sentences(
     if fact.metric_id in NARRATIVE_DRIVER_METRICS:
         sentence = extract_driver_sentence(text, fact.metric_id)
         return {sentence: sentence} if sentence and sentence == fact.value else {}
+    if fact.metric_id in CREDIT_FACILITY_METRICS:
+        cf_ans = evaluate_credit_facility_question(question=requirements.question, company=company, text=text)
+        return {cf_ans.canonical_sentence: cf_ans.canonical_sentence} if cf_ans is not None else {}
+    if fact.metric_id == SHAREHOLDER_VOTE_METRIC:
+        prop = match_shareholder_proposal(question=requirements.question, company=company, text=text)
+        if prop is not None:
+            sent = prop.canonical_sentence(company)
+            return {sent: sent}
+        return {}
     if fact.metric_id not in BUSINESS_DISCLOSURE_METRICS:
         return {}
     result: dict[object, str] = {}

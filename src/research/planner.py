@@ -521,6 +521,10 @@ def _requirement_query(
             additions.append(value)
     if metric_id == "depreciation_and_amortization" and "cash flow" not in shaped.casefold():
         additions.append("cash flow statement")
+    if metric_id in {"credit_facility_increase", "credit_facility_capacity"}:
+        additions.append("Item 8.01 revolving credit agreement commitments")
+    if metric_id == "shareholder_vote_outcome":
+        additions.append("Item 5.07 shareholder proposal voting results For Against")
     for form in forms:
         label = _FORM_LABELS.get(form.casefold(), form)
         if label.casefold() not in shaped.casefold():
