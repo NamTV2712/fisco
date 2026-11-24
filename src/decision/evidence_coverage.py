@@ -16,7 +16,11 @@ from src.decision.filing_disclosures import (
     is_segment_list_question, requested_amendment_scope, sec_accession_matches, segment_kind_matches, segment_signature,
 )
 from src.decision.filing_tables import DISCLOSURE_METRIC_IDS, disclosure_cell_matches, filing_identity_matches
-from src.decision.financial_formulas import COMPOUND_FORMULA_OPERATIONS, select_formula_cells
+from src.decision.financial_formulas import (
+    COMPOUND_FORMULA_OPERATIONS,
+    select_formula_cells,
+    select_mean_annual_ratio_cells,
+)
 from src.decision.models import (
     CoverageStatus,
     EvidenceCoverage,
@@ -731,6 +735,10 @@ class EvidenceCoverageAnalyzer:
 
                 if percentage_cells(operation, findings) is None:
                     gaps.append("percentage:incompatible_or_missing_filing_cells")
+                continue
+            if operation.operation == "mean_annual_ratio":
+                if select_mean_annual_ratio_cells(operation, findings, requirements.periods) is None:
+                    gaps.append("mean_annual_ratio:incompatible_or_missing_operands")
                 continue
             if operation.operation in COMPOUND_FORMULA_OPERATIONS:
                 if select_formula_cells(operation, findings) is None:

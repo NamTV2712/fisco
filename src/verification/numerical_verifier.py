@@ -41,13 +41,17 @@ class NumericalOperationVerifier:
         operation = request.operation
         if operation in {CalculationOperation.EBITDA_MARGIN, CalculationOperation.EBITDA_LESS_CAPEX}:
             required_operands: int | None = 3
-        elif operation == CalculationOperation.ADDITION:
+        elif operation in {CalculationOperation.ADDITION, CalculationOperation.MEAN_ANNUAL_RATIO}:
             required_operands = None
         else:
             required_operands = 2
         if required_operands is not None and len(request.operands) != required_operands:
             return _unverifiable(request, "wrong_operand_count")
         if operation == CalculationOperation.ADDITION and len(request.operands) < 2:
+            return _unverifiable(request, "wrong_operand_count")
+        if operation == CalculationOperation.MEAN_ANNUAL_RATIO and (
+            len(request.operands) < 4 or len(request.operands) % 2 != 0
+        ):
             return _unverifiable(request, "wrong_operand_count")
         if not request.reported_value.is_finite() or any(
             not operand.value.is_finite() for operand in request.operands
@@ -95,6 +99,18 @@ class NumericalOperationVerifier:
             elif operation == CalculationOperation.EBITDA_LESS_CAPEX:
                 expected = (base_values[0] + base_values[1]) - abs(base_values[2])
                 expected_kind = "amount"
+            elif operation == CalculationOperation.WORKING_CAPITAL:
+                expected = base_values[0] - base_values[1]
+                expected_kind = "amount"
+            elif operation == CalculationOperation.MEAN_ANNUAL_RATIO:
+                ratios: list[Decimal] = []
+                for idx in range(0, len(base_values), 2):
+                    num, den = base_values[idx], base_values[idx + 1]
+                    if den <= 0:
+                        return _unverifiable(request, "nonpositive_percentage_denominator")
+                    ratios.append(num / den * Decimal(100))
+                expected = sum(ratios, start=Decimal(0)) / Decimal(len(ratios))
+                expected_kind = "percent"
             else:
                 baseline = base_values[0]
                 if baseline <= 0:

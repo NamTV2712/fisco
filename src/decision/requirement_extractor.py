@@ -10,7 +10,11 @@ from src.decision.filing_disclosures import (
     AMENDMENT_SCOPE_METRIC, business_disclosure_issuer_text, requested_amendment_scope,
 )
 from src.decision.filing_tables import DISCLOSURE_METRICS, commodity_split_question
-from src.decision.financial_formulas import detect_compound_formula
+from src.decision.financial_formulas import (
+    detect_compound_formula,
+    detect_mean_annual_ratio,
+    expand_annual_period_range,
+)
 from src.decision.models import (
     EvidenceEntity,
     EvidenceRequirement,
@@ -480,7 +484,16 @@ class EvidenceRequirementExtractor:
             or quarter_ytd is not None or fiscal_year_pair is not None or instant_parts
             else detect_compound_formula(question)
         )
+        if formula_spec is None and percentage is not None:
+            formula_spec = detect_mean_annual_ratio(question, percentage[0], percentage[1])
+        mean_ratio_period_error = False
         if formula_spec is not None:
+            if formula_spec.operation == "mean_annual_ratio":
+                expanded = expand_annual_period_range(periods, formula_spec.expected_year_count)
+                if expanded is None:
+                    mean_ratio_period_error = True
+                else:
+                    periods = expanded
             metric_by_id = {metric.metric_id: metric for metric in _METRIC_DEFINITIONS}
             metrics = tuple(metric_by_id[metric_id] for metric_id in formula_spec.operand_metric_ids)
             percentage = None
@@ -558,8 +571,12 @@ class EvidenceRequirementExtractor:
             or requires_nonstandard_reporting_basis(question, metrics, consolidated_only=True)
         ):
             unsupported_reasons.append("as_of_filing_scope_unresolved")
-        if formula_spec is not None and (len(entities) != 1 or len(periods) != 1):
-            unsupported_reasons.append(f"{formula_spec.operation}_requires_one_entity_and_period")
+        if formula_spec is not None:
+            if formula_spec.operation == "mean_annual_ratio":
+                if len(entities) != 1 or mean_ratio_period_error or len(periods) < 2:
+                    unsupported_reasons.append("mean_annual_ratio_period_scope_unresolved")
+            elif len(entities) != 1 or len(periods) != 1:
+                unsupported_reasons.append(f"{formula_spec.operation}_requires_one_entity_and_period")
         if percentage is not None and (len(entities) != 1 or len(periods) != 1):
             unsupported_reasons.append("percentage_requires_one_entity_and_period")
         if formula_spec is None and percentage is None and quantitative and operations == ["lookup"] and requests_percentage(question):
@@ -628,8 +645,16 @@ class EvidenceRequirementExtractor:
                     else percentage[0] if operation == "percentage"
                     else metrics[0].metric_id if len(metrics) == 1 else None
                 ),
-                numerator_metric_id=percentage[0] if operation == "percentage" else None,
-                denominator_metric_id=percentage[1] if operation == "percentage" else None,
+                numerator_metric_id=(
+                    formula_spec.numerator_metric_id
+                    if formula_spec is not None and operation == formula_spec.operation
+                    else percentage[0] if operation == "percentage" else None
+                ),
+                denominator_metric_id=(
+                    formula_spec.denominator_metric_id
+                    if formula_spec is not None and operation == formula_spec.operation
+                    else percentage[1] if operation == "percentage" else None
+                ),
                 operand_metric_ids=(
                     formula_spec.operand_metric_ids
                     if formula_spec is not None and operation == formula_spec.operation

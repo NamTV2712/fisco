@@ -189,6 +189,7 @@ _ALIGNED_LABELS = {
     "net cash provided by financing activities": "financing_cash_flow",
     "net cash provided by (used in) financing activities": "financing_cash_flow",
     "capital expenditures": "capital_expenditures",
+    "capital expenditures, net of construction payable": "capital_expenditures",
     "capital spending": "capital_expenditures",
     "purchases of property, plant and equipment": "capital_expenditures",
     "purchases of property, plant and equipment (pp&e)": "capital_expenditures",
@@ -528,6 +529,13 @@ def _balance_rows(body: list[str]) -> list[tuple[int, str, str]]:
             current_assets = False
             current_assets_complete = True
         elif re.match(r"^total assets\s", row, re.I):
+            current_assets = False
+            assets_complete = True
+        elif re.fullmatch(
+            r"(?:capitalization and |total )?liabilities(?: and (?:stockholders['’]? |shareholders['’]? )?(?:equity|deficit))?:?",
+            row,
+            re.I,
+        ):
             current_assets = False
             assets_complete = True
         label_text = re.sub(r"^(.+?) [–—] net ", r"\1, net ", row, flags=re.I).replace("’", "'")

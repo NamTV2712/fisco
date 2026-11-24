@@ -19,6 +19,7 @@ from src.decision.financial_formulas import (
     detect_compound_formula,
     formula_statement,
     select_formula_cells,
+    select_mean_annual_ratio_cells,
 )
 from src.decision.models import CoverageStatus, EvidenceFact, MetricRequirement, QuestionRequirements
 from src.decision.narrative_drivers import NARRATIVE_DRIVER_METRICS, extract_driver_sentence
@@ -177,11 +178,18 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
             if operation.operation in COMPOUND_FORMULA_OPERATIONS
         ]
         if formula_ops:
-            claimed_formula = detect_compound_formula(statement)
-            if claimed_formula is not None and claimed_formula.operation == formula_ops[0].operation:
-                return self._compound_formula_assessment(
-                    draft, question_requirements, formula_ops[0], layer, cited_chunks, evidence_ids,
-                )
+            formula_op = formula_ops[0]
+            if formula_op.operation == "mean_annual_ratio":
+                if re.search(r"\baverage\s+annual\b.+\bas\s+a\s+percentage\s+of\b", statement, re.I):
+                    return self._compound_formula_assessment(
+                        draft, question_requirements, formula_op, layer, cited_chunks, evidence_ids,
+                    )
+            else:
+                claimed_formula = detect_compound_formula(statement)
+                if claimed_formula is not None and claimed_formula.operation == formula_op.operation:
+                    return self._compound_formula_assessment(
+                        draft, question_requirements, formula_op, layer, cited_chunks, evidence_ids,
+                    )
         consolidated_lookup = question_requirements.fiscal_year_pair is not None or question_requirements.has_filing_instants
         if (requested_amendment_scope(question)
                 or (len(draft.metric_ids) == 1 and draft.metric_ids[0] in BUSINESS_DISCLOSURE_METRICS
@@ -490,6 +498,8 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
             CalculationOperation.UNADJUSTED_EBITDA,
             CalculationOperation.EBITDA_MARGIN,
             CalculationOperation.EBITDA_LESS_CAPEX,
+            CalculationOperation.WORKING_CAPITAL,
+            CalculationOperation.MEAN_ANNUAL_RATIO,
         }:
             return assessment.model_copy(update={"claim_type": "calculation"})
         if "disclosed_customer_relation_matches" in assessment.reason_codes:
@@ -602,63 +612,116 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
         draft, requirements, operation, layer, chunks, evidence_ids,
     ) -> ClaimAssessment:
         coverage = layer.analyzer.analyze(requirements, chunks)
-        cells = select_formula_cells(operation, coverage.findings) if coverage.sufficient else None
         statement = _text(draft.statement)
         check = None
         scale_exponents = {"unit": 0, "thousand": 3, "million": 6, "billion": 9}
-        if cells and len(requirements.entities) == 1:
-            ordered_cells = tuple(cells[metric_id] for metric_id in operation.operand_metric_ids)
-            expected_ids = {cell.evidence_id for cell in ordered_cells}
-            company = requirements.entities[0].canonical_name
-            period = ordered_cells[0].period or ""
-            reported_value: Decimal | None = None
-            reported_currency: str | None = None
-            reported_scale: str | None = None
-            reported_kind: str = "amount"
-            sentence_value: Decimal | None = None
-            if operation.operation == "ebitda_margin":
-                match = re.search(r"\bwas\s+(-?\d{1,12}(?:\.\d{1,4})?)%\s+for\b", statement, re.I)
-                if match:
+        if operation.operation == "mean_annual_ratio":
+            pairs = (
+                select_mean_annual_ratio_cells(operation, coverage.findings, requirements.periods)
+                if coverage.sufficient
+                else None
+            )
+            if pairs and len(requirements.entities) == 1:
+                ordered_cells = tuple(cell for _, left, right in pairs for cell in (left, right))
+                expected_ids = {cell.evidence_id for cell in ordered_cells}
+                company = requirements.entities[0].canonical_name
+                period_label = f"{pairs[0][0]} to {pairs[-1][0]}"
+                metrics = {metric.metric_id: metric.display_name for metric in requirements.metrics}
+                match = re.search(r"\bwas\s+(-?\d{1,12}(?:\.\d{1,4})?)%\s+from\b", statement, re.I)
+                if match and set(evidence_ids) == expected_ids:
                     reported_value = Decimal(match[1])
-                    sentence_value = reported_value
-                    reported_kind = "percent"
-            else:
-                match = re.search(
-                    r"\bwas\s+([A-Z]{3})\s+(-?\d[\d,]*(?:\.\d+)?)(?:\s+(thousand|million|billion))?\s+for\b",
-                    statement,
-                    re.I,
-                )
-                if match:
-                    reported_currency = match[1].upper()
-                    reported_value = Decimal(match[2].replace(",", ""))
-                    reported_scale = match[3].casefold() if match[3] else "unit"
-                    sentence_value = reported_value.scaleb(scale_exponents[reported_scale])
-                    reported_kind = "amount"
-            if reported_value is not None and sentence_value is not None and set(evidence_ids) == expected_ids:
-                expected_sentence = formula_statement(
-                    operation=operation.operation,
-                    company=company,
-                    result=sentence_value,
-                    period=period,
-                    currency=reported_currency,
-                    requested_scale=requirements.requested_scale,
-                )
-                if statement.casefold() == _text(expected_sentence).casefold():
-                    check = NumericalOperationVerifier().verify(CalculationRequest(
-                        operation=CalculationOperation(operation.operation),
-                        operands=tuple(
-                            CalculationOperand(
-                                value=Decimal(cell.numeric_value),
-                                currency=cell.currency,
-                                scale=cell.scale,
-                            )
-                            for cell in ordered_cells
-                        ),
-                        reported_value=reported_value,
-                        reported_currency=reported_currency,
-                        reported_scale=reported_scale,
-                        reported_kind=reported_kind,  # type: ignore[arg-type]
-                    ))
+                    expected_sentence = formula_statement(
+                        operation="mean_annual_ratio",
+                        company=company,
+                        result=reported_value,
+                        period=period_label,
+                        numerator_name=metrics.get(operation.numerator_metric_id or ""),
+                        denominator_name=metrics.get(operation.denominator_metric_id or ""),
+                    )
+                    if statement.casefold() == _text(expected_sentence).casefold():
+                        use_abs_num = operation.numerator_metric_id in {"capital_expenditures", "dividends"}
+                        operands: list[CalculationOperand] = []
+                        for _, left, right in pairs:
+                            num_val = Decimal(left.numeric_value)
+                            if use_abs_num:
+                                num_val = abs(num_val)
+                            operands.append(CalculationOperand(value=num_val, currency=left.currency, scale=left.scale))
+                            operands.append(CalculationOperand(
+                                value=Decimal(right.numeric_value), currency=right.currency, scale=right.scale,
+                            ))
+                        check = NumericalOperationVerifier().verify(CalculationRequest(
+                            operation=CalculationOperation.MEAN_ANNUAL_RATIO,
+                            operands=tuple(operands),
+                            reported_value=reported_value,
+                            reported_kind="percent",
+                        ))
+        else:
+            cells = select_formula_cells(operation, coverage.findings) if coverage.sufficient else None
+            if cells and len(requirements.entities) == 1:
+                ordered_cells = tuple(cells[metric_id] for metric_id in operation.operand_metric_ids)
+                expected_ids = {cell.evidence_id for cell in ordered_cells}
+                company = requirements.entities[0].canonical_name
+                period = ordered_cells[0].period or ""
+                reported_value = None
+                reported_currency: str | None = None
+                reported_scale: str | None = None
+                reported_kind: str = "amount"
+                sentence_value: Decimal | None = None
+                if operation.operation == "ebitda_margin":
+                    match = re.search(r"\bwas\s+(-?\d{1,12}(?:\.\d{1,4})?)%\s+for\b", statement, re.I)
+                    if match:
+                        reported_value = Decimal(match[1])
+                        sentence_value = reported_value
+                        reported_kind = "percent"
+                elif operation.operation == "working_capital":
+                    match = re.search(
+                        r"\bwas\s+([A-Z]{3})\s+(-?\d[\d,]*(?:\.\d+)?)(?:\s+(thousand|million|billion))?\s+\((?:positive|negative|zero)\)\s+for\b",
+                        statement,
+                        re.I,
+                    )
+                    if match:
+                        reported_currency = match[1].upper()
+                        reported_value = Decimal(match[2].replace(",", ""))
+                        reported_scale = match[3].casefold() if match[3] else "unit"
+                        sentence_value = reported_value.scaleb(scale_exponents[reported_scale])
+                        reported_kind = "amount"
+                else:
+                    match = re.search(
+                        r"\bwas\s+([A-Z]{3})\s+(-?\d[\d,]*(?:\.\d+)?)(?:\s+(thousand|million|billion))?\s+for\b",
+                        statement,
+                        re.I,
+                    )
+                    if match:
+                        reported_currency = match[1].upper()
+                        reported_value = Decimal(match[2].replace(",", ""))
+                        reported_scale = match[3].casefold() if match[3] else "unit"
+                        sentence_value = reported_value.scaleb(scale_exponents[reported_scale])
+                        reported_kind = "amount"
+                if reported_value is not None and sentence_value is not None and set(evidence_ids) == expected_ids:
+                    expected_sentence = formula_statement(
+                        operation=operation.operation,
+                        company=company,
+                        result=sentence_value,
+                        period=period,
+                        currency=reported_currency,
+                        requested_scale=requirements.requested_scale,
+                    )
+                    if statement.casefold() == _text(expected_sentence).casefold():
+                        check = NumericalOperationVerifier().verify(CalculationRequest(
+                            operation=CalculationOperation(operation.operation),
+                            operands=tuple(
+                                CalculationOperand(
+                                    value=Decimal(cell.numeric_value),
+                                    currency=cell.currency,
+                                    scale=cell.scale,
+                                )
+                                for cell in ordered_cells
+                            ),
+                            reported_value=reported_value,
+                            reported_currency=reported_currency,
+                            reported_scale=reported_scale,
+                            reported_kind=reported_kind,  # type: ignore[arg-type]
+                        ))
         supported = check is not None and check.passed
         return ClaimAssessment(
             claim_id=draft.claim_id,

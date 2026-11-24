@@ -40,6 +40,8 @@ class CalculationOperation(StrEnum):
     UNADJUSTED_EBITDA = "unadjusted_ebitda"
     EBITDA_MARGIN = "ebitda_margin"
     EBITDA_LESS_CAPEX = "ebitda_less_capex"
+    WORKING_CAPITAL = "working_capital"
+    MEAN_ANNUAL_RATIO = "mean_annual_ratio"
 
 
 class CalculationOperand(BaseModel):
