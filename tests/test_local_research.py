@@ -199,3 +199,134 @@ def test_progress_disconnect_releases_request_slot(monkeypatch) -> None:
         finally:
             server.shutdown()
             thread.join(timeout=5)
+
+
+def test_workspace_reports_policy_availability_and_compare_validates_inputs(tmp_path) -> None:
+    import numpy as np
+
+    from src.agent.complexity_router import ComplexityRouter
+    from src.research.corpus_map import CorpusMap
+    from src.retrieval.frozen_dense import FrozenDenseRetriever
+    from src.retrieval.pdf_page_cache import FrozenPdfPages
+    from src.retrieval.canonical_json import sha256_file
+    from src.retrieval.frozen_artifacts import corpus_fingerprint
+    from src.retrieval.sparse_fts5 import SparseFts5Index, build_sparse_sidecar
+
+    pages_path = tmp_path / "pages.jsonl"
+    page_rows = [
+        {
+            "doc_name": "ACME_2025_10K",
+            "page_number": 0,
+            "text": "Consolidated Statements of Income\n(In millions)\nYears Ended December 31,\n2025 2024\nRevenues $ 500 $ 450\nOperating income 120 100\n",
+        },
+        {
+            "doc_name": "ACME_2025_10K",
+            "page_number": 1,
+            "text": "Consolidated Statements of Cash Flows\n(In millions)\nYears Ended December 31,\n2025 2024\nDepreciation and amortization $ 30 $ 25\n",
+        },
+    ]
+    pages_path.write_text("".join(json.dumps(r) + "\n" for r in page_rows), encoding="utf-8")
+    chunks = [
+        {
+            "chunk_id": "acme-p0", "document_id": "ACME_2025_10K", "doc_name": "ACME_2025_10K",
+            "company": "Acme Corp", "ticker": "ACME", "doc_type": "10-K", "reporting_periods": ["2025"],
+            "page_number": 0, "section": "document", "source_url": "https://www.sec.gov/Archives/edgar/data/1/acme.pdf",
+            "text": page_rows[0]["text"],
+        },
+        {
+            "chunk_id": "acme-p1", "document_id": "ACME_2025_10K", "doc_name": "ACME_2025_10K",
+            "company": "Acme Corp", "ticker": "ACME", "doc_type": "10-K", "reporting_periods": ["2025"],
+            "page_number": 1, "section": "document", "source_url": "https://www.sec.gov/Archives/edgar/data/1/acme.pdf",
+            "text": page_rows[1]["text"],
+        },
+    ]
+    index_dir = tmp_path / "index"
+    index_dir.mkdir()
+    chunks_path = index_dir / "corpus_chunks.jsonl"
+    chunks_path.write_text("".join(json.dumps(c) + "\n" for c in chunks), encoding="utf-8")
+    fp = corpus_fingerprint(chunks)
+    (index_dir / "index_manifest.json").write_text(json.dumps({
+        "index_id": "acme-idx", "corpus_fingerprint": fp, "point_count": len(chunks),
+    }), encoding="utf-8")
+    sidecar_dir = tmp_path / "sparse"
+    build_sparse_sidecar(index_dir, pages_path, sidecar_dir)
+    sparse = SparseFts5Index(
+        sidecar_dir, index_id="acme-idx", corpus_fingerprint_value=fp,
+        chunks_sha256=sha256_file(chunks_path), pages_sha256=sha256_file(pages_path),
+    )
+
+    class _StubEmbedder:
+        def embed_query(self, query: str):
+            return [1.0, 0.0] if "operating" in query.casefold() else [0.0, 1.0]
+
+    vectors = np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32)
+    pages = FrozenPdfPages(pages_path, expected_sha256=sha256_file(pages_path))
+    router = ComplexityRouter(CorpusMap.from_chunks(chunks))
+    retriever = FrozenDenseRetriever(
+        chunks, vectors, _StubEmbedder(), pdf_pages=pages,
+        trusted_statement_documents=frozenset({"ACME_2025_10K"}),
+    )
+    graph = SpecialistResearchGraph(router=router, retriever=retriever)
+
+    with LocalResearchServer(0, graph, lab_sparse_index=sparse, research_lab=True) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            conn = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                conn.request("GET", "/api/workspace")
+                ws_resp = conn.getresponse()
+                assert ws_resp.status == 200
+                ws = json.loads(ws_resp.read())
+                avail = {item["policy"] for item in ws["available_policies"]}
+                unavail = {item["policy"]: item["reason"] for item in ws["unavailable_policies"]}
+                assert {"statement", "dense", "hybrid_statement"} <= avail
+                assert "hybrid_statement_rerank" in unavail and "ResearchLab" in unavail["hybrid_statement_rerank"]
+            finally:
+                conn.close()
+
+            # Reject unknown challenger and unavailable challenger cleanly.
+            for body, expected_status in [
+                ({"question": "What was Acme Corp's FY2025 unadjusted EBITDA?", "challenger": "statement"}, 400),
+                ({"question": "What was Acme Corp's FY2025 unadjusted EBITDA?", "challenger": "hybrid_statement_rerank"}, 400),
+            ]:
+                conn = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                try:
+                    conn.request("POST", "/api/research/compare", json.dumps(body), {
+                        "Content-Type": "application/json",
+                        "Origin": server.url,
+                    })
+                    resp = conn.getresponse()
+                    assert resp.status == expected_status
+                    assert "message" in json.loads(resp.read())
+                finally:
+                    conn.close()
+
+            # Valid sequential comparison returns both arms, timings, and diff.
+            conn = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                conn.request("POST", "/api/research/compare", json.dumps({
+                    "question": "What was Acme Corp's FY2025 unadjusted EBITDA using operating income and depreciation and amortization from the cash flow statement in USD millions?",
+                    "mode": "research",
+                    "language": "en",
+                    "challenger": "hybrid_statement",
+                }), {
+                    "Content-Type": "application/json",
+                    "Origin": server.url,
+                })
+                resp = conn.getresponse()
+                assert resp.status == 200
+                comp = json.loads(resp.read())
+                assert comp["baseline"]["policy"] == "statement"
+                assert comp["challenger"]["policy"] == "hybrid_statement"
+                assert comp["baseline"]["result"]["status"] == "VERIFIED"
+                assert comp["challenger"]["result"]["status"] == "VERIFIED"
+                assert "USD 150 million" in comp["baseline"]["result"]["answer"]
+                assert comp["baseline"]["retrieval_invoked"] is True
+                assert comp["challenger"]["retrieval_invoked"] is True
+                assert comp["diff"]["same_answer"] is True
+            finally:
+                conn.close()
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)

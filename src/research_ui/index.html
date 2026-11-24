@@ -43,8 +43,22 @@
                 <option value="en">English</option>
               </select>
             </div>
-            <button id="run" class="primary" type="submit">Run research <span aria-hidden="true">↗</span></button>
+            <div class="mode-control">
+              <label for="challenger">Compare against</label>
+              <select id="challenger" aria-describedby="compare-help">
+                <option value="hybrid_statement_rerank">FTS5 hybrid + MiniLM</option>
+                <option value="hybrid_statement">FTS5 hybrid + statement</option>
+                <option value="statement_rerank">Statement + MiniLM</option>
+                <option value="dense">Raw dense control</option>
+              </select>
+              <span id="compare-help" class="visually-hidden">Runs statement baseline and the chosen challenger sequentially on the same filings.</span>
+            </div>
+            <div class="action-buttons">
+              <button id="compare-btn" class="secondary" type="button">Compare retrieval</button>
+              <button id="run" class="primary" type="submit">Run research <span aria-hidden="true">↗</span></button>
+            </div>
           </div>
+          <p id="policy-note" class="meta" hidden></p>
         </form>
         <p id="status" class="live-status" role="status" aria-live="polite"></p>
         <div id="error" class="error" role="alert" hidden></div>
@@ -55,6 +69,17 @@
             <button type="button" data-example="What was the percentage growth in Apple revenue from FY2023 to FY2024 as originally reported?" data-mode="research">Apple’s revenue growth from FY2023 to FY2024 <span aria-hidden="true">↗</span></button>
             <button type="button" data-example="What was Apple's FY2030 revenue?" data-mode="research">Apple’s FY2030 revenue <span aria-hidden="true">↗</span></button>
           </div>
+          <div id="compare-examples-wrap" class="compare-examples" hidden>
+            <h3>Compare retrieval policies</h3>
+            <div id="compare-examples" class="examples"></div>
+          </div>
+        </section>
+        <section id="comparison" class="card results" aria-labelledby="compare-title" hidden>
+          <header class="result-header">
+            <h2 id="compare-title" tabindex="-1">Retrieval policy comparison</h2>
+            <div id="compare-summary" class="compare-badges"></div>
+          </header>
+          <div id="compare-body" class="panel"></div>
         </section>
         <section id="results" class="card results" aria-labelledby="result-title" hidden>
           <header class="result-header">

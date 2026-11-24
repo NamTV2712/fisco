@@ -42,10 +42,14 @@ const form = byId("research-form");
 const question = byId("question");
 const mode = byId("mode");
 const language = byId("language");
+const challenger = byId("challenger");
+const compareBtn = byId("compare-btn");
+const policyNote = byId("policy-note");
 const status = byId("status");
 const run = byId("run");
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 let busy = false;
+let availableChallengers = new Set();
 
 function node(tag, text, className) {
   const item = document.createElement(tag);
@@ -435,11 +439,209 @@ byId("example-questions").addEventListener("click", (event) => {
   question.focus();
 });
 
+byId("compare-examples").addEventListener("click", (event) => {
+  const example = event.target.closest("[data-compare-example]");
+  if (!example) return;
+  question.value = example.dataset.compareExample;
+  question.setCustomValidity("");
+  mode.value = example.dataset.mode || "research";
+  if (example.dataset.challenger && availableChallengers.has(example.dataset.challenger)) {
+    challenger.value = example.dataset.challenger;
+  }
+  runComparison();
+});
+
+function renderCompareArm(arm, titlePrefix) {
+  const col = node("article", null, "compare-col");
+  const head = node("div", null, "compare-col-head");
+  head.append(node("h3", `${titlePrefix}: ${arm.label}`));
+  const disp = dispositions[arm.result.status] || [label(arm.result.status), ""];
+  head.append(badge(disp[0], disp[1]));
+  col.append(head);
+
+  const metrics = node("div", null, "compare-metrics");
+  metrics.append(
+    badge(`${arm.route} · ${arm.source_capability}`),
+    badge(arm.retrieval_invoked ? `${arm.retrieval_calls} retrieval call(s)` : "Retrieval skipped"),
+    badge(`Isolated retrieval: ${arm.isolated_retrieval_ms.toFixed(1)} ms`),
+    badge(`Request: ${arm.request_wall_ms.toFixed(1)} ms`),
+  );
+  col.append(metrics);
+
+  const stageSummary = [];
+  for (const call of arm.calls || []) {
+    if (call.method !== "retrieve") continue;
+    const parts = Object.entries(call.stages_ms || {})
+      .filter(([, val]) => typeof val === "number" && val > 0)
+      .map(([k, val]) => `${k.replace("_ms", "").replaceAll("_", " ")}: ${val.toFixed(1)} ms`);
+    if (parts.length) stageSummary.push(`${call.branch} (${parts.join(" · ")})`);
+  }
+  if (stageSummary.length) {
+    col.append(node("p", `Stages: ${stageSummary.join(" | ")}`, "meta"));
+  }
+
+  col.append(node("p", arm.result.answer || "No answer released.", "answer-text"));
+
+  if (arm.top_pages?.length) {
+    col.append(node("h4", "Top retrieved pages"));
+    const list = node("ol", null, "rank-list");
+    for (const item of arm.top_pages.slice(0, 6)) {
+      const score = item.score == null ? "" : ` (${item.score})`;
+      const method = item.method ? ` · ${item.method}` : "";
+      list.append(node("li", `${item.document} · p.${item.page}${method}${score}`));
+    }
+    col.append(list);
+  } else {
+    col.append(node("p", "No dense/FTS5 retrieval calls were executed for this arm.", "meta"));
+  }
+
+  const cited = (arm.result.sources || []).filter((s) => s.citation);
+  if (cited.length) {
+    const links = node("div", null, "reference-row");
+    for (const src of cited) {
+      const link = localFilingLink(src.local_url, `Source ${src.citation}: ${src.document} p.${src.page ?? "?"}`);
+      if (link) links.append(link);
+    }
+    if (links.childElementCount) col.append(links);
+  }
+  return col;
+}
+
+function renderComparison(data) {
+  const summary = byId("compare-summary");
+  summary.replaceChildren(
+    badge(data.diff.same_status ? "Same disposition" : "Different disposition", data.diff.same_status ? "good" : "warn"),
+    badge(data.diff.same_answer ? "Same answer" : "Different answer", data.diff.same_answer ? "good" : "warn"),
+    badge(
+      data.diff.retrieval_skipped
+        ? "Direct lookup (retrieval skipped)"
+        : data.diff.top_pages_changed
+          ? "Page rankings changed"
+          : "Identical page rankings",
+      data.diff.top_pages_changed ? "warn" : "good",
+    ),
+  );
+  const body = byId("compare-body");
+  body.replaceChildren();
+  const grid = node("div", null, "compare-grid");
+  grid.append(
+    renderCompareArm(data.baseline, "Baseline"),
+    renderCompareArm(data.challenger, "Challenger"),
+  );
+  body.append(grid);
+  if (data.diff.page_rank_deltas?.length) {
+    const details = node("details");
+    details.open = true;
+    details.append(node("summary", `Page rank differences (${data.diff.page_rank_deltas.length})`));
+    const list = node("ul");
+    for (const delta of data.diff.page_rank_deltas.slice(0, 10)) {
+      const b = delta.baseline_rank == null ? "outside top-10" : `#${delta.baseline_rank}`;
+      const c = delta.challenger_rank == null ? "outside top-10" : `#${delta.challenger_rank}`;
+      list.append(node("li", `${delta.document} p.${delta.page}: statement ${b} → ${data.challenger.policy} ${c}`, "rank-delta"));
+    }
+    details.append(list);
+    body.append(details);
+  }
+  byId("comparison").hidden = false;
+  byId("compare-title").focus({ preventScroll: true });
+}
+
+async function runComparison() {
+  if (busy) return;
+  if (!question.value.trim()) {
+    question.setCustomValidity("Enter a financial research question.");
+    question.reportValidity();
+    return;
+  }
+  if (!availableChallengers.has(challenger.value)) {
+    byId("error").textContent = "Selected challenger policy is unavailable in this session. Launch with .\\demo.ps1 -ResearchLab.";
+    byId("error").hidden = false;
+    return;
+  }
+  busy = true;
+  run.disabled = true;
+  compareBtn.disabled = true;
+  question.readOnly = true;
+  mode.disabled = true;
+  language.disabled = true;
+  challenger.disabled = true;
+  byId("welcome").hidden = true;
+  byId("results").hidden = true;
+  byId("comparison").hidden = true;
+  byId("error").hidden = true;
+  byId("activity-empty").hidden = true;
+  byId("activity-list").replaceChildren(
+    node("li", "Running statement baseline…"),
+    node("li", `Running ${challenger.value} challenger…`),
+  );
+  status.textContent = `Comparing statement vs ${challenger.value}…`;
+  status.classList.remove("visually-hidden");
+  try {
+    const response = await fetch("/api/research/compare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        question: question.value,
+        mode: mode.value,
+        language: language.value,
+        challenger: challenger.value,
+      }),
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.message || "Comparison failed.");
+    byId("activity-list").append(node("li", "Comparison complete"));
+    renderComparison(payload);
+    status.textContent = "Comparison complete";
+    status.classList.add("visually-hidden");
+  } catch (error) {
+    status.textContent = "";
+    byId("error").textContent = error instanceof Error ? error.message : "Comparison could not finish.";
+    byId("error").hidden = false;
+  } finally {
+    busy = false;
+    run.disabled = false;
+    compareBtn.disabled = availableChallengers.size === 0;
+    question.readOnly = false;
+    mode.disabled = false;
+    language.disabled = false;
+    challenger.disabled = availableChallengers.size === 0;
+  }
+}
+
+compareBtn.addEventListener("click", runComparison);
+
 async function loadWorkspace() {
   try {
     const response = await fetch("/api/workspace");
     if (!response.ok) throw new Error("Source inventory could not be loaded.");
     const workspace = await response.json();
+    const avail = (workspace.available_policies || []).filter((p) => p.policy !== "statement");
+    const unavail = (workspace.unavailable_policies || []).filter((p) => p.policy !== "statement");
+    availableChallengers = new Set(avail.map((p) => p.policy));
+    challenger.replaceChildren();
+    for (const item of avail) {
+      const opt = node("option", item.label);
+      opt.value = item.policy;
+      challenger.append(opt);
+    }
+    for (const item of unavail) {
+      const opt = node("option", `${item.label} (unavailable)`);
+      opt.value = item.policy;
+      opt.disabled = true;
+      challenger.append(opt);
+    }
+    if (avail.length) {
+      challenger.value = avail[avail.length - 1].policy;
+      compareBtn.disabled = false;
+      challenger.disabled = false;
+    } else {
+      compareBtn.disabled = true;
+      challenger.disabled = true;
+    }
+    if (unavail.length) {
+      policyNote.textContent = unavail.map((item) => `${item.policy}: ${item.reason}`).join(" · ");
+      policyNote.hidden = false;
+    }
     if (!workspace.bundle) return;
     const policyNames = {
       statement: "statement-aware dense",
@@ -471,6 +673,17 @@ async function loadWorkspace() {
       }));
       question.placeholder = `e.g. ${workspace.examples[0].question}`;
     }
+    if (workspace.comparison_examples?.length && avail.length) {
+      byId("compare-examples").replaceChildren(...workspace.comparison_examples.map((example) => {
+        const button = node("button", `${example.label}: ${example.question}`);
+        button.type = "button";
+        button.dataset.compareExample = example.question;
+        button.dataset.mode = example.mode || "research";
+        button.dataset.challenger = example.challenger || avail[avail.length - 1].policy;
+        return button;
+      }));
+      byId("compare-examples-wrap").hidden = false;
+    }
   } catch {
     byId("scope-description").textContent = "Source inventory could not be loaded. Reload the workspace to check available filings.";
   }
@@ -493,6 +706,7 @@ form.addEventListener("submit", async (event) => {
   language.disabled = true;
   byId("welcome").hidden = true;
   byId("results").hidden = true;
+  byId("comparison").hidden = true;
   byId("error").hidden = true;
   byId("activity-empty").hidden = true;
   byId("activity-list").replaceChildren();

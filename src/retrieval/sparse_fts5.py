@@ -225,7 +225,8 @@ def build_sparse_sidecar(index_dir: Path, pages_path: Path, output_dir: Path) ->
     index_dir, pages_path, output_dir = index_dir.resolve(), pages_path.resolve(), output_dir.resolve()
     index_manifest = json.loads((index_dir / "index_manifest.json").read_bytes())
     chunks_path = index_dir / "corpus_chunks.jsonl"
-    chunks = [json.loads(line) for line in chunks_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    with chunks_path.open("r", encoding="utf-8") as stream:
+        chunks = [json.loads(line) for line in stream if line.strip()]
     if len(chunks) != index_manifest["point_count"] or corpus_fingerprint(chunks) != index_manifest["corpus_fingerprint"]:
         raise ValueError("Sparse sidecar inputs do not match the frozen dense index")
     pages_hash = sha256_file(pages_path)

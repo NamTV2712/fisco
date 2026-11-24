@@ -1,36 +1,67 @@
-# FilingScope — Trustworthy Agentic RAG for Financial Document Intelligence
+# FilingScope — Trustworthy Financial QA & Retrieval Architecture
 
-FilingScope is an AI engineering project for answering financial-document
-questions with traceable evidence. It extends a working SEC filing retrieval
-system with explicit evidence sufficiency, targeted retrieval, and claim-level
-verification, then measures each addition against a reproducible benchmark.
+FilingScope is an evidence-first SEC filing QA engine built on Python, LangGraph, pinned local embeddings (`nomic-embed-text-v1.5`), SQLite FTS5 hybrid search, optional MiniLM cross-encoder reranking, deterministic `Decimal` financial arithmetic, and claim-level release verification. It answers only when every required filing operand and citation is verified — and explains exactly why it withholds when evidence is missing, conflicted, or outside scope.
 
-The local backend uses a bounded FAST/RESEARCH router, LangGraph specialists,
-an evidence ledger, and deterministic claim, numeric and citation verification.
-The offline SEC Inline XBRL pipeline reproduced 20,723 numeric observations
-across 17 filings and recovered 81 more with the optional pinned SEC
-transforms. [SEC replay](docs/G2_SEC_INLINE_TRANSFORMS.md).
-Routed LangGraph reproduced 21/21 grounded answers on the
-answerable M13 development-exposed cases. Its 0/21 incorrect releases have a
-descriptive Wilson 95% upper bound of 15.46%.
+## One question, one verified answer, one clickable filing page
 
-The Groq GPT-OSS 120B comparison measured closed-book and filing-context
-answers on a 26-question development pilot. A separate candidate-level
-comparison measured Groq relevance observations on SEC filing pages.
-The same candidate set was evaluated with TypeSafe Jev 1.14.
-G6 records an internal source review and a reproducible reviewer handoff.
-Independent final evaluation awaits a reviewer-held cohort.
-On the 130-question Devon/EOG FinRank slice, the D0 baseline withheld
-every question. The offline demo release answers two original questions in
-each arm with support checked against the filing. On the separate internal
-Ford/Chevron set, routed LangGraph grounds 16/16 answerable cases and
-correctly withholds eight controls. [Release results](docs/D8_OFFLINE_DEMO_RESULTS.md).
-The [research report](docs/G7_RESEARCH_REPORT.md) covers the implemented
-architecture, results, limitations and reproduction commands.
-The current v2 milestone status, acceptance score and remaining release work
-are recorded in [the implementation checkpoint](docs/IMPLEMENTATION_PROGRESS.md).
+- **Question (live PG/Cisco FY2026 demo):** *"What geographic segments does Cisco Systems, Inc. disclose in its FY2026 10-K?"*
+- **Verified answer (`VERIFIED`):** `Cisco Systems, Inc reports three geographic segments: "Americas", "Europe, Middle East, and Africa (EMEA)" and "Asia Pacific, Japan, and China (APJC)". [Source 1]`
+- **Primary filing citation:** `CSCO_FY2026_10K` ([SEC filing](https://www.sec.gov/Archives/edgar/data/858877/000085887726000132/csco-20260725.htm), opens directly to the cited PDF page in the local workspace)
+- **Zero-setup GitHub replay (no API key or `.local/` needed):** Inspect a recorded side-by-side PG/Cisco comparison showing (1) page rankings changing under FTS5 + MiniLM while the verified answer stays identical, (2) the verifier catching a missing D&A operand and withholding release, and (3) a direct lookup skipping retrieval — in [`docs/DEMO_COMPARISON_REPLAY.md`](docs/DEMO_COMPARISON_REPLAY.md) ([raw JSON](docs/demo_comparison_replay.json)).
 
-## Run the local demo
+## Architecture
+
+```mermaid
+flowchart TD
+    Q["English or Vietnamese question"] --> R["Resolve issuer, period, metric, operation, exclusions & sign convention"]
+    R --> CR{"Complexity router"}
+    CR -->|Direct lookup| DL["SEC Company Facts or pinned filing table cells"]
+    CR -->|Filing research| RP{"Retrieval policy"}
+    CR -->|Unsupported scope| US["Typed withholding reason"]
+    RP -->|statement default| ST["Dense search with statement priorities"]
+    RP -->|hybrid| HY["Dense + scoped FTS5 BM25 union → weighted fusion + statement priorities"]
+    RP -->|dense control| DN["Raw dense control"]
+    ST --> RR["Optional bounded MiniLM cross-encoder reranking"]
+    HY --> RR
+    ST --> CTX["Select evidence within context budget"]
+    HY --> CTX
+    RR --> CTX
+    DN --> CTX
+    DL --> LED["Request-scoped Evidence Ledger (filing, page, cell or passage)"]
+    CTX --> LED
+    LED --> CALC["Deterministic Decimal calculation or grounded answer writer"]
+    CALC --> VER{"Do claims, operands & citations satisfy the original request?"}
+    VER -->|Yes| OK["Verified answer with clickable filing citations"]
+    VER -->|Missing or conflicting| ABS["Abstain with exact missing operand / conflict reason"]
+```
+
+## 90-second Windows walkthrough
+
+1. **Standard demo (default `statement` serving policy, EN/VI support):**
+   Set `GROQ_API_KEY` in `.env` (for narrative writing & VI↔EN translation; all numeric lookups, calculations, citations, and verification run deterministically in code) and launch:
+   ```powershell
+   .\demo.ps1
+   ```
+2. **Research Lab (live side-by-side retrieval comparison on PG & Cisco FY2026):**
+   Builds/verifies the generation-bound FTS5 sidecar and warms the pinned MiniLM cross-encoder while keeping `statement` as the serving default:
+   ```powershell
+   .\demo.ps1 -ResearchLab
+   ```
+   Open the printed loopback URL, pick a challenger policy in **Compare against**, and click **Compare retrieval** to inspect route, stages executed, page rank deltas, isolated latency, and both release decisions side by side.
+
+## Live demo vs recorded benchmark results
+
+- **Live Windows demo (PG & Cisco FY2026, generation `pgcisco-c355de5f-0f4a5ab04ef813bd`):**
+  Label-free runtime allowlisted strictly to `PG_FY2026_10K` and `CSCO_FY2026_10K` (PFGC is sealed for independent final acceptance and rejected even if renamed). Replay captured in [`docs/DEMO_COMPARISON_REPLAY.md`](docs/DEMO_COMPARISON_REPLAY.md).
+- **Recorded FinanceBench development replay (60 questions, `statement` policy, offline CPU):**
+  - Baseline (`24c0963`): 9 `VERIFIED` releases (4 genuinely grounded, 4 incorrect releases, 1 sign defect), 17 `ABSTAIN`, 34 `UNSUPPORTED`; isolated retriever call p50/p95 `103.0 / 150.7 ms` (`statement`), `135.3 / 196.4 ms` (`hybrid_statement`), `1,269.1 / 1,427.7 ms` (`hybrid_statement_rerank`). Full diagnosis in [`docs/M1_DEVELOPMENT_60_CASE_DIAGNOSIS.md`](docs/M1_DEVELOPMENT_60_CASE_DIAGNOSIS.md).
+  - Post-M1.3 (`2716ee5`, compound EBITDA formulas, exclusion guards, payout sign convention, statement row labels): **13 / 13 genuinely grounded `VERIFIED` releases across 6 issuers with 0 incorrect releases and 0 sign defects** (all 4 prior incorrect releases resolved: 3 EBITDA/margin formulas computed & verified in `Decimal`, 1 FX/passthrough exclusion request withheld as `UNSUPPORTED`).
+  - Post-M1.4 (`3c7c3ca`, scoped FTS5 `rowid` range pushdown): **100% bit-for-bit parity across 120 scoped queries (60 dev questions)** with **2.44× p50 / 2.08× p95** single-document SQLite FTS5 speedup (`22.86 → 9.36 ms` p50, `41.61 → 20.00 ms` p95).
+- **Offline verification suite:** `python -m scripts.run_offline_checks` (**757 passed**, deterministic claim/citation disposition & claim accuracy `1.0 / 1.0`).
+
+For historical milestones, SEC Inline XBRL replay (`docs/G2_SEC_INLINE_TRANSFORMS.md`), offline demo release (`docs/D8_OFFLINE_DEMO_RESULTS.md`), research report (`docs/G7_RESEARCH_REPORT.md`), and implementation progress (`docs/IMPLEMENTATION_PROGRESS.md`), see the sections below.
+
+## Run the local demo (details)
 
 Set `GROQ_API_KEY` in the environment or a local `.env`, then run
 `.\demo.ps1` from PowerShell. The first run prepares the locked Python

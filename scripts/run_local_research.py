@@ -21,6 +21,11 @@ from src.agent.stage_trace import StageTrace
 from src.generation.grounded_writer import ProviderLimits
 from src.local_research import public_result
 from src.runtime.application import answer_question
+from src.runtime.policy_compare import (
+    CHALLENGER_POLICIES,
+    compare_policies,
+    describe_policy_availability,
+)
 from src.generation.groq_translation import GroqTranslator
 
 
@@ -40,14 +45,27 @@ class _ClientDisconnectedError(Exception):
 
 
 class LocalResearchServer(ThreadingHTTPServer):
-    def __init__(self, port: int, graph: SpecialistResearchGraph, *, stage_traces: bool = False,
-                 filing_runtime=None, translator: GroqTranslator | None = None):
+    def __init__(
+        self,
+        port: int,
+        graph: SpecialistResearchGraph,
+        *,
+        stage_traces: bool = False,
+        filing_runtime=None,
+        translator: GroqTranslator | None = None,
+        lab_sparse_index=None,
+        lab_reranker=None,
+        research_lab: bool = False,
+    ):
         super().__init__(("127.0.0.1", port), ResearchHandler)
         self.graph = graph
         self.research_lock = Lock()
         self.stage_traces = stage_traces
         self.filing_runtime = filing_runtime
         self.translator = translator
+        self.lab_sparse_index = lab_sparse_index
+        self.lab_reranker = lab_reranker
+        self.research_lab = research_lab
 
     @property
     def url(self) -> str:
@@ -130,7 +148,17 @@ class ResearchHandler(BaseHTTPRequestHandler):
 
     def _workspace(self) -> None:
         runtime = self.server.filing_runtime
-        result: dict[str, Any] = {"bundle": runtime is not None}
+        available_policies, unavailable_policies = describe_policy_availability(
+            self.server.graph.retriever,
+            sparse_index=self.server.lab_sparse_index,
+            reranker=self.server.lab_reranker,
+        )
+        result: dict[str, Any] = {
+            "bundle": runtime is not None,
+            "research_lab": self.server.research_lab,
+            "available_policies": available_policies,
+            "unavailable_policies": unavailable_policies,
+        }
         if runtime is not None:
             documents = runtime.router.corpus_map.documents
             names = sorted({name for document in documents for name in document.company_names})
@@ -159,11 +187,22 @@ class ResearchHandler(BaseHTTPRequestHandler):
                      if row.ticker and row.ticker.casefold() == "csco" and row.form.casefold() == "10-k"),
                     None,
                 )
+                pg_annual = next(
+                    (row for row in inventory_rows
+                     if row.ticker and row.ticker.casefold() == "pg" and row.form.casefold() == "10-k"),
+                    None,
+                )
                 segment_question = (
                     f"What geographic segments does {cisco_annual.company} disclose in its "
                     f"FY{cisco_annual.fiscal_year} 10-K?"
                     if cisco_annual is not None
                     else f"What reportable segments does {company} disclose in its FY{year} 10-K?"
+                )
+                compare_question = (
+                    f"What was {pg_annual.company}'s FY{pg_annual.fiscal_year} unadjusted EBITDA "
+                    f"using operating income and depreciation and amortization from the cash flow statement in USD millions?"
+                    if pg_annual is not None
+                    else segment_question
                 )
                 result["examples"] = [
                     {"question": f"What were {company}'s total assets in FY{year}?", "mode": "auto"},
@@ -173,6 +212,26 @@ class ResearchHandler(BaseHTTPRequestHandler):
                     ), "mode": "research"},
                     {"question": segment_question, "mode": "research"},
                     {"question": f"What were {company}'s total assets in FY2030?", "mode": "auto"},
+                ]
+                result["comparison_examples"] = [
+                    {
+                        "label": "Verified disclosure search (invokes FTS5 + MiniLM, rankings change)",
+                        "question": segment_question,
+                        "mode": "research",
+                        "challenger": "hybrid_statement_rerank",
+                    },
+                    {
+                        "label": "Missing-operand check (invokes FTS5 + MiniLM, verifier withholds)",
+                        "question": compare_question,
+                        "mode": "research",
+                        "challenger": "hybrid_statement_rerank",
+                    },
+                    {
+                        "label": "Direct lookup control (skips dense/FTS5 retrieval)",
+                        "question": f"What were {company}'s total assets in FY{year}?",
+                        "mode": "auto",
+                        "challenger": "hybrid_statement",
+                    },
                 ]
             else:
                 first = next((document for document in documents if document.company_names), None)
@@ -239,9 +298,44 @@ class ResearchHandler(BaseHTTPRequestHandler):
             return None
         return question.strip(), mode, language
 
+    def _compare_input(self) -> tuple[str, str, str, str] | None:
+        if self.headers.get_content_type() != "application/json":
+            self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Send the comparison request as JSON.")
+            return None
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= MAX_REQUEST_BYTES:
+                raise ValueError
+            data = json.loads(self.rfile.read(size))
+            if not isinstance(data, dict) or data.keys() - {"question", "mode", "language", "challenger"}:
+                raise ValueError
+            question = data.get("question")
+            mode = data.get("mode", "auto")
+            language = data.get("language", "auto")
+            challenger = data.get("challenger")
+            if not isinstance(question, str) or not 0 < len(question.strip()) <= MAX_QUESTION_LENGTH:
+                raise ValueError
+            if mode not in ("auto", "research"):
+                raise ValueError
+            if language not in ("auto", "vi", "en"):
+                raise ValueError
+            if challenger not in CHALLENGER_POLICIES:
+                raise ValueError
+            question.encode("utf-8")
+        except (ValueError, RecursionError, TimeoutError):
+            self._error(
+                HTTPStatus.BAD_REQUEST,
+                "Enter a question of 1–1,000 characters, a valid search mode, and an allowlisted challenger policy.",
+            )
+            return None
+        return question.strip(), mode, language, challenger
+
     def do_POST(self) -> None:
         if not self._is_local():
             self._error(HTTPStatus.FORBIDDEN, "Open the workspace at its loopback address.")
+            return
+        if self.path == "/api/research/compare":
+            self._handle_compare()
             return
         if self.path != "/api/research":
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
@@ -303,6 +397,41 @@ class ResearchHandler(BaseHTTPRequestHandler):
         finally:
             self.server.research_lock.release()
 
+    def _handle_compare(self) -> None:
+        inputs = self._compare_input()
+        if inputs is None:
+            return
+        if not self.server.research_lock.acquire(blocking=False):
+            self._error(HTTPStatus.CONFLICT, "Another question is running. Try again when it finishes.")
+            return
+        try:
+            question, mode, language, challenger = inputs
+            try:
+                comparison = compare_policies(
+                    question=question,
+                    mode=mode,
+                    language=language,
+                    challenger=challenger,
+                    base_graph=self.server.graph,
+                    filing_runtime=self.server.filing_runtime,
+                    sparse_index=self.server.lab_sparse_index,
+                    reranker=self.server.lab_reranker,
+                    translator=self.server.translator,
+                    source_links_fn=self._source_links,
+                )
+            except ValueError as error:
+                self._error(HTTPStatus.BAD_REQUEST, str(error))
+                return
+            except Exception as error:
+                LOGGER.error("Policy comparison failed (%s)", type(error).__name__)
+                self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Comparison could not finish. Retry the question.")
+                return
+            body = json.dumps(comparison, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            self._headers(HTTPStatus.OK, "application/json; charset=utf-8", len(body))
+            self.wfile.write(body)
+        finally:
+            self.server.research_lock.release()
+
     def _progress(self, stage: ResearchProgress) -> None:
         try:
             self._event({"type": "progress", "stage": stage.value})
@@ -345,6 +474,10 @@ def main() -> None:
                         help="Choose statement-aware dense, FTS5 hybrid, or Cross-Encoder retrieval")
     parser.add_argument("--retrieval-sidecar-dir", type=Path,
                         help="Verified FTS5 sidecar directory; SEC bundles default to bundle/index")
+    parser.add_argument("--research-lab", action="store_true",
+                        help="Enable live two-policy comparison (loads verified FTS5 sidecar and pinned MiniLM while keeping statement as default)")
+    parser.add_argument("--lab-sidecar-dir", type=Path,
+                        help="Explicit verified FTS5 sidecar directory for Research Lab comparisons")
     parser.add_argument("--sec-dir", type=Path, default=Path("data/financebench/ablation_runs/m13-sec"))
     parser.add_argument("--threads", type=int, default=6)
     parser.add_argument("--provider-run", action="store_true", help="Enable the budgeted Groq narrative writer")
@@ -464,8 +597,50 @@ def main() -> None:
             max_correction_passes=args.max_correction_passes,
             ticker_by_company=COMPANY_TICKERS,
         )
-    with LocalResearchServer(args.port, graph, stage_traces=args.stage_traces,
-                             filing_runtime=filing_runtime, translator=translator) as server:
+    lab_sparse_index = None
+    lab_reranker = None
+    if args.research_lab:
+        from sentence_transformers import CrossEncoder
+        from src.retrieval.frozen_dense import CROSS_ENCODER_MODEL, CROSS_ENCODER_REVISION
+        from src.retrieval.sparse_fts5 import SparseFts5Index
+
+        if filing_runtime is not None and bundle_path is not None:
+            from src.runtime.research_lab import ensure_lab_sidecar
+
+            sidecar_dir = args.lab_sidecar_dir or ensure_lab_sidecar(bundle_path)
+            lab_sparse_index = SparseFts5Index(
+                sidecar_dir,
+                index_id=filing_runtime.corpus.index_id,
+                corpus_fingerprint_value=filing_runtime.corpus.fingerprint,
+                chunks_sha256=filing_runtime.corpus.chunks_sha256,
+                pages_sha256=filing_runtime.corpus.pages_sha256,
+            )
+        elif args.lab_sidecar_dir is not None or args.retrieval_sidecar_dir is not None:
+            from src.retrieval.canonical_json import sha256_file
+
+            sidecar_dir = args.lab_sidecar_dir or args.retrieval_sidecar_dir
+            page_path = args.statement_pages or (P1_PAGE_CACHE if P1_PAGE_CACHE.is_file() else None)
+            if sidecar_dir is not None and page_path is not None:
+                lab_sparse_index = SparseFts5Index(
+                    sidecar_dir,
+                    index_id=P1_INDEX_ID,
+                    corpus_fingerprint_value=P1_CORPUS_FINGERPRINT,
+                    chunks_sha256=sha256_file(args.p1_run / "corpus_chunks.jsonl"),
+                    pages_sha256=sha256_file(page_path),
+                )
+        lab_reranker = getattr(graph.retriever, "reranker", None) or CrossEncoder(
+            CROSS_ENCODER_MODEL, revision=CROSS_ENCODER_REVISION, device="cpu",
+        )
+    with LocalResearchServer(
+        args.port,
+        graph,
+        stage_traces=args.stage_traces,
+        filing_runtime=filing_runtime,
+        translator=translator,
+        lab_sparse_index=lab_sparse_index,
+        lab_reranker=lab_reranker,
+        research_lab=args.research_lab,
+    ) as server:
         print(f"FilingScope is ready at {server.url}", flush=True)
         try:
             server.serve_forever()

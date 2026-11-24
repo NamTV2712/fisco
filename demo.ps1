@@ -1,4 +1,7 @@
-param([switch]$Rollback)
+param(
+    [switch]$Rollback,
+    [switch]$ResearchLab
+)
 
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = $PSScriptRoot
@@ -19,6 +22,11 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 uv run --locked python -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); from configs.financebench import P1_EMBEDDING_CODE_REVISION, P1_EMBEDDING_REVISION; from src.retrieval.embedder import Embedder; Embedder(device='cpu', revision=P1_EMBEDDING_REVISION, code_revision=P1_EMBEDDING_CODE_REVISION).embed_query('annual financial statements')"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+if ($ResearchLab) {
+    uv run --locked python -c "from sentence_transformers import CrossEncoder; from src.retrieval.frozen_dense import CROSS_ENCODER_MODEL, CROSS_ENCODER_REVISION; CrossEncoder(CROSS_ENCODER_MODEL, revision=CROSS_ENCODER_REVISION, device='cpu').predict([('revenue', 'consolidated statements of income')])"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 
 $env:HF_HUB_OFFLINE = '1'
 $env:TRANSFORMERS_OFFLINE = '1'
@@ -41,5 +49,23 @@ if (-not (Test-Path -LiteralPath $ActivePointerPath)) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-uv run --locked python -m scripts.run_local_research --active-pointer $ActivePointerPath --retrieval-policy statement --provider-run --max-provider-calls 500 --max-provider-input-tokens 20000000 --max-provider-output-tokens 2000000 --max-provider-cost-usd 20 --max-provider-evidence-tokens 4096
+$ServerArgs = @(
+    '-m', 'scripts.run_local_research',
+    '--active-pointer', $ActivePointerPath,
+    '--retrieval-policy', 'statement',
+    '--provider-run',
+    '--max-provider-calls', '500',
+    '--max-provider-input-tokens', '20000000',
+    '--max-provider-output-tokens', '2000000',
+    '--max-provider-cost-usd', '20',
+    '--max-provider-evidence-tokens', '4096'
+)
+
+if ($ResearchLab) {
+    uv run --locked python -m scripts.prepare_research_lab --pointer $ActivePointerPath --generations-root $GenerationRoot
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $ServerArgs += '--research-lab'
+}
+
+uv run --locked python @ServerArgs
 exit $LASTEXITCODE
