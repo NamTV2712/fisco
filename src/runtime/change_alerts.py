@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -48,6 +49,7 @@ class ChangeAlertStore:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.path = self.root / "alerts.json"
+        self._lock = threading.Lock()
 
     def _load(self) -> dict[str, Any]:
         if not self.path.is_file():
@@ -101,55 +103,56 @@ class ChangeAlertStore:
             source_accession=source_accession,
             current_value=current_value,
         )
-        store = self._load()
-        alerts: dict[str, dict[str, Any]] = store.setdefault("alerts", {})
+        with self._lock:
+            store = self._load()
+            alerts: dict[str, dict[str, Any]] = store.setdefault("alerts", {})
 
-        if aid in alerts:
-            existing = alerts[aid]
-            existing["delivery_count"] = int(existing.get("delivery_count", 1)) + 1
-            existing["last_seen_at"] = ts
+            if aid in alerts:
+                existing = alerts[aid]
+                existing["delivery_count"] = int(existing.get("delivery_count", 1)) + 1
+                existing["last_seen_at"] = ts
+                self._save(store)
+                return existing, False
+
+            # Auto-link prior revision if an alert for the same (trigger_type, cik, metric_id, period)
+            # already existed with a different value or accession!
+            auto_linked = linked_revision_of
+            if auto_linked is None and trigger_type in {"published_value_changed", "kpi_threshold_crossed"}:
+                priors = [
+                    a for a in alerts.values()
+                    if a.get("trigger_type") == trigger_type
+                    and a.get("cik") == cik
+                    and a.get("metric_id") == metric_id
+                    and a.get("period") == period
+                    and a.get("alert_id") != aid
+                ]
+                if priors:
+                    priors.sort(key=lambda a: str(a.get("created_at", "")))
+                    auto_linked = str(priors[-1]["alert_id"])
+
+            rec = {
+                "alert_id": aid,
+                "trigger_type": trigger_type,
+                "cik": cik,
+                "ticker": ticker,
+                "company": company,
+                "metric_id": metric_id,
+                "period": period,
+                "previous_value": previous_value,
+                "current_value": current_value,
+                "source_accession": source_accession,
+                "official_url": official_url,
+                "content_sha256": content_sha256,
+                "reason": reason,
+                "linked_revision_of": auto_linked,
+                "visible": True,
+                "delivery_count": 1,
+                "created_at": ts,
+                "last_seen_at": ts,
+            }
+            alerts[aid] = rec
             self._save(store)
-            return existing, False
-
-        # Auto-link prior revision if an alert for the same (trigger_type, cik, metric_id, period)
-        # already existed with a different value or accession!
-        auto_linked = linked_revision_of
-        if auto_linked is None and trigger_type in {"published_value_changed", "kpi_threshold_crossed"}:
-            priors = [
-                a for a in alerts.values()
-                if a.get("trigger_type") == trigger_type
-                and a.get("cik") == cik
-                and a.get("metric_id") == metric_id
-                and a.get("period") == period
-                and a.get("alert_id") != aid
-            ]
-            if priors:
-                priors.sort(key=lambda a: str(a.get("created_at", "")))
-                auto_linked = str(priors[-1]["alert_id"])
-
-        rec = {
-            "alert_id": aid,
-            "trigger_type": trigger_type,
-            "cik": cik,
-            "ticker": ticker,
-            "company": company,
-            "metric_id": metric_id,
-            "period": period,
-            "previous_value": previous_value,
-            "current_value": current_value,
-            "source_accession": source_accession,
-            "official_url": official_url,
-            "content_sha256": content_sha256,
-            "reason": reason,
-            "linked_revision_of": auto_linked,
-            "visible": True,
-            "delivery_count": 1,
-            "created_at": ts,
-            "last_seen_at": ts,
-        }
-        alerts[aid] = rec
-        self._save(store)
-        return rec, True
+            return rec, True
 
     def evaluate_filing_events(
         self,

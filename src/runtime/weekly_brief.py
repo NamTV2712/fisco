@@ -7,6 +7,7 @@ import html
 import io
 import json
 import re
+import threading
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -104,6 +105,7 @@ class WeeklyBriefStore:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.path = self.root / "briefs.json"
+        self._lock = threading.Lock()
 
     def _load(self) -> dict[str, Any]:
         if not self.path.is_file():
@@ -237,9 +239,10 @@ class WeeklyBriefStore:
             "created_at": ts,
             "updated_at": ts,
         }
-        store = self._load()
-        store.setdefault("briefs", {})[brief_id] = brief
-        self._save(store)
+        with self._lock:
+            store = self._load()
+            store.setdefault("briefs", {})[brief_id] = brief
+            self._save(store)
         return brief
 
     def edit_draft(
@@ -251,44 +254,45 @@ class WeeklyBriefStore:
         now: datetime | None = None,
     ) -> dict[str, Any]:
         """Create a new draft revision and automatically recheck all edited financial claims."""
-        store = self._load()
-        brief = store.get("briefs", {}).get(brief_id)
-        if brief is None:
-            raise KeyError(f"Unknown brief_id: {brief_id}")
-        ts = (now or datetime.now(UTC)).isoformat()
-        recheck = recheck_edited_sentences(
-            sentences,
-            grid=brief["grid"],
-            explanations=brief["management_explanations"],
-        )
-        rev_num = len(brief["revisions"]) + 1
-        rev_id = f"{brief_id}:r{rev_num}"
-        rev_fp = compute_evidence_fingerprint(
-            status="DRAFT" if recheck["passed"] else "RECHECK_FAILED",
-            plan={"brief_id": brief_id, "revision": rev_num, "title": brief["title"]},
-            answer="\n".join(str(s.get("text") or "") for s in sentences),
-            cells=brief["grid"].get("cells") or [],
-            sources=brief["grid"].get("sources") or [],
-            knowledge_as_of=str(brief.get("knowledge_as_of") or ""),
-            policy="weekly_brief",
-            revision_policy=brief["grid"].get("revision_policy"),
-        )
-        new_rev = {
-            "revision_number": rev_num,
-            "revision_id": rev_id,
-            "status": "DRAFT" if recheck["passed"] else "RECHECK_FAILED",
-            "edited_by": editor,
-            "edited_at": ts,
-            "sentences": sentences,
-            "recheck": recheck,
-            "evidence_fingerprint": rev_fp,
-            "approved_by": None,
-            "approved_at": None,
-        }
-        brief["revisions"].append(new_rev)
-        brief["updated_at"] = ts
-        self._save(store)
-        return new_rev
+        with self._lock:
+            store = self._load()
+            brief = store.get("briefs", {}).get(brief_id)
+            if brief is None:
+                raise KeyError(f"Unknown brief_id: {brief_id}")
+            ts = (now or datetime.now(UTC)).isoformat()
+            recheck = recheck_edited_sentences(
+                sentences,
+                grid=brief["grid"],
+                explanations=brief["management_explanations"],
+            )
+            rev_num = len(brief["revisions"]) + 1
+            rev_id = f"{brief_id}:r{rev_num}"
+            rev_fp = compute_evidence_fingerprint(
+                status="DRAFT" if recheck["passed"] else "RECHECK_FAILED",
+                plan={"brief_id": brief_id, "revision": rev_num, "title": brief["title"]},
+                answer="\n".join(str(s.get("text") or "") for s in sentences),
+                cells=brief["grid"].get("cells") or [],
+                sources=brief["grid"].get("sources") or [],
+                knowledge_as_of=str(brief.get("knowledge_as_of") or ""),
+                policy="weekly_brief",
+                revision_policy=brief["grid"].get("revision_policy"),
+            )
+            new_rev = {
+                "revision_number": rev_num,
+                "revision_id": rev_id,
+                "status": "DRAFT" if recheck["passed"] else "RECHECK_FAILED",
+                "edited_by": editor,
+                "edited_at": ts,
+                "sentences": sentences,
+                "recheck": recheck,
+                "evidence_fingerprint": rev_fp,
+                "approved_by": None,
+                "approved_at": None,
+            }
+            brief["revisions"].append(new_rev)
+            brief["updated_at"] = ts
+            self._save(store)
+            return new_rev
 
     def approve_revision(
         self,
@@ -299,26 +303,27 @@ class WeeklyBriefStore:
         now: datetime | None = None,
     ) -> dict[str, Any]:
         """Approve one specific verified revision; blocks approval if claim recheck failed."""
-        store = self._load()
-        brief = store.get("briefs", {}).get(brief_id)
-        if brief is None:
-            raise KeyError(f"Unknown brief_id: {brief_id}")
-        rev = next((r for r in brief["revisions"] if r["revision_id"] == revision_id), None)
-        if rev is None:
-            raise KeyError(f"Unknown revision_id: {revision_id}")
-        if not rev["recheck"]["passed"]:
-            raise ValueError(
-                f"Cannot approve revision {revision_id}: edited financial claim recheck failed "
-                f"({rev['recheck']['issues']})"
-            )
-        ts = (now or datetime.now(UTC)).isoformat()
-        rev["status"] = "APPROVED"
-        rev["approved_by"] = reviewer
-        rev["approved_at"] = ts
-        brief["approved_revision_id"] = revision_id
-        brief["updated_at"] = ts
-        self._save(store)
-        return rev
+        with self._lock:
+            store = self._load()
+            brief = store.get("briefs", {}).get(brief_id)
+            if brief is None:
+                raise KeyError(f"Unknown brief_id: {brief_id}")
+            rev = next((r for r in brief["revisions"] if r["revision_id"] == revision_id), None)
+            if rev is None:
+                raise KeyError(f"Unknown revision_id: {revision_id}")
+            if not rev["recheck"]["passed"]:
+                raise ValueError(
+                    f"Cannot approve revision {revision_id}: edited financial claim recheck failed "
+                    f"({rev['recheck']['issues']})"
+                )
+            ts = (now or datetime.now(UTC)).isoformat()
+            rev["status"] = "APPROVED"
+            rev["approved_by"] = reviewer
+            rev["approved_at"] = ts
+            brief["approved_revision_id"] = revision_id
+            brief["updated_at"] = ts
+            self._save(store)
+            return rev
 
     def get_brief(self, brief_id: str, *, viewer_only: bool = False) -> dict[str, Any]:
         store = self._load()

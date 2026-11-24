@@ -1,0 +1,57 @@
+# FilingScope M9 Self-Hosted Enterprise Pilot (Linux Docker Compose)
+# Preserves Windows .\demo.ps1 as the individual evaluation entry point.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: filingscope
+      POSTGRES_USER: filingscope
+      POSTGRES_PASSWORD: ${FILINGSCOPE_DB_PASSWORD:?Set FILINGSCOPE_DB_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./postgres/001_enterprise_schema.sql:/docker-entrypoint-initdb.d/001_enterprise_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U filingscope -d filingscope"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      DATABASE_URL: postgresql://filingscope:${FILINGSCOPE_DB_PASSWORD}@postgres:5432/filingscope
+      OIDC_ISSUER: ${OIDC_ISSUER:-https://idp.example.com}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-filingscope-pilot}
+      SEC_USER_AGENT: ${SEC_USER_AGENT:?Set SEC_USER_AGENT with project name and contact email}
+      FILINGSCOPE_LIVE_SEC_DIR: /var/lib/filingscope/live-sec
+    volumes:
+      - sec_volume:/var/lib/filingscope
+
+  edgar-worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - .venv/bin/python
+      - -c
+      - "import time; from pathlib import Path; from configs.settings import settings; from src.ingestion.sec_client import SECEdgarClient; from src.runtime.live_sec import LiveSecService; svc = LiveSecService(root=Path('/var/lib/filingscope/live-sec'), client=SECEdgarClient(settings.sec_user_agent)); mon = svc.watchlist_monitor(); print('EDGAR single acquisition worker started'); [time.sleep(900) or mon.poll_watchlists() for _ in iter(int, 1)]"
+    environment:
+      DATABASE_URL: postgresql://filingscope:${FILINGSCOPE_DB_PASSWORD}@postgres:5432/filingscope
+      SEC_USER_AGENT: ${SEC_USER_AGENT:?Set SEC_USER_AGENT with project name and contact email}
+    volumes:
+      - sec_volume:/var/lib/filingscope
+
+volumes:
+  pg_data:
+  sec_volume:
