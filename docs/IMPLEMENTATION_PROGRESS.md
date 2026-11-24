@@ -1163,23 +1163,17 @@ benchmark outputs remain under `.local/m0-financebench/` and
   `UNSUPPORTED` before retrieval with zero provider calls. The geography
   feature itself remains unimplemented.
 - After the fix, all policies produce 9 `VERIFIED`, 17 `ABSTAIN`, and 34
-  `UNSUPPORTED` cases. Legacy numeric exact is 0/39 for every arm and
-  requested-unit numeric exact is 2/39. Hybrid raises final-source gold-page
-  recall from 0.2583 to 0.2917 across all 60 cases and complete page coverage
-  from 15 to 17 cases, but answer coverage and numeric exactness do not change.
-  Its warm request p95 is 224 ms versus 154 ms for `statement`. Cross-Encoder
-  policies reach 2,046 ms and 1,760 ms p95. Their paired issuer-cluster
-  intervals are wide; no answer-quality gain is demonstrated.
-- JEV is not the cause: all five arms have identical route outcomes and 34
-  pre-retrieval `UNSUPPORTED` cases. After the geographic fix, their reason
-  counts are 25 `metric_not_recognized`, six
-  `operation_missing_required_period_scope`, two
-  `percentage_requires_one_entity_and_period`, and one
-  `geographic_revenue_scope_not_supported`.
-- Regression validation: financial normalization **20 passed**, Ruff passed,
-  `scripts.run_offline_checks` **743 passed, 6 skipped**, deterministic
-  claim/citation metrics **1.0 / 1.0**. Graphify refreshed with no semantic
-  calls. The contained code change is committed as `891f4e6`.
+  `UNSUPPORTED` cases. Denominator breakdown (verified identical per case across
+  all five arms in `paired-answer-policy-analysis-v3.json` and `v4.json`):
+  **60 total** (11 clusters), **26 route-eligible** (`route != UNSUPPORTED`, 11
+  clusters, including 8 direct-tool-only `DIRECT_TABLE` cases), and **18
+  retriever-invoked** (`usage.retrieval_calls > 0`, 8 clusters), making **26
+  total retriever calls** and **40 total tool calls**. Legacy numeric exact is
+  0/39 for every arm and requested-unit numeric exact is 2/39. Hybrid raises
+  final-source gold-page recall from 0.2583 to 0.2917 across all 60 cases
+  (0.4167 to 0.5278 on the 18 retriever-invoked cases) and complete page
+  coverage from 15 to 17 cases (7 to 9 on invoked cases), but answer coverage
+  and numeric exactness do not change.
 - Keep `statement` as default and Hybrid/Cross-Encoder evaluation-only pending
   Astra's decision. Full metrics, issuer-cluster intervals, per-case effects,
   prediction/score hashes, and requested decisions are in
@@ -1187,3 +1181,56 @@ benchmark outputs remain under `.local/m0-financebench/` and
 - PFGC final data remains sealed. Reviewer freeze of the 10 bilingual intents,
   independent acceptance, clean-host Windows rehearsal, and four bilingual UI
   flows remain open.
+
+## Retriever-call accounting, per-stage timing, and FTS5 v3 row-label replay — 2026-11-24
+
+- Commit `c56e642` adds benchmark-only `RetrievalTimingRecorder`
+  (`src/retrieval/retrieval_timing.py`) attached solely via
+  `scripts.bench predict --timing-output` and
+  `scripts.run_d8_retrieval_ablation`, plus `filingscope-financebench-public-replay-v4`
+  in `scripts/bench.py` separating `all` (60), `route_eligible` (26),
+  `retriever_invoked` (18), `retrieval_call_total` (26), and `tool_call_total`
+  (40). Focused tests verify zero ordering/score change across all five policies.
+- Commit `24c0963` adds chunk-provenanced plain-text tabular row-label
+  extraction (`chunk-tabular-v1`) in `src/retrieval/sparse_fts5.py`, enforcing
+  strict chunk/page boundaries and excluding TOC/prose/headers. Rebuilding the
+  versioned sidecar `sparse-index-v3` (manifest SHA-256
+  `154e7479a16df1f45fc1239d3bcdf079c90b1fb9cab769c2b855aeeb73c75678`, SQLite
+  SHA-256 `20582a672d8d334faf61732bf95f5afcb616b9677de79dce2007b7367c60cdb1`)
+  raised `row_label` coverage from **259/28,849 (0.90%)** to **5,851/28,849
+  (20.28%)** (478/498 statement-page chunks = 95.98%) while keeping the fusion
+  recipe fixed.
+- Unified paired evaluations at `24c0963` (same source fingerprint
+  `sha256:ea9307c378219d056c9bdb632ad789defd74946c6f4f6ac62baa8e071e31df39`,
+  warmed offline HF cache `.local/hf-cache`, `sparse-index-v3` for hybrid arms):
+  - **Retrieval-only ablation (`retrieval_called`: 26 questions, 29 calls, 11 clusters):**
+    `hybrid_statement` matched `statement` on Recall@10 (**0.6731**) and
+    AllEvidence@10 (**0.6538**), closing the prior v2 gap; MRR/nDCG@10 deltas
+    narrowed to -0.0184 / -0.0176 (95% CIs crossing zero). Cross-Encoder arms
+    degraded MRR (-0.0941 / -0.0948) and nDCG@10 (-0.0842 / -0.0908) with 95%
+    CIs strictly below zero.
+  - **Answer-level replay + isolated timing (`paired-answer-arms-20261124-24c0963/`,
+    analysis v4 SHA-256 `bbaea66a66d74f8de968e712d86ddcf11f2c097e3fb011f895ab15ea9c0e9148`):**
+    All five arms reproduced 9/60 `VERIFIED`, 0/39 legacy numeric exact, 2/39
+    requested-unit exact, and identical answer text (1 Groq call per arm for
+    `financebench_id_01930`). Isolated retriever-call p50 / p95 (26 calls):
+    `dense` 71.2 / 123.7 ms, `statement` **103.0 / 150.7 ms**, `hybrid_statement`
+    **135.3 / 196.4 ms** (1.30× `statement` p95; `sparse_search_ms` 30.5 / 45.9
+    ms, `dense_search_ms` 1.5 / 3.2 ms), `statement_rerank` **1,209.3 / 1,370.0
+    ms** (9.09×; `cross_encoder_ms` 1,120.7 / 1,205.5 ms), and
+    `hybrid_statement_rerank` **1,269.1 / 1,427.7 ms** (9.47×). Full-request
+    p95 spikes on the 18-case slice reflect external Groq latency on the single
+    LLM case rather than retrieval cost.
+- **Local-Qwen audit:** Zero product, launcher, server, or `src/` runtime
+  references exist. Only archived `scripts/run_g5_local_baselines.py` (shared
+  helper dependency of `run_g5_groq_baselines.py`, `rescore_g5_groq_baselines.py`,
+  and `tests/test_g5_local_baselines.py`) and the negative import guard in
+  `tests/test_local_research.py` remain tracked. No Qwen model was invoked.
+- **Validation:** Focused tests **30 passed**, Ruff passed, configured Mypy
+  passed, `scripts.run_offline_checks` **745 passed, 6 skipped** with
+  deterministic claim/citation accuracy **1.0 / 1.0**; Graphify refreshed with
+  `update . --no-cluster` and `cluster-only . --no-label --no-viz` (zero
+  semantic/model calls).
+- **Policy & gate state:** Retain `statement` as default. PFGC final data
+  remains sealed. Full updated tables and hashes are in
+  [ASTRA_REVIEW_ANSWER_LEVEL_HYBRID_RERANK_2026-11-24.md](ASTRA_REVIEW_ANSWER_LEVEL_HYBRID_RERANK_2026-11-24.md).
