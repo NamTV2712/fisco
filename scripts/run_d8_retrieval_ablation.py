@@ -16,6 +16,7 @@ from typing import Any
 from configs.financebench import P1_PAGE_CACHE, P1_RUN
 from src.retrieval.canonical_json import canonical_json_bytes, canonical_sha256, sha256_file
 from src.retrieval.frozen_dense import RETRIEVAL_POLICIES
+from src.retrieval.retrieval_timing import STAGE_KEYS, RetrievalTimingRecorder
 from src.runtime.financebench_workspace import load_financebench_runtime
 
 
@@ -77,6 +78,10 @@ def predict(args: argparse.Namespace) -> None:
     if retriever is None:
         raise RuntimeError("The D8 runtime has no configured retriever")
     retriever.retrieve("annual financial statements", top_k=1)
+    recorder: RetrievalTimingRecorder | None = None
+    if hasattr(retriever, "timing_recorder"):
+        recorder = RetrievalTimingRecorder()
+        retriever.timing_recorder = recorder
     source_fingerprint, revision = _source_fingerprint()
     manifest = {
         "type": "manifest",
@@ -101,69 +106,82 @@ def predict(args: argparse.Namespace) -> None:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     record_digest = hashlib.sha256()
     case_ids: list[str] = []
-    with args.output.open("xb") as stream:
-        _append(stream, manifest, hashlib.sha256())
-        for row in questions:
-            started = perf_counter()
-            route = runtime.graph.router.route(
-                row["question"], source_inventory=runtime.graph.source_inventory,
-            )
-            tasks: list[dict[str, Any]] = []
-            plan = route.research_plan
-            if route.selected_path.value != "UNSUPPORTED" and plan is not None:
-                for task in plan.tasks:
-                    if task.query is None:
-                        continue
-                    scope = tuple(task.target_document_ids) if retriever.supports_document_scope else ()
-                    task_started = perf_counter()
-                    found = retriever.retrieve(
-                        task.query, top_k=args.candidate_depth,
-                        **({"document_ids": scope} if scope else {}),
-                    )
-                    tasks.append({
-                        "task_id": task.task_id,
-                        "metric_id": task.metric_id,
-                        "period": task.period,
-                        "query": task.query,
-                        "source_document_ids": list(scope),
-                        "latency_ms": round((perf_counter() - task_started) * 1000, 3),
-                        "candidates": [
-                            {
-                                "chunk_id": item["chunk_id"],
-                                "document_id": item.get("document_id"),
-                                "page_number": item.get("page_number"),
-                                "score": float(item.get("score", 0.0)),
-                                "score_kind": item.get("score_kind"),
-                                "dense_score": item.get("dense_score"),
-                                "sparse_score": item.get("sparse_score"),
-                                "fusion_score": item.get("fusion_score"),
-                                "cross_encoder_score": item.get("cross_encoder_score"),
-                                "retrieval_method": item.get("retrieval_method"),
-                            }
-                            for item in found
-                        ],
-                    })
-            record = {
-                "type": "case",
-                "case_id": row["case_id"],
-                "question": row["question"],
-                "route": route.selected_path.value,
-                "route_reason_codes": list(route.decision.reason_codes),
-                "planned_retrieval_calls": route.planned_retrieval_calls,
-                "actual_probe_calls": len(tasks),
-                "tasks": tasks,
-                "retrieval_latency_ms": round(sum(float(task["latency_ms"]) for task in tasks), 3),
-                "latency_ms": round((perf_counter() - started) * 1000, 3),
+    try:
+        with args.output.open("xb") as stream:
+            _append(stream, manifest, hashlib.sha256())
+            for row in questions:
+                started = perf_counter()
+                route = runtime.graph.router.route(
+                    row["question"], source_inventory=runtime.graph.source_inventory,
+                )
+                tasks: list[dict[str, Any]] = []
+                plan = route.research_plan
+                if route.selected_path.value != "UNSUPPORTED" and plan is not None:
+                    for task in plan.tasks:
+                        if task.query is None:
+                            continue
+                        scope = tuple(task.target_document_ids) if retriever.supports_document_scope else ()
+                        if recorder is not None:
+                            recorder.drain()
+                        task_started = perf_counter()
+                        found = retriever.retrieve(
+                            task.query, top_k=args.candidate_depth,
+                            **({"document_ids": scope} if scope else {}),
+                        )
+                        drained = recorder.drain() if recorder is not None else []
+                        timing_meta = drained[-1] if drained else {}
+                        tasks.append({
+                            "task_id": task.task_id,
+                            "metric_id": task.metric_id,
+                            "period": task.period,
+                            "query": task.query,
+                            "source_document_ids": list(scope),
+                            "latency_ms": round((perf_counter() - task_started) * 1000, 3),
+                            "branch": timing_meta.get("branch"),
+                            "dense_pool_size": timing_meta.get("dense_pool_size"),
+                            "sparse_hit_count": timing_meta.get("sparse_hit_count"),
+                            "rerank_pair_count": timing_meta.get("rerank_pair_count"),
+                            "stages_ms": timing_meta.get("stages_ms", {}),
+                            "candidates": [
+                                {
+                                    "chunk_id": item["chunk_id"],
+                                    "document_id": item.get("document_id"),
+                                    "page_number": item.get("page_number"),
+                                    "score": float(item.get("score", 0.0)),
+                                    "score_kind": item.get("score_kind"),
+                                    "dense_score": item.get("dense_score"),
+                                    "sparse_score": item.get("sparse_score"),
+                                    "fusion_score": item.get("fusion_score"),
+                                    "cross_encoder_score": item.get("cross_encoder_score"),
+                                    "retrieval_method": item.get("retrieval_method"),
+                                }
+                                for item in found
+                            ],
+                        })
+                record = {
+                    "type": "case",
+                    "case_id": row["case_id"],
+                    "question": row["question"],
+                    "route": route.selected_path.value,
+                    "route_reason_codes": list(route.decision.reason_codes),
+                    "planned_retrieval_calls": route.planned_retrieval_calls,
+                    "actual_probe_calls": len(tasks),
+                    "tasks": tasks,
+                    "retrieval_latency_ms": round(sum(float(task["latency_ms"]) for task in tasks), 3),
+                    "latency_ms": round((perf_counter() - started) * 1000, 3),
+                }
+                _append(stream, record, record_digest)
+                case_ids.append(row["case_id"])
+            complete = {
+                "type": "complete",
+                "case_count": len(case_ids),
+                "case_ids_sha256": canonical_sha256(sorted(case_ids)),
+                "case_records_sha256": f"sha256:{record_digest.hexdigest()}",
             }
-            _append(stream, record, record_digest)
-            case_ids.append(row["case_id"])
-        complete = {
-            "type": "complete",
-            "case_count": len(case_ids),
-            "case_ids_sha256": canonical_sha256(sorted(case_ids)),
-            "case_records_sha256": f"sha256:{record_digest.hexdigest()}",
-        }
-        _append(stream, complete, hashlib.sha256())
+            _append(stream, complete, hashlib.sha256())
+    finally:
+        if recorder is not None:
+            retriever.timing_recorder = None
     print(json.dumps({"output": str(args.output), "sha256": sha256_file(args.output), "cases": len(case_ids)}))
 
 
@@ -217,6 +235,20 @@ def _percentile(values: list[float], percentile: float) -> float:
     ordered = sorted(values)
     index = min(len(ordered) - 1, max(0, math.ceil(percentile * len(ordered)) - 1))
     return ordered[index]
+
+
+def _stage_latency_summary(tasks: list[dict[str, Any]]) -> dict[str, dict[str, float | int]]:
+    summary: dict[str, dict[str, float | int]] = {}
+    for key in STAGE_KEYS:
+        values = [float(task["stages_ms"][key]) for task in tasks if key in (task.get("stages_ms") or {})]
+        if values:
+            summary[key] = {
+                "count": len(values),
+                "p50_ms": round(_percentile(values, 0.50), 3),
+                "p95_ms": round(_percentile(values, 0.95), 3),
+                "mean_ms": round(mean(values), 3),
+            }
+    return summary
 
 
 def score(args: argparse.Namespace) -> None:
@@ -279,10 +311,8 @@ def score(args: argparse.Namespace) -> None:
         groups["retrieval_called"] = retrieval_called_ids
     summary = {}
     for group, ids in groups.items():
-        call_latencies = [
-            float(task["latency_ms"])
-            for case_id in ids for task in cases[case_id]["tasks"]
-        ]
+        group_tasks = [task for case_id in ids for task in cases[case_id]["tasks"]]
+        call_latencies = [float(task["latency_ms"]) for task in group_tasks]
         retrieved_cases = [by_case[case_id]["retrieval_latency_ms"] for case_id in ids
                            if by_case[case_id]["retrieval_latency_ms"] > 0]
         request_latencies = [by_case[case_id]["request_probe_latency_ms"] for case_id in ids]
@@ -295,6 +325,7 @@ def score(args: argparse.Namespace) -> None:
             "per_question_retrieval_p50_ms": _percentile(retrieved_cases, 0.50),
             "per_question_retrieval_p95_ms": _percentile(retrieved_cases, 0.95),
             "request_probe_p95_ms": _percentile(request_latencies, 0.95),
+            "stage_latency_ms": _stage_latency_summary(group_tasks),
             "unsupported_route_count": sum(by_case[case_id]["route"] == "UNSUPPORTED" for case_id in ids),
             **{name: mean(by_case[case_id][name] for case_id in ids) for name in metric_names},
         }

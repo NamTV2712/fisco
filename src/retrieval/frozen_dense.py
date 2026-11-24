@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from time import perf_counter
 from typing import Any
 
 import numpy as np
@@ -14,6 +15,9 @@ from src.decision.filing_disclosures import (
 from src.ingestion.period_identity import PeriodKind
 from src.retrieval.financial_statement_ranker import STATEMENT_CANDIDATE_POOL, FinancialStatementRanker
 from src.retrieval.pdf_page_cache import FrozenPdfPages
+from src.retrieval.retrieval_timing import (
+    RetrievalTimingRecorder, candidate_identities, query_fingerprint, rounded_stages,
+)
 from src.retrieval.sparse_fts5 import SparseFts5Index
 
 
@@ -50,6 +54,8 @@ class FrozenDenseRetriever:
         self.retrieval_policy = retrieval_policy
         self.sparse_index = sparse_index
         self.reranker = reranker
+        # Benchmark-only observer; retrieval logic never reads measurements back.
+        self.timing_recorder: RetrievalTimingRecorder | None = None
         self._position_by_chunk_id = {row["chunk_id"]: position for position, row in enumerate(chunks)}
         statement_keys = {
             (doc, page) for doc, pages in pdf_pages.statements.items() for page, _ in pages
@@ -70,6 +76,25 @@ class FrozenDenseRetriever:
     def retrieve_statement_candidates(
         self, document_ids: tuple[str, ...], kind: PeriodKind, *, top_k: int,
     ) -> list[dict[str, Any]]:
+        started = perf_counter()
+        matches = self._statement_candidates(document_ids, kind, top_k=top_k)
+        recorder = self.timing_recorder
+        if recorder is not None:
+            recorder.record({
+                "method": "retrieve_statement_candidates",
+                "retrieval_policy": self.retrieval_policy,
+                "top_k": top_k,
+                "document_scope_count": len(document_ids),
+                "branch": "physical_statement_page",
+                "total_ms": round((perf_counter() - started) * 1000, 3),
+                "stages_ms": {},
+                "candidates": candidate_identities(matches),
+            })
+        return matches
+
+    def _statement_candidates(
+        self, document_ids: tuple[str, ...], kind: PeriodKind, *, top_k: int,
+    ) -> list[dict[str, Any]]:
         if self.pdf_pages is None or top_k <= 0:
             return []
         matches = []
@@ -86,10 +111,41 @@ class FrozenDenseRetriever:
         self, query: str, top_k: int = 10, *,
         document_ids: tuple[str, ...] = (), eligible: np.ndarray | None = None,
     ) -> list[dict[str, Any]]:
+        timing: dict[str, Any] = {}
+        started = perf_counter()
+        results = self._retrieve(query, top_k, document_ids=document_ids, eligible=eligible, timing=timing)
+        recorder = self.timing_recorder
+        if recorder is not None:
+            recorder.record({
+                "method": "retrieve",
+                "retrieval_policy": self.retrieval_policy,
+                "query_sha256": query_fingerprint(query),
+                "top_k": top_k,
+                "document_scope_count": len(document_ids),
+                "eligible_scope": eligible is not None,
+                "branch": timing.get("branch", "empty"),
+                "dense_pool_size": timing.get("dense_pool_size", 0),
+                "sparse_hit_count": timing.get("sparse_hit_count", 0),
+                "rerank_pair_count": timing.get("rerank_pair_count", 0),
+                "total_ms": round((perf_counter() - started) * 1000, 3),
+                "stages_ms": rounded_stages(timing),
+                "candidates": candidate_identities(results),
+            })
+        return results
+
+    def _retrieve(
+        self, query: str, top_k: int, *,
+        document_ids: tuple[str, ...], eligible: np.ndarray | None, timing: dict[str, Any],
+    ) -> list[dict[str, Any]]:
         if top_k <= 0:
             return []
+        lock_started = perf_counter()
         with self.model_lock:
+            embed_started = perf_counter()
             query_vector = np.asarray(self.embedder.embed_query(query), dtype=np.float32)
+        dense_started = perf_counter()
+        timing["embedding_lock_wait_ms"] = (embed_started - lock_started) * 1000
+        timing["query_embedding_ms"] = (dense_started - embed_started) * 1000
         norm = np.linalg.norm(query_vector)
         if not np.isfinite(norm) or norm == 0:
             raise ValueError("The query embedding must be finite and nonzero")
@@ -106,6 +162,8 @@ class FrozenDenseRetriever:
         else:
             positions = np.flatnonzero(scope)
             scores = self.vectors[positions] @ query_vector
+        analysis_started = perf_counter()
+        timing["dense_search_ms"] = (analysis_started - dense_started) * 1000
         ranker = self.statement_ranker if document_ids else None
         wanted = ranker.requirements(query) if ranker is not None else frozenset()
         topics = {metric.metric_id for metric in ranker.extractor.extract(query).metrics} if ranker is not None else set()
@@ -123,11 +181,17 @@ class FrozenDenseRetriever:
             pool_size = max(top_k, HYBRID_DENSE_CANDIDATES)
         else:
             pool_size = max(top_k, STATEMENT_CANDIDATE_POOL) if wanted or specialized_lookup else top_k
+        sort_started = perf_counter()
+        timing["query_analysis_ms"] = (sort_started - analysis_started) * 1000
         local_order = [int(position) for position in np.argsort(-scores, kind="stable")[:pool_size]
                        if np.isfinite(scores[position])]
         order = local_order if positions is None else [int(positions[position]) for position in local_order]
         dense_scores = dict(zip(order, scores[local_order], strict=True))
+        branch_started = perf_counter()
+        timing["dense_search_ms"] += (branch_started - sort_started) * 1000
+        timing["dense_pool_size"] = len(order)
         if ranker is not None and bound_lookup:
+            timing["branch"] = "bound_disclosure"
             from src.decision.filing_bounds import filing_customer_bounds
             from src.ingestion.chunker import count_tokens
 
@@ -150,6 +214,7 @@ class FrozenDenseRetriever:
                 if any(bound.period in requirements.periods for bound in filing_customer_bounds(source, aliases)):
                     matched_pages[position] = source
             order.sort(key=lambda position: position not in matched_pages)
+            timing["disclosure_scan_ms"] = (perf_counter() - branch_started) * 1000
             return [
                 {**self.chunks[position], "text": matched_pages[position], "token_count": count_tokens(matched_pages[position]),
                  "score": float(dense_scores[position]),
@@ -159,13 +224,16 @@ class FrozenDenseRetriever:
                 for position in order[:top_k]
             ]
         if (is_hybrid or use_reranker) and not specialized_lookup:
+            timing["branch"] = "policy_candidates"
             return self._rank_policy_candidates(
                 query, top_k, order, dense_scores, query_vector, scope,
                 document_ids=document_ids, wanted=wanted,
-                use_hybrid=is_hybrid, use_reranker=use_reranker,
+                use_hybrid=is_hybrid, use_reranker=use_reranker, timing=timing,
             )
         if ranker is not None and wanted:
             ranked = sorted(order, key=lambda position: -ranker.priority(self.chunks[position], wanted))
+            timing["statement_rank_ms"] = (perf_counter() - branch_started) * 1000
+            timing["branch"] = "statement_slot_rank"
             if ranked[:top_k] != order[:top_k]:
                 return [
                     {**self.chunks[position], "score": float(len(ranked) - rank), "score_kind": "rank",
@@ -186,7 +254,11 @@ class FrozenDenseRetriever:
                                for kind, names in filing_segment_disclosures(chunk["text"], aliases))
                 return bool(filing_industry_relations(chunk["text"], aliases))
 
+            disclosure_started = perf_counter()
             order = sorted(order, key=lambda position: not explicit_disclosure(position))
+            timing["disclosure_scan_ms"] = (perf_counter() - disclosure_started) * 1000
+            timing["branch"] = "disclosure_order"
+        timing.setdefault("branch", "dense")
         return [
             {**self.chunks[position], "score": float(dense_scores[position]), "score_kind": "dense"}
             for position in order[:top_k]
@@ -205,10 +277,14 @@ class FrozenDenseRetriever:
         wanted: frozenset[tuple[str, str | None]],
         use_hybrid: bool,
         use_reranker: bool,
+        timing: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
+        timing = {} if timing is None else timing
         candidates = list(dense_order[:HYBRID_DENSE_CANDIDATES])
         channel_scores: dict[int, float] = {}
+        sparse_hits: list[dict[str, Any]] = []
         if use_hybrid:
+            scope_started = perf_counter()
             eligible_ids = None
             if scope is not None:
                 eligible_ids = frozenset(
@@ -217,12 +293,18 @@ class FrozenDenseRetriever:
             sparse_index = self.sparse_index
             if sparse_index is None:
                 raise RuntimeError("The selected hybrid retrieval policy has no verified FTS5 sidecar")
+            search_started = perf_counter()
+            timing["sparse_scope_ms"] = (search_started - scope_started) * 1000
             sparse_hits = sparse_index.search(
                 query,
                 document_ids=document_ids,
                 eligible_chunk_ids=eligible_ids,
                 top_k=HYBRID_SPARSE_CANDIDATES,
             )
+            timing["sparse_search_ms"] = (perf_counter() - search_started) * 1000
+            timing["sparse_hit_count"] = len(sparse_hits)
+        fusion_started = perf_counter()
+        if use_hybrid:
             for hit in sparse_hits:
                 position = self._position_by_chunk_id[hit["chunk_id"]]
                 channel_scores[position] = float(hit["score"])
@@ -259,14 +341,20 @@ class FrozenDenseRetriever:
         candidates.sort(key=lambda position: (-priorities[position], -fused_scores[position],
                                               self.chunks[position]["chunk_id"]))
         reranker_scores: dict[int, float] = {}
+        timing["fusion_ms"] = (perf_counter() - fusion_started) * 1000
         if use_reranker and candidates:
             reranked = candidates[:RERANK_POOL_SIZE]
             pairs = [(query, str(self.chunks[position].get("text", ""))) for position in reranked]
             reranker = self.reranker
             if reranker is None:
                 raise RuntimeError("The selected retrieval policy has no pinned Cross-Encoder")
+            timing["rerank_pair_count"] = len(pairs)
+            rerank_lock_started = perf_counter()
             with self.model_lock:
+                rerank_started = perf_counter()
                 scores = reranker.predict(pairs, batch_size=4)
+            timing["cross_encoder_lock_wait_ms"] = (rerank_started - rerank_lock_started) * 1000
+            timing["cross_encoder_ms"] = (perf_counter() - rerank_started) * 1000
             score_values = np.asarray(scores, dtype=np.float64).reshape(-1)
             if len(score_values) != len(reranked) or not np.all(np.isfinite(score_values)):
                 raise ValueError("The pinned Cross-Encoder returned invalid candidate scores")

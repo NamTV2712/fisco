@@ -5,6 +5,7 @@ from scripts.run_d8_retrieval_ablation import (
     _merged_pages,
     _ndcg,
     _percentile,
+    _stage_latency_summary,
 )
 
 
@@ -60,3 +61,17 @@ def test_retrieval_called_population_requires_identical_route_execution():
 
     with pytest.raises(ValueError, match="different retrieval-called populations"):
         _comparison_case_ids(baseline, challenger, "retrieval_called")
+
+
+def test_stage_latency_summary_reports_per_stage_percentiles():
+    tasks = [
+        {"stages_ms": {"query_embedding_ms": 10.0, "dense_search_ms": 2.0, "sparse_search_ms": 5.0}},
+        {"stages_ms": {"query_embedding_ms": 20.0, "dense_search_ms": 4.0, "sparse_search_ms": 15.0}},
+        {"stages_ms": {"query_embedding_ms": 30.0, "dense_search_ms": 6.0}},
+    ]
+
+    summary = _stage_latency_summary(tasks)
+
+    assert summary["query_embedding_ms"] == {"count": 3, "p50_ms": 20.0, "p95_ms": 30.0, "mean_ms": 20.0}
+    assert summary["sparse_search_ms"] == {"count": 2, "p50_ms": 5.0, "p95_ms": 15.0, "mean_ms": 10.0}
+    assert "cross_encoder_ms" not in summary

@@ -20,6 +20,9 @@ from src.retrieval.canonical_json import canonical_json_bytes, canonical_sha256,
 from src.retrieval.frozen_dense import (
     CROSS_ENCODER_MODEL, CROSS_ENCODER_REVISION, RETRIEVAL_POLICIES,
 )
+from src.retrieval.retrieval_timing import (
+    STAGE_KEYS, TIMING_SCHEMA, WARMUP_QUERY, RetrievalTimingRecorder,
+)
 from src.runtime.application import answer_question
 
 
@@ -305,9 +308,35 @@ def _read_checkpoint(path: Path, manifest: dict, questions: list[dict]) -> tuple
     return completed, saw_complete
 
 
+def _stage_trace_summary(traces: list) -> list[dict]:
+    return [
+        {
+            "stage": trace.stage,
+            "status": str(trace.status),
+            "duration_ms": round((trace.end_time - trace.start_time).total_seconds() * 1000, 3),
+            "tool_calls": trace.tool_calls,
+            "retrieval_calls": trace.retrieval_calls,
+            "llm_calls": trace.llm_calls,
+        }
+        for trace in traces
+    ]
+
+
+def _retriever_stage_totals(calls: list[dict]) -> dict[str, float]:
+    totals: dict[str, float] = {}
+    for key in STAGE_KEYS:
+        values = [float(call["stages_ms"][key]) for call in calls if key in (call.get("stages_ms") or {})]
+        if values:
+            totals[key] = round(sum(values), 3)
+    return totals
+
+
 def _predict(args) -> None:
     bundle = args.bundle.resolve()
     questions = _read_questions(args.questions)
+    timing_output: Path | None = getattr(args, "timing_output", None)
+    if timing_output is not None and timing_output.exists():
+        raise FileExistsError(f"Refusing to overwrite timing receipt: {timing_output}")
     generator, provider_limits, translator = _provider(args)
     manifest = _manifest(
         bundle, args.questions, args.retrieval_policy,
@@ -325,8 +354,12 @@ def _predict(args) -> None:
     if args.output.exists():
         completed, finished = _read_checkpoint(args.output, manifest, questions)
         if finished:
+            if timing_output is not None:
+                raise ValueError("--timing-output requires a fresh prediction output path")
             print(f"Existing complete receipt: {args.output}")
             return
+        if timing_output is not None and completed:
+            raise ValueError("--timing-output cannot be combined with a partial prediction checkpoint")
     if args.workspace_kind == "sec":
         from src.runtime.filing_bundle import load_filing_runtime
 
@@ -344,54 +377,144 @@ def _predict(args) -> None:
             p1_run=args.p1_run, statement_pages=args.statement_pages, threads=args.threads,
             retrieval_sidecar_dir=args.retrieval_sidecar_dir,
         )
+    retriever = getattr(getattr(runtime, "graph", None), "retriever", None)
+    recorder: RetrievalTimingRecorder | None = None
+    warmup_ms: float | None = None
+    if timing_output is not None and retriever is not None and hasattr(retriever, "timing_recorder"):
+        warmup_started = perf_counter()
+        if hasattr(retriever, "retrieve"):
+            retriever.retrieve(WARMUP_QUERY, top_k=1)
+        warmup_ms = round((perf_counter() - warmup_started) * 1000, 3)
+        recorder = RetrievalTimingRecorder()
+        retriever.timing_recorder = recorder
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if not args.output.exists():
         with args.output.open("xb") as stream:
             stream.write(canonical_json_bytes(manifest) + b"\n")
             stream.flush()
             os.fsync(stream.fileno())
+    timing_stream = None
+    timing_digest = hashlib.sha256()
+    timing_case_ids: list[str] = []
+    timing_retrieval_total = 0
+    timing_tool_total = 0
+    if timing_output is not None:
+        timing_output.parent.mkdir(parents=True, exist_ok=True)
+        timing_stream = timing_output.open("xb")
+        timing_manifest = {
+            **manifest,
+            "type": "manifest",
+            "schema": TIMING_SCHEMA,
+            "predictions_file": str(args.output.resolve()),
+            "warmup_ms": warmup_ms,
+        }
+        timing_stream.write(canonical_json_bytes(timing_manifest) + b"\n")
+        timing_stream.flush()
+        os.fsync(timing_stream.fileno())
 
-    with args.output.open("ab") as stream:
-        for row in questions:
-            if row["case_id"] in completed:
-                continue
-            usage_before = _usage_snapshot(runtime, translator)
-            started = perf_counter()
-            execution = answer_question(
-                runtime, row["question"], language=row.get("language", "auto"),
-                mode=row.get("mode", "auto"), translator=translator,
-            )
-            prediction = {
-                "type": "prediction",
-                "case_id": row["case_id"],
-                "question": row["question"],
-                "language": row.get("language", "auto"),
-                "answer": public_result(execution),
-                "provider_usage": _usage_delta(usage_before, _usage_snapshot(runtime, translator)),
-                "wall_time_ms": round((perf_counter() - started) * 1000, 3),
+    try:
+        with args.output.open("ab") as stream:
+            for row in questions:
+                if row["case_id"] in completed:
+                    continue
+                usage_before = _usage_snapshot(runtime, translator)
+                stage_traces: list = []
+                if recorder is not None:
+                    recorder.drain()
+                started = perf_counter()
+                execution = answer_question(
+                    runtime, row["question"], language=row.get("language", "auto"),
+                    mode=row.get("mode", "auto"), translator=translator,
+                    on_stage_trace=stage_traces.append if timing_stream is not None else None,
+                )
+                wall_time_ms = round((perf_counter() - started) * 1000, 3)
+                drained_calls = recorder.drain() if recorder is not None else []
+                provider_delta = _usage_delta(usage_before, _usage_snapshot(runtime, translator))
+                public_answer = public_result(execution)
+                prediction = {
+                    "type": "prediction",
+                    "case_id": row["case_id"],
+                    "question": row["question"],
+                    "language": row.get("language", "auto"),
+                    "answer": public_answer,
+                    "provider_usage": provider_delta,
+                    "wall_time_ms": wall_time_ms,
+                }
+                prediction["answer_sha256"] = canonical_sha256(prediction["answer"])
+                prediction["prediction_sha256"] = _prediction_digest(prediction)
+                stream.write(canonical_json_bytes(prediction) + b"\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+                completed.add(row["case_id"])
+                if timing_stream is not None:
+                    retrieve_calls = [call for call in drained_calls if call.get("method") == "retrieve"]
+                    direct_calls = [call for call in drained_calls if call.get("method") == "retrieve_statement_candidates"]
+                    usage = public_answer.get("usage") or {}
+                    case_retrieval_calls = int(usage.get("retrieval_calls", 0))
+                    case_tool_calls = int(usage.get("tool_calls", 0))
+                    timing_retrieval_total += case_retrieval_calls
+                    timing_tool_total += case_tool_calls
+                    timing_record = {
+                        "type": "timing",
+                        "case_id": row["case_id"],
+                        "route": public_answer.get("route"),
+                        "status": public_answer.get("status"),
+                        "source_capability": public_answer.get("source_capability"),
+                        "wall_time_ms": wall_time_ms,
+                        "graph_wall_time_ms": round(float(usage.get("wall_time_ms", 0.0)), 3),
+                        "retrieval_calls": case_retrieval_calls,
+                        "tool_calls": case_tool_calls,
+                        "llm_calls": int(usage.get("llm_calls", 0)),
+                        "provider_calls": int(provider_delta.get("provider_calls", 0)),
+                        "translation_calls": int(provider_delta.get("translation_calls", 0)),
+                        "stage_traces": _stage_trace_summary(stage_traces),
+                        "retriever_call_count": len(retrieve_calls),
+                        "direct_statement_call_count": len(direct_calls),
+                        "retriever_total_ms": round(sum(float(call["total_ms"]) for call in retrieve_calls), 3),
+                        "direct_statement_total_ms": round(sum(float(call["total_ms"]) for call in direct_calls), 3),
+                        "retriever_stage_totals_ms": _retriever_stage_totals(retrieve_calls),
+                        "retriever_calls": drained_calls,
+                    }
+                    payload = canonical_json_bytes(timing_record) + b"\n"
+                    timing_stream.write(payload)
+                    timing_stream.flush()
+                    os.fsync(timing_stream.fileno())
+                    timing_digest.update(payload)
+                    timing_case_ids.append(row["case_id"])
+            if completed != {row["case_id"] for row in questions}:
+                raise ValueError("Prediction run ended without covering every question")
+            records = [
+                json.loads(line) for line in args.output.read_text(encoding="utf-8").splitlines()[1:]
+                if line.strip() and json.loads(line).get("type") == "prediction"
+            ]
+            records_sha = hashlib.sha256(b"".join(canonical_json_bytes(row) + b"\n" for row in records)).hexdigest()
+            complete = {
+                "type": "complete",
+                "case_count": len(completed),
+                "case_ids_sha256": canonical_sha256(sorted(completed)),
+                "prediction_records_sha256": f"sha256:{records_sha}",
             }
-            prediction["answer_sha256"] = canonical_sha256(prediction["answer"])
-            prediction["prediction_sha256"] = _prediction_digest(prediction)
-            stream.write(canonical_json_bytes(prediction) + b"\n")
+            stream.write(canonical_json_bytes(complete) + b"\n")
             stream.flush()
             os.fsync(stream.fileno())
-            completed.add(row["case_id"])
-        if completed != {row["case_id"] for row in questions}:
-            raise ValueError("Prediction run ended without covering every question")
-        records = [
-            json.loads(line) for line in args.output.read_text(encoding="utf-8").splitlines()[1:]
-            if line.strip() and json.loads(line).get("type") == "prediction"
-        ]
-        records_sha = hashlib.sha256(b"".join(canonical_json_bytes(row) + b"\n" for row in records)).hexdigest()
-        complete = {
-            "type": "complete",
-            "case_count": len(completed),
-            "case_ids_sha256": canonical_sha256(sorted(completed)),
-            "prediction_records_sha256": f"sha256:{records_sha}",
-        }
-        stream.write(canonical_json_bytes(complete) + b"\n")
-        stream.flush()
-        os.fsync(stream.fileno())
+        if timing_stream is not None:
+            timing_complete = {
+                "type": "complete",
+                "case_count": len(timing_case_ids),
+                "case_ids_sha256": canonical_sha256(sorted(timing_case_ids)),
+                "timing_records_sha256": f"sha256:{timing_digest.hexdigest()}",
+                "prediction_sha256": sha256_file(args.output),
+                "retrieval_call_total": timing_retrieval_total,
+                "tool_call_total": timing_tool_total,
+            }
+            timing_stream.write(canonical_json_bytes(timing_complete) + b"\n")
+            timing_stream.flush()
+            os.fsync(timing_stream.fileno())
+    finally:
+        if timing_stream is not None:
+            timing_stream.close()
+        if recorder is not None and retriever is not None:
+            retriever.timing_recorder = None
 
 
 def _score(args) -> None:
@@ -528,9 +651,20 @@ def _score_public_replay(args) -> None:
         # zero-based physical page indices, matching PDF ingestion.
         observed = _zero_based_public_source_pages(result.get("sources", []))
         hits = gold & observed
+        usage = result.get("usage") or {}
+        retrieval_calls = int(usage.get("retrieval_calls", 0))
+        tool_calls = int(usage.get("tool_calls", 0))
+        route = result.get("route")
+        route_eligible = route != "UNSUPPORTED"
+        retriever_invoked = retrieval_calls > 0
         row = {
             "case_id": case_id,
             "split": label["split"],
+            "route": route,
+            "route_eligible": route_eligible,
+            "retrieval_calls": retrieval_calls,
+            "tool_calls": tool_calls,
+            "retriever_invoked": retriever_invoked,
             "status": result["status"],
             "released": result["status"] in {"VERIFIED", "PARTIAL"},
             "numeric_scored": scored["scored"],
@@ -553,6 +687,10 @@ def _score_public_replay(args) -> None:
         details[case_id] = row
         grouped["overall"].append(row)
         grouped.setdefault(label["split"], []).append(row)
+        if route_eligible:
+            grouped.setdefault("route_eligible", []).append(row)
+        if retriever_invoked:
+            grouped.setdefault("retriever_invoked", []).append(row)
 
     def aggregate(rows: list[dict]) -> dict:
         numeric = [row for row in rows if row["numeric_scored"]]
@@ -563,8 +701,12 @@ def _score_public_replay(args) -> None:
             status_counts[row["status"]] = status_counts.get(row["status"], 0) + 1
         return {
             "case_count": len(rows),
+            "route_eligible_count": sum(bool(row["route_eligible"]) for row in rows),
+            "retriever_invoked_count": sum(bool(row["retriever_invoked"]) for row in rows),
+            "retrieval_call_total": sum(int(row["retrieval_calls"]) for row in rows),
+            "tool_call_total": sum(int(row["tool_calls"]) for row in rows),
             "status_counts": status_counts,
-            "answer_coverage": sum(row["released"] for row in rows) / len(rows),
+            "answer_coverage": sum(row["released"] for row in rows) / len(rows) if rows else 0.0,
             "legacy_numeric_exact": {
                 "numerator": sum(row["numeric_exact"] is True for row in numeric),
                 "denominator": len(numeric),
@@ -592,16 +734,18 @@ def _score_public_replay(args) -> None:
                           / sum(row["released"] for row in requested_unit_numeric)
                           if any(row["released"] for row in requested_unit_numeric) else None),
             },
-            "final_source_gold_page_recall": sum(row["gold_evidence_page_recall"] or 0 for row in rows) / len(rows),
+            "final_source_gold_page_recall": (
+                sum(row["gold_evidence_page_recall"] or 0 for row in rows) / len(rows) if rows else 0.0
+            ),
             "all_gold_evidence_pages_present": sum(row["all_gold_evidence_pages_present"] for row in rows),
             "latency_ms": {
-                "p50": times[(len(times) - 1) // 2],
-                "p95": times[max(0, int(len(times) * 0.95 + 0.999999) - 1)],
+                "p50": times[(len(times) - 1) // 2] if times else None,
+                "p95": times[max(0, int(len(times) * 0.95 + 0.999999) - 1)] if times else None,
             },
         }
 
     score = {
-        "schema": "filingscope-financebench-public-replay-v3",
+        "schema": "filingscope-financebench-public-replay-v4",
         "prediction_sha256": sha256_file(args.predictions),
         "prediction_manifest": manifest,
         "labels_sha256": sha256_file(labels_path),
@@ -619,7 +763,7 @@ def _score_public_replay(args) -> None:
 
 def _report(args) -> None:
     scored = json.loads(args.score.read_bytes())
-    if scored.get("schema") == "filingscope-financebench-public-replay-v1":
+    if str(scored.get("schema", "")).startswith("filingscope-financebench-public-replay-v"):
         groups = scored["groups"]
         lines = [
             "# FilingScope FinanceBench public replay",
@@ -633,7 +777,7 @@ def _report(args) -> None:
             "| Split | Cases | Status counts | Numeric exact | Answer coverage | Final source gold-page recall | p50 / p95 ms |",
             "| --- | ---: | --- | ---: | ---: | ---: | ---: |",
         ]
-        for name in ("development", "validation", "held_out", "overall"):
+        for name in ("development", "validation", "held_out", "overall", "route_eligible", "retriever_invoked"):
             if name not in groups:
                 continue
             group = groups[name]
@@ -716,6 +860,10 @@ def main() -> None:
     predict.add_argument("--statement-pages", type=Path)
     predict.add_argument("--threads", type=int, default=6)
     predict.add_argument("--max-correction-passes", type=int, choices=(0, 1), default=1)
+    predict.add_argument(
+        "--timing-output", type=Path,
+        help="Optional benchmark-only JSONL receipt for per-stage graph and retriever timing",
+    )
     _add_provider_options(predict)
     score_answers = commands.add_parser("score", help="Score predictions against explicit claim adjudications")
     score_answers.add_argument("--predictions", type=Path, required=True)

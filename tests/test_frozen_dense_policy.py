@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from src.retrieval.frozen_dense import FrozenDenseRetriever
+from src.retrieval.retrieval_timing import RetrievalTimingRecorder
 
 
 class QueryEmbedder:
@@ -98,3 +99,46 @@ def test_empty_sparse_channel_preserves_dense_order_and_can_rerank_only_top_twen
     assert all(row["retrieval_method"] == "hybrid_fts5_cross_encoder" for row in results[:20])
     assert results[0]["cross_encoder_score"] == 20.0
     assert results[0]["score"] == 81.0
+
+
+@pytest.mark.parametrize("policy", [
+    "dense", "statement", "hybrid_statement", "statement_rerank", "hybrid_statement_rerank",
+])
+def test_timing_recorder_preserves_retrieval_ordering_and_records_stages(policy: str):
+    chunks, vectors = _rows([0.92, 0.85, 0.78, 0.65, 0.55])
+    sparse = FakeSparseIndex([
+        {"chunk_id": "chunk-02", "document_id": "D1", "score": -9.0},
+        {"chunk_id": "chunk-03", "document_id": "D2", "score": -4.0},
+    ])
+    cross_encoder = FakeCrossEncoder()
+    plain = FrozenDenseRetriever(
+        chunks, vectors, QueryEmbedder(), retrieval_policy=policy,
+        sparse_index=sparse if "hybrid" in policy else None,
+        reranker=cross_encoder if "rerank" in policy else None,
+    )
+    timed = FrozenDenseRetriever(
+        chunks, vectors, QueryEmbedder(), retrieval_policy=policy,
+        sparse_index=sparse if "hybrid" in policy else None,
+        reranker=cross_encoder if "rerank" in policy else None,
+    )
+    recorder = RetrievalTimingRecorder()
+    timed.timing_recorder = recorder
+
+    expected = plain.retrieve("revenue", top_k=4)
+    observed = timed.retrieve("revenue", top_k=4)
+    calls = recorder.drain()
+
+    assert observed == expected
+    assert len(calls) == 1
+    assert calls[0]["method"] == "retrieve"
+    assert calls[0]["retrieval_policy"] == policy
+    assert "text" not in calls[0]
+    stages = calls[0]["stages_ms"]
+    assert {"query_embedding_ms", "dense_search_ms"} <= set(stages)
+    if "hybrid" in policy:
+        assert {"sparse_scope_ms", "sparse_search_ms", "fusion_ms"} <= set(stages)
+        assert calls[0]["sparse_hit_count"] == 2
+    if "rerank" in policy:
+        assert {"cross_encoder_lock_wait_ms", "cross_encoder_ms"} <= set(stages)
+        assert calls[0]["rerank_pair_count"] == 5
+    assert recorder.drain() == []
