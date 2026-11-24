@@ -1,5 +1,11 @@
 # D8 Hybrid Retrieval and Cross-Encoder Results — 2026-11-23
 
+> **Update 2026-11-24:** This report remains the retrieval-only ablation.
+> A separate post-fix paired answer-level run is available in
+> [ASTRA_REVIEW_ANSWER_LEVEL_HYBRID_RERANK_2026-11-24.md](ASTRA_REVIEW_ANSWER_LEVEL_HYBRID_RERANK_2026-11-24.md).
+> The answer-level status and numeric results in this report describe the
+> earlier 2026-11-23 checkpoint.
+
 ## Decision
 
 Keep `statement` as the runtime default. The FTS5 `hybrid_statement` policy is implemented and available for evaluation, but it did not beat `statement` on the frozen FinanceBench development split. The pinned Cross-Encoder lowered ranking metrics and exceeded the retrieval latency gate by a wide margin. No challenger advances to validation.

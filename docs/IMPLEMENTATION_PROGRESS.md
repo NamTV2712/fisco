@@ -1,6 +1,6 @@
 # Implementation progress
 
-Updated: 2026-11-23<br>
+Updated: 2026-11-24<br>
 Branch: `main`<br>
 Remote: `origin` (`https://github.com/NamTV2712/filingscope.git`)<br>
 Deployment: none; explicitly out of scope
@@ -1143,4 +1143,47 @@ benchmark outputs remain under `.local/m0-financebench/` and
 - The full English decision package is
   [ASTRA_REVIEW_FOLLOWUP_2026-11-23.md](ASTRA_REVIEW_FOLLOWUP_2026-11-23.md).
   The `statement` default remains; Hybrid and Cross-Encoder answer-level arms
-  are not newly evaluated. PFGC remains sealed pending reviewer freeze.
+  had not yet been evaluated at the time of this entry. The paired post-fix
+  answer-level run is recorded below. PFGC remains sealed pending reviewer freeze.
+
+## Post-fix answer-level Hybrid / Cross-Encoder replay — 2026-11-24
+
+- Paired D8 answer-policy runs are complete on the same 60-question
+  FinanceBench development split for `dense`, `statement`, `hybrid_statement`,
+  `statement_rerank`, and `hybrid_statement_rerank`, using Groq
+  `openai/gpt-oss-120b`. The current code revision is `891f4e6` and all five
+  receipts share the same source fingerprint, question hash, and runtime
+  workspace hash.
+- The first answer-level comparison found a verified but nonresponsive answer:
+  the question asked for the Pfizer geographic region with the largest
+  revenue decline, while four policies returned the consolidated Pfizer
+  decline. The verifier checked the extracted numeric requirements but the
+  parser had dropped the geographic dimension. Commit `891f4e6` extends the
+  existing geographic-scope guard. The shared-runtime smoke now returns
+  `UNSUPPORTED` before retrieval with zero provider calls. The geography
+  feature itself remains unimplemented.
+- After the fix, all policies produce 9 `VERIFIED`, 17 `ABSTAIN`, and 34
+  `UNSUPPORTED` cases. Legacy numeric exact is 0/39 for every arm and
+  requested-unit numeric exact is 2/39. Hybrid raises final-source gold-page
+  recall from 0.2583 to 0.2917 across all 60 cases and complete page coverage
+  from 15 to 17 cases, but answer coverage and numeric exactness do not change.
+  Its warm request p95 is 224 ms versus 154 ms for `statement`. Cross-Encoder
+  policies reach 2,046 ms and 1,760 ms p95. Their paired issuer-cluster
+  intervals are wide; no answer-quality gain is demonstrated.
+- JEV is not the cause: all five arms have identical route outcomes and 34
+  pre-retrieval `UNSUPPORTED` cases. After the geographic fix, their reason
+  counts are 25 `metric_not_recognized`, six
+  `operation_missing_required_period_scope`, two
+  `percentage_requires_one_entity_and_period`, and one
+  `geographic_revenue_scope_not_supported`.
+- Regression validation: financial normalization **20 passed**, Ruff passed,
+  `scripts.run_offline_checks` **743 passed, 6 skipped**, deterministic
+  claim/citation metrics **1.0 / 1.0**. Graphify refreshed with no semantic
+  calls. The contained code change is committed as `891f4e6`.
+- Keep `statement` as default and Hybrid/Cross-Encoder evaluation-only pending
+  Astra's decision. Full metrics, issuer-cluster intervals, per-case effects,
+  prediction/score hashes, and requested decisions are in
+  [ASTRA_REVIEW_ANSWER_LEVEL_HYBRID_RERANK_2026-11-24.md](ASTRA_REVIEW_ANSWER_LEVEL_HYBRID_RERANK_2026-11-24.md).
+- PFGC final data remains sealed. Reviewer freeze of the 10 bilingual intents,
+  independent acceptance, clean-host Windows rehearsal, and four bilingual UI
+  flows remain open.

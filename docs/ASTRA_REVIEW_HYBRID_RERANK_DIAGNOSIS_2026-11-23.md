@@ -1,5 +1,12 @@
 # Astra Review Request — Hybrid Search, Cross-Encoder, and Route Attribution
 
+> **Update 2026-11-24:** The post-fix paired answer-level comparison is now
+> complete. See
+> [ASTRA_REVIEW_ANSWER_LEVEL_HYBRID_RERANK_2026-11-24.md](ASTRA_REVIEW_ANSWER_LEVEL_HYBRID_RERANK_2026-11-24.md)
+> for current answer coverage, citation-page effects, latency, the confirmed
+> geographic-scope overrelease, and its fix. This document preserves the
+> 2026-11-23 retrieval-only diagnosis.
+
 **Date:** 2026-11-23
 
 **Purpose:** Give GPT-6.2 Astra an evidence-based handoff to verify the retrieval findings, investigate the remaining defects, and choose the next implementation path.

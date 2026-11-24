@@ -4,6 +4,12 @@
 **Purpose:** Record completed fixes, a fresh FinanceBench development replay, and newly verified issues that need a technical decision.
 **Prior retrieval diagnosis:** [Hybrid, Cross-Encoder, and route attribution](ASTRA_REVIEW_HYBRID_RERANK_DIAGNOSIS_2026-11-23.md).
 
+> **Update 2026-11-24:** The paired answer-level run and geographic-scope
+> overrelease fix are recorded in
+> [ASTRA_REVIEW_ANSWER_LEVEL_HYBRID_RERANK_2026-11-24.md](ASTRA_REVIEW_ANSWER_LEVEL_HYBRID_RERANK_2026-11-24.md).
+> This document preserves the evidence available on 2026-11-23; statements
+> below that no answer-level policy comparison had run are historical.
+
 ## Executive summary
 
 Three changes are now on `main`:
