@@ -229,6 +229,7 @@ class FrozenDenseRetriever:
                 query, top_k, order, dense_scores, query_vector, scope,
                 document_ids=document_ids, wanted=wanted,
                 use_hybrid=is_hybrid, use_reranker=use_reranker, timing=timing,
+                has_eligible_mask=eligible is not None,
             )
         if ranker is not None and wanted:
             ranked = sorted(order, key=lambda position: -ranker.priority(self.chunks[position], wanted))
@@ -278,6 +279,7 @@ class FrozenDenseRetriever:
         use_hybrid: bool,
         use_reranker: bool,
         timing: dict[str, Any] | None = None,
+        has_eligible_mask: bool = True,
     ) -> list[dict[str, Any]]:
         timing = {} if timing is None else timing
         candidates = list(dense_order[:HYBRID_DENSE_CANDIDATES])
@@ -286,9 +288,9 @@ class FrozenDenseRetriever:
         if use_hybrid:
             scope_started = perf_counter()
             eligible_ids = None
-            if scope is not None:
+            if has_eligible_mask and scope is not None:
                 eligible_ids = frozenset(
-                    chunk["chunk_id"] for position, chunk in enumerate(self.chunks) if scope[position]
+                    self.chunks[int(position)]["chunk_id"] for position in np.flatnonzero(scope)
                 )
             sparse_index = self.sparse_index
             if sparse_index is None:

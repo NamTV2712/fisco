@@ -199,3 +199,78 @@ def test_tabular_row_labels_enforce_chunk_provenance_and_never_leak_across_chunk
     # BM25 row_label weighting ranks the balance-sheet chunk ahead of prose mentioning the same phrase.
     hits = sparse.search("Trade receivables net", document_ids=("DOC1",), top_k=3)
     assert hits[0]["chunk_id"] == "stmt-top"
+
+
+def test_sparse_rowid_range_pushdown_matches_unoptimized_for_contiguous_noncontiguous_and_multidoc(tmp_path: Path):
+    index_dir = tmp_path / "dense-index"
+    index_dir.mkdir()
+    # DOC_CONTIG is contiguous (rowids 1..2), DOC_SPLIT is non-contiguous (rowids 3 and 5), DOC_MID is contiguous (rowid 4).
+    chunks = [
+        {"chunk_id": "c-1", "document_id": "DOC_CONTIG", "doc_name": "DOC_CONTIG", "page_number": 0, "chunk_index": 0,
+         "section": "document", "text": "Operating income and revenue increased sharply."},
+        {"chunk_id": "c-2", "document_id": "DOC_CONTIG", "doc_name": "DOC_CONTIG", "page_number": 1, "chunk_index": 0,
+         "section": "document", "text": "Operating income margin remained stable."},
+        {"chunk_id": "s-1", "document_id": "DOC_SPLIT", "doc_name": "DOC_SPLIT", "page_number": 0, "chunk_index": 0,
+         "section": "document", "text": "Operating income and revenue declined."},
+        {"chunk_id": "m-1", "document_id": "DOC_MID", "doc_name": "DOC_MID", "page_number": 0, "chunk_index": 0,
+         "section": "document", "text": "Operating income and revenue were flat."},
+        {"chunk_id": "s-2", "document_id": "DOC_SPLIT", "doc_name": "DOC_SPLIT", "page_number": 1, "chunk_index": 0,
+         "section": "document", "text": "Operating income recovered in the fourth quarter."},
+    ]
+    chunks_sha = _write_jsonl(index_dir / "corpus_chunks.jsonl", chunks)
+    fingerprint = corpus_fingerprint(chunks)
+    (index_dir / "index_manifest.json").write_text(json.dumps({
+        "index_id": "range-index", "corpus_fingerprint": fingerprint, "point_count": len(chunks),
+    }), encoding="utf-8")
+    pages_path = tmp_path / "pages.jsonl"
+    pages_sha = _write_jsonl(pages_path, [
+        {"doc_name": c["doc_name"], "page_number": c["page_number"], "text": c["text"]} for c in chunks
+    ])
+    output_dir = tmp_path / "sparse-index"
+    build_sparse_sidecar(index_dir, pages_path, output_dir)
+    sparse = SparseFts5Index(
+        output_dir, index_id="range-index", corpus_fingerprint_value=fingerprint,
+        chunks_sha256=chunks_sha, pages_sha256=pages_sha,
+    )
+    assert sparse._contiguous_ranges == {"DOC_CONTIG": (1, 2), "DOC_MID": (4, 4)}
+    assert "DOC_SPLIT" not in sparse._contiguous_ranges
+
+    def baseline_search(query: str, doc_ids: tuple[str, ...], eligible: frozenset[str] | None = None, top_k: int = 10):
+        with sqlite3.connect(sparse.database.as_uri() + "?mode=ro&immutable=1", uri=True) as conn:
+            conn.row_factory = sqlite3.Row
+            from src.retrieval.sparse_fts5 import _fts_query
+
+            match = _fts_query(query)
+            placeholders = ",".join("?" for _ in doc_ids)
+            sql = (
+                "SELECT meta.chunk_id, meta.document_id, bm25(search, 3.0, 2.0, 1.0) AS score "
+                "FROM search JOIN chunk_meta AS meta ON meta.rowid = search.rowid "
+                f"WHERE search MATCH ? AND meta.document_id IN ({placeholders}) "
+                "ORDER BY score ASC, meta.chunk_id ASC"
+            )
+            out = []
+            for row in conn.execute(sql, [match, *doc_ids]):
+                if eligible is not None and row["chunk_id"] not in eligible:
+                    continue
+                out.append(dict(row))
+                if len(out) == top_k:
+                    break
+            return out
+
+    for scope in (
+        ("DOC_CONTIG",),
+        ("DOC_CONTIG", "DOC_MID"),
+        ("DOC_SPLIT",),
+        ("DOC_CONTIG", "DOC_SPLIT"),
+        ("DOC_UNKNOWN",),
+        ("DOC_CONTIG", "DOC_UNKNOWN"),
+    ):
+        assert sparse.search("operating income revenue", document_ids=scope, top_k=5) == baseline_search(
+            "operating income revenue", scope, top_k=5,
+        )
+    # Eligible filter still applied BEFORE top_k limit.
+    assert sparse.search(
+        "operating income", document_ids=("DOC_CONTIG",), eligible_chunk_ids=frozenset({"c-2"}), top_k=1,
+    ) == baseline_search(
+        "operating income", ("DOC_CONTIG",), eligible=frozenset({"c-2"}), top_k=1,
+    )

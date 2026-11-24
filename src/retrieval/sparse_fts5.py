@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -347,6 +348,38 @@ class SparseFts5Index:
         self.database = database
         self.manifest_sha256 = sha256_file(manifest_path)
         self.manifest = manifest
+        self._uri = self.database.as_uri() + "?mode=ro&immutable=1"
+        self._local = threading.local()
+        self._known_documents: frozenset[str]
+        self._document_bounds: dict[str, tuple[int, int]]
+        self._contiguous_ranges: dict[str, tuple[int, int]]
+        self._known_documents, self._document_bounds, self._contiguous_ranges = self._load_document_ranges()
+
+    def _connection(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "connection", None)
+        if conn is None:
+            conn = sqlite3.connect(self._uri, uri=True)
+            conn.row_factory = sqlite3.Row
+            self._local.connection = conn
+        return conn
+
+    def _load_document_ranges(self) -> tuple[frozenset[str], dict[str, tuple[int, int]], dict[str, tuple[int, int]]]:
+        conn = self._connection()
+        known: set[str] = set()
+        bounds: dict[str, tuple[int, int]] = {}
+        contiguous: dict[str, tuple[int, int]] = {}
+        rows = conn.execute(
+            "SELECT document_id, MIN(rowid) AS lo, MAX(rowid) AS hi, COUNT(*) AS cnt "
+            "FROM chunk_meta GROUP BY document_id",
+        )
+        for row in rows:
+            doc_id = str(row["document_id"])
+            lo, hi, cnt = int(row["lo"]), int(row["hi"]), int(row["cnt"])
+            known.add(doc_id)
+            bounds[doc_id] = (lo, hi)
+            if hi - lo + 1 == cnt:
+                contiguous[doc_id] = (lo, hi)
+        return frozenset(known), bounds, contiguous
 
     def search(
         self,
@@ -361,28 +394,51 @@ class SparseFts5Index:
         match = _fts_query(query)
         if not match:
             return []
-        scope = ""
-        parameters: list[Any] = [match]
-        if document_ids:
-            placeholders = ",".join("?" for _ in document_ids)
-            scope = f" AND meta.document_id IN ({placeholders})"
-            parameters.extend(document_ids)
-        query_sql = (
-            "SELECT meta.chunk_id, meta.document_id, bm25(search, 3.0, 2.0, 1.0) AS score "
-            "FROM search JOIN chunk_meta AS meta ON meta.rowid = search.rowid "
-            "WHERE search MATCH ?" + scope + " ORDER BY score ASC, meta.chunk_id ASC"
-        )
-        uri = self.database.as_uri() + "?mode=ro&immutable=1"
+        unique_docs = tuple(dict.fromkeys(document_ids))
+        if unique_docs:
+            present_docs = tuple(doc for doc in unique_docs if doc in self._known_documents)
+            if not present_docs:
+                return []
+        else:
+            present_docs = ()
+
+        conn = self._connection()
+        if present_docs:
+            # Always bound FTS5 posting-list traversal to the tightest proven
+            # [min_rowid, max_rowid] span covering the requested documents,
+            # while retaining exact meta.document_id filtering in SQLite.
+            lo = min(self._document_bounds[doc][0] for doc in present_docs)
+            hi = max(self._document_bounds[doc][1] for doc in present_docs)
+            if len(present_docs) == 1:
+                query_sql = (
+                    "SELECT meta.chunk_id, meta.document_id, bm25(search, 3.0, 2.0, 1.0) AS score "
+                    "FROM search JOIN chunk_meta AS meta ON meta.rowid = search.rowid "
+                    "WHERE search MATCH ? AND search.rowid BETWEEN ? AND ? AND meta.document_id = ? "
+                    "ORDER BY score ASC, meta.chunk_id ASC"
+                )
+                parameters: list[Any] = [match, lo, hi, present_docs[0]]
+            else:
+                placeholders = ",".join("?" for _ in present_docs)
+                query_sql = (
+                    "SELECT meta.chunk_id, meta.document_id, bm25(search, 3.0, 2.0, 1.0) AS score "
+                    "FROM search JOIN chunk_meta AS meta ON meta.rowid = search.rowid "
+                    f"WHERE search MATCH ? AND search.rowid BETWEEN ? AND ? AND meta.document_id IN ({placeholders}) "
+                    "ORDER BY score ASC, meta.chunk_id ASC"
+                )
+                parameters = [match, lo, hi, *present_docs]
+        else:
+            parameters = [match]
+            query_sql = (
+                "SELECT meta.chunk_id, meta.document_id, bm25(search, 3.0, 2.0, 1.0) AS score "
+                "FROM search JOIN chunk_meta AS meta ON meta.rowid = search.rowid "
+                "WHERE search MATCH ? ORDER BY score ASC, meta.chunk_id ASC"
+            )
+
         found: list[dict[str, Any]] = []
-        connection = sqlite3.connect(uri, uri=True)
-        try:
-            connection.row_factory = sqlite3.Row
-            for row in connection.execute(query_sql, parameters):
-                if eligible_chunk_ids is not None and row["chunk_id"] not in eligible_chunk_ids:
-                    continue
-                found.append(dict(row))
-                if len(found) == top_k:
-                    break
-        finally:
-            connection.close()
+        for row in conn.execute(query_sql, parameters):
+            if eligible_chunk_ids is not None and row["chunk_id"] not in eligible_chunk_ids:
+                continue
+            found.append(dict(row))
+            if len(found) == top_k:
+                break
         return found
