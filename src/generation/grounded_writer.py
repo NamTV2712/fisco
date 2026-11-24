@@ -239,6 +239,7 @@ def calculation_sentence(calculation: DerivedCalculation, citations: list[int], 
             period=calculation.fiscal_period or "",
             currency=calculation.currency,
             requested_scale=requirements.requested_scale if requirements is not None else None,
+            decimal_places=requirements.requested_decimal_places if requirements is not None else None,
             numerator_name=metrics.get(calculation.metric_id) if calculation.operation == "mean_annual_ratio" else None,
             denominator_name=metrics.get(calculation.denominator_metric_id or "") if calculation.operation == "mean_annual_ratio" else None,
         )

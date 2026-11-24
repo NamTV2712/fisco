@@ -19,6 +19,7 @@ from src.decision.filing_tables import DISCLOSURE_METRIC_IDS, disclosure_cell_ma
 from src.decision.financial_formulas import (
     COMPOUND_FORMULA_OPERATIONS,
     select_formula_cells,
+    select_inventory_turnover_cells,
     select_mean_annual_ratio_cells,
 )
 from src.decision.models import (
@@ -739,6 +740,10 @@ class EvidenceCoverageAnalyzer:
             if operation.operation == "mean_annual_ratio":
                 if select_mean_annual_ratio_cells(operation, findings, requirements.periods) is None:
                     gaps.append("mean_annual_ratio:incompatible_or_missing_operands")
+                continue
+            if operation.operation == "inventory_turnover":
+                if select_inventory_turnover_cells(operation, findings, requirements.periods) is None:
+                    gaps.append("inventory_turnover:incompatible_or_missing_operands")
                 continue
             if operation.operation in COMPOUND_FORMULA_OPERATIONS:
                 if select_formula_cells(operation, findings) is None:

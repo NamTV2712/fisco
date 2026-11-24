@@ -284,15 +284,28 @@ def _statement_lines(text: str):
 
 
 def _statement_heading(lines):
-    return next(
-        ((index, kind) for index, line in enumerate(islice(lines, 12)) if (kind := _statement_kind(line)) is not None),
-        None,
-    )
+    top = list(islice(lines, 16))
+    for index, line in enumerate(top):
+        if (kind := _statement_kind(line)) is not None:
+            return index, kind, line
+    # Handle PDFs where titles are split across 2-4 stacked lines (e.g., "CONSOLIDATED\nBALANCE\nSHEETS").
+    for start in range(min(len(top), 14)):
+        for span in (2, 3, 4):
+            end = start + span
+            if end > len(top):
+                break
+            chunk = top[start:end]
+            if any(len(part) > 45 for part in chunk):
+                continue
+            combined = " ".join(chunk)
+            if (kind := _statement_kind(combined)) is not None:
+                return end - 1, kind, combined
+    return None
 
 
 def statement_period_kind(text: str) -> PeriodKind | None:
     """Classify a physical page for lookup, without inspecting any cell."""
-    lines = list(islice(_statement_lines(text), 12))
+    lines = list(islice(_statement_lines(text), 16))
     heading = _statement_heading(lines)
     if heading is None or any(_GUARANTOR_SCOPE.search(line) for line in lines[:heading[0] + 1]):
         return None
@@ -519,11 +532,18 @@ def _balance_rows(body: list[str]) -> list[tuple[int, str, str]]:
     current_assets_complete = False
     assets_complete = False
     has_noncontrolling = any(_NONCONTROLLING_INTEREST.search(row) for row in body)
+    has_explicit_net_ppe = any(
+        re.match(r"^(?:property,\s*plant\s+and\s+equipment|property\s+and\s+equipment)\s*(?:,|[-–—])\s*net\b", row, re.I)
+        or re.search(r"\baccumulated\s+depreciation\b", row, re.I)
+        for row in body
+    )
     rows = []
     for index, row in enumerate(body):
         if _statement_kind(row) is not None:
             break
-        if re.fullmatch(r"current assets:?", row, re.I) and not assets_complete:
+        pair = f"{row} {body[index + 1]}" if index + 1 < len(body) else ""
+        quad = " ".join(body[index:index + 4]) if index + 3 < len(body) else ""
+        if (re.fullmatch(r"current assets:?", row, re.I) or re.fullmatch(r"current assets:?", pair, re.I)) and not assets_complete:
             current_assets = True
         elif re.match(r"^total current assets\s", row, re.I):
             current_assets = False
@@ -535,12 +555,23 @@ def _balance_rows(body: list[str]) -> list[tuple[int, str, str]]:
             r"(?:capitalization and |total )?liabilities(?: and (?:stockholders['’]? |shareholders['’]? )?(?:equity|deficit))?:?",
             row,
             re.I,
+        ) or re.fullmatch(
+            r"liabilities and (?:stockholders['’]? |shareholders['’]? )?(?:equity|deficit):?",
+            quad,
+            re.I,
         ):
             current_assets = False
             assets_complete = True
         label_text = re.sub(r"^(.+?) [–—] net ", r"\1, net ", row, flags=re.I).replace("’", "'")
         label_text = _RECEIVABLE_ALLOWANCES.sub("Accounts receivable, net", label_text)
         label_text = _ACCUMULATED_DEPRECIATION.sub(r"\1, net", label_text)
+        if not has_explicit_net_ppe:
+            label_text = re.sub(
+                r"^(property,\s*plant\s+and\s+equipment|property\s+and\s+equipment)(?=\s)",
+                r"\1, net",
+                label_text,
+                flags=re.I,
+            )
         match = _BALANCE_ROW.fullmatch(label_text)
         if match is None or not _VALUE_START.search(match[2]):
             continue
@@ -584,18 +615,31 @@ def parse_statement_columns(
     heading = _statement_heading(lines)
     if heading is None:
         return StatementParse(False)
-    title, kind = heading
-    if scoped_balance_sheet and (kind != PeriodKind.INSTANT or "consolidated" not in lines[title].casefold()):
+    title, kind, title_text = heading
+    if scoped_balance_sheet and (kind != PeriodKind.INSTANT or "consolidated" not in title_text.casefold()):
         return StatementParse(False)
     exact_balance_sheet = exact_balance_sheet and form == "10K" and kind == PeriodKind.INSTANT and not amended
     if any(_GUARANTOR_SCOPE.search(line) for line in lines[:title + 1]):
         return StatementParse(True, ambiguous_rows=(AmbiguousStatementRow(None, title, "nonregistrant_scope"),))
     header_index = None
     body_start = None
-    for index in range(title + 1, min(len(lines), title + 12)):
+    combined_header_line: str | None = None
+    for index in range(title + 1, min(len(lines), title + 14)):
         line = lines[index]
         if _period_header(line):
             header_index, body_start = index, index + 1
+            combined_header_line = None
+        elif header_index is None and _YEAR.fullmatch(line):
+            # Handle stacked column year lines (e.g. "2018\n2017")
+            year_run = [line]
+            end_idx = index
+            while end_idx + 1 < min(len(lines), title + 14) and _YEAR.fullmatch(lines[end_idx + 1]):
+                end_idx += 1
+                year_run.append(lines[end_idx])
+            if len(year_run) >= 2 and _period_header(" ".join(year_run)):
+                header_index, body_start = end_idx, end_idx + 1
+                combined_header_line = " ".join(year_run)
+                break
         elif header_index is not None:
             if _TABLE_SCALE.search(line) or re.fullmatch(r"\(unaudited\)", line, re.I):
                 body_start = index + 1
@@ -603,7 +647,12 @@ def parse_statement_columns(
                 break
     if header_index is None:
         return StatementParse(True, ambiguous_rows=(AmbiguousStatementRow(None, title, "period_header_missing"),))
-    header = lines[title + 1:header_index + 1]
+    if combined_header_line is not None:
+        # Collapse stacked year lines into the final header line so _column_periods sees all columns together.
+        year_count = len(combined_header_line.split())
+        header = [*lines[title + 1:header_index - year_count + 1], combined_header_line]
+    else:
+        header = lines[title + 1:header_index + 1]
     periods = _column_periods(
         header, kind=kind, fiscal_year=fiscal_year, quarter=quarter,
         confirmed_period_end=confirmed_period_end,
@@ -707,7 +756,7 @@ def parse_statement_columns(
                     metric, period.label, amount, "%" if percent else currency, scale if value_kind == "amount" else "units",
                     body[row_index], top, period, physical_rows[source_row] if scoped_balance_sheet else source_row,
                     column, value_kind, cell, restated,
-                    table_title=lines[title],
+                    table_title=title_text,
                     row_label=row_label,
                 ))
     return StatementParse(True, tuple(results), tuple(ambiguous))

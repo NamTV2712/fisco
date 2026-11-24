@@ -359,7 +359,7 @@ class ComplexityRouter:
             for operation in requirements.operations
         ):
             complexity = ComplexityClass.NUMERICAL
-            if entities == 1 and metrics <= 2 and periods <= 2:
+            if entities == 1 and metrics <= 2 and periods <= 2 and len(requirements.evidence) <= 2:
                 path = ExecutionPath.FAST
                 reason_codes.append("bounded_single_entity_calculation")
             else:

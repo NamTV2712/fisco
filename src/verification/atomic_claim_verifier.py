@@ -19,6 +19,7 @@ from src.decision.financial_formulas import (
     detect_compound_formula,
     formula_statement,
     select_formula_cells,
+    select_inventory_turnover_cells,
     select_mean_annual_ratio_cells,
 )
 from src.decision.models import CoverageStatus, EvidenceFact, MetricRequirement, QuestionRequirements
@@ -181,6 +182,11 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
             formula_op = formula_ops[0]
             if formula_op.operation == "mean_annual_ratio":
                 if re.search(r"\baverage\s+annual\b.+\bas\s+a\s+percentage\s+of\b", statement, re.I):
+                    return self._compound_formula_assessment(
+                        draft, question_requirements, formula_op, layer, cited_chunks, evidence_ids,
+                    )
+            elif formula_op.operation == "inventory_turnover":
+                if re.search(r"\binventory\s+turnover\s+ratio\s+was\b", statement, re.I):
                     return self._compound_formula_assessment(
                         draft, question_requirements, formula_op, layer, cited_chunks, evidence_ids,
                     )
@@ -500,6 +506,7 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
             CalculationOperation.EBITDA_LESS_CAPEX,
             CalculationOperation.WORKING_CAPITAL,
             CalculationOperation.MEAN_ANNUAL_RATIO,
+            CalculationOperation.INVENTORY_TURNOVER,
         }:
             return assessment.model_copy(update={"claim_type": "calculation"})
         if "disclosed_customer_relation_matches" in assessment.reason_codes:
@@ -630,11 +637,17 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
                 match = re.search(r"\bwas\s+(-?\d{1,12}(?:\.\d{1,4})?)%\s+from\b", statement, re.I)
                 if match and set(evidence_ids) == expected_ids:
                     reported_value = Decimal(match[1])
+                    precision = (
+                        requirements.requested_decimal_places
+                        if requirements.requested_decimal_places is not None
+                        else 2
+                    )
                     expected_sentence = formula_statement(
                         operation="mean_annual_ratio",
                         company=company,
                         result=reported_value,
                         period=period_label,
+                        decimal_places=requirements.requested_decimal_places,
                         numerator_name=metrics.get(operation.numerator_metric_id or ""),
                         denominator_name=metrics.get(operation.denominator_metric_id or ""),
                     )
@@ -654,6 +667,50 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
                             operands=tuple(operands),
                             reported_value=reported_value,
                             reported_kind="percent",
+                            rounding_precision=precision,
+                        ))
+        elif operation.operation == "inventory_turnover":
+            inv_cells = (
+                select_inventory_turnover_cells(operation, coverage.findings, requirements.periods)
+                if coverage.sufficient
+                else None
+            )
+            if inv_cells and len(requirements.entities) == 1:
+                cogs_cell, open_cell, close_cell = inv_cells
+                expected_ids = {cell.evidence_id for cell in inv_cells}
+                company = requirements.entities[0].canonical_name
+                earlier = open_cell.period or ""
+                later = cogs_cell.period or close_cell.period or ""
+                period_label = f"{later} (average inventory {earlier} to {later})"
+                match = re.search(r"\bwas\s+(-?\d{1,12}(?:\.\d{1,6})?)\s+for\b", statement, re.I)
+                if match and set(evidence_ids) == expected_ids:
+                    reported_value = Decimal(match[1])
+                    precision = (
+                        requirements.requested_decimal_places
+                        if requirements.requested_decimal_places is not None
+                        else 2
+                    )
+                    expected_sentence = formula_statement(
+                        operation="inventory_turnover",
+                        company=company,
+                        result=reported_value,
+                        period=period_label,
+                        decimal_places=requirements.requested_decimal_places,
+                    )
+                    if statement.casefold() == _text(expected_sentence).casefold():
+                        check = NumericalOperationVerifier().verify(CalculationRequest(
+                            operation=CalculationOperation.INVENTORY_TURNOVER,
+                            operands=tuple(
+                                CalculationOperand(
+                                    value=Decimal(cell.numeric_value),
+                                    currency=cell.currency,
+                                    scale=cell.scale,
+                                )
+                                for cell in inv_cells
+                            ),
+                            reported_value=reported_value,
+                            reported_kind="ratio",
+                            rounding_precision=precision,
                         ))
         else:
             cells = select_formula_cells(operation, coverage.findings) if coverage.sufficient else None
@@ -698,6 +755,11 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
                         sentence_value = reported_value.scaleb(scale_exponents[reported_scale])
                         reported_kind = "amount"
                 if reported_value is not None and sentence_value is not None and set(evidence_ids) == expected_ids:
+                    precision = (
+                        requirements.requested_decimal_places
+                        if requirements.requested_decimal_places is not None
+                        else 2
+                    )
                     expected_sentence = formula_statement(
                         operation=operation.operation,
                         company=company,
@@ -705,6 +767,7 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
                         period=period,
                         currency=reported_currency,
                         requested_scale=requirements.requested_scale,
+                        decimal_places=requirements.requested_decimal_places,
                     )
                     if statement.casefold() == _text(expected_sentence).casefold():
                         check = NumericalOperationVerifier().verify(CalculationRequest(
@@ -721,6 +784,7 @@ class AtomicClaimVerifier(ClaimLevelVerifier):
                             reported_currency=reported_currency,
                             reported_scale=reported_scale,
                             reported_kind=reported_kind,  # type: ignore[arg-type]
+                            rounding_precision=precision,
                         ))
         supported = check is not None and check.passed
         return ClaimAssessment(

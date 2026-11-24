@@ -42,6 +42,7 @@ class CalculationOperation(StrEnum):
     EBITDA_LESS_CAPEX = "ebitda_less_capex"
     WORKING_CAPITAL = "working_capital"
     MEAN_ANNUAL_RATIO = "mean_annual_ratio"
+    INVENTORY_TURNOVER = "inventory_turnover"
 
 
 class CalculationOperand(BaseModel):
@@ -60,7 +61,7 @@ class CalculationRequest(BaseModel):
     reported_value: Decimal
     reported_currency: str | None = None
     reported_scale: str | None = None
-    reported_kind: Literal["amount", "percent"] = "amount"
+    reported_kind: Literal["amount", "percent", "ratio"] = "amount"
     rounding_precision: int = Field(default=2, ge=0, le=8)
 
 
@@ -72,7 +73,7 @@ class CalculationVerification(BaseModel):
     operation: CalculationOperation
     expected_value: Decimal | None = None
     reported_value: Decimal
-    expected_kind: Literal["amount", "percent"] | None = None
+    expected_kind: Literal["amount", "percent", "ratio"] | None = None
     expected_currency: str | None = None
     expected_scale: str | None = None
     reason_code: str

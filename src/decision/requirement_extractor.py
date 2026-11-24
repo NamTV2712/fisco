@@ -14,6 +14,8 @@ from src.decision.financial_formulas import (
     detect_compound_formula,
     detect_mean_annual_ratio,
     expand_annual_period_range,
+    is_issuer_or_adjusted_ebitda_request,
+    resolve_inventory_turnover_periods,
 )
 from src.decision.models import (
     EvidenceEntity,
@@ -267,6 +269,25 @@ _REQUESTED_SCALE_RE = re.compile(
     r"|\b(?P<of>thousands?|millions?|billions?)\s+of\s+(?:usd|u\.s\.\s*dollars?)\b",
     re.I,
 )
+_REQUESTED_DECIMALS_RE = re.compile(
+    r"\bround(?:ed)?\s+(?:your\s+answer\s+)?to\s+(?P<en>zero|one|two|three|four|[0-4])\s+decimal\s+places?\b"
+    r"|\blàm\s+tròn\s+(?:đến\s+)?(?P<vi>không|một|hai|ba|bốn|[0-4])\s+chữ\s+số\s+thập\s+phân\b",
+    re.I,
+)
+_DECIMAL_WORDS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4,
+    "không": 0, "một": 1, "hai": 2, "ba": 3, "bốn": 4,
+}
+
+
+def _requested_decimal_places(question: str) -> int | None:
+    match = _REQUESTED_DECIMALS_RE.search(question)
+    if match is None:
+        return None
+    raw = (match.group("en") or match.group("vi") or "").casefold()
+    if raw in _DECIMAL_WORDS:
+        return _DECIMAL_WORDS[raw]
+    return int(raw) if raw.isdigit() else None
 
 
 def _requested_scales(question: str) -> set[str]:
@@ -487,6 +508,7 @@ class EvidenceRequirementExtractor:
         if formula_spec is None and percentage is not None:
             formula_spec = detect_mean_annual_ratio(question, percentage[0], percentage[1])
         mean_ratio_period_error = False
+        inv_turnover_periods: tuple[str, str] | None = None
         if formula_spec is not None:
             if formula_spec.operation == "mean_annual_ratio":
                 expanded = expand_annual_period_range(periods, formula_spec.expected_year_count)
@@ -494,6 +516,10 @@ class EvidenceRequirementExtractor:
                     mean_ratio_period_error = True
                 else:
                     periods = expanded
+            elif formula_spec.operation == "inventory_turnover":
+                inv_turnover_periods = resolve_inventory_turnover_periods(periods)
+                if inv_turnover_periods is not None:
+                    periods = inv_turnover_periods
             metric_by_id = {metric.metric_id: metric for metric in _METRIC_DEFINITIONS}
             metrics = tuple(metric_by_id[metric_id] for metric_id in formula_spec.operand_metric_ids)
             percentage = None
@@ -527,6 +553,8 @@ class EvidenceRequirementExtractor:
             unsupported_reasons.append("company_not_resolved")
         if not metrics:
             unsupported_reasons.append("metric_not_recognized")
+        if formula_spec is None and is_issuer_or_adjusted_ebitda_request(question):
+            unsupported_reasons.append("issuer_reported_or_adjusted_ebitda_requires_reconciliation")
         if narrative_driver is not None and not periods:
             unsupported_reasons.append("narrative_driver_requires_explicit_fiscal_period")
         if exclusions and not (len(metrics) == 1 and metrics[0].metric_id == ENERGY_METRIC):
@@ -575,6 +603,9 @@ class EvidenceRequirementExtractor:
             if formula_spec.operation == "mean_annual_ratio":
                 if len(entities) != 1 or mean_ratio_period_error or len(periods) < 2:
                     unsupported_reasons.append("mean_annual_ratio_period_scope_unresolved")
+            elif formula_spec.operation == "inventory_turnover":
+                if len(entities) != 1 or inv_turnover_periods is None:
+                    unsupported_reasons.append("inventory_turnover_period_scope_unresolved")
             elif len(entities) != 1 or len(periods) != 1:
                 unsupported_reasons.append(f"{formula_spec.operation}_requires_one_entity_and_period")
         if percentage is not None and (len(entities) != 1 or len(periods) != 1):
@@ -615,7 +646,17 @@ class EvidenceRequirementExtractor:
                                 entity_id=entity.entity_id, metric_id=metric.metric_id, period_scope=scope,
                             ))
                     elif periods:
-                        for period in periods:
+                        slot_periods = (
+                            (inv_turnover_periods[1],)
+                            if (
+                                formula_spec is not None
+                                and formula_spec.operation == "inventory_turnover"
+                                and inv_turnover_periods is not None
+                                and metric.metric_id == "cost_of_revenue"
+                            )
+                            else periods
+                        )
+                        for period in slot_periods:
                             evidence.append(
                                 EvidenceRequirement(
                                     requirement_id=f"{entity.entity_id}:{metric.metric_id}:{period.replace(' ', '_')}",
@@ -689,6 +730,7 @@ class EvidenceRequirementExtractor:
             periods=periods,
             requested_currency=next(iter(currencies)) if len(currencies) == 1 else None,
             requested_scale=next(iter(scales)) if len(scales) == 1 else None,
+            requested_decimal_places=_requested_decimal_places(question),
             requested_exclusions=exclusions,
             sign_convention=sign_convention,
             operations=operation_requirements,

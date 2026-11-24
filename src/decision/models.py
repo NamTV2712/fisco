@@ -120,6 +120,7 @@ class QuestionRequirements(BaseModel):
     periods: tuple[str, ...] = ()
     requested_currency: str | None = None
     requested_scale: Literal["thousand", "million", "billion"] | None = None
+    requested_decimal_places: int | None = Field(default=None, ge=0, le=6)
     requested_exclusions: tuple[str, ...] = ()
     sign_convention: Literal["as_reported", "positive_magnitude"] = "as_reported"
     operations: tuple[OperationRequirement, ...] = ()
@@ -145,6 +146,8 @@ class QuestionRequirements(BaseModel):
         data = handler(self)
         if self.requested_scale is None:
             data.pop("requested_scale", None)
+        if self.requested_decimal_places is None:
+            data.pop("requested_decimal_places", None)
         if not self.requested_exclusions:
             data.pop("requested_exclusions", None)
         if self.sign_convention == "as_reported":

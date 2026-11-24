@@ -30,7 +30,7 @@ class PeriodScope(StrEnum):
 _PERIOD_LABEL = re.compile(r"(?:(Q[1-4]) (YTD )?)?(FY|CY)((?:19|20)[0-9]{2})")
 _PERIOD_MENTION = re.compile(
     r"(?<!\w)(?:(Q[1-4])\s*(?:(YTD|year.to.date)\s*)?)?"
-    r"(?:(FY|CY|fiscal\s+year|calendar\s+year)\s*)?((?:19|20)[0-9]{2})(?!\d)",
+    r"(?:(FY|CY|fiscal\s+year|calendar\s+year)\s*((?:19|20)[0-9]{2}|[0-4][0-9])|((?:19|20)[0-9]{2}))(?!\d)",
     re.I,
 )
 
@@ -219,12 +219,16 @@ class PeriodMention:
 def period_mentions(text: str) -> tuple[PeriodMention, ...]:
     mentions = []
     for match in _PERIOD_MENTION.finditer(text):
-        quarter, cumulative, basis, year = match.groups()
-        basis = "CY" if basis and basis.casefold().startswith(("cy", "calendar")) else "FY"
+        quarter, cumulative, basis, prefixed_year, bare_year = match.groups()
+        raw_year = prefixed_year or bare_year
+        if raw_year is None:
+            continue
+        year = f"20{raw_year}" if len(raw_year) == 2 else raw_year
+        basis_code = "CY" if basis and basis.casefold().startswith(("cy", "calendar")) else "FY"
         prefix = f"{quarter.upper()} " if quarter else ""
         if cumulative:
             prefix += "YTD "
-        mentions.append(PeriodMention(f"{prefix}{basis}{year}", match.start(), match.end()))
+        mentions.append(PeriodMention(f"{prefix}{basis_code}{year}", match.start(), match.end()))
     return tuple(mentions)
 
 

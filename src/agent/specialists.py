@@ -32,8 +32,10 @@ from src.decision.filing_tables import filing_identity_matches, parse_revenue_ta
 from src.decision.financial_formulas import (
     COMPOUND_FORMULA_OPERATIONS,
     compute_formula,
+    compute_inventory_turnover,
     compute_mean_annual_ratio,
     select_formula_cells,
+    select_inventory_turnover_cells,
     select_mean_annual_ratio_cells,
 )
 from src.decision.statement_columns import parse_statement_columns, statement_report_date
@@ -1201,7 +1203,76 @@ class FinancialReasoner:
                 ]
                 if any(record is None for record in records):
                     continue
-                computed = compute_mean_annual_ratio(operation, pairs)
+                computed = compute_mean_annual_ratio(
+                    operation, pairs, decimal_places=runtime.requirements.requested_decimal_places,
+                )
+                if computed is None:
+                    continue
+                first_cell = ordered_cells[0]
+                entity = next(item for item in runtime.requirements.entities if item.entity_id == first_cell.entity_id)
+                calc_req_ids = tuple(sorted({
+                    slot.requirement_id
+                    for slot in runtime.requirements.evidence
+                    if slot.metric_id in operation.operand_metric_ids
+                }))
+                calc_task_ids = tuple(sorted(
+                    {task for record in records if record is not None for task in record.task_ids}
+                    | {
+                        task.task_id
+                        for task in (runtime.plan.tasks if runtime.plan else ())
+                        if set(task.requirement_ids).intersection(calc_req_ids)
+                    }
+                ))
+                calculation = DerivedCalculation.create(
+                    request_id=runtime.request_id,
+                    operation=computed.operation,
+                    formula=computed.formula,
+                    input_evidence_ids=tuple(record.evidence_id for record in records if record is not None),
+                    normalized_inputs=tuple(cell.numeric_value or "" for cell in ordered_cells),
+                    result=computed.result,
+                    metric_id=computed.numerator_metric_id or computed.operation,
+                    denominator_metric_id=computed.denominator_metric_id,
+                    company=entity.canonical_name,
+                    fiscal_period=computed.fiscal_period_label,
+                    unit=computed.unit,
+                    currency=computed.currency,
+                    rounding_policy=computed.rounding_policy,
+                    validation_status=CalculationValidationStatus.VALID,
+                    task_ids=calc_task_ids,
+                    requirement_ids=calc_req_ids,
+                )
+                runtime.ledger.add_calculation(calculation)
+                calculations.append(calculation)
+                continue
+            if operation.operation == "inventory_turnover":
+                inv_cells = select_inventory_turnover_cells(
+                    operation, runtime.coverage.findings, runtime.requirements.periods,
+                )
+                if inv_cells is None:
+                    continue
+                ordered_cells = inv_cells
+                records = [
+                    next(
+                        (
+                            record for record in snapshot.evidence_records
+                            if record.chunk_id == cell.evidence_id
+                            and record.metric_id == cell.metric_id
+                            and record.fiscal_period == cell.period
+                            and (
+                                (record.table_row == cell.table_row and record.table_column == cell.table_column)
+                                if cell.table_row is not None
+                                else True
+                            )
+                        ),
+                        None,
+                    )
+                    for cell in ordered_cells
+                ]
+                if any(record is None for record in records):
+                    continue
+                computed = compute_inventory_turnover(
+                    operation, inv_cells, decimal_places=runtime.requirements.requested_decimal_places,
+                )
                 if computed is None:
                     continue
                 first_cell = ordered_cells[0]
@@ -1263,7 +1334,9 @@ class FinancialReasoner:
                 ]
                 if any(record is None for record in records):
                     continue
-                computed = compute_formula(operation, cells)
+                computed = compute_formula(
+                    operation, cells, decimal_places=runtime.requirements.requested_decimal_places,
+                )
                 if computed is None:
                     continue
                 first_cell = ordered_cells[0]

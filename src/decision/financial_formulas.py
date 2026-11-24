@@ -17,6 +17,7 @@ COMPOUND_FORMULA_OPERATIONS = frozenset({
     "ebitda_less_capex",
     "working_capital",
     "mean_annual_ratio",
+    "inventory_turnover",
 })
 
 _SCALE_EXPONENTS: dict[str, int] = {
@@ -27,7 +28,14 @@ _SCALE_EXPONENTS: dict[str, int] = {
 }
 
 _EBITDA_RE = re.compile(r"\bebitda\b", re.I)
-_ADJUSTED_EBITDA_RE = re.compile(r"(?<!un)\badjusted\s+ebitda\b", re.I)
+_ADJUSTED_EBITDA_RE = re.compile(r"(?<!un)\badjusted\s+(?:non[- ]?gaap\s+)?ebitda\b|\bnon[- ]?gaap\s+ebitda\b", re.I)
+_USER_DEFINED_EBITDA_RE = re.compile(
+    r"\bunadjusted\s+ebitda\b"
+    r"|\boperating\s+(?:income|profit)\b.{0,80}\b(?:depreciation\s*(?:and|&)\s*amortization|d&a)\b"
+    r"|\bdefine(?:d)?\s+(?:unadjusted\s+)?ebitda\s+as\b"
+    r"|\bcalculate\s+(?:unadjusted\s+)?ebitda\s+using\b",
+    re.I,
+)
 _EBITDA_MARGIN_RE = re.compile(
     r"\bebitda\s+(?:%\s*|percent(?:age)?\s+)?margin\b"
     r"|\bebitda\s+as\s+a\s+(?:%|percent(?:age)?)\s+of\s+(?:net\s+)?(?:revenue|revenues|sales)\b",
@@ -42,6 +50,7 @@ _NONSTANDARD_WC_RE = re.compile(
     r"\b(?:net\s+working\s+capital\s+change|change\s+in\s+working\s+capital|working\s+capital\s+(?:ratio|turnover|days))\b",
     re.I,
 )
+_INVENTORY_TURNOVER_RE = re.compile(r"\binventory\s+turnover(?:\s+ratio)?\b", re.I)
 _MEAN_ANNUAL_RATIO_RE = re.compile(
     r"\b(?:(?P<count>\d+|two|three|four|five)[- ]+year\s+)?(?:average|mean)\s+of\b"
     r".{0,120}\bas\s+a\s+(?:%|percent(?:age)?)\s+of\b",
@@ -145,11 +154,52 @@ def expand_annual_period_range(
     return expanded
 
 
+def detect_inventory_turnover(text: str) -> CompoundFormulaSpec | None:
+    if not _INVENTORY_TURNOVER_RE.search(text):
+        return None
+    return CompoundFormulaSpec(
+        operation="inventory_turnover",
+        operand_metric_ids=("cost_of_revenue", "net_inventory"),
+        formula="cost_of_revenue / mean(opening_inventory, closing_inventory)",
+        value_kind="ratio",
+        numerator_metric_id="cost_of_revenue",
+        denominator_metric_id="net_inventory",
+    )
+
+
+def resolve_inventory_turnover_periods(periods: tuple[str, ...]) -> tuple[str, str] | None:
+    """Resolve (earlier_fy, later_fy) for inventory turnover from 1 FY or 2 consecutive FYs."""
+    years: list[int] = []
+    for period in periods:
+        match = re.fullmatch(r"FY((?:19|20)\d{2})", period)
+        if match is None:
+            return None
+        years.append(int(match.group(1)))
+    unique = sorted(set(years))
+    if len(unique) == 1:
+        later = unique[0]
+        return f"FY{later - 1}", f"FY{later}"
+    if len(unique) == 2 and unique[1] - unique[0] == 1:
+        return f"FY{unique[0]}", f"FY{unique[1]}"
+    return None
+
+
+def is_issuer_or_adjusted_ebitda_request(text: str) -> bool:
+    """True when the question asks for issuer-reported or adjusted non-GAAP EBITDA without prescribing unadjusted EBITDA."""
+    if not _EBITDA_RE.search(text):
+        return False
+    if _ADJUSTED_EBITDA_RE.search(text):
+        return True
+    return not _USER_DEFINED_EBITDA_RE.search(text)
+
+
 def detect_compound_formula(text: str) -> CompoundFormulaSpec | None:
-    """Detect supported single-period unadjusted EBITDA or working-capital formulas."""
+    """Detect supported compound formulas (working capital, inventory turnover, user-defined unadjusted EBITDA)."""
     if wc := detect_working_capital(text):
         return wc
-    if not _EBITDA_RE.search(text) or _ADJUSTED_EBITDA_RE.search(text):
+    if inv := detect_inventory_turnover(text):
+        return inv
+    if not _EBITDA_RE.search(text) or is_issuer_or_adjusted_ebitda_request(text):
         return None
     if _AVERAGE_RE.search(text):
         return None
@@ -278,11 +328,109 @@ def select_mean_annual_ratio_cells(
     return tuple(pairs)
 
 
+def _quantize_once(value: Decimal, decimal_places: int | None) -> tuple[Decimal, int]:
+    places = 2 if decimal_places is None else decimal_places
+    quantum = Decimal(1).scaleb(-places)
+    return value.quantize(quantum, rounding=ROUND_HALF_UP), places
+
+
+def select_inventory_turnover_cells(
+    operation: OperationRequirement,
+    findings: Sequence[EvidenceFinding],
+    periods: tuple[str, ...],
+) -> tuple[EvidenceFact, EvidenceFact, EvidenceFact] | None:
+    """Select verified (cogs_later, inventory_earlier, inventory_later) for inventory turnover."""
+    resolved = resolve_inventory_turnover_periods(periods)
+    if operation.operation != "inventory_turnover" or resolved is None:
+        return None
+    earlier, later = resolved
+    by_slot = {
+        (finding.metric_id, finding.period): finding
+        for finding in findings
+        if finding.status == CoverageStatus.FOUND
+    }
+    cogs_f = by_slot.get(("cost_of_revenue", later))
+    open_f = by_slot.get(("net_inventory", earlier))
+    close_f = by_slot.get(("net_inventory", later))
+    if not cogs_f or not open_f or not close_f or not cogs_f.facts or not open_f.facts or not close_f.facts:
+        return None
+    for cogs in cogs_f.facts:
+        if cogs.period_identity is not None and cogs.period_identity.kind != PeriodKind.DURATION:
+            continue
+        cogs_val = _base_decimal(cogs)
+        if cogs_val is None or not cogs.currency:
+            continue
+        for inv_open in open_f.facts:
+            if inv_open.entity_id != cogs.entity_id or inv_open.currency != cogs.currency:
+                continue
+            if inv_open.period_identity is not None and inv_open.period_identity.kind != PeriodKind.INSTANT:
+                continue
+            open_val = _base_decimal(inv_open)
+            if open_val is None:
+                continue
+            for inv_close in close_f.facts:
+                if inv_close.entity_id != cogs.entity_id or inv_close.currency != cogs.currency:
+                    continue
+                if inv_close.period_identity is not None and inv_close.period_identity.kind != PeriodKind.INSTANT:
+                    continue
+                close_val = _base_decimal(inv_close)
+                if close_val is None:
+                    continue
+                if (open_val + close_val) / Decimal(2) <= 0:
+                    continue
+                return (cogs, inv_open, inv_close)
+    return None
+
+
+def compute_inventory_turnover(
+    operation: OperationRequirement,
+    cells: tuple[EvidenceFact, EvidenceFact, EvidenceFact],
+    *,
+    decimal_places: int | None = None,
+) -> FormulaComputation | None:
+    """Compute COGS / mean(opening_inventory, closing_inventory) with full Decimal precision and single final rounding."""
+    if operation.operation != "inventory_turnover" or len(cells) != 3:
+        return None
+    cogs_cell, open_cell, close_cell = cells
+    try:
+        with localcontext() as ctx:
+            ctx.prec = 28
+            cogs = _base_decimal(cogs_cell)
+            inv_open = _base_decimal(open_cell)
+            inv_close = _base_decimal(close_cell)
+            if cogs is None or inv_open is None or inv_close is None:
+                return None
+            avg_inv = (inv_open + inv_close) / Decimal(2)
+            if avg_inv <= 0:
+                return None
+            raw_ratio = cogs / avg_inv
+            rounded, places = _quantize_once(raw_ratio, decimal_places)
+    except DecimalException:
+        return None
+    earlier = open_cell.period or ""
+    later = cogs_cell.period or close_cell.period or ""
+    return FormulaComputation(
+        operation="inventory_turnover",
+        formula="cost_of_revenue / mean(opening_inventory, closing_inventory)",
+        result=rounded,
+        value_kind="ratio",
+        currency=None,
+        unit="x",
+        ordered_cells=cells,
+        rounding_policy=f"Decimal full-precision computation, ROUND_HALF_UP to {places} places once at rendering",
+        fiscal_period_label=f"{later} (average inventory {earlier} to {later})",
+        numerator_metric_id="cost_of_revenue",
+        denominator_metric_id="net_inventory",
+    )
+
+
 def compute_mean_annual_ratio(
     operation: OperationRequirement,
     pairs: Sequence[tuple[str, EvidenceFact, EvidenceFact]],
+    *,
+    decimal_places: int | None = None,
 ) -> FormulaComputation | None:
-    """Compute arithmetic mean of annual ratios, rounding only at the final step."""
+    """Compute arithmetic mean of annual ratios, rounding only once at the final step."""
     if operation.operation != "mean_annual_ratio" or len(pairs) < 2:
         return None
     use_abs_numerator = operation.numerator_metric_id in {"capital_expenditures", "dividends"}
@@ -299,9 +447,8 @@ def compute_mean_annual_ratio(
                 effective_num = abs(num) if use_abs_numerator else num
                 ratios.append(effective_num / den * Decimal(100))
                 ordered_cells.extend((left, right))
-            mean_pct = (sum(ratios, start=Decimal(0)) / Decimal(len(ratios))).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP,
-            )
+            raw_mean = sum(ratios, start=Decimal(0)) / Decimal(len(ratios))
+            mean_pct, places = _quantize_once(raw_mean, decimal_places)
     except DecimalException:
         return None
     period_label = f"{pairs[0][0]} to {pairs[-1][0]}"
@@ -313,7 +460,7 @@ def compute_mean_annual_ratio(
         currency=None,
         unit="%",
         ordered_cells=tuple(ordered_cells),
-        rounding_policy="Decimal arithmetic mean of annual ratios, ROUND_HALF_UP to 2 places at end",
+        rounding_policy=f"Decimal arithmetic mean of annual ratios, ROUND_HALF_UP to {places} places once at rendering",
         fiscal_period_label=period_label,
         numerator_metric_id=operation.numerator_metric_id,
         denominator_metric_id=operation.denominator_metric_id,
@@ -325,7 +472,11 @@ def select_formula_cells(
     findings: Sequence[EvidenceFinding],
 ) -> dict[str, EvidenceFact] | None:
     """Select one verified, mutually compatible cell per required formula operand."""
-    if operation.operation not in COMPOUND_FORMULA_OPERATIONS or operation.operation == "mean_annual_ratio" or not operation.operand_metric_ids:
+    if (
+        operation.operation not in COMPOUND_FORMULA_OPERATIONS
+        or operation.operation in {"mean_annual_ratio", "inventory_turnover"}
+        or not operation.operand_metric_ids
+    ):
         return None
     expected_kind = PeriodKind.INSTANT if operation.operation == "working_capital" else PeriodKind.DURATION
     by_metric = {
@@ -381,9 +532,14 @@ def select_formula_cells(
 def compute_formula(
     operation: OperationRequirement,
     cells: Mapping[str, EvidenceFact],
+    *,
+    decimal_places: int | None = None,
 ) -> FormulaComputation | None:
     """Compute a verified Decimal result from selected operand cells."""
-    if operation.operation not in COMPOUND_FORMULA_OPERATIONS or operation.operation == "mean_annual_ratio":
+    if (
+        operation.operation not in COMPOUND_FORMULA_OPERATIONS
+        or operation.operation in {"mean_annual_ratio", "inventory_turnover"}
+    ):
         return None
     expected_kind = PeriodKind.INSTANT if operation.operation == "working_capital" else PeriodKind.DURATION
     ordered = tuple(cells[metric_id] for metric_id in operation.operand_metric_ids if metric_id in cells)
@@ -432,7 +588,7 @@ def compute_formula(
                 revenue = _base_decimal(cells["revenue"])
                 if revenue is None or revenue <= 0:
                     return None
-                result = (ebitda / revenue * Decimal(100)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                result, places = _quantize_once(ebitda / revenue * Decimal(100), decimal_places)
                 return FormulaComputation(
                     operation="ebitda_margin",
                     formula="(operating_income + depreciation_and_amortization) / revenue * 100",
@@ -441,7 +597,7 @@ def compute_formula(
                     currency=None,
                     unit="%",
                     ordered_cells=ordered,
-                    rounding_policy="Decimal ROUND_HALF_UP to 2 places after normalization",
+                    rounding_policy=f"Decimal ROUND_HALF_UP to {places} places once at rendering",
                     fiscal_period_label=ordered[0].period or "",
                 )
             if operation.operation == "ebitda_less_capex":
@@ -486,17 +642,21 @@ def formula_statement(
     period: str,
     currency: str | None = None,
     requested_scale: str | None = None,
+    decimal_places: int | None = None,
     numerator_name: str | None = None,
     denominator_name: str | None = None,
 ) -> str:
     """Render one canonical, verifier-checkable calculation sentence."""
     clean_company = company.rstrip(".")
+    places = 2 if decimal_places is None else decimal_places
     if operation == "ebitda_margin":
-        return f"{clean_company}'s unadjusted EBITDA margin was {result:.2f}% for {period}."
+        return f"{clean_company}'s unadjusted EBITDA margin was {result:.{places}f}% for {period}."
     if operation == "mean_annual_ratio":
         num = numerator_name or "numerator"
         den = denominator_name or "denominator"
-        return f"{clean_company}'s average annual {num} as a percentage of {den} was {result:.2f}% from {period}."
+        return f"{clean_company}'s average annual {num} as a percentage of {den} was {result:.{places}f}% from {period}."
+    if operation == "inventory_turnover":
+        return f"{clean_company}'s inventory turnover ratio was {result:.{places}f} for {period}."
     amount = _format_amount(result, currency or "USD", requested_scale)
     if operation == "unadjusted_ebitda":
         return f"{clean_company}'s unadjusted EBITDA was {amount} for {period}."

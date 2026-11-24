@@ -39,7 +39,11 @@ class NumericalOperationVerifier:
 
     def verify(self, request: CalculationRequest) -> CalculationVerification:
         operation = request.operation
-        if operation in {CalculationOperation.EBITDA_MARGIN, CalculationOperation.EBITDA_LESS_CAPEX}:
+        if operation in {
+            CalculationOperation.EBITDA_MARGIN,
+            CalculationOperation.EBITDA_LESS_CAPEX,
+            CalculationOperation.INVENTORY_TURNOVER,
+        }:
             required_operands: int | None = 3
         elif operation in {CalculationOperation.ADDITION, CalculationOperation.MEAN_ANNUAL_RATIO}:
             required_operands = None
@@ -111,6 +115,12 @@ class NumericalOperationVerifier:
                     ratios.append(num / den * Decimal(100))
                 expected = sum(ratios, start=Decimal(0)) / Decimal(len(ratios))
                 expected_kind = "percent"
+            elif operation == CalculationOperation.INVENTORY_TURNOVER:
+                avg_inventory = (base_values[1] + base_values[2]) / Decimal(2)
+                if avg_inventory <= 0:
+                    return _unverifiable(request, "nonpositive_average_inventory")
+                expected = base_values[0] / avg_inventory
+                expected_kind = "ratio"
             else:
                 baseline = base_values[0]
                 if baseline <= 0:
@@ -123,7 +133,7 @@ class NumericalOperationVerifier:
         if request.reported_kind != expected_kind:
             return _unverifiable(request, "result_kind_mismatch")
 
-        if expected_kind == "percent":
+        if expected_kind in {"percent", "ratio"}:
             if request.reported_currency is not None or request.reported_scale is not None:
                 return _unverifiable(request, "unexpected_result_unit")
             reported = request.reported_value
