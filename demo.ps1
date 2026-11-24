@@ -1,6 +1,7 @@
 param(
     [switch]$Rollback,
-    [switch]$ResearchLab
+    [switch]$ResearchLab,
+    [switch]$LiveSEC
 )
 
 $ErrorActionPreference = 'Stop'
@@ -65,6 +66,12 @@ if ($ResearchLab) {
     uv run --locked python -m scripts.prepare_research_lab --pointer $ActivePointerPath --generations-root $GenerationRoot
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $ServerArgs += '--research-lab'
+}
+
+if ($LiveSEC) {
+    uv run --locked python -c "from configs.settings import settings; assert '@' in settings.sec_user_agent, 'Set SEC_USER_AGENT with a real contact email in the environment or .env before launching -LiveSEC.'"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $ServerArgs += '--live-sec'
 }
 
 uv run --locked python @ServerArgs

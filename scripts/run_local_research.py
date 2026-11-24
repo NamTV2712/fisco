@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import re
+from datetime import date
 from decimal import Decimal
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,6 +22,7 @@ from src.agent.stage_trace import StageTrace
 from src.generation.grounded_writer import ProviderLimits
 from src.local_research import public_result
 from src.runtime.application import answer_question
+from src.runtime.live_sec import LiveSecService
 from src.runtime.policy_compare import (
     CHALLENGER_POLICIES,
     compare_policies,
@@ -56,6 +58,7 @@ class LocalResearchServer(ThreadingHTTPServer):
         lab_sparse_index=None,
         lab_reranker=None,
         research_lab: bool = False,
+        live_sec_service: LiveSecService | None = None,
     ):
         super().__init__(("127.0.0.1", port), ResearchHandler)
         self.graph = graph
@@ -66,6 +69,7 @@ class LocalResearchServer(ThreadingHTTPServer):
         self.lab_sparse_index = lab_sparse_index
         self.lab_reranker = lab_reranker
         self.research_lab = research_lab
+        self.live_sec_service = live_sec_service
 
     @property
     def url(self) -> str:
@@ -156,6 +160,7 @@ class ResearchHandler(BaseHTTPRequestHandler):
         result: dict[str, Any] = {
             "bundle": runtime is not None,
             "research_lab": self.server.research_lab,
+            "live_sec_enabled": self.server.live_sec_service is not None,
             "available_policies": available_policies,
             "unavailable_policies": unavailable_policies,
         }
@@ -272,7 +277,7 @@ class ResearchHandler(BaseHTTPRequestHandler):
                         source["excerpt"] = row[:1000]
         return result
 
-    def _request_input(self) -> tuple[str, str, str] | None:
+    def _request_input(self) -> tuple[str, str, str, str, str | None] | None:
         if self.headers.get_content_type() != "application/json":
             self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Send the question as JSON.")
             return None
@@ -281,22 +286,35 @@ class ResearchHandler(BaseHTTPRequestHandler):
             if not 0 < size <= MAX_REQUEST_BYTES:
                 raise ValueError
             data = json.loads(self.rfile.read(size))
-            if not isinstance(data, dict) or data.keys() - {"question", "mode", "language"}:
+            if not isinstance(data, dict) or data.keys() - {"question", "mode", "language", "source_mode", "knowledge_as_of"}:
                 raise ValueError
             question = data.get("question")
             mode = data.get("mode", "auto")
             language = data.get("language", "auto")
+            source_mode = data.get("source_mode", "frozen")
+            knowledge_as_of = data.get("knowledge_as_of")
             if not isinstance(question, str) or not 0 < len(question.strip()) <= MAX_QUESTION_LENGTH:
                 raise ValueError
             if mode not in ("auto", "research"):
                 raise ValueError
             if language not in ("auto", "vi", "en"):
                 raise ValueError
+            if source_mode not in ("frozen", "live_sec"):
+                raise ValueError
+            if knowledge_as_of is not None:
+                if not isinstance(knowledge_as_of, str):
+                    raise ValueError
+                knowledge_as_of = knowledge_as_of.strip() or None
+                if knowledge_as_of is not None:
+                    date.fromisoformat(knowledge_as_of)
             question.encode("utf-8")
         except (ValueError, RecursionError, TimeoutError):
-            self._error(HTTPStatus.BAD_REQUEST, "Enter a question of 1–1,000 characters and a valid search mode.")
+            self._error(
+                HTTPStatus.BAD_REQUEST,
+                "Enter a question of 1–1,000 characters, a valid search mode, and an optional ISO cutoff date (YYYY-MM-DD).",
+            )
             return None
-        return question.strip(), mode, language
+        return question.strip(), mode, language, source_mode, knowledge_as_of
 
     def _compare_input(self) -> tuple[str, str, str, str] | None:
         if self.headers.get_content_type() != "application/json":
@@ -348,39 +366,59 @@ class ResearchHandler(BaseHTTPRequestHandler):
             return
         try:
             self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
-            question, mode, language = inputs
+            question, mode, language, source_mode, knowledge_as_of = inputs
             try:
-                provider = getattr(self.server.graph, "provider_writer", None)
-                prior_calls = provider.usage.attempted_calls if provider else 0
-                translation_before = getattr(self.server.translator, "usage", None)
-                execution = answer_question(
-                    self.server.filing_runtime or self.server.graph,
-                    question,
-                    language=language,
-                    mode=mode,
-                    translator=self.server.translator,
-                    on_progress=self._progress,
-                    on_stage_trace=self._log_stage if self.server.stage_traces else None,
-                )
-                if provider and provider.usage.attempted_calls != prior_calls:
-                    usage = provider.usage
-                    LOGGER.info("Provider %s attempts=%d responses=%d observed_input=%d observed_output=%d "
-                                "reported_cost_usd=%s reserved_cost_usd=%s missing_usage=%d budget_breached=%s",
-                                getattr(provider.generator, "model_id", "injected"), usage.attempted_calls, usage.responses,
-                                usage.observed_input_tokens, usage.observed_output_tokens, usage.reported_cost_usd,
-                                usage.cost_upper_bound_usd, usage.missing_usage_responses, usage.budget_breached)
-                translation_after = getattr(self.server.translator, "usage", None)
-                if translation_after and translation_before and (
-                    translation_after.attempted_calls != translation_before.attempted_calls
-                ):
-                    LOGGER.info("Translation %s attempts=%d responses=%d input=%d output=%d estimated_cost_usd=%s",
-                                getattr(self.server.translator, "model_id", "local"),
-                                translation_after.attempted_calls - translation_before.attempted_calls,
-                                translation_after.responses - translation_before.responses,
-                                translation_after.prompt_tokens - translation_before.prompt_tokens,
-                                translation_after.completion_tokens - translation_before.completion_tokens,
-                                translation_after.estimated_cost_usd - translation_before.estimated_cost_usd)
-                result = {"type": "result", "result": self._source_links(public_result(execution))}
+                if source_mode == "live_sec":
+                    live_svc = self.server.live_sec_service
+                    if live_svc is None:
+                        self._event({
+                            "type": "error",
+                            "message": "Live SEC mode is not enabled in this session. Start with .\\demo.ps1 -LiveSEC.",
+                        })
+                        return
+                    live_payload = live_svc.answer_live_question(
+                        question,
+                        knowledge_as_of=knowledge_as_of,
+                        language=language,
+                        on_progress=self._progress,
+                    )
+                    result = {"type": "result", "result": live_payload}
+                else:
+                    provider = getattr(self.server.graph, "provider_writer", None)
+                    prior_calls = provider.usage.attempted_calls if provider else 0
+                    translation_before = getattr(self.server.translator, "usage", None)
+                    execution = answer_question(
+                        self.server.filing_runtime or self.server.graph,
+                        question,
+                        language=language,
+                        mode=mode,
+                        translator=self.server.translator,
+                        on_progress=self._progress,
+                        on_stage_trace=self._log_stage if self.server.stage_traces else None,
+                    )
+                    if provider and provider.usage.attempted_calls != prior_calls:
+                        usage = provider.usage
+                        LOGGER.info("Provider %s attempts=%d responses=%d observed_input=%d observed_output=%d "
+                                    "reported_cost_usd=%s reserved_cost_usd=%s missing_usage=%d budget_breached=%s",
+                                    getattr(provider.generator, "model_id", "injected"), usage.attempted_calls, usage.responses,
+                                    usage.observed_input_tokens, usage.observed_output_tokens, usage.reported_cost_usd,
+                                    usage.cost_upper_bound_usd, usage.missing_usage_responses, usage.budget_breached)
+                    translation_after = getattr(self.server.translator, "usage", None)
+                    if translation_after and translation_before and (
+                        translation_after.attempted_calls != translation_before.attempted_calls
+                    ):
+                        LOGGER.info("Translation %s attempts=%d responses=%d input=%d output=%d estimated_cost_usd=%s",
+                                    getattr(self.server.translator, "model_id", "local"),
+                                    translation_after.attempted_calls - translation_before.attempted_calls,
+                                    translation_after.responses - translation_before.responses,
+                                    translation_after.prompt_tokens - translation_before.prompt_tokens,
+                                    translation_after.completion_tokens - translation_before.completion_tokens,
+                                    translation_after.estimated_cost_usd - translation_before.estimated_cost_usd)
+                    pub = self._source_links(public_result(execution))
+                    pub.setdefault("source_mode", "frozen")
+                    pub.setdefault("freshness_outcome", "frozen_bundle")
+                    pub.setdefault("knowledge_as_of", getattr(self.server.filing_runtime, "cutoff", None))
+                    result = {"type": "result", "result": pub}
             except _ClientDisconnectedError:
                 return
             except Exception as error:
@@ -478,6 +516,10 @@ def main() -> None:
                         help="Enable live two-policy comparison (loads verified FTS5 sidecar and pinned MiniLM while keeping statement as default)")
     parser.add_argument("--lab-sidecar-dir", type=Path,
                         help="Explicit verified FTS5 sidecar directory for Research Lab comparisons")
+    parser.add_argument("--live-sec", action="store_true",
+                        help="Enable Live SEC EDGAR discovery and point-in-time filing acquisition (requires SEC_USER_AGENT)")
+    parser.add_argument("--live-sec-dir", type=Path, default=Path(".local/filingscope/live-sec"),
+                        help="Local workspace directory for Live SEC cache and atomic generations")
     parser.add_argument("--sec-dir", type=Path, default=Path("data/financebench/ablation_runs/m13-sec"))
     parser.add_argument("--threads", type=int, default=6)
     parser.add_argument("--provider-run", action="store_true", help="Enable the budgeted Groq narrative writer")
@@ -631,6 +673,18 @@ def main() -> None:
         lab_reranker = getattr(graph.retriever, "reranker", None) or CrossEncoder(
             CROSS_ENCODER_MODEL, revision=CROSS_ENCODER_REVISION, device="cpu",
         )
+    live_sec_service = None
+    if args.live_sec:
+        from configs.settings import settings
+        from src.ingestion.sec_client import SECEdgarClient
+
+        ua = settings.sec_user_agent.strip()
+        if "@" not in ua:
+            parser.error("--live-sec requires SEC_USER_AGENT with a real contact email in the environment or .env")
+        live_sec_service = LiveSecService(
+            root=args.live_sec_dir,
+            client=SECEdgarClient(ua),
+        )
     with LocalResearchServer(
         args.port,
         graph,
@@ -640,6 +694,7 @@ def main() -> None:
         lab_sparse_index=lab_sparse_index,
         lab_reranker=lab_reranker,
         research_lab=args.research_lab,
+        live_sec_service=live_sec_service,
     ) as server:
         print(f"FilingScope is ready at {server.url}", flush=True)
         try:

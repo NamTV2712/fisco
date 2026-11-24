@@ -44,6 +44,18 @@
               </select>
             </div>
             <div class="mode-control">
+              <label for="source-mode">Source</label>
+              <select id="source-mode" aria-describedby="source-mode-help">
+                <option value="frozen">Frozen bundle</option>
+                <option value="live_sec">Live SEC EDGAR</option>
+              </select>
+              <span id="source-mode-help" class="visually-hidden">Frozen bundle answers from local filings. Live SEC EDGAR checks EDGAR on demand within the selected knowledge cutoff.</span>
+            </div>
+            <div class="mode-control" id="cutoff-wrap" hidden>
+              <label for="knowledge-as-of">Knowledge cutoff</label>
+              <input id="knowledge-as-of" type="date" aria-label="Knowledge cutoff date (YYYY-MM-DD)">
+            </div>
+            <div class="mode-control">
               <label for="challenger">Compare against</label>
               <select id="challenger" aria-describedby="compare-help">
                 <option value="hybrid_statement_rerank">FTS5 hybrid + MiniLM</option>

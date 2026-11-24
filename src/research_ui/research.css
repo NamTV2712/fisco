@@ -48,7 +48,7 @@ textarea { display: block; width: 100%; padding: 12px; margin: 8px 0 14px; borde
 textarea::placeholder { color: #5f7168; opacity: 1; }
 .form-actions, .mode-control { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .form-actions { justify-content: space-between; }
-select { border: 1px solid var(--field); border-radius: 6px; padding: 7px 8px; background: var(--paper); color: var(--ink); }
+select, input[type="date"] { border: 1px solid var(--field); border-radius: 6px; padding: 7px 8px; background: var(--paper); color: var(--ink); font: inherit; }
 .primary { border: 1px solid var(--green); background: var(--green); color: white; border-radius: 7px; padding: 9px 15px; font-weight: 650; }
 .primary:hover:enabled { background: #164332; }
 .primary span { margin-left: 4px; }

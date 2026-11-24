@@ -3,6 +3,9 @@
 const stages = {
   understanding_question: "Understanding question",
   identifying_requirements: "Identifying required facts",
+  checking_sec: "Checking SEC EDGAR",
+  acquiring_filing: "Acquiring official SEC filing",
+  indexing_filing: "Extracting filing evidence",
   searching_filings: "Searching filings",
   searching_structured_facts: "Searching structured facts",
   inspecting_tables: "Inspecting financial tables",
@@ -42,6 +45,9 @@ const form = byId("research-form");
 const question = byId("question");
 const mode = byId("mode");
 const language = byId("language");
+const sourceMode = byId("source-mode");
+const cutoffWrap = byId("cutoff-wrap");
+const knowledgeAsOf = byId("knowledge-as-of");
 const challenger = byId("challenger");
 const compareBtn = byId("compare-btn");
 const policyNote = byId("policy-note");
@@ -50,6 +56,11 @@ const run = byId("run");
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 let busy = false;
 let availableChallengers = new Set();
+let liveSecEnabled = false;
+
+sourceMode?.addEventListener("change", () => {
+  if (cutoffWrap) cutoffWrap.hidden = sourceMode.value !== "live_sec";
+});
 
 function node(tag, text, className) {
   const item = document.createElement(tag);
@@ -167,6 +178,16 @@ function renderAnswer(result, sources) {
     answer.append(source ? reference(source, part) : document.createTextNode(part));
   }
   panel.append(answer);
+  if (result.source_mode === "live_sec") {
+    const liveMeta = [
+      "Live SEC EDGAR",
+      result.knowledge_as_of ? `Cutoff ${result.knowledge_as_of}` : null,
+      result.freshness_outcome ? label(result.freshness_outcome) : null,
+      result.selected_accession ? `Accession ${result.selected_accession}` : null,
+      result.checked_at ? `Checked ${result.checked_at}` : null,
+    ].filter(Boolean);
+    if (liveMeta.length) panel.append(node("p", liveMeta.join(" · "), "meta"));
+  }
   const supported = result.verification?.claims.filter((claim) => claim.statement) || [];
   if (supported.length) {
     const why = node("details");
@@ -246,6 +267,9 @@ function renderSources(result) {
       item.append(node("p", [bound.scope, `${relations[bound.relation] || bound.relation} ${bound.value}%`, bound.basis, bound.period].filter(Boolean).join(" · ")));
     }
     if (source.excerpt) item.append(node("pre", source.excerpt, "source-excerpt"));
+    if (source.quoted_span && source.quoted_span !== source.excerpt) {
+      item.append(node("pre", source.quoted_span, "source-excerpt"));
+    }
     if (source.accession) {
       const revision = source.revision_policy ? ` · Requested basis ${label(source.revision_policy)}` : "";
       const revisionName = source.revision ? ` · ${label(source.revision)}` : "";
@@ -617,6 +641,16 @@ async function loadWorkspace() {
     const workspace = await response.json();
     const avail = (workspace.available_policies || []).filter((p) => p.policy !== "statement");
     const unavail = (workspace.unavailable_policies || []).filter((p) => p.policy !== "statement");
+    liveSecEnabled = Boolean(workspace.live_sec_enabled);
+    if (sourceMode) {
+      const liveOpt = sourceMode.querySelector('option[value="live_sec"]');
+      if (liveOpt) {
+        liveOpt.disabled = !liveSecEnabled;
+        liveOpt.textContent = liveSecEnabled ? "Live SEC EDGAR" : "Live SEC EDGAR (start with -LiveSEC)";
+      }
+      if (!liveSecEnabled) sourceMode.value = "frozen";
+      if (cutoffWrap) cutoffWrap.hidden = sourceMode.value !== "live_sec";
+    }
     availableChallengers = new Set(avail.map((p) => p.policy));
     challenger.replaceChildren();
     for (const item of avail) {
@@ -701,6 +735,10 @@ form.addEventListener("submit", async (event) => {
   busy = true;
   run.disabled = true;
   const payload = { question: question.value, mode: mode.value, language: language.value };
+  if (sourceMode && sourceMode.value === "live_sec") {
+    payload.source_mode = "live_sec";
+    if (knowledgeAsOf && knowledgeAsOf.value) payload.knowledge_as_of = knowledgeAsOf.value;
+  }
   question.readOnly = true;
   mode.disabled = true;
   language.disabled = true;
