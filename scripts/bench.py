@@ -612,6 +612,10 @@ def _score(args) -> None:
 def _score_public_replay(args) -> None:
     """Re-score the public FinanceBench gold only at this explicit evaluation boundary."""
     from src.evaluation.answer_metrics import score_numeric_answer
+    from src.evaluation.replay_comparison import (
+        claim_linked_zero_based_pages,
+        evaluate_final_result_and_format,
+    )
 
     manifest = json.loads(args.predictions.read_text(encoding="utf-8").splitlines()[0])
     questions = _read_questions(args.questions)
@@ -659,6 +663,14 @@ def _score_public_replay(args) -> None:
         # zero-based physical page indices, matching PDF ingestion.
         observed = _zero_based_public_source_pages(result.get("sources", []))
         hits = gold & observed
+        claim_linked = claim_linked_zero_based_pages(result)
+        claim_linked_hits = gold & claim_linked
+        typed_eval = evaluate_final_result_and_format(
+            question=question_by_id[case_id],
+            answer=result["answer"],
+            gold_answer=label["answer"],
+            requested_scale=requirements.requested_scale,
+        )
         usage = result.get("usage") or {}
         retrieval_calls = int(usage.get("retrieval_calls", 0))
         tool_calls = int(usage.get("tool_calls", 0))
@@ -685,11 +697,18 @@ def _score_public_replay(args) -> None:
             "requested_unit_numeric_true_positives": requested_unit_scored["true_positive_count"],
             "requested_unit_predicted_numeric_count": requested_unit_scored["predicted_numeric_count"],
             "requested_unit_gold_numeric_count": requested_unit_scored["gold_numeric_count"],
+            "typed_final_result_scored": typed_eval["typed_scored"],
+            "typed_final_result_exact": typed_eval["typed_final_result_exact"],
+            "requested_format_adherent": typed_eval["requested_format_adherent"],
             "gold_evidence_page_count": len(gold),
             "source_page_count": len(observed),
             "gold_evidence_pages_found": len(hits),
             "gold_evidence_page_recall": len(hits) / len(gold) if gold else None,
             "all_gold_evidence_pages_present": hits == gold,
+            "claim_linked_source_page_count": len(claim_linked),
+            "claim_linked_gold_evidence_pages_found": len(claim_linked_hits),
+            "claim_linked_gold_page_recall": len(claim_linked_hits) / len(gold) if gold else None,
+            "claim_linked_all_gold_evidence_pages_present": bool(gold) and claim_linked_hits == gold,
             "wall_time_ms": prediction["wall_time_ms"],
         }
         details[case_id] = row
@@ -746,6 +765,20 @@ def _score_public_replay(args) -> None:
                 sum(row["gold_evidence_page_recall"] or 0 for row in rows) / len(rows) if rows else 0.0
             ),
             "all_gold_evidence_pages_present": sum(row["all_gold_evidence_pages_present"] for row in rows),
+            "claim_linked_gold_page_recall": (
+                sum(row["claim_linked_gold_page_recall"] or 0 for row in rows) / len(rows) if rows else 0.0
+            ),
+            "claim_linked_all_gold_evidence_pages_present": sum(
+                row["claim_linked_all_gold_evidence_pages_present"] for row in rows
+            ),
+            "typed_final_result_exact_on_released": {
+                "numerator": sum(row["typed_final_result_exact"] is True and row["released"] for row in rows),
+                "denominator": sum(row["typed_final_result_scored"] is True and row["released"] for row in rows),
+            },
+            "requested_format_adherent_on_released": {
+                "numerator": sum(row["requested_format_adherent"] is True and row["released"] for row in rows),
+                "denominator": sum(row["requested_format_adherent"] is not None and row["released"] for row in rows),
+            },
             "latency_ms": {
                 "p50": times[(len(times) - 1) // 2] if times else None,
                 "p95": times[max(0, int(len(times) * 0.95 + 0.999999) - 1)] if times else None,

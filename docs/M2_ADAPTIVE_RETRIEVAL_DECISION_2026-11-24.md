@@ -23,7 +23,7 @@ Fixing financial interpretation, compound formulas (`unadjusted_ebitda`, `ebitda
 | Citation completeness on `VERIFIED` | — | **16 / 16 (100%)** | — |
 | Required-operand coverage | 13 / 29 (44.8%) | **36 / 49 (73.5%)** | +28.6 pp |
 | Route-eligible / retriever-invoked cases | 26 / 18 | **29 / 20** | +3 / +2 |
-| `all_gold_evidence_pages_present` (60 cases) | 11 | **19** | +8 |
+| `all_gold_evidence_pages_present` (returned sources, 60 cases) | **15** *(corrected from 11; see §4)* | **19** | +4 |
 
 All 16 released `VERIFIED` answers on `c0b50e4` match the filing evidence with zero incorrect releases:
 - **M1.3 recoveries & fixes:** `04254` AWK FY2021 unadjusted EBITDA (`USD 1,832 million`), `04458` Netflix FY2015 EBITDA margin (`5.43%`), `04481` PepsiCo FY2022 EBITDA margin (`16.52%`), `03620` PepsiCo FY2022 EBITDA less CapEx (`USD 9,068 million`), `05718` AWK FY2020 cash dividends paid (`USD 0.389 billion`, signed `-389M` preserved in ledger), `03029` 3M FY2018 CapEx (`USD 1,577 million`), `04980` PepsiCo FY2021 CapEx (`USD 4.625 billion`), `03882` Amcor FY2020 net AR (`USD 1,615.9 million`), `04700` Microsoft FY2016 COGS (`USD 32,780 million`), plus `01930` Amcor FX/passthrough exclusion cleanly withheld (`UNSUPPORTED`).
@@ -65,3 +65,21 @@ Denominators were identical across all seven arms: `60` total questions (`11` cl
 
 ### Rationale
 The remaining 13 `ABSTAIN` and 31 `UNSUPPORTED` development cases are dominated by unmodeled financial disclosures/ratios (e.g., DPO, ROA, fixed-asset turnover, qualitative debt/liquidity questions), not retrieval misses on already-modeled metrics. Although `adaptive_no_rerank` (`0.93×` p95, `+1` `AllEv@10`) and `adaptive` (`3.41×` p95, `+2` `AllEv@10`, `84.5%` fewer MiniLM pairs than unconditional reranking) improved evidence-page coverage cleanly, neither converted into additional grounded answers on the frozen repaired stack. Retaining `statement` as the default while keeping all challengers executable and inspectable in `.\demo.ps1 -ResearchLab` preserves both serving speed and validation-split hygiene.
+
+---
+
+## 4. M4.1 Baseline Audit & Metric Corrections (2026-11-24)
+
+An automated validation pass (`src/evaluation/replay_comparison.py`, `scripts/bench.py`) audited the `24c0963` vs `c0b50e4` comparison directly from versioned score and prediction receipts and corrected four measurement ambiguities:
+
+1. **Returned-source baseline count (`15/60` → `19/60`, not `11` → `19`):** `24c0963` (`statement.score-public-v4.json`) had `groups.overall.all_gold_evidence_pages_present = 15 / 60`. The earlier `11` figure was an erroneous key lookup against a non-existent `groups.all` structure. `load_validated_score()` now enforces `groups.overall` and fails closed on missing keys.
+2. **Evidence stages separated cleanly:**
+   | Metric (60 dev cases) | `24c0963` (`statement`) | `c0b50e4` (`statement`) | `c0b50e4` (`adaptive_no_rerank`) | `c0b50e4` (`adaptive`) |
+   |---|---:|---:|---:|---:|
+   | **Retrieved pages (top-10 union across retriever calls)** | 8 / 18 invoked | 11 / 20 invoked | 12 / 20 invoked | 13 / 20 invoked |
+   | **Returned sources (all gold pages present)** | 15 / 60 | 19 / 60 | 21 / 60 | 22 / 60 |
+   | **Claim-linked sources (`SUPPORTED` claims only)** | 5 / 60 | **15 / 60** | **15 / 60** | **15 / 60** |
+   | **Typed final-result numeric match (on `VERIFIED`)** | 3 / 8 | **14 / 16** | **14 / 16** | **14 / 16** |
+   | **Requested-format adherence (on `VERIFIED`)** | 6 / 8 | **14 / 16** | **14 / 16** | **14 / 16** |
+3. **Requested-format defects isolated from numeric correctness:** On `c0b50e4`, two `VERIFIED` ratio answers matched numerically but returned 2 decimal places when the question explicitly requested 1 decimal place (`03849` MGM Resorts: `7.87%` vs `7.9%`; `04302` Nike: `55.11%` vs `55.1%`). Both are targeted in M4.2 via single-stage final rounding.
+4. **Writer-setting mismatch disclosed:** `24c0963` ran with `answer_model_id = openai/gpt-oss-120b` (`provider_limits` enabled, `1` LLM call), whereas `c0b50e4` ran with `answer_model_id = filingscope-deterministic-report-writer` (`0` LLM calls). `compare_versioned_runs()` now checks `answer_model_id`, `translation_model_id`, `provider_limits`, and `llm_calls_total` and flags unmatched writer settings explicitly. Future M4–M5 answer-stack comparisons must use matched writer settings on identical denominators.
