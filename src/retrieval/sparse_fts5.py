@@ -29,6 +29,23 @@ _STATEMENT_HEADING = re.compile(
     re.I,
 )
 _GENERIC_SECTIONS = {"", "document", "section", "unknown"}
+_TABULAR_CELL = (
+    r"(?:[$€£]\s*)?(?:\(\s*(?:[$€£]\s*)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?\s*\)"
+    r"|-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?|[—–-])"
+)
+_TABULAR_ROW = re.compile(
+    rf"^\s*([A-Za-z][A-Za-z0-9 ,.&/'()\-:;%+]{{1,95}}?)\s+((?:{_TABULAR_CELL}\s+){{1,8}}{_TABULAR_CELL})\s*$"
+)
+_TRAILING_FOOTNOTE_REF = re.compile(r"(?:\s*\([a-z0-9]{1,2}\))+$", re.I)
+_YEAR_CELL = re.compile(r"^(?:19|20)\d{2}$")
+_NON_ROW_PREFIX = re.compile(
+    r"^(?:item\s+\d|part\s+[ivx]+\b|table of contents|page\b|note\s+\d|"
+    r"for the|years? ended|three months|six months|nine months|twelve months|as of|"
+    r"january|february|march|april|may|june|july|august|september|october|november|december|"
+    r"in (?:millions|thousands|billions)|fiscal|unaudited|audited)\b",
+    re.I,
+)
+ROW_LABEL_EXTRACTOR_VERSION = "chunk-tabular-v1"
 
 
 def _chunk_heading(chunk: dict[str, Any]) -> str:
@@ -78,10 +95,56 @@ def _statement_rows_by_page(
         )
         if not parsed.recognized:
             continue
-        rows = tuple(dict.fromkeys(" ".join(value.row.split()) for value in parsed.values if value.row.strip()))
+        rows = tuple(dict.fromkeys(
+            _clean_tabular_label(value.row_label or value.row)
+            for value in parsed.values
+            if (value.row_label or value.row).strip()
+        ))
+        rows = tuple(item for item in rows if item)
         if rows:
             row_labels[key] = rows
     return row_labels
+
+
+def _clean_tabular_label(raw: str) -> str:
+    collapsed = " ".join(raw.split())
+    matched = _TABULAR_ROW.fullmatch(collapsed)
+    candidate = matched.group(1) if matched else collapsed
+    candidate = _TRAILING_FOOTNOTE_REF.sub("", candidate).strip(" .:-–—")
+    return candidate
+
+
+def _extract_chunk_tabular_labels(body: str, *, on_statement_page: bool) -> list[str]:
+    """Extract tabular row labels strictly from lines physically inside one chunk."""
+    found: list[str] = []
+    for raw_line in body.splitlines():
+        line = " ".join(raw_line.split())
+        if len(line) < 6 or len(line) > 200:
+            continue
+        match = _TABULAR_ROW.fullmatch(line)
+        if match is None:
+            continue
+        raw_label, cells_text = match.group(1), match.group(2)
+        label = _TRAILING_FOOTNOTE_REF.sub("", raw_label).strip(" .:-–—")
+        if len(label) < 3 or len(label) > 95:
+            continue
+        if _NON_ROW_PREFIX.match(label):
+            continue
+        if sum(char.isalpha() for char in label) < 3:
+            continue
+        if ". " in label or len(label.split()) > 14:
+            continue
+        numeric_cells = [
+            token.strip("$€£(),%")
+            for token in cells_text.split()
+            if any(char.isdigit() for char in token)
+        ]
+        if not numeric_cells or all(_YEAR_CELL.fullmatch(token) for token in numeric_cells):
+            continue
+        found.append(label)
+    unique = list(dict.fromkeys(found))
+    min_rows = 1 if on_statement_page else 2
+    return unique if len(unique) >= min_rows else []
 
 
 def _is_contents_page(text: str) -> bool:
@@ -128,8 +191,15 @@ def _metadata_fields(
 ) -> list[tuple[str, str, str, str, str]]:
     rows = []
     inherited = _inherited_headings(chunks, pages)
+    statement_pages = {
+        (document, page) for document, page_kinds in pages.statements.items() for page, _ in page_kinds
+    }
+    contents_by_page: dict[tuple[str, int], bool] = {}
     for index, chunk in enumerate(chunks):
         body = str(chunk.get("text", ""))
+        key = chunk["doc_name"], chunk["page_number"]
+        if key not in contents_by_page:
+            contents_by_page[key] = _is_contents_page(pages.get(*key) or "")
         headings = [inherited[index]]
         headings.extend(
             line.strip().lstrip("#").strip()[:200]
@@ -137,8 +207,10 @@ def _metadata_fields(
             if line.strip().startswith("###")
         )
         labels = [label for label, _ in _iter_markdown_rows(body)]
+        if not contents_by_page[key]:
+            labels.extend(_extract_chunk_tabular_labels(body, on_statement_page=key in statement_pages))
         normalized_body = " ".join(body.split()).casefold()
-        for label in row_labels_by_page.get((chunk["doc_name"], chunk["page_number"]), ()):
+        for label in row_labels_by_page.get(key, ()):
             if " ".join(label.split()).casefold() in normalized_body:
                 labels.append(label)
         row_label = "\n".join(dict.fromkeys(item for item in labels if item.strip()))
@@ -212,6 +284,7 @@ def build_sparse_sidecar(index_dir: Path, pages_path: Path, output_dir: Path) ->
     heading_count = sum(bool(row[3]) for row in rows)
     manifest = {
         "schema": SPARSE_SCHEMA,
+        "row_label_extractor_version": ROW_LABEL_EXTRACTOR_VERSION,
         "index_id": index_manifest["index_id"],
         "corpus_fingerprint": index_manifest["corpus_fingerprint"],
         "chunks_sha256": sha256_file(chunks_path),
