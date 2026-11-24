@@ -1234,3 +1234,62 @@ benchmark outputs remain under `.local/m0-financebench/` and
 - **Policy & gate state:** Retain `statement` as default. PFGC final data
   remains sealed. Full updated tables and hashes are in
   [ASTRA_REVIEW_ANSWER_LEVEL_HYBRID_RERANK_2026-11-24.md](ASTRA_REVIEW_ANSWER_LEVEL_HYBRID_RERANK_2026-11-24.md).
+
+## Milestone 1 & Milestone 2 — Answer correctness, FTS5 optimization, Research Lab, and Adaptive Retrieval Cycle — 2026-11-24
+
+- **M1.1 (`f0e5061`):** Pinned external `nomic-ai/nomic-bert-2048` custom code
+  revision `7710840340a098cfb869c4f65e87cf2b1b70caca` alongside Nomic weights
+  `e9b6763023c676ca8431644204f50c2b100d9aab` across loader, warmup, index
+  building, and manifests. Verified offline warm load and cached file hashes.
+- **M1.2 (`13f8b9b`):** Completed development-only diagnosis of all 60
+  FinanceBench development cases in
+  [M1_DEVELOPMENT_60_CASE_DIAGNOSIS.md](M1_DEVELOPMENT_60_CASE_DIAGNOSIS.md)
+  (56/60 failures survived perfect page selection).
+- **M1.3 (`2716ee5`):** Implemented `src/decision/financial_formulas.py`
+  (`unadjusted_ebitda`, `ebitda_margin`, `ebitda_less_capex`), typed
+  `requested_exclusions` & `sign_convention` on `QuestionRequirements`,
+  cash-flow D&A provenance gating, fixed the `_COMPONENT_SCOPE` `state` verb
+  false positive, and added missing statement/balance-sheet row labels.
+  Grounded `VERIFIED` answers on `statement` rose from 4/60 (with 4 incorrect
+  releases + 1 sign defect) to **13/60 with 0 incorrect releases and 0 sign
+  defects**.
+- **M1.4 (`3c7c3ca`):** Pushed proven per-document `[min_rowid, max_rowid]`
+  bounds into SQLite FTS5 (`SparseFts5Index`) with thread-local immutable RO
+  connections and skipped redundant 28,849-chunk Python `frozenset` scans in
+  `FrozenDenseRetriever`. Verified **100% bit-for-bit parity across 120 scoped
+  queries (60 dev questions)** with **2.44× p50 / 2.08× p95** single-document
+  FTS5 speedup (`22.86 → 9.36 ms` p50, `41.61 → 20.00 ms` p95).
+- **M1.5 (`ddd85fa`):** Added `.\demo.ps1 -ResearchLab`, generation-bound
+  PG/Cisco lab FTS5 sidecar (`src/runtime/research_lab.py`), sequential
+  two-policy comparison API (`POST /api/research/compare`,
+  `src/runtime/policy_compare.py`), policy availability metadata on
+  `GET /api/workspace`, side-by-side **Compare retrieval** UI, GitHub-readable
+  PG/Cisco replay ([DEMO_COMPARISON_REPLAY.md](DEMO_COMPARISON_REPLAY.md)), and
+  a 90-second recruiter-facing [README](../README.md).
+- **M2.1 (`74a2955`, `c0b50e4`):** Added reusable `working_capital`
+  (`current_assets - current_liabilities`, including two-page utility balance
+  sheets) and `mean_annual_ratio` (arithmetic mean of annual ratios rounded at
+  the end, with explicit year-range validation), lifting grounded `VERIFIED`
+  answers on `statement` to **16/60 across 9 issuers (16/16 citation complete,
+  0 incorrect releases)**.
+- **M2.2 (`e6dd712`):** Added `adaptive` (starts with `statement`; escalates
+  once to scoped FTS5 on missing named requirement; reranks up to `8`
+  same-priority candidates straddling the `top_k` cutoff with pinned MiniLM)
+  and `adaptive_no_rerank` ablation policies.
+- **M2.3 & M2.4:** Ran the 7-policy paired FinanceBench development evaluation
+  at `c0b50e4` (receipt SHA-256
+  `680e99d54155145b72e635c7a3cf292d9b31132f6666a4167a2b5c5a3378ba27`). All seven
+  policies produced **16/60 grounded `VERIFIED` answers (0 incorrect
+  releases)**. `adaptive_no_rerank` achieved `0.93×` `statement` p95 with
+  `AllEv@10` 12/20; `adaptive` matched full `hybrid_statement_rerank`
+  (`AllEv@10` 13/20, `AllGoldPages` 22/60) with 84.5% fewer MiniLM pairs
+  (`152` vs `980`) and 5.1× lower p95 (`626.1 ms` vs `3,174.0 ms`). Because no
+  challenger added `≥2` grounded answers, **`statement` is retained as the
+  serving default** and the 45-question validation split remains untouched. Full
+  analysis in
+  [M2_ADAPTIVE_RETRIEVAL_DECISION_2026-11-24.md](M2_ADAPTIVE_RETRIEVAL_DECISION_2026-11-24.md).
+- **Validation & open release gates:** `scripts.run_offline_checks` **766
+  passed, 6 skipped** (claim/citation accuracy **1.0 / 1.0**), Ruff clean,
+  configured Mypy clean, Graphify refreshed (4,031 nodes, 15,304 edges, 147
+  communities). PFGC final data remains sealed; clean-host Windows rehearsal,
+  reviewer freeze, and independent final acceptance remain open.
