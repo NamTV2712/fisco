@@ -1206,6 +1206,19 @@ class FinancialReasoner:
                     continue
                 first_cell = ordered_cells[0]
                 entity = next(item for item in runtime.requirements.entities if item.entity_id == first_cell.entity_id)
+                calc_req_ids = tuple(sorted({
+                    slot.requirement_id
+                    for slot in runtime.requirements.evidence
+                    if slot.metric_id in operation.operand_metric_ids
+                }))
+                calc_task_ids = tuple(sorted(
+                    {task for record in records if record is not None for task in record.task_ids}
+                    | {
+                        task.task_id
+                        for task in (runtime.plan.tasks if runtime.plan else ())
+                        if set(task.requirement_ids).intersection(calc_req_ids)
+                    }
+                ))
                 calculation = DerivedCalculation.create(
                     request_id=runtime.request_id,
                     operation=computed.operation,
@@ -1221,12 +1234,8 @@ class FinancialReasoner:
                     currency=computed.currency,
                     rounding_policy=computed.rounding_policy,
                     validation_status=CalculationValidationStatus.VALID,
-                    task_ids=tuple(sorted({task for record in records if record is not None for task in record.task_ids})),
-                    requirement_ids=tuple(sorted({
-                        slot.requirement_id
-                        for slot in runtime.requirements.evidence
-                        if slot.metric_id in operation.operand_metric_ids
-                    })),
+                    task_ids=calc_task_ids,
+                    requirement_ids=calc_req_ids,
                 )
                 runtime.ledger.add_calculation(calculation)
                 calculations.append(calculation)
@@ -1259,6 +1268,19 @@ class FinancialReasoner:
                     continue
                 first_cell = ordered_cells[0]
                 entity = next(item for item in runtime.requirements.entities if item.entity_id == first_cell.entity_id)
+                calc_req_ids = tuple(sorted({
+                    slot.requirement_id
+                    for slot in runtime.requirements.evidence
+                    if slot.metric_id in operation.operand_metric_ids
+                }))
+                calc_task_ids = tuple(sorted(
+                    {task for record in records if record is not None for task in record.task_ids}
+                    | {
+                        task.task_id
+                        for task in (runtime.plan.tasks if runtime.plan else ())
+                        if set(task.requirement_ids).intersection(calc_req_ids)
+                    }
+                ))
                 calculation = DerivedCalculation.create(
                     request_id=runtime.request_id,
                     operation=computed.operation,
@@ -1273,12 +1295,8 @@ class FinancialReasoner:
                     currency=computed.currency,
                     rounding_policy=computed.rounding_policy,
                     validation_status=CalculationValidationStatus.VALID,
-                    task_ids=tuple(sorted({task for record in records if record is not None for task in record.task_ids})),
-                    requirement_ids=tuple(sorted({
-                        slot.requirement_id
-                        for slot in runtime.requirements.evidence
-                        if slot.metric_id in operation.operand_metric_ids
-                    })),
+                    task_ids=calc_task_ids,
+                    requirement_ids=calc_req_ids,
                 )
                 runtime.ledger.add_calculation(calculation)
                 calculations.append(calculation)
