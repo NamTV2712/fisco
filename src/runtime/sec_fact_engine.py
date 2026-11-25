@@ -41,6 +41,11 @@ from src.ingestion.sec_html_live import (
     _row_label_matches_metric,
     bind_fact_to_html_cell,
 )
+from src.runtime.calc_tree import (
+    CalcNode,
+    LeafNode,
+    operand_key_for,
+)
 from src.runtime.live_sec_planner import METRIC_LABELS
 
 
@@ -232,6 +237,7 @@ class ResolvedCell:
     operands: tuple[BoundOperand, ...] = ()
     comparability_flags: tuple[str, ...] = ()
     revision_info: dict[str, Any] | None = None
+    calc_tree: CalcNode | None = None
 
     def to_dict(self, *, source_id_map: dict[tuple[str, str, str], str] | None = None) -> dict[str, Any]:
         s_ids: list[str] = []
@@ -267,7 +273,30 @@ class ResolvedCell:
             "source_ids": s_ids,
             "comparability_flags": list(self.comparability_flags),
             "revision_info": self.revision_info,
+            "calc_tree": self.calc_tree.to_dict() if self.calc_tree is not None else None,
         }
+
+
+def leaf_node_from_operand(op: BoundOperand, *, cik: str) -> LeafNode:
+    """Create a typed CalcNode leaf carrying full SEC provenance for one verified operand."""
+    return LeafNode(
+        operand_key=operand_key_for(
+            accession=op.accession,
+            metric_id=op.metric_id,
+            period_start=op.period_start,
+            period_end=op.period_end,
+        ),
+        cik=normalize_cik(cik),
+        metric_id=op.metric_id,
+        fiscal_period=op.fiscal_period,
+        period_start=op.period_start,
+        period_end=op.period_end,
+        reporting_basis=op.revision_policy,
+        accession=op.accession,
+        unit=op.unit,
+        value=op.value,
+        locator_type=op.html_locator.locator_type if op.html_locator is not None else "xbrl_fact",
+    )
 
 
 def compute_duration_days(start_iso: str | None, end_iso: str | None) -> int | None:
@@ -330,30 +359,64 @@ def detect_period_comparability_flags(
     return tuple(flags)
 
 
+def cross_entity_comparability_by_column(
+    cells: list[ResolvedCell],
+) -> tuple[dict[str, dict[str, Any]], tuple[str, ...], bool]:
+    """M11.3: Compute peer comparability flags strictly per (metric_id, fiscal_period) column across distinct issuers.
+
+    A single issuer observed across multiple quarters NEVER triggers cross-company calendar flags against itself.
+    """
+    by_col: dict[tuple[str, str], list[ResolvedCell]] = {}
+    for c in cells:
+        if c.status == "verified" and c.fiscal_period:
+            by_col.setdefault((c.metric_id, c.fiscal_period), []).append(c)
+
+    per_column: dict[str, dict[str, Any]] = {}
+    all_flags: list[str] = []
+    any_suppressed = False
+
+    for (metric_id, fiscal_period), bucket in sorted(by_col.items()):
+        distinct_entities = {c.cik or c.ticker or c.issuer_query for c in bucket}
+        if len(distinct_entities) < 2:
+            continue
+        col_flags: list[str] = []
+        currencies = {c.unit for c in bucket if c.unit and c.unit not in {"percent", "pp"}}
+        if len(currencies) > 1:
+            col_flags.append("currency_mismatch")
+        durations = [c.duration_days for c in bucket if c.duration_days is not None]
+        if len(durations) >= 2 and (max(durations) - min(durations)) >= 5:
+            col_flags.append("unequal_quarter_length")
+        for c in bucket:
+            if "53_week_fiscal_year" in c.comparability_flags and "52_53_week_year" not in col_flags:
+                col_flags.append("52_53_week_year")
+        end_dates = [date.fromisoformat(c.period_end) for c in bucket if c.period_end]
+        if len(end_dates) >= 2 and abs((max(end_dates) - min(end_dates)).days) > 45:
+            col_flags.append("non_coterminous_fiscal_calendar")
+        col_flags_sorted = sorted(dict.fromkeys(col_flags))
+        col_suppressed = bool(
+            {"currency_mismatch", "unequal_quarter_length", "52_53_week_year", "scope_change"} & set(col_flags_sorted)
+        )
+        col_key = f"{metric_id}:{fiscal_period}"
+        per_column[col_key] = {
+            "metric_id": metric_id,
+            "fiscal_period": fiscal_period,
+            "peer_count": len(distinct_entities),
+            "comparability_flags": col_flags_sorted,
+            "ranking_suppressed": col_suppressed,
+        }
+        for fl in col_flags_sorted:
+            if fl not in all_flags:
+                all_flags.append(fl)
+        if col_suppressed:
+            any_suppressed = True
+
+    return per_column, tuple(sorted(all_flags)), any_suppressed
+
+
 def cross_entity_comparability_flags(cells: list[ResolvedCell]) -> tuple[tuple[str, ...], bool]:
-    """Compare verified cells across peers; return (flags, ranking_suppressed)."""
-    verified = [c for c in cells if c.status == "verified"]
-    if len(verified) < 2:
-        return (), False
-    flags: list[str] = []
-    currencies = {c.unit for c in verified if c.unit and c.unit not in {"percent", "pp"}}
-    if len(currencies) > 1:
-        flags.append("currency_mismatch")
-    durations = [c.duration_days for c in verified if c.duration_days is not None]
-    if len(durations) >= 2 and (max(durations) - min(durations)) >= 5:
-        flags.append("unequal_quarter_length")
-    for c in verified:
-        for f in c.comparability_flags:
-            if f == "53_week_fiscal_year" and "52_53_week_year" not in flags:
-                flags.append("52_53_week_year")
-    # Flag non-overlapping fiscal period end dates (>45 days apart) across peers for the same fiscal label
-    end_dates = [date.fromisoformat(c.period_end) for c in verified if c.period_end]
-    if len(end_dates) >= 2 and abs((max(end_dates) - min(end_dates)).days) > 45:
-        flags.append("non_coterminous_fiscal_calendar")
-    ranking_suppressed = bool(
-        {"currency_mismatch", "unequal_quarter_length", "52_53_week_year", "scope_change"} & set(flags)
-    )
-    return tuple(sorted(dict.fromkeys(flags))), ranking_suppressed
+    """Compare verified cells across distinct peers per (metric, fiscal_period) column; return (flags, ranking_suppressed)."""
+    _, flags, suppressed = cross_entity_comparability_by_column(cells)
+    return flags, suppressed
 
 
 def build_revision_info(fact: ResolvedCompanyFact) -> dict[str, Any]:

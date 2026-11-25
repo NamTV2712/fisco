@@ -1,0 +1,264 @@
+"""M11.1 Unified typed calculation tree evaluated in Decimal for APIs and compiled directly to Excel formulas."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+
+
+def operand_key_for(
+    *,
+    accession: str,
+    metric_id: str,
+    period_start: str | None,
+    period_end: str,
+) -> str:
+    return f"{accession}:{metric_id}:{period_start}..{period_end}"
+
+
+@dataclass(frozen=True)
+class LeafNode:
+    operand_key: str
+    cik: str
+    metric_id: str
+    fiscal_period: str
+    period_start: str | None
+    period_end: str
+    reporting_basis: str
+    accession: str
+    unit: str
+    value: Decimal
+    locator_type: str = "xbrl_fact"
+    kind: str = "leaf"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "operand_key": self.operand_key,
+            "cik": self.cik,
+            "metric_id": self.metric_id,
+            "fiscal_period": self.fiscal_period,
+            "period_start": self.period_start,
+            "period_end": self.period_end,
+            "reporting_basis": self.reporting_basis,
+            "accession": self.accession,
+            "unit": self.unit,
+            "value": str(self.value),
+            "locator_type": self.locator_type,
+        }
+
+
+@dataclass(frozen=True)
+class SubtractNode:
+    left: CalcNode
+    right: CalcNode
+    unit: str
+    kind: str = "subtract"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "left": self.left.to_dict(),
+            "right": self.right.to_dict(),
+            "unit": self.unit,
+        }
+
+
+@dataclass(frozen=True)
+class DivideNode:
+    numerator: CalcNode
+    denominator: CalcNode
+    unit: str = "percent"
+    kind: str = "divide"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "numerator": self.numerator.to_dict(),
+            "denominator": self.denominator.to_dict(),
+            "unit": self.unit,
+        }
+
+
+@dataclass(frozen=True)
+class GrowthNode:
+    current: CalcNode
+    prior: CalcNode
+    unit: str = "percent"
+    kind: str = "growth"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "current": self.current.to_dict(),
+            "prior": self.prior.to_dict(),
+            "unit": self.unit,
+        }
+
+
+@dataclass(frozen=True)
+class MarginChangePpNode:
+    current_margin: CalcNode
+    prior_margin: CalcNode
+    unit: str = "pp"
+    kind: str = "margin_change_pp"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "current_margin": self.current_margin.to_dict(),
+            "prior_margin": self.prior_margin.to_dict(),
+            "unit": self.unit,
+        }
+
+
+CalcNode = LeafNode | SubtractNode | DivideNode | GrowthNode | MarginChangePpNode
+
+
+def calc_tree_from_dict(data: Mapping[str, Any]) -> CalcNode:
+    """Reconstruct a typed CalcNode tree from its JSON dictionary representation."""
+    kind = str(data.get("kind") or "")
+    if kind == "leaf":
+        return LeafNode(
+            operand_key=str(data["operand_key"]),
+            cik=str(data["cik"]),
+            metric_id=str(data["metric_id"]),
+            fiscal_period=str(data["fiscal_period"]),
+            period_start=data.get("period_start"),
+            period_end=str(data["period_end"]),
+            reporting_basis=str(data["reporting_basis"]),
+            accession=str(data["accession"]),
+            unit=str(data["unit"]),
+            value=Decimal(str(data["value"])),
+            locator_type=str(data.get("locator_type") or "xbrl_fact"),
+        )
+    if kind == "subtract":
+        return SubtractNode(
+            left=calc_tree_from_dict(data["left"]),
+            right=calc_tree_from_dict(data["right"]),
+            unit=str(data["unit"]),
+        )
+    if kind == "divide":
+        return DivideNode(
+            numerator=calc_tree_from_dict(data["numerator"]),
+            denominator=calc_tree_from_dict(data["denominator"]),
+            unit=str(data.get("unit") or "percent"),
+        )
+    if kind == "growth":
+        return GrowthNode(
+            current=calc_tree_from_dict(data["current"]),
+            prior=calc_tree_from_dict(data["prior"]),
+            unit=str(data.get("unit") or "percent"),
+        )
+    if kind == "margin_change_pp":
+        return MarginChangePpNode(
+            current_margin=calc_tree_from_dict(data["current_margin"]),
+            prior_margin=calc_tree_from_dict(data["prior_margin"]),
+            unit=str(data.get("unit") or "pp"),
+        )
+    raise ValueError(f"Unknown CalcNode kind: {kind!r}")
+
+
+def evaluate_calc_tree(node: CalcNode) -> Decimal:
+    """Evaluate a CalcNode tree strictly in exact Decimal arithmetic."""
+    if isinstance(node, LeafNode):
+        return node.value
+    if isinstance(node, SubtractNode):
+        return evaluate_calc_tree(node.left) - evaluate_calc_tree(node.right)
+    if isinstance(node, DivideNode):
+        den = evaluate_calc_tree(node.denominator)
+        if den == Decimal(0):
+            raise ZeroDivisionError("zero_denominator")
+        return evaluate_calc_tree(node.numerator) / den
+    if isinstance(node, GrowthNode):
+        prior = evaluate_calc_tree(node.prior)
+        if prior == Decimal(0):
+            raise ZeroDivisionError("zero_denominator")
+        cur = evaluate_calc_tree(node.current)
+        return (cur - prior) / prior
+    if isinstance(node, MarginChangePpNode):
+        return (evaluate_calc_tree(node.current_margin) - evaluate_calc_tree(node.prior_margin)) * Decimal("100")
+    raise TypeError(f"Unsupported CalcNode: {type(node).__name__}")
+
+
+def _compile_expr(
+    node: CalcNode,
+    row_by_operand_key: Mapping[str, int],
+    *,
+    sheet: str,
+    value_col: str,
+) -> str:
+    if isinstance(node, LeafNode):
+        row = row_by_operand_key.get(node.operand_key)
+        if row is None:
+            raise KeyError(f"Missing Operands row for leaf {node.operand_key}")
+        return f"{sheet}!{value_col}{row}"
+    if isinstance(node, SubtractNode):
+        left = _compile_expr(node.left, row_by_operand_key, sheet=sheet, value_col=value_col)
+        right = _compile_expr(node.right, row_by_operand_key, sheet=sheet, value_col=value_col)
+        return f"({left}-{right})"
+    if isinstance(node, DivideNode):
+        num = _compile_expr(node.numerator, row_by_operand_key, sheet=sheet, value_col=value_col)
+        den = _compile_expr(node.denominator, row_by_operand_key, sheet=sheet, value_col=value_col)
+        return f"({num}/{den})"
+    if isinstance(node, GrowthNode):
+        cur = _compile_expr(node.current, row_by_operand_key, sheet=sheet, value_col=value_col)
+        pri = _compile_expr(node.prior, row_by_operand_key, sheet=sheet, value_col=value_col)
+        return f"(({cur}-{pri})/{pri})"
+    if isinstance(node, MarginChangePpNode):
+        cur = _compile_expr(node.current_margin, row_by_operand_key, sheet=sheet, value_col=value_col)
+        pri = _compile_expr(node.prior_margin, row_by_operand_key, sheet=sheet, value_col=value_col)
+        return f"(({cur}-{pri})*100)"
+    raise TypeError(f"Unsupported CalcNode: {type(node).__name__}")
+
+
+def _strip_outer_parens(expr: str) -> str:
+    if not (expr.startswith("(") and expr.endswith(")")):
+        return expr
+    depth = 0
+    for idx, ch in enumerate(expr):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0 and idx < len(expr) - 1:
+                return expr
+    return expr[1:-1] if depth == 0 else expr
+
+
+def compile_calc_tree_to_excel(
+    node: CalcNode,
+    row_by_operand_key: Mapping[str, int],
+    *,
+    sheet: str = "Operands",
+    value_col: str = "F",
+) -> str:
+    """Compile a CalcNode tree directly into an auditable Excel formula referencing the Operands sheet."""
+    expr = _compile_expr(node, row_by_operand_key, sheet=sheet, value_col=value_col)
+    return f"={_strip_outer_parens(expr)}"
+
+
+def collect_leaf_nodes(node: CalcNode) -> tuple[LeafNode, ...]:
+    """Return all unique LeafNodes referenced in the tree in deterministic traversal order."""
+    seen: dict[str, LeafNode] = {}
+
+    def _walk(cur: CalcNode) -> None:
+        if isinstance(cur, LeafNode):
+            seen.setdefault(cur.operand_key, cur)
+        elif isinstance(cur, SubtractNode):
+            _walk(cur.left)
+            _walk(cur.right)
+        elif isinstance(cur, DivideNode):
+            _walk(cur.numerator)
+            _walk(cur.denominator)
+        elif isinstance(cur, GrowthNode):
+            _walk(cur.current)
+            _walk(cur.prior)
+        elif isinstance(cur, MarginChangePpNode):
+            _walk(cur.current_margin)
+            _walk(cur.prior_margin)
+
+    _walk(node)
+    return tuple(seen.values())

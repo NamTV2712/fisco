@@ -22,26 +22,69 @@ from src.runtime.peer_grid_export import export_peer_grid_xlsx
 
 
 _USD_MILLION_CLAIM_RE = re.compile(r"USD\s*(-?\d[\d,]*(?:\.\d+)?)\s*million", re.I)
-_PCT_CLAIM_RE = re.compile(r"(-?\d+(?:\.\d+)?)%")
+_PCT_CLAIM_RE = re.compile(r"([+-]?\d+(?:\.\d+)?)%")
+_BP_CLAIM_RE = re.compile(r"([+-]?\d[\d,]*(?:\.\d+)?)\s*(?:bp|bps|basis\s+points?)\b", re.I)
+_PP_CLAIM_RE = re.compile(r"([+-]?\d+(?:\.\d+)?)\s*(?:pp|percentage\s+points?)\b", re.I)
+_PERIOD_IN_TEXT_RE = re.compile(r"\b(Q[1-4]\s+(?:YTD\s+)?FY(?:19|20)\d{2}|FY(?:19|20)\d{2})\b", re.I)
 
 
-def _extract_verified_claim_tokens(grid: dict[str, Any], explanations: list[dict[str, Any]]) -> tuple[set[str], set[str]]:
-    """Build the set of verified numeric display values (USD millions and percentages) allowed in edited claims."""
-    usd_vals: set[str] = set()
-    pct_vals: set[str] = set()
-    for cell in grid.get("cells") or []:
-        if cell.get("status") != "verified":
-            continue
-        disp = str(cell.get("display_value") or "")
-        for m in _USD_MILLION_CLAIM_RE.finditer(disp):
-            usd_vals.add(m.group(1).replace(",", ""))
-        for m in _PCT_CLAIM_RE.finditer(disp):
-            pct_vals.add(m.group(1))
+def _dec_equal(a: str, b: str, *, tol: Decimal = Decimal("0.01")) -> bool:
+    try:
+        return abs(Decimal(a.replace(",", "").lstrip("+")) - Decimal(b.replace(",", "").lstrip("+"))) <= tol
+    except InvalidOperation:
+        return False
+
+
+def _collect_resolvable_evidence_ids(
+    grid: dict[str, Any],
+    alerts: list[dict[str, Any]],
+    explanations: list[dict[str, Any]],
+) -> set[str]:
+    valid: set[str] = set()
+    for s in grid.get("sources") or []:
+        if s.get("id"):
+            valid.add(str(s["id"]))
+        if s.get("accession"):
+            valid.add(str(s["accession"]))
+    for c in grid.get("cells") or []:
+        if c.get("cell_id"):
+            valid.add(str(c["cell_id"]))
+        for acc in c.get("operand_accessions") or []:
+            valid.add(str(acc))
+    for a in alerts:
+        if a.get("alert_id"):
+            valid.add(str(a["alert_id"]))
+        if a.get("source_accession"):
+            valid.add(str(a["source_accession"]))
     for exp in explanations:
-        for field in ("prior_margin_pct", "current_margin_pct"):
-            if exp.get(field) is not None:
-                pct_vals.add(str(exp[field]))
-    return usd_vals, pct_vals
+        if exp.get("issuer") and exp.get("metric_id"):
+            valid.add(f"calc:{exp['issuer']}:{exp['metric_id']}")
+        for p in exp.get("selected_passages") or []:
+            if p.get("accession"):
+                valid.add(str(p["accession"]))
+            if p.get("passage_id"):
+                valid.add(str(p["passage_id"]))
+        for d in exp.get("drivers") or []:
+            if d.get("accession"):
+                valid.add(str(d["accession"]))
+            if d.get("locator"):
+                valid.add(str(d["locator"]))
+    return valid
+
+
+def _detect_entities_in_text(text: str, known_entities: list[tuple[str, str, str]]) -> set[str]:
+    """Return canonical entity keys (CIK or ticker) mentioned in sentence text."""
+    low = text.casefold()
+    matched: set[str] = set()
+    for key, ticker, company in known_entities:
+        if ticker and re.search(rf"\b{re.escape(ticker.casefold())}\b", low):
+            matched.add(key)
+        elif company:
+            # Match full company name or primary first token (e.g. "Cisco", "PepsiCo")
+            first_word = re.split(r"[\s,]+", company.strip())[0].casefold()
+            if company.casefold() in low or (len(first_word) >= 4 and re.search(rf"\b{re.escape(first_word)}\b", low)):
+                matched.add(key)
+    return matched
 
 
 def recheck_edited_sentences(
@@ -49,48 +92,187 @@ def recheck_edited_sentences(
     *,
     grid: dict[str, Any],
     explanations: list[dict[str, Any]],
+    alerts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Recheck all financial numbers in edited brief sentences against verified grid cells & calculations."""
-    allowed_usd, allowed_pct = _extract_verified_claim_tokens(grid, explanations)
+    """M11.3: Bind every edited financial claim (USD, %, pp, bp) to its own entity, period, metric, unit, and evidence IDs."""
+    alerts_list = alerts or []
+    valid_ev_ids = _collect_resolvable_evidence_ids(grid, alerts_list, explanations)
+    verified_cells = [c for c in (grid.get("cells") or []) if c.get("status") == "verified"]
+
+    # Build known entity lookup: (canonical_entity_key, ticker, company_name)
+    known_entities: list[tuple[str, str, str]] = []
+    seen_ent: set[str] = set()
+    for c in verified_cells:
+        ekey = str(c.get("cik") or c.get("ticker") or c.get("issuer_query") or "")
+        if ekey and ekey not in seen_ent:
+            seen_ent.add(ekey)
+            known_entities.append((ekey, str(c.get("ticker") or ""), str(c.get("company") or "")))
+    for exp in explanations:
+        ekey = str(exp.get("cik") or exp.get("issuer") or "")
+        if ekey and ekey not in seen_ent:
+            seen_ent.add(ekey)
+            known_entities.append((ekey, str(exp.get("issuer") or ""), str(exp.get("company") or exp.get("issuer") or "")))
+
     issues: list[dict[str, Any]] = []
 
     for s in sentences:
         sid = str(s.get("sentence_id") or "")
         txt = str(s.get("text") or "")
-        links = s.get("evidence_links") or []
-        if not links and (_USD_MILLION_CLAIM_RE.search(txt) or _PCT_CLAIM_RE.search(txt)):
+        links = [str(x) for x in (s.get("evidence_links") or []) if str(x).strip()]
+        claim = s.get("claim") if isinstance(s.get("claim"), dict) else {}
+
+        has_numeric = bool(
+            _USD_MILLION_CLAIM_RE.search(txt)
+            or _PCT_CLAIM_RE.search(txt)
+            or _BP_CLAIM_RE.search(txt)
+            or _PP_CLAIM_RE.search(txt)
+        )
+
+        # 1. Resolvable evidence link check
+        if has_numeric and not links:
             issues.append({
                 "sentence_id": sid,
                 "reason": "missing_evidence_link",
                 "detail": "Financial sentence has no linked source or calculation ID.",
             })
+        unresolved = [lk for lk in links if valid_ev_ids and lk not in valid_ev_ids]
+        if unresolved:
+            issues.append({
+                "sentence_id": sid,
+                "reason": "unresolved_evidence_link",
+                "detail": f"Evidence IDs do not resolve in pinned brief: {unresolved}",
+            })
+
+        # 2. Entity & period scoping for this sentence
+        bound_entity = str(claim.get("cik") or claim.get("ticker") or "").strip() or None
+        text_entities = _detect_entities_in_text(txt, known_entities)
+        if bound_entity and text_entities and bound_entity not in text_entities:
+            # Resolve bound_entity ticker->cik alias before flagging mismatch
+            bound_aliases = {bound_entity}
+            for ekey, tkr, _comp in known_entities:
+                if bound_entity in {ekey, tkr}:
+                    bound_aliases.update({ekey, tkr})
+            if not (bound_aliases & text_entities):
+                issues.append({
+                    "sentence_id": sid,
+                    "reason": "entity_claim_mismatch",
+                    "detail": f"Sentence mentions {sorted(text_entities)} but is bound to {bound_entity}.",
+                })
+        target_entities: set[str] = set()
+        if text_entities:
+            target_entities.update(text_entities)
+        elif bound_entity:
+            for ekey, tkr, _comp in known_entities:
+                if bound_entity in {ekey, tkr}:
+                    target_entities.add(ekey)
+            if not target_entities:
+                target_entities.add(bound_entity)
+
+        text_periods = {m.group(1).upper() for m in _PERIOD_IN_TEXT_RE.finditer(txt)}
+        bound_period = str(claim.get("period") or "").upper() or None
+        target_periods = text_periods or ({bound_period} if bound_period else set())
+        bound_metric = str(claim.get("metric_id") or "") or None
+
+        def _cell_matches_scope(cell: dict[str, Any]) -> bool:
+            c_ent = str(cell.get("cik") or cell.get("ticker") or cell.get("issuer_query") or "")
+            c_tkr = str(cell.get("ticker") or "")
+            if target_entities and not ({c_ent, c_tkr} & target_entities):
+                return False
+            if target_periods and str(cell.get("fiscal_period") or "").upper() not in target_periods:
+                return False
+            if bound_metric and not text_periods and cell.get("metric_id") != bound_metric:
+                return False
+            return True
+
+        scoped_cells = [c for c in verified_cells if _cell_matches_scope(c)]
+        scoped_exps = [
+            e for e in explanations
+            if not target_entities or ({str(e.get("cik") or ""), str(e.get("issuer") or "")} & target_entities)
+        ]
+
+        # Collect scoped allowed values by unit
+        allowed_usd: list[str] = []
+        allowed_pct: list[str] = []
+        allowed_pp: list[str] = []
+        allowed_bp: list[str] = []
+
+        for c in scoped_cells:
+            disp = str(c.get("display_value") or "")
+            for m in _USD_MILLION_CLAIM_RE.finditer(disp):
+                allowed_usd.append(m.group(1).replace(",", ""))
+            for m in _PCT_CLAIM_RE.finditer(disp):
+                allowed_pct.append(m.group(1))
+            yoy_pp = str(c.get("yoy_margin_change_pp") or "")
+            for m in _PP_CLAIM_RE.finditer(yoy_pp):
+                allowed_pp.append(m.group(1))
+                try:
+                    allowed_bp.append(str((Decimal(m.group(1).lstrip("+")) * Decimal("100")).quantize(Decimal("1"))))
+                except InvalidOperation:
+                    pass
+        for exp in scoped_exps:
+            for fld in ("prior_margin_pct", "current_margin_pct", "start_margin_pct", "end_margin_pct"):
+                if exp.get(fld) is not None:
+                    allowed_pct.append(str(exp[fld]))
+            if exp.get("delta_pp"):
+                for m in _PP_CLAIM_RE.finditer(str(exp["delta_pp"])):
+                    allowed_pp.append(m.group(1))
+                    try:
+                        allowed_bp.append(str((Decimal(m.group(1).lstrip("+")) * Decimal("100")).quantize(Decimal("1"))))
+                    except InvalidOperation:
+                        pass
+            if exp.get("net_change_bp") is not None:
+                allowed_bp.append(str(exp["net_change_bp"]))
+            if exp.get("residual_bp") is not None:
+                allowed_bp.append(str(exp["residual_bp"]))
+            for drv in exp.get("drivers") or []:
+                if drv.get("impact_bp") is not None:
+                    allowed_bp.append(str(drv["impact_bp"]))
+
+        # 3. Validate USD claims strictly against scoped entity/period cells
         for m in _USD_MILLION_CLAIM_RE.finditer(txt):
             num_norm = m.group(1).replace(",", "")
-            if num_norm not in allowed_usd:
+            if not any(_dec_equal(num_norm, a, tol=Decimal("0.01")) for a in allowed_usd):
                 issues.append({
                     "sentence_id": sid,
                     "reason": "edited_financial_claim_mismatch",
-                    "detail": f"Claimed USD {num_norm} million is not supported by any verified grid cell.",
+                    "detail": (
+                        f"Claimed USD {num_norm} million is not supported for entity={sorted(target_entities)} "
+                        f"period={sorted(target_periods)}."
+                    ),
                 })
+
+        # 4. Validate percentage claims strictly against scoped entity/period cells & explanations
         for m in _PCT_CLAIM_RE.finditer(txt):
             pct_norm = m.group(1)
-            if pct_norm not in allowed_pct:
-                # Try numeric decimal equivalence (e.g. 25.0 vs 25.00)
-                matched_equiv = False
-                try:
-                    d = Decimal(pct_norm)
-                    for a in allowed_pct:
-                        if Decimal(a) == d:
-                            matched_equiv = True
-                            break
-                except InvalidOperation:
-                    pass
-                if not matched_equiv:
-                    issues.append({
-                        "sentence_id": sid,
-                        "reason": "edited_financial_claim_mismatch",
-                        "detail": f"Claimed percentage {pct_norm}% is not supported by any verified calculation.",
-                    })
+            if not any(_dec_equal(pct_norm, a, tol=Decimal("0.01")) for a in allowed_pct):
+                issues.append({
+                    "sentence_id": sid,
+                    "reason": "edited_financial_claim_mismatch",
+                    "detail": (
+                        f"Claimed {pct_norm}% is not supported for entity={sorted(target_entities)} "
+                        f"period={sorted(target_periods)}."
+                    ),
+                })
+
+        # 5. Validate percentage-point (pp) claims
+        for m in _PP_CLAIM_RE.finditer(txt):
+            pp_norm = m.group(1)
+            if not any(_dec_equal(pp_norm, a, tol=Decimal("0.01")) for a in allowed_pp):
+                issues.append({
+                    "sentence_id": sid,
+                    "reason": "unsupported_percentage_points_claim",
+                    "detail": f"Claimed {pp_norm} pp is not supported for entity={sorted(target_entities)}.",
+                })
+
+        # 6. Validate basis-point (bp / basis points) claims (rejects hallucinated e.g. 700 bp!)
+        for m in _BP_CLAIM_RE.finditer(txt):
+            bp_norm = m.group(1).replace(",", "")
+            if not any(_dec_equal(bp_norm, a, tol=Decimal("1")) for a in allowed_bp):
+                issues.append({
+                    "sentence_id": sid,
+                    "reason": "unsupported_basis_points_claim",
+                    "detail": f"Claimed {bp_norm} bp is not supported by any verified margin bridge or calculation for entity={sorted(target_entities)}.",
+                })
 
     return {
         "passed": len(issues) == 0,
@@ -160,11 +342,22 @@ class WeeklyBriefStore:
                         f"{cell.get('display_value')}{derived_tag}."
                     ),
                     "evidence_links": list(cell.get("source_ids") or cell.get("operand_accessions") or []),
+                    "claim": {
+                        "cik": cell.get("cik"),
+                        "ticker": cell.get("ticker"),
+                        "entity": cell.get("company"),
+                        "period": cell.get("fiscal_period"),
+                        "metric_id": cell.get("metric_id"),
+                        "unit": cell.get("unit"),
+                        "value": cell.get("value"),
+                    },
                 })
 
         for exp in management_explanations:
             idx += 1
             links = [p["accession"] for p in (exp.get("selected_passages") or []) if p.get("accession")]
+            if not links:
+                links = [d["accession"] for d in (exp.get("drivers") or []) if d.get("accession")]
             if not links:
                 links = [f"calc:{exp.get('issuer')}:{exp.get('metric_id')}"]
             sentences.append({
@@ -172,6 +365,15 @@ class WeeklyBriefStore:
                 "section": "management_explanations",
                 "text": str(exp.get("summary") or ""),
                 "evidence_links": list(dict.fromkeys(links)),
+                "claim": {
+                    "cik": exp.get("cik"),
+                    "ticker": exp.get("issuer"),
+                    "entity": exp.get("company") or exp.get("issuer"),
+                    "period": exp.get("current_period"),
+                    "metric_id": exp.get("metric_id"),
+                    "segment": exp.get("segment_scope"),
+                    "net_change_bp": exp.get("net_change_bp"),
+                },
             })
 
         unresolved_items: list[dict[str, Any]] = []
@@ -200,7 +402,12 @@ class WeeklyBriefStore:
                 "ranking_suppressed": bool(grid.get("ranking_suppressed")),
             })
 
-        recheck = recheck_edited_sentences(sentences, grid=grid, explanations=management_explanations)
+        recheck = recheck_edited_sentences(
+            sentences,
+            grid=grid,
+            explanations=management_explanations,
+            alerts=alerts,
+        )
         brief_id = f"brief-{hashlib.sha256(f'{workspace_id}:{title}:{ts}'.encode('utf-8')).hexdigest()[:12]}"
         rev_fp = compute_evidence_fingerprint(
             status="DRAFT",
@@ -264,6 +471,7 @@ class WeeklyBriefStore:
                 sentences,
                 grid=brief["grid"],
                 explanations=brief["management_explanations"],
+                alerts=brief.get("alerts") or [],
             )
             rev_num = len(brief["revisions"]) + 1
             rev_id = f"{brief_id}:r{rev_num}"

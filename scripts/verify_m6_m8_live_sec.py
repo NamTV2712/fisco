@@ -44,6 +44,9 @@ def main() -> int:
             f"status={c['status']} val={c['display_value']} reason={c['reason']} acc={c['operand_accessions']}"
         )
     print(f"evidence_fingerprint={cmp_res['evidence_fingerprint']}")
+    assert cmp_res["status"] == "VERIFIED", f"M6 comparison failed: {cmp_res}"
+    assert len(cmp_res["cells"]) == 4, f"Expected 4 cells, got {len(cmp_res['cells'])}"
+    assert all(c["status"] == "verified" for c in cmp_res["cells"]), "Not all 4 M6 cells verified"
 
     print("\n=== 2. REAL SEC: PEPSICO FY2024 Q2 STANDALONE OPERATING CASH FLOW ===")
     pep_grid = svc.build_peer_grid(
@@ -56,9 +59,17 @@ def main() -> int:
     )
     q2_2024 = [c for c in pep_grid["cells"] if c["fiscal_period"] == "Q2 FY2024"]
     print(json.dumps(q2_2024, indent=2))
-    if q2_2024 and q2_2024[0]["status"] == "verified":
-        svc.export_peer_grid_xlsx(pep_grid, output_path=args.export_xlsx)
-        print(f"Wrote XLSX: {args.export_xlsx} ({args.export_xlsx.stat().st_size} bytes)")
+    assert q2_2024 and q2_2024[0]["status"] == "verified", "PepsiCo Q2 FY2024 OCF cell failed verification"
+    assert q2_2024[0]["value"] == "2356000000", f"Unexpected Q2 FY2024 OCF: {q2_2024[0]['value']}"
+    assert q2_2024[0]["derived"] is True
+    assert set(q2_2024[0]["operand_accessions"]) == {"0000077476-24-000042", "0000077476-24-000017"}
+
+    xlsx_bytes = svc.export_peer_grid_xlsx(pep_grid, output_path=args.export_xlsx)
+    from src.runtime.xlsx_recalc import verify_workbook_against_grid
+
+    recalc = verify_workbook_against_grid(xlsx_bytes, pep_grid)
+    assert recalc["passed"] is True and recalc["mismatch_count"] == 0, f"XLSX recalc failed: {recalc}"
+    print(f"Wrote & verified XLSX: {args.export_xlsx} ({args.export_xlsx.stat().st_size} bytes, {recalc['formulas_evaluated']} formulas, 0 mismatches)")
 
     print("\n=== 3. REAL SEC: CISCO NOV 12 8-K + NOV 17 10-Q DUAL-EVENT MONITOR ===")
     mon = svc.watchlist_monitor()
@@ -68,6 +79,10 @@ def main() -> int:
     for g in csco_grps[:3]:
         ev_summary = [(e["form"], e["accession"], e["event_role"], e["filing_date"]) for e in g["events"]]
         print(f"  period={g['reporting_period_end']} dual={g['dual_source_period']} events={ev_summary}")
+    q1_27 = next((g for g in csco_grps if g["reporting_period_end"] == "2026-10-24"), None)
+    assert q1_27 is not None and q1_27["dual_source_period"] is True, f"Cisco dual-event period missing: {csco_grps}"
+    accs = [e["accession"] for e in q1_27["events"]]
+    assert "0000858877-26-000170" in accs and "0000858877-26-000185" in accs, f"Missing dual accessions: {accs}"
 
     return 0
 

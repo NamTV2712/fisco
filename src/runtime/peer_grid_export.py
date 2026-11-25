@@ -1,4 +1,4 @@
-"""M7 XLSX exporter for verified peer grids with live Excel formulas, units, and SEC accessions."""
+"""M11.1–M11.2 XLSX exporter compiling typed CalcNode trees directly into auditable Excel formulas."""
 
 from __future__ import annotations
 
@@ -10,18 +10,31 @@ from typing import Any
 from openpyxl import Workbook
 from openpyxl.styles import Font
 
+from src.runtime.calc_tree import (
+    calc_tree_from_dict,
+    compile_calc_tree_to_excel,
+    operand_key_for,
+)
+
 
 def _scale_monetary_to_millions(value_str: str, unit: str) -> tuple[float, str]:
     val = Decimal(value_str)
     if unit == "percent":
         return float(val), "percent"
+    if unit == "pp":
+        return float(val), "pp"
     if unit == "USD":
         return float(val / Decimal("1000000")), "USD millions"
     return float(val / Decimal("1000000")), f"{unit} millions"
 
 
-def export_peer_grid_xlsx(grid: dict[str, Any], output_path: Path | None = None) -> bytes:
-    """Export a Peer Grid payload to an .xlsx workbook preserving exact values, live Excel formulas, units, and accessions."""
+def export_peer_grid_xlsx(
+    grid: dict[str, Any],
+    output_path: Path | None = None,
+    *,
+    margin_bridge: dict[str, Any] | None = None,
+) -> bytes:
+    """Export a Peer Grid payload to an .xlsx workbook by compiling each cell's CalcNode tree into Excel formulas."""
     wb = Workbook()
 
     # Sheet 1: Peer Grid
@@ -29,7 +42,7 @@ def export_peer_grid_xlsx(grid: dict[str, Any], output_path: Path | None = None)
     assert ws_grid is not None
     ws_grid.title = "Peer Grid"
 
-    # Sheet 2: Operands (referenced by live Excel formulas in Peer Grid!)
+    # Sheet 2: Operands (referenced by compiled Excel formulas in Peer Grid!)
     ws_ops = wb.create_sheet(title="Operands")
     # Sheet 3: Provenance
     ws_prov = wb.create_sheet(title="Provenance")
@@ -62,13 +75,22 @@ def export_peer_grid_xlsx(grid: dict[str, Any], output_path: Path | None = None)
     for cell in ws_ops[1]:
         cell.font = bold
 
-    # Map source_id -> Excel row number on Operands sheet (value in column F)
+    # Map BOTH source_id and canonical operand_key -> Excel row number on Operands sheet (value in col F)
     source_row_by_id: dict[str, int] = {}
+    row_by_operand_key: dict[str, int] = {}
     source_by_id: dict[str, dict[str, Any]] = {}
     for idx, src in enumerate(grid.get("sources") or [], start=2):
         sid = str(src.get("id") or f"src_{idx}")
         source_row_by_id[sid] = idx
         source_by_id[sid] = src
+        okey = operand_key_for(
+            accession=str(src.get("accession") or ""),
+            metric_id=str(src.get("metric_id") or src.get("metric") or ""),
+            period_start=src.get("start"),
+            period_end=str(src.get("end") or ""),
+        )
+        row_by_operand_key.setdefault(okey, idx)
+
         norm_val = src.get("normalized_value") or src.get("raw_value") or "0"
         unit_raw = str(src.get("unit") or "USD")
         scaled_num, scaled_unit = _scale_monetary_to_millions(str(norm_val), unit_raw)
@@ -115,6 +137,7 @@ def export_peer_grid_xlsx(grid: dict[str, Any], output_path: Path | None = None)
         "Unit",
         "Display Value",
         "YoY Margin Change (pp)",
+        "YoY Margin Change Formula (pp)",
         "Derived",
         "Derivation Method",
         "Status",
@@ -138,32 +161,32 @@ def export_peer_grid_xlsx(grid: dict[str, Any], output_path: Path | None = None)
             num_val, unit_out = _scale_monetary_to_millions(str(c["value"]), unit_out)
 
         excel_formula: str | None = None
-        if c.get("status") == "verified" and sids:
-            method = c.get("derivation_method")
-            if method == "ytd_difference" and len(sids) >= 2:
+        if c.get("status") == "verified":
+            tree_dict = c.get("calc_tree")
+            if isinstance(tree_dict, dict):
+                node = calc_tree_from_dict(tree_dict)
+                excel_formula = compile_calc_tree_to_excel(
+                    node,
+                    row_by_operand_key,
+                    sheet="Operands",
+                    value_col="F",
+                )
+            elif sids:
+                # Backward compatibility for legacy serialized grids without calc_tree
                 r1 = source_row_by_id.get(sids[0])
-                r2 = source_row_by_id.get(sids[1])
-                if r1 and r2:
-                    excel_formula = f"=Operands!F{r1}-Operands!F{r2}"
-            elif method == "margin_ratio" and len(sids) >= 2:
-                # For operating margin: num/den; for gross margin with COGS: (rev - cogs)/rev
-                expr_txt = str(c.get("formula_expression") or "")
-                r1 = source_row_by_id.get(sids[0])
-                r2 = source_row_by_id.get(sids[1])
-                if r1 and r2:
-                    if "-" in expr_txt:
-                        excel_formula = f"=(Operands!F{r1}-Operands!F{r2})/Operands!F{r1}"
-                    else:
-                        excel_formula = f"=Operands!F{r1}/Operands!F{r2}"
-            elif method == "yoy_growth" and len(sids) >= 2:
-                r1 = source_row_by_id.get(sids[0])
-                r2 = source_row_by_id.get(sids[1])
-                if r1 and r2:
-                    excel_formula = f"=(Operands!F{r1}-Operands!F{r2})/Operands!F{r2}"
-            elif not c.get("derived"):
-                r1 = source_row_by_id.get(sids[0])
-                if r1:
+                if r1 and not c.get("derived"):
                     excel_formula = f"=Operands!F{r1}"
+
+        pp_formula: str | None = None
+        pp_tree_dict = c.get("yoy_margin_change_calc_tree")
+        if isinstance(pp_tree_dict, dict):
+            pp_node = calc_tree_from_dict(pp_tree_dict)
+            pp_formula = compile_calc_tree_to_excel(
+                pp_node,
+                row_by_operand_key,
+                sheet="Operands",
+                value_col="F",
+            )
 
         ws_grid.append([
             c.get("cell_id"),
@@ -180,6 +203,7 @@ def export_peer_grid_xlsx(grid: dict[str, Any], output_path: Path | None = None)
             unit_out,
             c.get("display_value"),
             c.get("yoy_margin_change_pp"),
+            pp_formula,
             bool(c.get("derived", False)),
             c.get("derivation_method"),
             c.get("status"),
@@ -188,6 +212,58 @@ def export_peer_grid_xlsx(grid: dict[str, Any], output_path: Path | None = None)
             ", ".join(accessions),
             ", ".join(urls),
         ])
+
+    # Optional Sheet 4: Margin Bridge (M12 — exact signed basis-point contributions + live SUM reconciliation formula!)
+    if margin_bridge is not None:
+        ws_mb = wb.create_sheet(title="Margin Bridge")
+        ws_mb.append(["Field", "Value", "Formula"])
+        for cell in ws_mb[1]:
+            cell.font = bold
+        ws_mb.append(["Issuer", margin_bridge.get("issuer"), None])
+        ws_mb.append(["Metric / Scope", f"{margin_bridge.get('metric_id')} ({margin_bridge.get('segment_scope')})", None])
+        ws_mb.append(["Period Comparison", f"{margin_bridge.get('prior_period')} -> {margin_bridge.get('current_period')}", None])
+        ws_mb.append(["Start Margin (%)", float(margin_bridge["start_margin_pct"]) if margin_bridge.get("start_margin_pct") is not None else None, None])
+        ws_mb.append(["End Margin (%)", float(margin_bridge["end_margin_pct"]) if margin_bridge.get("end_margin_pct") is not None else None, None])
+        ws_mb.append(["Observed Net Change (bp)", int(margin_bridge["net_change_bp"]) if margin_bridge.get("net_change_bp") is not None else None, "=(B6-B5)*100"])
+        ws_mb.append(["Reconciliation Status", margin_bridge.get("reconciliation_status"), None])
+        ws_mb.append([])
+        ws_mb.append(["Driver", "Signed Contribution (bp)", "Direction", "Kind", "Accession", "Section / Locator", "Quoted Span"])
+        hdr_row = ws_mb.max_row
+        for cell in ws_mb[hdr_row]:
+            cell.font = bold
+        first_drv_row = hdr_row + 1
+        drivers = list(margin_bridge.get("drivers") or [])
+        for drv in drivers:
+            ws_mb.append([
+                drv.get("driver"),
+                int(drv["impact_bp"]) if drv.get("impact_bp") is not None else None,
+                drv.get("direction"),
+                drv.get("kind"),
+                drv.get("accession"),
+                drv.get("locator"),
+                drv.get("quoted_span"),
+            ])
+        last_drv_row = ws_mb.max_row
+        if drivers and any(d.get("impact_bp") is not None for d in drivers):
+            sum_row = last_drv_row + 1
+            ws_mb.append([
+                "Sum of Quantified Drivers (bp)",
+                sum(int(d["impact_bp"]) for d in drivers if d.get("impact_bp") is not None),
+                f"=SUM(B{first_drv_row}:B{last_drv_row})",
+                "reconciliation",
+                None,
+                None,
+                None,
+            ])
+            ws_mb.append([
+                "Unexplained Residual (bp)",
+                int(margin_bridge.get("residual_bp") or 0),
+                f"=B7-C{sum_row}",
+                "residual",
+                None,
+                None,
+                None,
+            ])
 
     ws_prov.append(["Field", "Value"])
     for cell in ws_prov[1]:
