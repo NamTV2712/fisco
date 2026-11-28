@@ -62,6 +62,8 @@ An analyst saves a watchlist, checks for filings, refreshes the grid and request
 
 ## Evaluation protocol
 
+The automated follow-up cross-checked the frozen 300-cell sample and ran 120 SEC tasks plus 20 bilingual pairs. The report records the exact denominators, source checks and retrieval policy measurements. [M14 automated SEC evaluation](M14_AUTOMATED_SEC_EVALUATION.md)
+
 `scripts.run_m14_peer_replay` freezes a 25-issuer cohort, two fiscal years and eight KPIs. The evaluation cutoff is March 31, 2026. It emits one prediction for every requested cell, including missing and incomparable cells, and a separate 300-cell stratified audit sample with known selection probabilities.
 
 `scripts.evaluate_m14 predict` accepts a separately prepared `filingscope-m14-task-suite-v1` JSON freeze. Supply disjoint canonical development and evaluation CIKs, a benchmark ID, and tasks with `id`, `category`, `question`, `issuer_ciks`, `cluster_cik`, and `knowledge_as_of`. Disclosure tasks also supply `margin_request`. The 20 bilingual rows provide `id`, `en`, `vi`, `issuer_ciks`, and `knowledge_as_of`. Keep reference evidence and scoring outside the prediction input. An optional oracle file pins its evidence IDs to the suite hash. `score-audit` and `score-tasks` require separately prepared reviewer judgments pinned to the audit or prediction hash. Cell release correctness uses released cells as its denominator. Coverage uses independently answerable cells as its denominator.
