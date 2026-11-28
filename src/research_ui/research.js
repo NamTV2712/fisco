@@ -659,7 +659,14 @@ function renderMarginBridge(payload) {
     badges.append(badge(`Retrieval: ${payload.retrieval_trace.actual_model_ran}`));
   }
 
-  body.append(node("p", payload.summary, "answer-text"));
+  const drivers = payload.drivers || [];
+  if (drivers.some((driver) => driver.impact_bp != null)) {
+    const story = node("details");
+    story.append(node("summary", "Read the verified explanation"), node("p", payload.summary));
+    body.append(story);
+  } else {
+    body.append(node("p", payload.summary, "answer-text"));
+  }
   const metaParts = [
     payload.company || payload.issuer,
     `${label(payload.segment_scope)} ${label(payload.metric_id)}`,
@@ -669,7 +676,6 @@ function renderMarginBridge(payload) {
   ].filter(Boolean);
   body.append(node("p", metaParts.join(" · "), "meta"));
 
-  const drivers = payload.drivers || [];
   if (drivers.length) {
     const grid = node("div", null, "bridge-grid");
     const chartWrap = node("div", null, "waterfall-chart");
@@ -736,7 +742,11 @@ function renderMarginBridge(payload) {
       const evCell = node("td");
       evCell.append(node("div", d.locator, "meta"));
       evCell.append(node("div", d.quoted_span, "source-excerpt"));
-      if (d.footnote) evCell.append(node("div", d.footnote, "meta"));
+      if (d.footnote) {
+        const footnote = node("details", null, "meta");
+        footnote.append(node("summary", "Filing footnote"), node("p", d.footnote));
+        evCell.append(footnote);
+      }
       let reference = d.official_url;
       if (reference && !reference.includes("#") && d.quoted_span) {
         const quote = (d.quoted_span.split("|")[0] || "").trim().slice(0, 120);

@@ -2,6 +2,10 @@
 
 FilingScope is an evidence-first SEC filing QA engine built on Python, LangGraph, pinned local embeddings (`nomic-embed-text-v1.5`), SQLite FTS5 hybrid search, optional MiniLM cross-encoder reranking, deterministic `Decimal` financial arithmetic, and claim-level release verification. It answers only when every required filing operand and citation is verified — and explains exactly why it withholds when evidence is missing, conflicted, or outside scope.
 
+## Why did Cisco’s product gross margin fall 270 bp?
+
+Five signed drivers reconcile Cisco's product gross margin from 64.5% to 61.8%. Open the [90-second walkthrough](docs/examples/margin-bridge/cisco-walkthrough.mp4), inspect the [recalculated workbook](docs/examples/margin-bridge/cisco-product.xlsx), or read the [pilot scorecard and P&G replay](docs/M11_M14_PILOT_AND_MARGIN_BRIDGE.md).
+
 ## One question, one verified answer, one clickable filing page
 
 - **Question (live PG/Cisco FY2026 demo):** *"What geographic segments does Cisco Systems, Inc. disclose in its FY2026 10-K?"*

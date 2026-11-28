@@ -216,6 +216,10 @@ def export_peer_grid_xlsx(
     # Optional Sheet 4: Margin Bridge (M12 — exact signed basis-point contributions + live SUM reconciliation formula!)
     if margin_bridge is not None:
         ws_mb = wb.create_sheet(title="Margin Bridge")
+        wb.active = ws_mb
+        ws_mb.freeze_panes = "B11"
+        for column, width in {"A": 43, "B": 27, "C": 18, "D": 18, "E": 25, "F": 53, "G": 48, "H": 24}.items():
+            ws_mb.column_dimensions[column].width = width
         ws_mb.append(["Field", "Value", "Formula"])
         for cell in ws_mb[1]:
             cell.font = bold
@@ -243,7 +247,7 @@ def export_peer_grid_xlsx(
         for drv in drivers:
             ws_mb.append([
                 drv.get("driver"),
-                int(drv["impact_bp"]) if drv.get("impact_bp") is not None else None,
+                drv.get("impact_bp"),
                 drv.get("direction"),
                 drv.get("kind"),
                 drv.get("accession"),
@@ -260,7 +264,7 @@ def export_peer_grid_xlsx(
             sum_row = last_drv_row + 1
             ws_mb.append([
                 "Sum of Quantified Drivers (bp)",
-                sum(int(d["impact_bp"]) for d in drivers if d.get("impact_bp") is not None),
+                margin_bridge["sum_quantified_bp"],
                 f"=SUM(B{first_drv_row}:B{last_drv_row})",
                 "reconciliation",
                 None,
@@ -269,8 +273,8 @@ def export_peer_grid_xlsx(
             ])
             ws_mb.append([
                 "Unexplained Residual (bp)",
-                int(margin_bridge.get("residual_bp") or 0),
-                f"=B7-C{sum_row}",
+                margin_bridge.get("residual_bp"),
+                f"={'C7' if has_endpoints else 'B7'}-C{sum_row}",
                 "residual",
                 None,
                 None,

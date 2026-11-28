@@ -346,6 +346,24 @@ def test_margin_bridge_xlsx_recalculation_and_4arm_experiment() -> None:
     assert ver["mismatch_count"] == 0
 
 
+def test_fractional_basis_points_survive_the_verified_bridge_and_workbook() -> None:
+    html = _synthetic_cisco_html().replace(b"(1.9)%", b"(1.905)%").replace(b"61.8%", b"61.795%")
+    units = index_sec_html_filing(
+        html, accession="0000858877-26-000185", form="10-Q", filing_date="2026-11-18",
+        report_date="2026-10-24", official_url="https://www.sec.gov/Archives/edgar/data/858877/example.htm",
+    )
+    bridge = explain_margin_change_from_units(
+        units=units, request=parse_margin_bridge_question("Why did Cisco product gross margin change in Q1 FY2027?"),
+        policy="lexical", allow_neural_models=False,
+    )
+    assert bridge["net_change_bp"] == -270.5 and bridge["net_change_pp"] == "-2.705 pp"
+    assert bridge["reconciliation_status"] == "reconciled_exact"
+    assert bridge["drivers"][0]["impact_bp"] == -190.5
+    grid: dict[str, Any] = {"cells": [], "sources": []}
+    workbook = export_peer_grid_xlsx(grid, margin_bridge=bridge)
+    assert verify_workbook_against_grid(workbook, grid, use_libreoffice_if_available=False)["passed"]
+
+
 @pytest.mark.skipif(not (CISCO_BLOB.is_file() and PG_BLOB.is_file()), reason="Cached live SEC blobs not present")
 def test_real_cached_cisco_and_pg_filings_app_and_mcp_parity() -> None:
     """End-to-end verification on real cached Cisco Q1 FY2027 & P&G Q2 FY2026 SEC HTML filings."""

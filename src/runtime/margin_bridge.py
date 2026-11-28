@@ -26,7 +26,7 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from src.generation.translation_common import is_vietnamese
@@ -101,7 +101,7 @@ class MarginBridgeRequest:
 @dataclass(frozen=True)
 class VerifiedMarginDriver:
     driver: str
-    impact_bp: int | None
+    impact_bp: Decimal | None
     direction: str  # "favorable" | "unfavorable" | "neutral" | "qualitative"
     kind: str  # "observed_driver" | "offset"
     quantified: bool
@@ -116,7 +116,7 @@ class VerifiedMarginDriver:
     def to_dict(self) -> dict[str, Any]:
         return {
             "driver": self.driver,
-            "impact_bp": self.impact_bp,
+            "impact_bp": _json_bp(self.impact_bp),
             "direction": self.direction,
             "kind": self.kind,
             "quantified": self.quantified,
@@ -193,9 +193,15 @@ def parse_margin_bridge_question(
     )
 
 
-def pp_to_bp(pp: Decimal) -> int:
+def pp_to_bp(pp: Decimal) -> Decimal:
     """Exact Decimal conversion from percentage points (pp) to basis points (1 pp == 100 bp)."""
-    return int((pp * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    return pp * Decimal(100)
+
+
+def _json_bp(value: Decimal | None) -> int | float | None:
+    if value is None:
+        return None
+    return int(value) if value == value.to_integral_value() else float(value)
 
 
 def _parse_signed_pct_cell(raw: str) -> Decimal | None:
@@ -378,7 +384,7 @@ def _extract_narrative_bullet_bridge(
         return None
     hdr_num = Decimal(m_hdr.group("num"))
     hdr_unit = m_hdr.group("unit").casefold()
-    mag_bp = int(hdr_num.quantize(Decimal("1"), rounding=ROUND_HALF_UP)) if "basis" in hdr_unit or "bp" in hdr_unit else pp_to_bp(hdr_num)
+    mag_bp = hdr_num if "basis" in hdr_unit or "bp" in hdr_unit else pp_to_bp(hdr_num)
     hdr_dir = m_hdr.group("dir").casefold()
     net_is_negative = hdr_dir in {"decreased", "declined", "fell"}
     observed_net_bp = -mag_bp if net_is_negative else mag_bp
@@ -396,7 +402,7 @@ def _extract_narrative_bullet_bridge(
             continue
         b_num = Decimal(m_b.group("num"))
         b_unit = m_b.group("unit").casefold()
-        b_bp_mag = int(b_num.quantize(Decimal("1"), rounding=ROUND_HALF_UP)) if "basis" in b_unit or "bp" in b_unit else pp_to_bp(b_num)
+        b_bp_mag = b_num if "basis" in b_unit or "bp" in b_unit else pp_to_bp(b_num)
         # Primary group matches net change sign; offset group has opposite sign!
         if pol == "offset":
             signed_bp = b_bp_mag if net_is_negative else -b_bp_mag
@@ -462,7 +468,7 @@ def _extract_qualitative_explanation(
             return None
 
     m_hdr = _MARGIN_CHANGE_BP_RE.search(unit.text)
-    observed_net_bp: int | None = None
+    observed_net_bp: Decimal | None = None
     if m_hdr:
         # Make sure the matched metric matches our requested segment scope!
         matched_metric_phrase = m_hdr.group("metric").casefold()
@@ -474,7 +480,7 @@ def _extract_qualitative_explanation(
             return None
         hdr_num = Decimal(m_hdr.group("num"))
         hdr_unit = m_hdr.group("unit").casefold()
-        mag_bp = int(hdr_num.quantize(Decimal("1"), rounding=ROUND_HALF_UP)) if "basis" in hdr_unit or "bp" in hdr_unit else pp_to_bp(hdr_num)
+        mag_bp = hdr_num if "basis" in hdr_unit or "bp" in hdr_unit else pp_to_bp(hdr_num)
         net_is_negative = m_hdr.group("dir").casefold() in {"decreased", "declined", "fell"}
         observed_net_bp = -mag_bp if net_is_negative else mag_bp
     elif not re.search(r"\b(?:increased|decreased|declined|rose|fell|improved|contracted|expanded)\b", unit.text, re.I):
@@ -743,7 +749,7 @@ def explain_margin_change_from_units(
     # Compute observed arithmetic & signed reconciliation
     start_pct = observed_prior_margin_pct
     end_pct = observed_current_margin_pct
-    net_change_bp: int | None = None
+    net_change_bp: Decimal | None = None
     drivers: list[VerifiedMarginDriver] = []
     primary_unit: FilingEvidenceUnit | None = None
     source_type = "none"
@@ -757,7 +763,7 @@ def explain_margin_change_from_units(
         if end_pct is None:
             end_pct = chosen.get("end_margin_pct")
         if chosen.get("net_change_bp") is not None:
-            net_change_bp = int(chosen["net_change_bp"])
+            net_change_bp = chosen["net_change_bp"]
     if net_change_bp is None and start_pct is not None and end_pct is not None:
         net_change_bp = pp_to_bp(end_pct - start_pct)
     if start_pct is not None and end_pct is not None and net_change_bp is not None:
@@ -772,8 +778,9 @@ def explain_margin_change_from_units(
             net_change_bp = arithmetic
 
     quantified_drivers = [d for d in drivers if d.quantified and d.impact_bp is not None]
-    sum_quantified_bp = sum(int(d.impact_bp) for d in quantified_drivers if d.impact_bp is not None) if quantified_drivers else None
-    residual_bp: int | None = None
+    signed_impacts = [d.impact_bp for d in quantified_drivers if d.impact_bp is not None]
+    sum_quantified_bp = sum(signed_impacts, Decimal(0)) if signed_impacts else None
+    residual_bp: Decimal | None = None
     if net_change_bp is not None and sum_quantified_bp is not None:
         residual_bp = net_change_bp - sum_quantified_bp
 
@@ -836,14 +843,14 @@ def explain_margin_change_from_units(
         "primary_source": [primary_unit.accession, primary_unit.unit_id, primary_unit.content_sha256] if primary_unit else None,
         "start_margin_pct": str(start_pct) if start_pct is not None else None,
         "end_margin_pct": str(end_pct) if end_pct is not None else None,
-        "net_change_bp": net_change_bp,
-        "sum_quantified_bp": sum_quantified_bp,
-        "residual_bp": residual_bp,
+        "net_change_bp": _json_bp(net_change_bp),
+        "sum_quantified_bp": _json_bp(sum_quantified_bp),
+        "residual_bp": _json_bp(residual_bp),
         "reconciliation_status": reconciliation_status,
         "drivers": [
             {
                 "driver": d.driver,
-                "impact_bp": d.impact_bp,
+                "impact_bp": _json_bp(d.impact_bp),
                 "kind": d.kind,
                 "accession": d.accession,
                 "unit_id": d.unit_id,
@@ -855,6 +862,8 @@ def explain_margin_change_from_units(
     evidence_fingerprint = "sha256:" + hashlib.sha256(
         json.dumps(fp_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
     ).hexdigest()
+    net_pp = (net_change_bp / Decimal(100)).normalize() if net_change_bp is not None else None
+    places = max(2, -net_pp.as_tuple().exponent) if net_pp is not None else 2
 
     return {
         "schema": "filingscope-margin-bridge-v1",
@@ -868,15 +877,15 @@ def explain_margin_change_from_units(
         "current_period": current_period,
         "start_margin_pct": str(start_pct) if start_pct is not None else None,
         "end_margin_pct": str(end_pct) if end_pct is not None else None,
-        "net_change_bp": net_change_bp,
-        "net_change_pp": f"{Decimal(net_change_bp) / Decimal('100'):+.2f} pp" if net_change_bp is not None else None,
-        "sum_quantified_bp": sum_quantified_bp,
-        "residual_bp": residual_bp,
+        "net_change_bp": _json_bp(net_change_bp),
+        "net_change_pp": f"{net_pp:+.{places}f} pp" if net_pp is not None else None,
+        "sum_quantified_bp": _json_bp(sum_quantified_bp),
+        "residual_bp": _json_bp(residual_bp),
         "reconciliation_status": reconciliation_status,
         "source_type": source_type,
         "drivers": [d.to_dict() for d in drivers],
-        "adverse_total_bp": sum(int(d.impact_bp) for d in quantified_drivers if d.impact_bp is not None and d.impact_bp < 0) if quantified_drivers else None,
-        "favorable_total_bp": sum(int(d.impact_bp) for d in quantified_drivers if d.impact_bp is not None and d.impact_bp > 0) if quantified_drivers else None,
+        "adverse_total_bp": _json_bp(sum((v for v in signed_impacts if v < 0), Decimal(0))) if signed_impacts else None,
+        "favorable_total_bp": _json_bp(sum((v for v in signed_impacts if v > 0), Decimal(0))) if signed_impacts else None,
         "primary_evidence": {
             "accession": primary_unit.accession,
             "form": primary_unit.form,
@@ -899,8 +908,9 @@ def explain_margin_change_from_units(
     }
 
 
-def _fmt_bp(val: int) -> str:
-    return f"+{val} bp" if val > 0 else f"{val} bp"
+def _fmt_bp(val: Decimal) -> str:
+    normalized = val.normalize() if val else Decimal(0)
+    return f"{normalized:+f} bp" if normalized > 0 else f"{normalized:f} bp"
 
 
 def _render_summary_en(
@@ -910,10 +920,10 @@ def _render_summary_en(
     current_period: str,
     start_pct: Decimal | None,
     end_pct: Decimal | None,
-    net_change_bp: int | None,
+    net_change_bp: Decimal | None,
     drivers: list[VerifiedMarginDriver],
-    sum_quantified_bp: int | None,
-    residual_bp: int | None,
+    sum_quantified_bp: Decimal | None,
+    residual_bp: Decimal | None,
     reconciliation_status: str,
     primary_unit: FilingEvidenceUnit | None,
 ) -> str:
@@ -934,9 +944,9 @@ def _render_summary_en(
         f"({prior_period} to {current_period}, {request.reporting_basis})."
     )
     if reconciliation_status in {"reconciled_exact", "reconciled_within_rounding", "partially_quantified"}:
-        parts = [f"{d.driver} ({_fmt_bp(int(d.impact_bp))})" for d in drivers if d.impact_bp is not None]
+        parts = [f"{d.driver} ({_fmt_bp(d.impact_bp)})" for d in drivers if d.impact_bp is not None]
         rec_note = (
-            f"Quantified drivers sum to {_fmt_bp(int(sum_quantified_bp))} "
+            f"Quantified drivers sum to {_fmt_bp(sum_quantified_bp)} "
             f"(residual {residual_bp} bp, status: {reconciliation_status})."
             if sum_quantified_bp is not None
             else ""
@@ -960,10 +970,10 @@ def _render_summary_vi(
     current_period: str,
     start_pct: Decimal | None,
     end_pct: Decimal | None,
-    net_change_bp: int | None,
+    net_change_bp: Decimal | None,
     drivers: list[VerifiedMarginDriver],
-    sum_quantified_bp: int | None,
-    residual_bp: int | None,
+    sum_quantified_bp: Decimal | None,
+    residual_bp: Decimal | None,
     reconciliation_status: str,
     primary_unit: FilingEvidenceUnit | None,
 ) -> str:
@@ -981,9 +991,9 @@ def _render_summary_vi(
     )
     head = f"{metric_label.capitalize()} {scope_vi}của {request.issuer} thay đổi {_fmt_bp(net_change_bp)}{range_txt} ({prior_period} → {current_period}, {request.reporting_basis})."
     if reconciliation_status in {"reconciled_exact", "reconciled_within_rounding", "partially_quantified"}:
-        parts = [f"{d.driver} ({_fmt_bp(int(d.impact_bp))})" for d in drivers if d.impact_bp is not None]
+        parts = [f"{d.driver} ({_fmt_bp(d.impact_bp)})" for d in drivers if d.impact_bp is not None]
         rec_note = (
-            f"Tổng các yếu tố định lượng đạt {_fmt_bp(int(sum_quantified_bp))} (chênh lệch {residual_bp} bp, trạng thái: {reconciliation_status})."
+            f"Tổng các yếu tố định lượng đạt {_fmt_bp(sum_quantified_bp)} (chênh lệch {residual_bp} bp, trạng thái: {reconciliation_status})."
             if sum_quantified_bp is not None
             else ""
         )

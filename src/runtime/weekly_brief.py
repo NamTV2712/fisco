@@ -262,7 +262,7 @@ def recheck_edited_sentences(
             for m in _PP_CLAIM_RE.finditer(yoy_pp):
                 allowed_pp.append(m.group(1))
                 try:
-                    allowed_bp.append(str((Decimal(m.group(1).lstrip("+")) * Decimal("100")).quantize(Decimal("1"))))
+                    allowed_bp.append(str(Decimal(m.group(1)) * Decimal(100)))
                 except InvalidOperation:
                     pass
         for exp in scoped_exps:
@@ -273,7 +273,7 @@ def recheck_edited_sentences(
                 for m in _PP_CLAIM_RE.finditer(str(exp["delta_pp"])):
                     allowed_pp.append(m.group(1))
                     try:
-                        allowed_bp.append(str((Decimal(m.group(1).lstrip("+")) * Decimal("100")).quantize(Decimal("1"))))
+                        allowed_bp.append(str(Decimal(m.group(1)) * Decimal(100)))
                     except InvalidOperation:
                         pass
             if exp.get("net_change_bp") is not None:
