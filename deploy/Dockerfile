@@ -1,17 +1,24 @@
-FROM python:3.12-slim
+FROM python:3.12-slim-trixie
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir uv==0.11.28
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-client \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir uv==0.11.28 \
+    && useradd --system --create-home --uid 10001 filingscope \
+    && install -d -o filingscope -g filingscope /var/lib/filingscope/live-sec
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --extra mcp --no-dev
+RUN uv sync --locked --extra enterprise --no-dev
 
 COPY configs ./configs
 COPY src ./src
 COPY scripts ./scripts
+COPY deploy/postgres ./deploy/postgres
 
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+USER filingscope
 EXPOSE 8765
 
-CMD [".venv/bin/python", "-m", "scripts.run_local_research", "--live-sec", "--live-sec-dir", "/var/lib/filingscope/live-sec"]
+CMD [".venv/bin/python", "-m", "scripts.run_enterprise_pilot", "serve", "--host", "0.0.0.0"]

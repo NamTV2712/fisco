@@ -1,0 +1,38 @@
+:root {
+  font-family: "Source Sans 3", system-ui, sans-serif;
+  color: #152737;
+  background: #f4f7fa;
+  line-height: 1.5;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+header, main { padding-inline: max(1rem, calc((100vw - 80rem) / 2)); }
+header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; background: #102b3e; color: #f9fcff; padding-block: .8rem; }
+header a { color: #c7f0ff; }
+header span { margin-inline-start: .6rem; }
+main { padding-block: 1rem 3rem; }
+h1, h2, h3 { line-height: 1.2; margin: 0 0 .9rem; }
+section { padding: 1.2rem; border: 1px solid #cdd8e2; border-radius: .6rem; background: white; margin-block: 1rem; }
+label { display: grid; gap: .25rem; font-weight: 600; }
+form, .row { display: flex; gap: .65rem; flex-wrap: wrap; align-items: end; margin-bottom: .9rem; }
+input, select, textarea, button { font: inherit; min-height: 2.3rem; border-radius: .3rem; padding: .3rem .55rem; border: 1px solid #8b9fb0; }
+textarea { width: 100%; min-height: 4.5rem; }
+button { cursor: pointer; background: #eaf3f8; color: #15384e; font-weight: 650; }
+button[type="submit"] { color: white; background: #164e68; border-color: #164e68; }
+button:disabled { opacity: .55; cursor: wait; }
+a { color: #075479; }
+.table-wrap { overflow: auto; max-height: 24rem; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin-block: .6rem; }
+th, td { text-align: left; vertical-align: top; padding: .45rem .5rem; border-bottom: 1px solid #d5e1e9; }
+thead th { background: #f0f6fa; color: #233f51; }
+.bridge { display: grid; grid-template-columns: minmax(16rem, 1fr) minmax(24rem, 1.4fr); gap: 1rem; }
+.waterfall { display: grid; gap: .45rem; align-content: start; }
+.waterfall-row { display: grid; grid-template-columns: minmax(6rem, 1fr) minmax(6rem, 1.4fr) 5rem; gap: .5rem; align-items: center; }
+.bar-track { display: block; position: relative; min-height: .85rem; background: #eef4f8; }
+.bar { height: .85rem; position: absolute; background: #14624f; }
+.bar.adverse { background: #a13b43; }
+.muted { color: #455c6d; }
+#status { min-height: 1.5em; }
+@media (max-width: 54rem) { .bridge { grid-template-columns: 1fr; } }

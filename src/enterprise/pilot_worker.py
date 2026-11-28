@@ -1,0 +1,206 @@
+"""Single EDGAR acquisition process and leased PostgreSQL job executor."""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Callable
+
+from psycopg import Connection
+
+from src.enterprise.postgres import LostLease, PilotStore, content_key
+from src.ingestion.sec_client import EdgarClientError, SECEdgarClient
+from src.runtime.live_sec import LiveSecService
+from src.runtime.sec_fact_engine import CONCEPT_MAPPING_VERSION
+from src.runtime.watchlist_monitor import WatchlistMonitor
+
+
+LOGGER = logging.getLogger(__name__)
+LEASE_SECONDS = 90
+POLL_SECONDS = 900
+GRID_VERSION = f"{CONCEPT_MAPPING_VERSION}:calc-tree-v1:html-locator-v1"
+
+
+def grid_key(watchlist: dict[str, Any], cutoff: str) -> str:
+    return content_key([watchlist["ciks"], cutoff, "latest_known_by_cutoff", GRID_VERSION])
+
+
+class _EdgarWorkerClient(SECEdgarClient):
+    def __init__(self, user_agent: str, owner: Connection):
+        super().__init__(user_agent)
+        self.owner = owner
+
+    def _acquire_rate_slot(self) -> None:
+        # This connection also owns the session advisory lock. A lost connection halts acquisition.
+        row = self.owner.execute(
+            """UPDATE pilot_edgar_rate SET next_at = GREATEST(next_at, clock_timestamp()) + interval '500 ms'
+               WHERE id = 1 RETURNING EXTRACT(EPOCH FROM (next_at - interval '500 ms' - clock_timestamp())) AS wait""",
+        ).fetchone()
+        delay = float(row["wait"])
+        if delay > 0:
+            time.sleep(delay)
+
+
+class _PilotWatchlists(WatchlistMonitor):
+    """Run the existing monitor against a transaction-ready PostgreSQL snapshot."""
+
+    def __init__(self, service: LiveSecService, store: PilotStore, workspace: str):
+        super().__init__(service, require_disclosed_period=True)
+        self.rows = store.watchlists(workspace)
+        ciks = sorted({cik for watchlist in self.rows for cik in watchlist["ciks"]})
+        self.state = store.monitor_state(workspace, ciks)
+        self.saved_watchlist: dict[str, Any] = {}
+
+    def list_watchlists(self) -> list[dict[str, Any]]:
+        return self.rows
+
+    def _load_json(self, path: Path, default: dict[str, Any]) -> dict[str, Any]:
+        if path == self.events_path:
+            return self.state
+        return {**default, "watchlists": {w["watchlist_id"]: w for w in self.rows}}
+
+    def _save_json(self, path: Path, payload: dict[str, Any]) -> None:
+        if path == self.events_path:
+            self.state = payload
+        else:
+            self.saved_watchlist = payload
+
+
+class PilotWorker:
+    def __init__(self, store: PilotStore, service: LiveSecService, workspace: str):
+        self.store = store
+        self.service = service
+        self.workspace = workspace
+        self.worker = uuid.uuid4().hex
+
+    def process(self, job: dict[str, Any]) -> tuple[dict[str, Any], Callable[[Connection], None] | None]:
+        payload = job["payload_json"]
+        kind = job["job_type"]
+        workspace = job["workspace_id"]
+        if kind == "watchlist":
+            monitor = _PilotWatchlists(self.service, self.store, workspace)
+            watchlist_id = "wl-" + content_key([workspace, payload["name"].strip().casefold()])[:24]
+            record = monitor.save_watchlist(payload["name"], payload["issuers"], watchlist_id=watchlist_id)
+
+            def save_watchlist(db: Connection) -> None:
+                self.store.save_watchlist(db, workspace, record)
+                self.store.audit(db, workspace, payload["actor"], payload["role"], "watchlist.save", watchlist_id)
+
+            return record, save_watchlist
+        if kind == "poll":
+            monitor = _PilotWatchlists(self.service, self.store, workspace)
+            poll = monitor.poll_watchlists(knowledge_as_of=payload.get("cutoff"), force=payload.get("force", True))
+            new = set(poll["newly_observed_accessions"])
+            return poll, lambda db: self.store.save_poll(db, workspace, monitor.state, new)
+        watchlist = payload["watchlist"]
+        cutoff = payload["cutoff"]
+        if kind == "explanation":
+            result = self._explain(watchlist, cutoff, payload["margin"])
+            return result, None
+        key = grid_key(watchlist, cutoff)
+        version = self.store.grid_version(watchlist["ciks"], cutoff)
+        grid = self.store.grid(workspace, key, version)
+        if grid is None:
+            grid = self.service.build_peer_grid(watchlist["ciks"], knowledge_as_of=cutoff, requested_currency="USD")
+        if kind == "grid":
+            return grid, lambda db: self.store.save_grid(db, workspace, key, version, grid)
+        if kind != "brief":
+            raise ValueError("Unsupported job type.")
+        explanations = []
+        if payload.get("explanation_job_id"):
+            previous = self.store.job(workspace, payload["explanation_job_id"])
+            if not previous or previous["job_type"] != "explanation" or previous["status"] != "COMPLETED":
+                raise ValueError("Select a completed margin explanation.")
+            result = previous["result_json"]
+            if result["status"] != "VERIFIED" or result["knowledge_as_of"] != cutoff or result.get("cik") not in watchlist["ciks"]:
+                raise ValueError("The selected margin explanation does not match the briefing scope.")
+            explanations.append(result)
+        brief = self.store.prepare_brief(
+            title=payload["title"], workspace_id=workspace, author=payload["actor"],
+            grid=grid, alerts=[], management_explanations=explanations,
+        )
+
+        def save_brief(db: Connection) -> None:
+            self.store.save_grid(db, workspace, key, version, grid)
+            self.store.save_brief(db, brief)
+            self.store.audit(db, workspace, payload["actor"], payload["role"], "brief.create", brief["brief_id"])
+
+        return {"brief_id": brief["brief_id"]}, save_brief
+
+    def _explain(self, watchlist: dict[str, Any], cutoff: str, margin: dict[str, Any]) -> dict[str, Any]:
+        resolve = self.service.resolve_issuer(margin["issuer"])
+        if resolve.status != "resolved" or resolve.match is None:
+            raise ValueError("The issuer could not be resolved.")
+        if str(resolve.match.cik).zfill(10) not in watchlist["ciks"]:
+            raise ValueError("The issuer must belong to this watchlist.")
+        policy = os.getenv("FILINGSCOPE_MARGIN_POLICY", "lexical")
+        start = self.service.explain_margin_change(
+            **margin, knowledge_as_of=cutoff, policy=policy, allow_neural_models=(policy != "lexical"),
+        )
+        return start
+
+    def run_one(self) -> bool:
+        job = self.store.claim(self.workspace, self.worker, lease_seconds=LEASE_SECONDS)
+        if job is None:
+            return False
+        stop = threading.Event()
+
+        def heartbeat() -> None:
+            while not stop.wait(LEASE_SECONDS / 3):
+                try:
+                    if not self.store.renew(job, lease_seconds=LEASE_SECONDS):
+                        return
+                except Exception:
+                    LOGGER.exception("Job lease renewal failed")
+
+        thread = threading.Thread(target=heartbeat, daemon=True)
+        thread.start()
+        started = time.perf_counter()
+        before = self.service.client.request_count if self.service.client is not None else 0
+        try:
+            result, effect = self.process(job)
+            after = self.service.client.request_count if self.service.client is not None else 0
+            trace = {
+                "trace_id": job["job_id"], "attempt": job["attempts"], "sec_requests": after - before,
+                "source_mode": "live_sec" if self.service.client is not None else "offline_replay",
+                "queue_ms": max(0, (datetime.now(UTC) - job["created_at"]).total_seconds() * 1000
+                                - (time.perf_counter() - started) * 1000),
+                "worker_ms": (time.perf_counter() - started) * 1000,
+            }
+            self.store.finish(job, result, trace, effect)
+        except LostLease:
+            LOGGER.warning("Discarded result from expired job lease %s", job["job_id"])
+        except (ValueError, KeyError) as exc:
+            self.store.fail(job, str(exc), retry=False)
+        except (EdgarClientError, OSError):
+            LOGGER.exception("Source unavailable for pilot job %s", job["job_id"])
+            self.store.fail(job, "SEC source temporarily unavailable", retry=True)
+        except Exception:
+            LOGGER.exception("Pilot job %s failed", job["job_id"])
+            self.store.fail(job, "Job processing failed", retry=True)
+        finally:
+            stop.set()
+            thread.join(timeout=6)
+        return True
+
+
+def run_worker(*, store: PilotStore, workspace: str, cache_root: Path, user_agent: str | None) -> None:
+    with store.connection(autocommit=True) as owner:
+        row = owner.execute("SELECT pg_try_advisory_lock(825487, 2) AS owned").fetchone()
+        if not row["owned"]:
+            raise RuntimeError("A pilot acquisition worker already owns this database.")
+        client = _EdgarWorkerClient(user_agent, owner) if user_agent is not None else None
+        worker = PilotWorker(store, LiveSecService(root=cache_root, client=client), workspace)
+        last_slot = None
+        while True:
+            slot = int(time.time()) // POLL_SECONDS
+            if last_slot != slot:
+                store.enqueue(workspace, "poll", {}, f"scheduled-poll:{slot}")
+                last_slot = slot
+            if not worker.run_one():
+                time.sleep(0.5)

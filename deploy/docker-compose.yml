@@ -1,5 +1,10 @@
-# FilingScope M9 Self-Hosted Enterprise Pilot (Linux Docker Compose)
-# Preserves Windows .\demo.ps1 as the individual evaluation entry point.
+x-pilot-environment: &pilot-environment
+  PGHOST: postgres
+  PGDATABASE: filingscope
+  PGUSER: filingscope
+  PGPASSWORD: ${FILINGSCOPE_DB_PASSWORD:?Set FILINGSCOPE_DB_PASSWORD}
+  FILINGSCOPE_WORKSPACE: ${FILINGSCOPE_WORKSPACE:-pilot}
+  FILINGSCOPE_LIVE_SEC_DIR: /var/lib/filingscope/live-sec
 
 services:
   postgres:
@@ -10,14 +15,15 @@ services:
       POSTGRES_PASSWORD: ${FILINGSCOPE_DB_PASSWORD:?Set FILINGSCOPE_DB_PASSWORD}
     volumes:
       - pg_data:/var/lib/postgresql/data
-      - ./postgres/001_enterprise_schema.sql:/docker-entrypoint-initdb.d/001_enterprise_schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U filingscope -d filingscope"]
-      interval: 10s
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+    restart: unless-stopped
 
   api:
+    image: filingscope-pilot:local
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -25,32 +31,40 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8765:8765"
+      - "127.0.0.1:${FILINGSCOPE_PORT:-8765}:8765"
     environment:
-      DATABASE_URL: postgresql://filingscope:${FILINGSCOPE_DB_PASSWORD}@postgres:5432/filingscope
-      OIDC_ISSUER: ${OIDC_ISSUER:-https://idp.example.com}
-      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-filingscope-pilot}
-      SEC_USER_AGENT: ${SEC_USER_AGENT:?Set SEC_USER_AGENT with project name and contact email}
-      FILINGSCOPE_LIVE_SEC_DIR: /var/lib/filingscope/live-sec
+      <<: *pilot-environment
+      FILINGSCOPE_PUBLIC_ORIGIN: ${FILINGSCOPE_PUBLIC_ORIGIN:?Set FILINGSCOPE_PUBLIC_ORIGIN}
+      FILINGSCOPE_SESSION_SECRET: ${FILINGSCOPE_SESSION_SECRET:?Set FILINGSCOPE_SESSION_SECRET}
+      OIDC_ISSUER: ${OIDC_ISSUER:?Set OIDC_ISSUER}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?Set OIDC_CLIENT_ID}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?Set OIDC_CLIENT_SECRET}
     volumes:
-      - sec_volume:/var/lib/filingscope
+      - sec_volume:/var/lib/filingscope:ro
+    healthcheck:
+      test: ["CMD", ".venv/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/health/ready', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
 
   edgar-worker:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
+    image: filingscope-pilot:local
     depends_on:
-      postgres:
+      api:
         condition: service_healthy
-    command:
-      - .venv/bin/python
-      - -c
-      - "import time; from pathlib import Path; from configs.settings import settings; from src.ingestion.sec_client import SECEdgarClient; from src.runtime.live_sec import LiveSecService; svc = LiveSecService(root=Path('/var/lib/filingscope/live-sec'), client=SECEdgarClient(settings.sec_user_agent)); mon = svc.watchlist_monitor(); print('EDGAR single acquisition worker started'); [time.sleep(900) or mon.poll_watchlists() for _ in iter(int, 1)]"
+    command: [".venv/bin/python", "-m", "scripts.run_enterprise_pilot", "worker"]
     environment:
-      DATABASE_URL: postgresql://filingscope:${FILINGSCOPE_DB_PASSWORD}@postgres:5432/filingscope
-      SEC_USER_AGENT: ${SEC_USER_AGENT:?Set SEC_USER_AGENT with project name and contact email}
+      <<: *pilot-environment
+      SEC_USER_AGENT: ${SEC_USER_AGENT:-}
+      FILINGSCOPE_SEC_OFFLINE: ${FILINGSCOPE_SEC_OFFLINE:-0}
+      FILINGSCOPE_MARGIN_POLICY: ${FILINGSCOPE_MARGIN_POLICY:-lexical}
+      HF_HOME: /var/lib/filingscope/huggingface
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
     volumes:
       - sec_volume:/var/lib/filingscope
+    restart: unless-stopped
 
 volumes:
   pg_data:

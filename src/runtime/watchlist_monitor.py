@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlsplit
+
+from bs4 import BeautifulSoup
 
 from src.ingestion.company_facts import normalize_cik
-from src.ingestion.sec_client import FilingMetadata, IssuerMatch, ReservedIssuerError
+from src.ingestion.sec_client import EdgarNotFoundError, FilingMetadata, IssuerMatch, ReservedIssuerError
 from src.ingestion.sec_corpus import FORMS, SourceCache, discover_filings
 from src.retrieval.canonical_json import canonical_json_bytes
 
@@ -34,7 +38,9 @@ def _classify_event_role(filing: FilingMetadata) -> tuple[str, bool]:
     return "other_filing", False
 
 
-def _link_dual_source_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _link_dual_source_events(
+    events: list[dict[str, Any]], *, require_disclosed_period: bool = False,
+) -> list[dict[str, Any]]:
     """Link 8-K Item 2.02 earnings releases and subsequent 10-Q/10-K filings for the same reporting period.
 
     Preserves BOTH filings as distinct source events under the same `reporting_period_key`
@@ -63,31 +69,41 @@ def _link_dual_source_events(events: list[dict[str, Any]]) -> list[dict[str, Any
         # within [-5, +30] days of the 8-K filing_date (typical 1-14 day 8-K -> 10-Q window).
         for e8 in earnings_8ks:
             e8_filed = date.fromisoformat(str(e8["filing_date"]))
+            disclosed = e8.get("disclosed_period_end")
+            e8.pop("linked_periodic_accession", None)
+            e8.pop("superseded_by_accession", None)
+            e8.pop("possible_periodic_accession", None)
             matched_rdate: str | None = None
             matched_periodic: dict[str, Any] | None = None
             best_gap = 999
             for pev in periodic:
                 p_report = date.fromisoformat(str(pev["report_date"]))
                 p_filed = date.fromisoformat(str(pev["filing_date"]))
+                if disclosed and p_report.isoformat() != disclosed:
+                    continue
                 if p_report <= e8_filed and -5 <= (p_filed - e8_filed).days <= 30:
                     gap = abs((p_filed - e8_filed).days)
                     if gap < best_gap:
                         best_gap = gap
                         matched_rdate = str(pev["report_date"])
                         matched_periodic = pev
-            if matched_rdate is not None and matched_periodic is not None:
+            if require_disclosed_period and not disclosed and matched_periodic is not None:
+                e8["possible_periodic_accession"] = matched_periodic["accession"]
+            if matched_rdate is not None and matched_periodic is not None and (disclosed or not require_disclosed_period):
                 e8["reporting_period_end"] = matched_rdate
                 e8["reporting_period_key"] = f"{cik}:{matched_rdate}"
                 e8["linked_periodic_accession"] = matched_periodic["accession"]
                 e8["superseded_by_accession"] = matched_periodic["accession"]
                 groups_by_period.setdefault(matched_rdate, []).append(e8)
             else:
-                rdate = str(e8["report_date"] or e8["filing_date"])
+                rdate = str(disclosed or e8["report_date"] or e8["filing_date"])
                 e8["reporting_period_end"] = rdate
-                e8["reporting_period_key"] = f"{cik}:{rdate}"
+                # A coincidental event date is insufficient to create a confirmed period group.
+                key = f"{rdate}:pending:{e8['accession']}" if require_disclosed_period and not disclosed else rdate
+                e8["reporting_period_key"] = f"{cik}:{key}"
                 e8.setdefault("linked_periodic_accession", None)
                 e8.setdefault("superseded_by_accession", None)
-                groups_by_period.setdefault(rdate, []).append(e8)
+                groups_by_period.setdefault(key, []).append(e8)
 
         for rdate, grp_events in sorted(groups_by_period.items(), reverse=True):
             ordered = sorted(grp_events, key=lambda x: (str(x["filing_date"]), str(x["acceptance_time"]), str(x["accession"])))
@@ -97,7 +113,7 @@ def _link_dual_source_events(events: list[dict[str, Any]]) -> list[dict[str, Any
                 "cik": cik,
                 "ticker": ordered[0].get("ticker"),
                 "company": ordered[0].get("company"),
-                "reporting_period_end": rdate,
+                "reporting_period_end": ordered[0]["reporting_period_end"],
                 "has_earnings_8k": "earnings_release_8k" in roles,
                 "has_periodic_filing": "authoritative_periodic_filing" in roles,
                 "dual_source_period": ("earnings_release_8k" in roles and "authoritative_periodic_filing" in roles),
@@ -105,6 +121,60 @@ def _link_dual_source_events(events: list[dict[str, Any]]) -> list[dict[str, Any
                 "events": ordered,
             })
     return period_groups
+
+
+_EARNINGS_PERIOD = re.compile(
+    r"\b(?:quarter|fiscal year|(?:three|six|nine|twelve|3|6|9|12)\s+months)\s+(?:ended|ending)\s+"
+    r"([A-Za-z]+\s+\d{1,2},\s+\d{4})\b", re.I,
+)
+
+
+def _earnings_period_evidence(
+    service: Any, filing: FilingMetadata, document: bytes, official_url: str,
+) -> dict[str, str] | None:
+    """Read an explicit period from the registered filing's earnings exhibit."""
+    soup = BeautifulSoup(document, "lxml")
+    base = urlsplit(official_url)
+    directory = base.path.rsplit("/", 1)[0]
+    for anchor in soup.find_all("a", href=True):
+        label = anchor.get_text(" ", strip=True)
+        row = anchor.find_parent("tr")
+        row_text = row.get_text(" ", strip=True) if row else label
+        if not re.search(r"\b99\.1\b", row_text) or not re.search(r"press release|earnings", row_text, re.I):
+            continue
+        address = urlsplit(urljoin(official_url, str(anchor["href"])))
+        if address.scheme != "https" or address.netloc != base.netloc:
+            continue
+        if address.path.rsplit("/", 1)[0] != directory:
+            continue
+        document_name = address.path.rsplit("/", 1)[-1]
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+\.html?", document_name):
+            continue
+        try:
+            exhibit, receipt, url = service._acquire_filing_document(filing, document_name=document_name)
+        except (EdgarNotFoundError, FileNotFoundError):
+            continue
+        exhibit_soup = BeautifulSoup(exhibit, "lxml")
+        # The filing's exhibit description or the exhibit's opening press-release text supplies scope.
+        for raw in (row_text, exhibit_soup.get_text(" ", strip=True)[:24000]):
+            text = " ".join(raw.split())
+            dates = {}
+            for match in _EARNINGS_PERIOD.finditer(text):
+                try:
+                    reported = datetime.strptime(match[1], "%B %d, %Y").date()
+                except ValueError:
+                    continue
+                days = (date.fromisoformat(filing.filing_date) - reported).days
+                if 0 <= days <= 125:
+                    dates[reported.isoformat()] = match[0]
+            if len(dates) == 1:
+                period_end, quote = next(iter(dates.items()))
+                return {
+                    "period_end": period_end, "official_url": url, "content_sha256": receipt["sha256"],
+                    "quoted_span": quote,
+                }
+        return None
+    return None
 
 
 class WatchlistMonitor:
@@ -115,9 +185,11 @@ class WatchlistMonitor:
         service: Any,
         *,
         poll_interval_seconds: int = DEFAULT_POLL_INTERVAL_SECONDS,
+        require_disclosed_period: bool = False,
     ):
         self.service = service
         self.poll_interval_seconds = poll_interval_seconds
+        self.require_disclosed_period = require_disclosed_period
         self.root: Path = Path(service.root)
         self.watchlists_path = self.root / "watchlists.json"
         self.events_path = self.root / "filing_events.json"
@@ -285,7 +357,10 @@ class WatchlistMonitor:
                     newly_observed_accessions.append(acc)
 
                 # Acquire official filing bytes & verify SHA-256 (content-addressed cache dedupes repeat reads)
-                _, doc_rec, official_url = self.service._acquire_filing_document(f)
+                document, doc_rec, official_url = self.service._acquire_filing_document(f)
+                period_evidence = existing_ev.get("period_evidence") if existing_ev else None
+                if self.require_disclosed_period and role == "earnings_release_8k" and not period_evidence:
+                    period_evidence = _earnings_period_evidence(self.service, f, document, official_url)
                 ingested_at = (
                     existing_ev["ingestion_completed_at"]
                     if existing_ev and existing_ev.get("content_sha256") == doc_rec["sha256"]
@@ -315,7 +390,9 @@ class WatchlistMonitor:
                     "is_preliminary": is_prelim,
                     "watchlist_ids": sorted(watchlists_by_cik[cik]),
                     # Four required M8 lifecycle timestamps:
-                    "acceptance_time": f.acceptance_datetime or f"{f.filing_date}T00:00:00.000Z",
+                    "acceptance_time": f.acceptance_datetime,
+                    "disclosed_period_end": period_evidence["period_end"] if period_evidence else None,
+                    "period_evidence": period_evidence,
                     "first_observed_at": first_obs,
                     "ingestion_completed_at": ingested_at,
                     "published_at": existing_ev["published_at"] if existing_ev else None,
@@ -339,7 +416,7 @@ class WatchlistMonitor:
 
         # Link 8-K earnings releases and subsequent 10-Q/10-K filings for the same reporting period.
         all_events = list(events_store.values())
-        period_groups = _link_dual_source_events(all_events)
+        period_groups = _link_dual_source_events(all_events, require_disclosed_period=self.require_disclosed_period)
         self._save_json(self.events_path, state)
 
         return {
@@ -365,7 +442,9 @@ class WatchlistMonitor:
         matching_events = [
             ev for ev in state.get("events", {}).values() if ev.get("cik") in target_ciks
         ]
-        period_groups = _link_dual_source_events(matching_events)
+        period_groups = _link_dual_source_events(
+            matching_events, require_disclosed_period=self.require_disclosed_period,
+        )
         brief_lines: list[str] = [f"# Watchlist Brief: {wl['name']} ({len(target_ciks)} issuer(s))"]
         for grp in period_groups:
             dual_tag = " [8-K Earnings + 10-Q Linked]" if grp["dual_source_period"] else ""

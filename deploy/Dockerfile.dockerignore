@@ -1,0 +1,14 @@
+**
+!pyproject.toml
+!uv.lock
+!configs/
+!configs/**
+!scripts/
+!scripts/**
+!src/
+!src/**
+!deploy/
+!deploy/postgres/
+!deploy/postgres/*.sql
+**/__pycache__/
+**/*.pyc

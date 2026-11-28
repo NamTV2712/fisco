@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FilingScope · Peer research</title>
+  <link rel="stylesheet" href="/pilot/pilot.css">
+  <script src="/pilot/pilot.js" defer></script>
+</head>
+<body>
+  <header>
+    <div><strong>FilingScope</strong> <span>Peer research</span></div>
+    <a id="sign-in" href="/auth/login">Sign in</a>
+    <button id="sign-out" type="button" hidden>Sign out</button>
+  </header>
+  <main>
+    <p id="status" role="status">Checking workspace session…</p>
+    <div id="workspace" hidden>
+      <section aria-labelledby="watchlist-title">
+        <h1 id="watchlist-title">Watchlists</h1>
+        <form id="create-watchlist" hidden>
+          <label>Name <input name="name" required maxlength="100"></label>
+          <label>Tickers or CIKs <input name="issuers" placeholder="CSCO, PEP" required></label>
+          <button type="submit">Save watchlist</button>
+        </form>
+        <div class="row">
+          <label>Watchlist <select id="watchlist"></select></label>
+          <label>Information cutoff <input id="cutoff" type="date" required></label>
+          <button id="load-grid" type="button">Open grid</button>
+          <button id="refresh-grid" type="button" hidden>Refresh grid</button>
+          <button id="poll" type="button" hidden>Check filings</button>
+          <a id="grid-export" hidden>Download grid</a>
+        </div>
+        <div id="grid" class="table-wrap"></div>
+      </section>
+
+      <section aria-labelledby="explanation-title">
+        <h2 id="explanation-title">Explain a margin change</h2>
+        <form id="explain" hidden>
+          <label>Issuer <select name="issuer" required></select></label>
+          <label>Metric
+            <select name="metric_id"><option value="gross_margin">Gross margin</option><option value="operating_margin">Operating margin</option></select>
+          </label>
+          <label>Scope
+            <select name="segment_scope"><option value="consolidated">Consolidated</option><option value="product">Product</option><option value="services">Services</option></select>
+          </label>
+          <label>Fiscal period <input name="period_label" placeholder="Q1 FY2027" maxlength="40"></label>
+          <button type="submit">Explain change</button>
+        </form>
+        <div id="explanation"></div>
+      </section>
+
+      <section aria-labelledby="brief-title">
+        <h2 id="brief-title">Briefings</h2>
+        <form id="create-brief" hidden>
+          <label>Title <input name="title" required maxlength="160"></label>
+          <button type="submit">Create draft</button>
+        </form>
+        <div class="row">
+          <label>Briefing <select id="brief"></select></label>
+          <button id="open-brief" type="button">Open brief</button>
+        </div>
+        <div id="brief-content"></div>
+      </section>
+
+      <section aria-labelledby="alerts-title">
+        <h2 id="alerts-title">Filing and approval alerts</h2>
+        <ul id="alerts"></ul>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
