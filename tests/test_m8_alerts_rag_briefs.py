@@ -188,8 +188,9 @@ def test_m8_weekly_brief_edit_recheck_approval_viewer_gating_and_exports(tmp_pat
 
     # Analyst edits a number to a hallucinated USD 9,999 million -> recheck FAILS and blocks approval!
     bad_sentences = list(draft["revisions"][0]["sentences"])
-    bad_sentences[0] = {
-        **bad_sentences[0],
+    q2 = next(i for i, sentence in enumerate(bad_sentences) if sentence["claim"]["period"] == "Q2 FY2024")
+    bad_sentences[q2] = {
+        **bad_sentences[q2],
         "text": "PepsiCo operating cash flow for Q2 FY2024 was USD 9,999 million.",
     }
     rev2_bad = bstore.edit_draft(bid, editor="analyst@acme.com", sentences=bad_sentences)
@@ -200,12 +201,12 @@ def test_m8_weekly_brief_edit_recheck_approval_viewer_gating_and_exports(tmp_pat
 
     # Analyst fixes edit back to verified USD 2,356 million -> recheck PASSES -> Reviewer approves rev3!
     good_sentences = list(draft["revisions"][0]["sentences"])
-    good_sentences[0] = {
-        **good_sentences[0],
+    good_sentences[q2] = {
+        **good_sentences[q2],
         "text": "PepsiCo standalone Q2 FY2024 operating cash flow was USD 2,356 million (derived from Q2 YTD less Q1).",
     }
     rev3_good = bstore.edit_draft(bid, editor="analyst@acme.com", sentences=good_sentences)
-    assert rev3_good["recheck"]["passed"] is True
+    assert rev3_good["recheck"]["passed"] is True, rev3_good["recheck"]
     approved = bstore.approve_revision(bid, rev3_good["revision_id"], reviewer="reviewer@acme.com")
     assert approved["status"] == "APPROVED"
 

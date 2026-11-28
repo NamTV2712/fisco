@@ -361,6 +361,12 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if self.path == "/api/research/compare":
             self._handle_compare()
             return
+        if self.path in {"/api/explain-margin-change", "/api/v1/explain-margin-change"}:
+            self._handle_explain_margin_change()
+            return
+        if self.path == "/api/v1/explain-margin-change.xlsx":
+            self._handle_explain_margin_change(as_xlsx=True)
+            return
         if self.path == "/api/peer-grid":
             self._handle_peer_grid(as_xlsx=False)
             return
@@ -519,6 +525,55 @@ class ResearchHandler(BaseHTTPRequestHandler):
         content = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self._headers(status, "application/json; charset=utf-8", len(content))
         self.wfile.write(content)
+
+    def _handle_explain_margin_change(self, *, as_xlsx: bool = False) -> None:
+        live_svc = self.server.live_sec_service
+        if live_svc is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session. Start with .\\demo.ps1 -LiveSEC.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        try:
+            payload = live_svc.explain_margin_change(
+                question=data.get("question"),
+                issuer=data.get("issuer"),
+                accession=data.get("accession"),
+                metric_id=data.get("metric_id"),
+                segment_scope=data.get("segment_scope"),
+                period_scope=data.get("period_scope"),
+                period_label=data.get("period_label"),
+                reporting_basis=data.get("reporting_basis"),
+                knowledge_as_of=data.get("knowledge_as_of"),
+                language=str(data.get("language", "auto")),
+                policy=str(data.get("policy", "lexical")),
+            )
+            if as_xlsx:
+                from src.runtime.peer_grid_export import export_peer_grid_xlsx
+
+                if payload["status"] != "VERIFIED":
+                    raise ValueError("An evidence-verified explanation is required for export.")
+                expected = data.get("evidence_fingerprint")
+                if expected and expected != payload["evidence_fingerprint"]:
+                    self._error(HTTPStatus.CONFLICT, "Evidence changed. Refresh the explanation before exporting.")
+                    return
+                workbook = export_peer_grid_xlsx({
+                    "knowledge_as_of": payload["knowledge_as_of"],
+                    "evidence_fingerprint": payload["evidence_fingerprint"],
+                    "cells": [], "sources": [],
+                }, margin_bridge=payload)
+                self._headers(
+                    HTTPStatus.OK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    len(workbook), disposition='attachment; filename="margin-bridge.xlsx"',
+                )
+                self.wfile.write(workbook)
+            else:
+                self._send_json(payload)
+        except ValueError as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+        except Exception as exc:
+            LOGGER.error("Margin bridge explanation failed (%s)", type(exc).__name__)
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Margin bridge explanation failed.")
 
     def _handle_peer_grid(self, *, as_xlsx: bool) -> None:
         live_svc = self.server.live_sec_service

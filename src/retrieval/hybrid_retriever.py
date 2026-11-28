@@ -25,11 +25,11 @@ from src.retrieval.query_shaper import shape_retrieval_query
 from src.retrieval.retriever import RetrievedChunk
 from src.retrieval.structured_lookup import StructuredMatch, structured_lookup
 from src.retrieval.vector_store import VectorStore
+from src.retrieval.model_revisions import MINILM_MODEL_NAME as CROSS_ENCODER_MODEL
+from src.retrieval.model_revisions import MINILM_MODEL_REVISION as CROSS_ENCODER_MODEL_REVISION
 
 logger = logging.getLogger(__name__)
 
-CROSS_ENCODER_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-CROSS_ENCODER_MODEL_REVISION = "233902d25c440f23af6f7d6e94d2946bac0bee0a"
 CROSS_ENCODER_BATCH_SIZE = 4
 RRF_K = 60  # The RRF constant, 60, is a commonly observed empirical value
 CE_RELATIVE_CUTOFF = 0.50

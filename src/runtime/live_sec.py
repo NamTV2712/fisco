@@ -10,7 +10,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -2473,6 +2473,7 @@ class LiveSecService:
         knowledge_as_of: date | str | None = None,
         revision_policy: str = "latest_known_by_cutoff",
         requested_currency: str | None = None,
+        fiscal_periods: list[str] | tuple[str, ...] | None = None,
     ) -> dict[str, Any]:
         """Build a verified multi-issuer 8-quarter (12-quarter history) peer grid."""
         from src.runtime.peer_grid import build_peer_grid as _build_peer_grid
@@ -2487,13 +2488,234 @@ class LiveSecService:
             knowledge_as_of=knowledge_as_of,
             revision_policy=revision_policy,
             requested_currency=requested_currency,
+            fiscal_periods=fiscal_periods,
         )
 
     @staticmethod
-    def export_peer_grid_xlsx(grid: dict[str, Any], output_path: Path | None = None) -> bytes:
+    def export_peer_grid_xlsx(
+        grid: dict[str, Any],
+        output_path: Path | None = None,
+        *,
+        margin_bridge: dict[str, Any] | None = None,
+    ) -> bytes:
         from src.runtime.peer_grid_export import export_peer_grid_xlsx as _export_xlsx
 
-        return _export_xlsx(grid, output_path=output_path)
+        return _export_xlsx(grid, output_path=output_path, margin_bridge=margin_bridge)
+
+    # --- M12 Auditable Margin-Change Explanation ---
+
+    def explain_margin_change(
+        self,
+        *,
+        question: str | None = None,
+        issuer: str | None = None,
+        accession: str | None = None,
+        metric_id: str | None = None,
+        segment_scope: str | None = None,
+        period_scope: str | None = None,
+        period_label: str | None = None,
+        reporting_basis: str | None = None,
+        knowledge_as_of: date | str | None = None,
+        language: str = "auto",
+        policy: str = "lexical",
+        context_budget: int = 5,
+        rerank_cap: int = 4,
+        reviewer_selected_ids: list[str] | None = None,
+        embedder: Any | None = None,
+        reranker_fn: Any | None = None,
+        llm_selector_fn: Any | None = None,
+        allow_neural_models: bool = True,
+        force_rerank: bool = False,
+    ) -> dict[str, Any]:
+        """Explain why a company's margin changed, by how many basis points, and cite the exact SEC MD&A disclosure."""
+        import warnings
+        from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
+
+        from src.ingestion.sec_mda_indexer import index_sec_html_filing
+        from src.runtime.margin_bridge import (
+            explain_margin_change_from_units,
+            parse_margin_bridge_question,
+        )
+        from src.runtime.live_sec_planner import extract_entity_candidates, extract_periods_from_question
+
+        if policy == "reviewer_selected" and not reviewer_selected_ids:
+            raise ValueError("Reviewer-selected retrieval requires evidence IDs from a frozen evaluation.")
+        if not 1 <= context_budget <= 12 or not 1 <= rerank_cap <= 4:
+            raise ValueError("Invalid margin evidence retrieval budget.")
+        cutoff = parse_cutoff_date(knowledge_as_of)
+        explicit = [
+            item for item in extract_periods_from_question(period_label or question or "")
+            if item.mode == "explicit"
+        ]
+        if len(explicit) > 1:
+            raise ValueError("Select one fiscal period. Its prior-year counterpart is used for comparison.")
+        target = explicit[0] if explicit else None
+        if period_scope is None and target:
+            period_scope = (
+                {"Q1": "three_months", "Q2": "six_months", "Q3": "nine_months"}.get(target.quarter)
+                if target.year_to_date else ("three_months" if target.quarter else "fiscal_year")
+            )
+        if target and target.quarter == "Q4":
+            raise ValueError("A year-end filing margin bridge needs an explicit fiscal-year scope.")
+        requested_end = None
+        if not target:
+            raw = period_label or question or ""
+            if period_label or re.search(r"\b(?:period|quarter|year)\s+ended\b|\bkết thúc\b", raw, re.I):
+                requested_end = _extract_event_date(raw)
+                if requested_end is None:
+                    raise ValueError("Use a reported period end such as 2025-12-31.")
+        req = parse_margin_bridge_question(
+            question or f"Why did {issuer or ''} {segment_scope or ''} {metric_id or 'gross margin'} change?",
+            issuer=issuer,
+            metric_id=metric_id,
+            segment_scope=segment_scope,
+            period_scope=period_scope,
+            period_label=target.fiscal_period if target else (
+                f"Period ended {requested_end.isoformat()}" if requested_end else None
+            ),
+            reporting_basis=reporting_basis,
+            language=language,
+        )
+        if not req.issuer:
+            resolved = {}
+            for candidate in extract_entity_candidates(question or "")[:4]:
+                resolution = self.resolve_issuer(candidate)
+                if resolution.match:
+                    resolved[resolution.match.cik] = resolution.match.ticker
+            if len(resolved) != 1:
+                raise ValueError("Provide one issuer ticker, CIK, or company name.")
+            req = replace(req, issuer=next(iter(resolved.values())))
+
+        # Discover filings up to cutoff (respects reserved PFGC block automatically!)
+        start_year = target.year if target else requested_end.year if requested_end else None
+        if start_year is None and accession and re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession):
+            start_year = 2000 + int(accession[11:13])
+        start = date(start_year - 2, 1, 1) if start_year is not None else None
+        found = self.find_filings(
+            req.issuer,
+            forms=("10-Q", "10-Q/A", "10-K", "10-K/A"),
+            knowledge_as_of=cutoff,
+            start_date=start,
+            limit=50 if start is not None else 12,
+        )
+        filings = found.get("filings") or []
+        if not filings:
+            raise ValueError(f"No periodic SEC filings found for {req.issuer} on or before {cutoff.isoformat()}.")
+        req = replace(req, issuer=found["issuer"]["ticker"])
+
+        expected_form = "10-K" if req.period_scope == "fiscal_year" else "10-Q"
+        candidates = [
+            f for f in filings if str(f.get("form") or "").removesuffix("/A") == expected_form
+            and (accession is None or f.get("accession") == accession)
+            and (requested_end is None or f.get("report_date") == requested_end.isoformat())
+        ]
+        same_period: set[str] = set()
+        if target and not accession:
+            # Company Facts gives the fiscal focus of candidate accessions. Require its report-date
+            # match so prior-year comparative facts cannot select a newer filing.
+            cik = found["issuer"]["cik"]
+            try:
+                payload, _ = self._load_company_facts(int(cik))
+            except FileNotFoundError:
+                payload = {"cik": int(cik), "facts": {}}
+            resolver = CompanyFactsResolver(
+                payload, expected_cik=int(cik),
+                report_dates={f["accession"]: f["report_date"] for f in candidates if f.get("report_date")},
+            )
+            required_focus = target.quarter or "FY"
+            same_period = {
+                o.accession for concept in METRIC_CONCEPTS["total_assets"] for o in resolver._observations(concept)
+                if o.fiscal_year == target.year and o.fiscal_focus == required_focus
+                and resolver.report_dates.get(o.accession) == o.end.isoformat() and o.filed <= cutoff
+            }
+            selected = [f for f in candidates if f["accession"] in same_period]
+            if selected:
+                candidates = selected
+        # Prefer original filings over amendments that contain only a changed cover page.
+        candidates.sort(key=lambda f: (str(f["report_date"]), not f["form"].endswith("/A")), reverse=True)
+        chosen_filing = None
+        chosen_source = None
+        if target and not accession and not same_period:
+            candidates = [
+                f for f in candidates if str(f["report_date"])[:4].isdigit()
+                and target.year - 1 <= int(str(f["report_date"])[:4]) <= target.year
+            ][:8]
+        for candidate in candidates:
+            url = str(candidate["official_url"])
+            blob_path, receipt = self.cache.source(url, max_bytes=MAX_ARCHIVE_BYTES, max_age_seconds=None)
+            raw_bytes = blob_path.read_bytes()
+            if target:
+                with warnings.catch_warnings():
+                    warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+                    soup = BeautifulSoup(raw_bytes, "lxml")
+                fiscal_tags = {
+                    str(tag.get("name") or "").casefold(): tag.get_text(" ", strip=True).upper()
+                    for tag in soup.find_all(attrs={"name": re.compile(r"^dei:DocumentFiscal(?:Year|Period)Focus$", re.I)})
+                }
+                focus = fiscal_tags.get("dei:documentfiscalperiodfocus")
+                year = fiscal_tags.get("dei:documentfiscalyearfocus")
+                if year or focus:
+                    if year != str(target.year) or focus != (target.quarter or "FY"):
+                        continue
+                elif candidate["accession"] not in same_period:
+                    continue
+            chosen_filing = candidate
+            chosen_source = (url, raw_bytes, receipt)
+            break
+        if chosen_filing is None or chosen_source is None:
+            raise ValueError("No SEC filing matched the requested fiscal period, issuer, accession, and cutoff.")
+        url, raw_bytes, receipt = chosen_source
+        units = index_sec_html_filing(
+            raw_bytes,
+            accession=str(chosen_filing["accession"]),
+            form=str(chosen_filing["form"]),
+            filing_date=str(chosen_filing.get("filing_date") or ""),
+            report_date=str(chosen_filing.get("report_date") or ""),
+            official_url=url,
+            content_sha256=str(receipt["sha256"]),
+        )
+        report_date = str(chosen_filing.get("report_date") or "")
+        current_period = req.period_label or (f"Period ended {report_date}" if report_date else "Current Period")
+        prior_period = (
+            str(target.fiscal_period).replace(f"FY{target.year}", f"FY{target.year - 1}")
+            if target else "Prior Year Comparable Period"
+        )
+
+        result = explain_margin_change_from_units(
+            units=units,
+            request=req,
+            prior_period=prior_period,
+            current_period=current_period,
+            policy=policy,
+            context_budget=context_budget,
+            rerank_cap=rerank_cap,
+            reviewer_selected_ids=reviewer_selected_ids,
+            embedder=embedder,
+            reranker_fn=reranker_fn,
+            llm_selector_fn=llm_selector_fn,
+            allow_neural_models=allow_neural_models,
+            force_rerank=force_rerank,
+        )
+        result["knowledge_as_of"] = cutoff.isoformat()
+        result["company"] = found.get("issuer", {}).get("title") or req.issuer
+        result["cik"] = found.get("issuer", {}).get("cik")
+        result["ticker"] = found.get("issuer", {}).get("ticker") or req.issuer
+        result["selected_filing"] = {
+            "accession": chosen_filing.get("accession"),
+            "form": chosen_filing.get("form"),
+            "filing_date": chosen_filing.get("filing_date"),
+            "report_date": report_date,
+            "official_url": url,
+            "content_sha256": receipt["sha256"],
+        }
+        result["evidence_fingerprint"] = "sha256:" + hashlib.sha256(canonical_json_bytes({
+            "attribution": result["evidence_fingerprint"],
+            "cik": result["cik"],
+            "accession": chosen_filing["accession"],
+            "content_sha256": receipt["sha256"],
+            "knowledge_as_of": cutoff.isoformat(),
+        })).hexdigest()
+        return result
 
     # --- M8 Watchlists & Filing Monitor ---
 

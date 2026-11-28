@@ -17,7 +17,7 @@ from openpyxl import load_workbook
 
 from src.ingestion.sec_corpus import SourceCache
 from src.retrieval.canonical_json import canonical_json_bytes
-from src.runtime.live_sec_planner import compute_evidence_fingerprint
+from src.runtime.live_sec_planner import compute_evidence_fingerprint, extract_metrics_from_question
 from src.runtime.peer_grid_export import export_peer_grid_xlsx
 
 
@@ -69,6 +69,11 @@ def _collect_resolvable_evidence_ids(
                 valid.add(str(d["accession"]))
             if d.get("locator"):
                 valid.add(str(d["locator"]))
+            if d.get("unit_id"):
+                valid.add(str(d["unit_id"]))
+        primary = exp.get("primary_evidence") or {}
+        if primary.get("unit_id"):
+            valid.add(str(primary["unit_id"]))
     return valid
 
 
@@ -135,24 +140,50 @@ def recheck_edited_sentences(
                 "reason": "missing_evidence_link",
                 "detail": "Financial sentence has no linked source or calculation ID.",
             })
-        unresolved = [lk for lk in links if valid_ev_ids and lk not in valid_ev_ids]
+        unresolved = [lk for lk in links if lk not in valid_ev_ids]
         if unresolved:
             issues.append({
                 "sentence_id": sid,
                 "reason": "unresolved_evidence_link",
                 "detail": f"Evidence IDs do not resolve in pinned brief: {unresolved}",
             })
+        comparison_periods: set[str] = set()
+        if claim.get("segment") is not None and s.get("section") == "management_explanations":
+            scoped = [
+                exp for exp in explanations
+                if exp.get("schema") == "filingscope-margin-bridge-v1"
+                and exp.get("cik") == claim.get("cik")
+                and exp.get("issuer") == claim.get("ticker")
+                and exp.get("metric_id") == claim.get("metric_id")
+                and exp.get("current_period") == claim.get("period")
+                and exp.get("segment_scope") == claim.get("segment")
+                and exp.get("net_change_bp") == claim.get("net_change_bp")
+            ]
+            comparison_periods.update(str(exp.get("prior_period") or "").upper() for exp in scoped)
+            # The bridge wording is derived from several separately verified assertions.
+            # Editing it as prose can reverse an individual driver with every number unchanged.
+            normalized = " ".join(txt.split()).strip(".")
+            if not any(
+                normalized in {" ".join(str(exp.get(key) or "").split()).strip(".")
+                               for key in ("summary", "summary_en", "summary_vi")}
+                for exp in scoped
+            ):
+                issues.append({
+                    "sentence_id": sid,
+                    "reason": "edited_margin_attribution_requires_reverification",
+                    "detail": "Re-run the margin explanation to change a verified attribution.",
+                })
 
         # 2. Entity & period scoping for this sentence
         bound_entity = str(claim.get("cik") or claim.get("ticker") or "").strip() or None
         text_entities = _detect_entities_in_text(txt, known_entities)
-        if bound_entity and text_entities and bound_entity not in text_entities:
+        if bound_entity and text_entities:
             # Resolve bound_entity ticker->cik alias before flagging mismatch
             bound_aliases = {bound_entity}
             for ekey, tkr, _comp in known_entities:
                 if bound_entity in {ekey, tkr}:
                     bound_aliases.update({ekey, tkr})
-            if not (bound_aliases & text_entities):
+            if not text_entities <= bound_aliases:
                 issues.append({
                     "sentence_id": sid,
                     "reason": "entity_claim_mismatch",
@@ -170,8 +201,26 @@ def recheck_edited_sentences(
 
         text_periods = {m.group(1).upper() for m in _PERIOD_IN_TEXT_RE.finditer(txt)}
         bound_period = str(claim.get("period") or "").upper() or None
-        target_periods = text_periods or ({bound_period} if bound_period else set())
+        target_periods = {bound_period} if bound_period else text_periods
         bound_metric = str(claim.get("metric_id") or "") or None
+        if bound_period and text_periods and not text_periods <= {bound_period} | comparison_periods:
+            issues.append({
+                "sentence_id": sid, "reason": "period_claim_mismatch",
+                "detail": f"Sentence periods {sorted(text_periods)} do not match {bound_period}.",
+            })
+
+        if s.get("section") == "peer_grid" and bound_metric:
+            mentioned_metrics = set(extract_metrics_from_question(txt.replace("_", " ")))
+            if mentioned_metrics != {bound_metric}:
+                issues.append({
+                    "sentence_id": sid, "reason": "metric_claim_mismatch",
+                    "detail": f"Sentence must name the bound metric {bound_metric}.",
+                })
+            if not has_numeric:
+                issues.append({
+                    "sentence_id": sid, "reason": "missing_typed_claim_amount",
+                    "detail": "Retain the verified amount and its display unit in the edited sentence.",
+                })
 
         def _cell_matches_scope(cell: dict[str, Any]) -> bool:
             c_ent = str(cell.get("cik") or cell.get("ticker") or cell.get("issuer_query") or "")
@@ -180,14 +229,21 @@ def recheck_edited_sentences(
                 return False
             if target_periods and str(cell.get("fiscal_period") or "").upper() not in target_periods:
                 return False
-            if bound_metric and not text_periods and cell.get("metric_id") != bound_metric:
+            if bound_metric and cell.get("metric_id") != bound_metric:
+                return False
+            cell_links = set(cell.get("source_ids") or cell.get("operand_accessions") or [])
+            if cell_links and not cell_links <= set(links):
                 return False
             return True
 
         scoped_cells = [c for c in verified_cells if _cell_matches_scope(c)]
         scoped_exps = [
             e for e in explanations
-            if not target_entities or ({str(e.get("cik") or ""), str(e.get("issuer") or "")} & target_entities)
+            if s.get("section") != "peer_grid"
+            and (not target_entities or ({str(e.get("cik") or ""), str(e.get("issuer") or "")} & target_entities))
+            and (not bound_period or str(e.get("current_period") or "").upper() == bound_period)
+            and (not bound_metric or e.get("metric_id") == bound_metric)
+            and (not claim.get("segment") or e.get("segment_scope") == claim["segment"])
         ]
 
         # Collect scoped allowed values by unit
@@ -267,7 +323,7 @@ def recheck_edited_sentences(
         # 6. Validate basis-point (bp / basis points) claims (rejects hallucinated e.g. 700 bp!)
         for m in _BP_CLAIM_RE.finditer(txt):
             bp_norm = m.group(1).replace(",", "")
-            if not any(_dec_equal(bp_norm, a, tol=Decimal("1")) for a in allowed_bp):
+            if not any(_dec_equal(bp_norm, a, tol=Decimal(0)) for a in allowed_bp):
                 issues.append({
                     "sentence_id": sid,
                     "reason": "unsupported_basis_points_claim",
@@ -355,9 +411,15 @@ class WeeklyBriefStore:
 
         for exp in management_explanations:
             idx += 1
-            links = [p["accession"] for p in (exp.get("selected_passages") or []) if p.get("accession")]
+            primary = exp.get("primary_evidence") or {}
+            links = [
+                d.get("unit_id") or d["accession"] for d in exp.get("drivers") or []
+                if d.get("unit_id") or d.get("accession")
+            ]
+            if primary.get("unit_id"):
+                links.insert(0, primary["unit_id"])
             if not links:
-                links = [d["accession"] for d in (exp.get("drivers") or []) if d.get("accession")]
+                links = [p["accession"] for p in (exp.get("selected_passages") or []) if p.get("accession")]
             if not links:
                 links = [f"calc:{exp.get('issuer')}:{exp.get('metric_id')}"]
             sentences.append({
@@ -388,7 +450,7 @@ class WeeklyBriefStore:
                     "reason": cell.get("reason"),
                 })
         for exp in management_explanations:
-            if not exp.get("driver_verified"):
+            if not (exp.get("driver_verified") or exp.get("drivers")):
                 unresolved_items.append({
                     "kind": "unverified_driver",
                     "issuer": exp.get("issuer"),
@@ -411,7 +473,10 @@ class WeeklyBriefStore:
         brief_id = f"brief-{hashlib.sha256(f'{workspace_id}:{title}:{ts}'.encode('utf-8')).hexdigest()[:12]}"
         rev_fp = compute_evidence_fingerprint(
             status="DRAFT",
-            plan={"brief_id": brief_id, "revision": 1, "title": title},
+            plan={
+                "brief_id": brief_id, "revision": 1, "title": title, "claims": sentences,
+                "explanations": [exp.get("evidence_fingerprint") for exp in management_explanations],
+            },
             answer="\n".join(s["text"] for s in sentences),
             cells=grid.get("cells") or [],
             sources=grid.get("sources") or [],
@@ -466,6 +531,11 @@ class WeeklyBriefStore:
             brief = store.get("briefs", {}).get(brief_id)
             if brief is None:
                 raise KeyError(f"Unknown brief_id: {brief_id}")
+            baseline = {s["sentence_id"]: s for s in brief["revisions"][0]["sentences"]}
+            proposed_ids = [s.get("sentence_id") for s in sentences]
+            if len(set(proposed_ids)) != len(proposed_ids) or not set(proposed_ids) <= baseline.keys():
+                raise ValueError("Edits must refer to unique sentences in the original brief.")
+            sentences = [{**baseline[s["sentence_id"]], "text": s.get("text", "")} for s in sentences]
             ts = (now or datetime.now(UTC)).isoformat()
             recheck = recheck_edited_sentences(
                 sentences,
@@ -477,7 +547,10 @@ class WeeklyBriefStore:
             rev_id = f"{brief_id}:r{rev_num}"
             rev_fp = compute_evidence_fingerprint(
                 status="DRAFT" if recheck["passed"] else "RECHECK_FAILED",
-                plan={"brief_id": brief_id, "revision": rev_num, "title": brief["title"]},
+                plan={
+                    "brief_id": brief_id, "revision": rev_num, "title": brief["title"], "claims": sentences,
+                    "explanations": [exp.get("evidence_fingerprint") for exp in brief["management_explanations"]],
+                },
                 answer="\n".join(str(s.get("text") or "") for s in sentences),
                 cells=brief["grid"].get("cells") or [],
                 sources=brief["grid"].get("sources") or [],
@@ -583,13 +656,33 @@ class WeeklyBriefStore:
             for u in brief["unresolved_items"]:
                 parts.append(f"<li>{html.escape(json.dumps(u, sort_keys=True))}</li>")
             parts.append("</ul>")
+        for exp in brief.get("management_explanations") or []:
+            if exp.get("schema") != "filingscope-margin-bridge-v1":
+                continue
+            parts.append("<h2>Margin contributions</h2><ul>")
+            for driver in exp.get("drivers") or []:
+                label = html.escape(str(driver["driver"]))
+                bp = driver.get("impact_bp")
+                amount = f"{bp:+d} bp" if bp is not None else "Undisclosed"
+                quote = html.escape(str(driver.get("quoted_span") or ""))
+                url = str(driver.get("official_url") or "")
+                source = html.escape(str(driver.get("locator") or driver.get("accession") or "Filing"))
+                if url.startswith("https://www.sec.gov/Archives/edgar/data/"):
+                    source = f"<a href='{html.escape(url, quote=True)}'>{source}</a>"
+                parts.append(f"<li>{label} · {amount} · {source}<blockquote>{quote}</blockquote></li>")
+            parts.append("</ul>")
         parts.append("</body></html>")
         return "\n".join(parts)
 
     @staticmethod
     def export_brief_xlsx(brief: dict[str, Any], *, revision_id: str | None = None) -> bytes:
         """Export the brief's source-linked peer grid XLSX with an attached Brief & Approvals worksheet."""
-        base_bytes = export_peer_grid_xlsx(brief["grid"])
+        bridge = next(
+            (exp for exp in brief.get("management_explanations") or []
+             if exp.get("schema") == "filingscope-margin-bridge-v1"),
+            None,
+        )
+        base_bytes = export_peer_grid_xlsx(brief["grid"], margin_bridge=bridge)
         wb = load_workbook(io.BytesIO(base_bytes))
         ws = wb.create_sheet(title="Weekly Brief")
         revs = brief.get("revisions") or []
@@ -600,6 +693,7 @@ class WeeklyBriefStore:
         )
         ws.append(["Brief ID", brief["brief_id"]])
         ws.append(["Title", brief["title"]])
+        ws["B2"].data_type = "s"
         ws.append(["Cutoff", brief.get("knowledge_as_of")])
         ws.append(["Revision", rev["revision_id"]])
         ws.append(["Status", rev["status"]])
@@ -615,6 +709,9 @@ class WeeklyBriefStore:
                 s.get("text"),
                 ", ".join(str(x) for x in (s.get("evidence_links") or [])),
             ])
+            for cell in ws[ws.max_row]:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
         buf = io.BytesIO()
         wb.save(buf)
         return buf.getvalue()

@@ -55,6 +55,14 @@
               <label for="knowledge-as-of">Knowledge cutoff</label>
               <input id="knowledge-as-of" type="date" aria-label="Knowledge cutoff date (YYYY-MM-DD)">
             </div>
+            <div class="mode-control" id="margin-policy-wrap" hidden>
+              <label for="margin-policy">Margin evidence</label>
+              <select id="margin-policy">
+                <option value="lexical">Lexical</option>
+                <option value="nomic_bm25">Nomic + BM25</option>
+                <option value="hybrid_minilm">Hybrid + bounded MiniLM</option>
+              </select>
+            </div>
             <div class="mode-control">
               <label for="challenger">Compare against</label>
               <select id="challenger" aria-describedby="compare-help">
@@ -66,6 +74,7 @@
               <span id="compare-help" class="visually-hidden">Runs statement baseline and the chosen challenger sequentially on the same filings.</span>
             </div>
             <div class="action-buttons">
+              <button id="explain-margin-btn" class="secondary" type="button" hidden>Explain margin change</button>
               <button id="compare-btn" class="secondary" type="button">Compare retrieval</button>
               <button id="run" class="primary" type="submit">Run research <span aria-hidden="true">↗</span></button>
             </div>
@@ -85,6 +94,13 @@
             <h3>Compare retrieval policies</h3>
             <div id="compare-examples" class="examples"></div>
           </div>
+        </section>
+        <section id="margin-bridge" class="card results" aria-labelledby="bridge-title" hidden>
+          <header class="result-header">
+            <h2 id="bridge-title" tabindex="-1">Margin-change bridge (basis points)</h2>
+            <div id="bridge-badges" class="compare-badges"></div>
+          </header>
+          <div id="bridge-body" class="panel"></div>
         </section>
         <section id="comparison" class="card results" aria-labelledby="compare-title" hidden>
           <header class="result-header">

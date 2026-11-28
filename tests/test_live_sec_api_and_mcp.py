@@ -108,6 +108,7 @@ def test_mcp_stdio_tools_and_exact_app_cli_mcp_parity(tmp_path: Path) -> None:
         "sec_read_evidence",
         "sec_answer_question",
         "sec_peer_grid",
+        "sec_explain_margin_change",
     }
     pfgc_res = resps[2]["result"]["structuredContent"]
     assert pfgc_res["status"] == "reserved"

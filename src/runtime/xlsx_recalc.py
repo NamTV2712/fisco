@@ -17,6 +17,8 @@ from openpyxl import load_workbook
 
 
 _CELL_REF_RE = re.compile(r"(?:'(?P<quoted>[^']+)'|(?P<sheet>[A-Za-z_][A-Za-z0-9_ ]*))!(?P<col>[A-Z]+)(?P<row>\d+)")
+_SUM_RANGE_RE = re.compile(r"\bSUM\(\s*(?P<c1>[A-Z]+)(?P<r1>\d+)\s*:\s*(?P<c2>[A-Z]+)(?P<r2>\d+)\s*\)", re.I)
+_LOCAL_CELL_RE = re.compile(r"\b(?P<col>[A-Z]+)(?P<row>\d+)\b")
 
 
 def find_libreoffice_binary() -> str | None:
@@ -48,7 +50,8 @@ def recalculate_xlsx_with_libreoffice(xlsx_bytes: bytes, *, timeout_seconds: int
         out_dir.mkdir(parents=True, exist_ok=True)
         in_path.write_bytes(xlsx_bytes)
         subprocess.run(
-            [binary, "--headless", "--convert-to", "xlsx", "--outdir", str(out_dir), str(in_path)],
+            [binary, f"-env:UserInstallation={(tmp_path / 'profile').as_uri()}",
+             "--headless", "--convert-to", "xlsx", "--outdir", str(out_dir), str(in_path)],
             check=True,
             capture_output=True,
             timeout=timeout_seconds,
@@ -59,20 +62,23 @@ def recalculate_xlsx_with_libreoffice(xlsx_bytes: bytes, *, timeout_seconds: int
         return out_path.read_bytes()
 
 
-def evaluate_excel_formula(formula: str, cell_values: Mapping[tuple[str, str], Decimal]) -> Decimal:
-    """Strictly evaluate an arithmetic Excel formula referencing `Sheet!ColRow` cells in exact Decimal."""
+def evaluate_excel_formula(
+    formula: str,
+    cell_values: Mapping[tuple[str, str], Decimal],
+    *,
+    default_sheet: str | None = None,
+) -> Decimal:
+    """Strictly evaluate an arithmetic Excel formula referencing `Sheet!ColRow`, local `ColRow`, or `SUM(A1:A5)` in exact Decimal."""
     if not isinstance(formula, str) or not formula.startswith("="):
         raise ValueError(f"Expected Excel formula starting with '=': {formula!r}")
     expr = formula[1:].strip()
 
-    # Replace sheet!cell references with safe symbolic variable names bound to Decimal values.
+    # Replace sheet!cell references, SUM(colR1:colR2) ranges, and same-sheet cell references cleanly.
     env: dict[str, Decimal] = {}
     counter = 0
 
-    def _sub_ref(match: re.Match[str]) -> str:
+    def _bind(sheet: str, coord: str) -> str:
         nonlocal counter
-        sheet = (match.group("quoted") or match.group("sheet") or "").strip()
-        coord = f"{match.group('col')}{match.group('row')}"
         key = (sheet, coord)
         if key not in cell_values:
             raise KeyError(f"Formula references missing or non-numeric cell {sheet}!{coord}")
@@ -81,9 +87,39 @@ def evaluate_excel_formula(formula: str, cell_values: Mapping[tuple[str, str], D
         env[var_name] = cell_values[key]
         return var_name
 
+    def _sub_ref(match: re.Match[str]) -> str:
+        sheet = (match.group("quoted") or match.group("sheet") or "").strip()
+        coord = f"{match.group('col')}{match.group('row')}"
+        return _bind(sheet, coord)
+
     rewritten = _CELL_REF_RE.sub(_sub_ref, expr)
     if "!" in rewritten:
         raise ValueError(f"Unresolved sheet reference in formula: {formula!r}")
+
+    if default_sheet is not None:
+        def _sub_sum(match: re.Match[str]) -> str:
+            nonlocal counter
+            c1, c2 = match.group("c1"), match.group("c2")
+            r1, r2 = int(match.group("r1")), int(match.group("r2"))
+            if c1 != c2 or r2 < r1:
+                raise ValueError(f"Unsupported SUM range in formula: {formula!r}")
+            total = Decimal("0")
+            for r in range(r1, r2 + 1):
+                key = (default_sheet, f"{c1}{r}")
+                if key in cell_values:
+                    total += cell_values[key]
+            counter += 1
+            var_name = f"__sum_{counter}"
+            env[var_name] = total
+            return var_name
+
+        rewritten = _SUM_RANGE_RE.sub(_sub_sum, rewritten)
+
+        def _sub_local(match: re.Match[str]) -> str:
+            coord = f"{match.group('col')}{match.group('row')}"
+            return _bind(default_sheet, coord)
+
+        rewritten = _LOCAL_CELL_RE.sub(_sub_local, rewritten)
 
     tree = ast.parse(rewritten, mode="eval")
 
@@ -137,6 +173,7 @@ def verify_workbook_against_grid(
     *,
     use_libreoffice_if_available: bool = True,
     require_libreoffice: bool = False,
+    recalculated_xlsx_bytes: bytes | None = None,
 ) -> dict[str, Any]:
     """Recalculate every Excel formula in an exported Peer Grid workbook and verify against the API grid.
 
@@ -144,7 +181,9 @@ def verify_workbook_against_grid(
     `Operands` sheet in exact Decimal, and additionally compares headless LibreOffice cached values
     when LibreOffice is installed (or raises if `require_libreoffice=True` and unavailable).
     """
-    lo_bytes = recalculate_xlsx_with_libreoffice(xlsx_bytes) if use_libreoffice_if_available else None
+    lo_bytes = recalculated_xlsx_bytes
+    if lo_bytes is None and use_libreoffice_if_available:
+        lo_bytes = recalculate_xlsx_with_libreoffice(xlsx_bytes)
     if require_libreoffice and lo_bytes is None:
         raise RuntimeError("Headless LibreOffice (soffice) is required but not installed on this host")
 
@@ -173,6 +212,8 @@ def verify_workbook_against_grid(
     evaluated_count = 0
     pp_evaluated_count = 0
     mismatches: list[dict[str, Any]] = []
+    verified_api_ids = {key for key, cell in api_cells_by_id.items() if cell.get("status") == "verified"}
+    verified_sheet_ids: set[str] = set()
 
     for row_num in range(2, ws_grid.max_row + 1):
         row_vals = [ws_grid.cell(row=row_num, column=i + 1).value for i in range(len(headers))]
@@ -182,9 +223,13 @@ def verify_workbook_against_grid(
             continue
 
         api_cell = api_cells_by_id.get(cell_id)
-        if api_cell is None:
-            mismatches.append({"cell_id": cell_id, "reason": "cell_missing_in_api_grid"})
+        if cell_id not in verified_api_ids or api_cell is None:
+            mismatches.append({"cell_id": cell_id, "reason": "verified_cell_missing_in_api_grid"})
             continue
+        if cell_id in verified_sheet_ids:
+            mismatches.append({"cell_id": cell_id, "reason": "duplicate_verified_workbook_cell"})
+            continue
+        verified_sheet_ids.add(cell_id)
 
         formula = row_vals[col_idx["Excel Formula"]]
         unit = str(api_cell.get("unit") or "")
@@ -249,7 +294,9 @@ def verify_workbook_against_grid(
         if "YoY Margin Change Formula (pp)" in col_idx:
             pp_formula = row_vals[col_idx["YoY Margin Change Formula (pp)"]]
             pp_api = api_cell.get("yoy_margin_change_pp_value")
-            if isinstance(pp_formula, str) and pp_formula.startswith("=") and pp_api is not None:
+            if pp_api is not None and not (isinstance(pp_formula, str) and pp_formula.startswith("=")):
+                mismatches.append({"cell_id": cell_id, "reason": "missing_yoy_pp_formula"})
+            elif isinstance(pp_formula, str) and pp_formula.startswith("=") and pp_api is not None:
                 try:
                     pp_excel = evaluate_excel_formula(pp_formula, cell_values)
                     pp_evaluated_count += 1
@@ -261,6 +308,10 @@ def verify_workbook_against_grid(
                             "api_pp": str(pp_api),
                             "reason": "excel_pp_formula_disagrees_with_api",
                         })
+                    if ws_cached_grid is not None:
+                        cached_pp = ws_cached_grid.cell(row_num, col_idx["YoY Margin Change Formula (pp)"] + 1).value
+                        if not isinstance(cached_pp, (int, float)) or abs(Decimal(str(cached_pp)) - Decimal(str(pp_api))) > Decimal("0.005"):
+                            mismatches.append({"cell_id": cell_id, "reason": "libreoffice_pp_disagrees_with_api"})
                 except Exception as exc:
                     mismatches.append({
                         "cell_id": cell_id,
@@ -268,12 +319,54 @@ def verify_workbook_against_grid(
                         "reason": f"pp_formula_error:{exc}",
                     })
 
+    for cell_id in sorted(verified_api_ids - verified_sheet_ids):
+        mismatches.append({"cell_id": cell_id, "reason": "verified_api_cell_missing_in_workbook"})
+
+    # Verify Margin Bridge sheet formulas when present (M12)!
+    bridge_formulas_evaluated = 0
+    if "Margin Bridge" in wb_formula.sheetnames:
+        ws_mb = wb_formula["Margin Bridge"]
+        ws_cached_mb = wb_cached["Margin Bridge"] if wb_cached is not None else None
+        for r_idx in range(2, ws_mb.max_row + 1):
+            label_cell = ws_mb.cell(row=r_idx, column=1).value
+            val_cell = ws_mb.cell(row=r_idx, column=2).value
+            f_cell = ws_mb.cell(row=r_idx, column=3).value
+            if isinstance(f_cell, str) and f_cell.startswith("="):
+                try:
+                    ev_val = evaluate_excel_formula(f_cell, cell_values, default_sheet="Margin Bridge")
+                    cell_values[("Margin Bridge", f"C{r_idx}")] = ev_val
+                    bridge_formulas_evaluated += 1
+                    if ws_cached_mb is not None:
+                        cached_bridge_value = ws_cached_mb.cell(r_idx, 3).value
+                        if not isinstance(cached_bridge_value, (int, float)) or abs(Decimal(str(cached_bridge_value)) - ev_val) > Decimal("0.00001"):
+                            mismatches.append({"row": r_idx, "label": str(label_cell), "reason": "libreoffice_margin_bridge_disagrees"})
+                    if isinstance(val_cell, (int, float)) and not isinstance(val_cell, bool):
+                        if abs(ev_val - Decimal(str(val_cell))) > Decimal("0.05"):
+                            mismatches.append({
+                                "sheet": "Margin Bridge",
+                                "row": r_idx,
+                                "label": str(label_cell),
+                                "formula": f_cell,
+                                "excel_value": str(ev_val),
+                                "stored_value": str(val_cell),
+                                "reason": "margin_bridge_formula_disagrees",
+                            })
+                except Exception as exc:
+                    mismatches.append({
+                        "sheet": "Margin Bridge",
+                        "row": r_idx,
+                        "label": str(label_cell),
+                        "formula": f_cell,
+                        "reason": f"margin_bridge_formula_error:{exc}",
+                    })
+
     return {
         "schema": "filingscope-xlsx-recalc-verification-v1",
         "libreoffice_recalculated": lo_bytes is not None,
         "formulas_evaluated": evaluated_count,
         "pp_formulas_evaluated": pp_evaluated_count,
+        "bridge_formulas_evaluated": bridge_formulas_evaluated,
         "mismatch_count": len(mismatches),
         "mismatches": mismatches,
-        "passed": len(mismatches) == 0 and evaluated_count > 0,
+        "passed": len(mismatches) == 0 and (evaluated_count > 0 or bridge_formulas_evaluated > 0),
     }

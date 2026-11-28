@@ -49,7 +49,7 @@ from src.runtime.calc_tree import (
 from src.runtime.live_sec_planner import METRIC_LABELS
 
 
-CONCEPT_MAPPING_VERSION = "filingscope-sec-concept-map-v1"
+CONCEPT_MAPPING_VERSION = "filingscope-sec-concept-map-v2"
 
 ADDITIVE_FLOW_METRICS = frozenset({
     "revenue",

@@ -27,9 +27,9 @@ _ACCESSION = re.compile(r"[0-9]{10}-[0-9]{2}-[0-9]{6}")
 _PERIOD = re.compile(r"(?:(Q[1-4]) (YTD )?)?FY((?:19|20)[0-9]{2})")
 _CONTRACT_REVENUE_CONCEPT = "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
 
-# Each entry binds a reported consolidated measure to one US-GAAP tag.
+# Each entry binds a reported consolidated measure to its admissible US-GAAP tags.
 CONSOLIDATED_METRIC_CONCEPTS: dict[str, tuple[str, ...]] = {
-    "cost_of_revenue": ("us-gaap:CostOfRevenue",),
+    "cost_of_revenue": ("us-gaap:CostOfRevenue", "us-gaap:CostOfGoodsAndServicesSold"),
     "contract_revenue": (_CONTRACT_REVENUE_CONCEPT,),
     "operating_expenses": ("us-gaap:OperatingExpenses",),
     "income_tax_expense": ("us-gaap:IncomeTaxExpenseBenefit",),

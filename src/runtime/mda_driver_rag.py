@@ -1,28 +1,43 @@
-"""M8.3 & M8.4 Scoped MD&A Driver RAG ("Why did the margin change?") and 4-arm Research Lab comparison.
+"""M8.3/M8.4 & M12.2 Scoped MD&A Driver RAG with real pinned Nomic embeddings, SQLite FTS5/BM25,
+and bounded MiniLM cross-encoder reranking (<=4 candidates).
 
-- Scopes retrieval strictly by (issuer, filing, period, section = MD&A Item 7 / Item 2).
-- Uses SQLite FTS5/BM25 + dense/vector scoring and optional bounded MiniLM reranking when
-  competing passages leave a required driver evidence gap.
-- Always computes exact Decimal margin arithmetic (in percentage points, pp) first.
-- Requires an attributable filing passage for any management explanation; if filings
-  establish ONLY the numerical change, publishes the arithmetic and explicitly states
-  that a driver could not be verified (`driver_not_verified_in_filing`).
-- Supports 4 fixed-budget arms on identical corpus/question/verifier:
-  `statement`, `hybrid_statement`, `hybrid_statement_rerank`, and `reviewer_selected`.
+- Preserves the legacy M8 `ScopedMdaPassage`, `analyze_margin_change_with_mda`, and
+  `compare_margin_rag_arms` interfaces for backward compatibility.
+- Adds M12.2 `retrieve_margin_evidence(...)` operating over structure-preserving
+  `FilingEvidenceUnit` objects across 4 explicit, auditable retrieval arms:
+    1. `lexical`            — Pure SQLite FTS5/BM25 lexical baseline (explicitly records no neural models).
+    2. `nomic_bm25`         — Real pinned `nomic-ai/nomic-embed-text-v1.5` dense similarity + SQLite FTS5/BM25 fusion.
+    3. `hybrid_minilm`      — `nomic_bm25` + bounded `cross-encoder/ms-marco-MiniLM-L-6-v2` reranker (`<=4` pairs).
+    4. `reviewer_selected`  — Explicit oracle/reviewer-chosen evidence units for headroom measurement.
+- Records full trace metadata (`embedding_model_id`, `embedding_revision`, `reranker_model_id`,
+  `reranker_revision`, `actual_model_ran`, `candidate_ids`, `stage_scores`, `reranker_pairs`,
+  `selected_evidence_ids`, `latency_ms`). Never disguises a lexical fallback as Nomic or MiniLM.
 """
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import sqlite3
+import threading
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any, Callable
+from typing import Any
 
 from src.ingestion.sec_html_live import HtmlEvidenceBlock
+from src.ingestion.sec_mda_indexer import FilingEvidenceUnit
+from src.retrieval.model_revisions import (
+    MINILM_MODEL_NAME,
+    MINILM_MODEL_REVISION,
+    NOMIC_CODE_REVISION,
+    NOMIC_MODEL_NAME,
+    NOMIC_MODEL_REVISION,
+)
 
+logger = logging.getLogger(__name__)
 
 _MDA_SECTION_RE = re.compile(
     r"\b(?:item\s+(?:2|7)\b|management['’]?s\s+discussion\s+and\s+analysis|md&a|results\s+of\s+operations)\b",
@@ -32,7 +47,8 @@ _CAUSAL_DRIVER_RE = re.compile(
     r"\b(?:driven\s+by|primarily\s+(?:due\s+to|driven\s+by|reflecting|resulting\s+from|attributable\s+to)|"
     r"due\s+to|reflecting|offset\s+by|partially\s+offset|favorable\s+(?:product\s+)?mix|unfavorable\s+mix|"
     r"lower\s+component\s+costs|higher\s+volume|pricing\s+actions|productivity\s+savings|"
-    r"restructuring\s+charges|operating\s+leverage|increased\s+r&d|cost\s+reductions?)\b",
+    r"restructuring\s+charges|operating\s+leverage|increased\s+r&d|cost\s+reductions?|basis\s+points|"
+    r"percentage\s+points|product\s+gross\s+margin|services\s+gross\s+margin|productivity)\b",
     re.I,
 )
 _MARGIN_ANCHOR_RE = {
@@ -40,6 +56,354 @@ _MARGIN_ANCHOR_RE = {
     "gross_margin": re.compile(r"\b(?:gross\s+margin|gross\s+profit|cost\s+of\s+(?:sales|revenue|goods\s+sold))\b", re.I),
 }
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+# Process-wide lazy singletons for real pinned Nomic & MiniLM models (avoiding reload overhead across requests)
+_MODEL_LOCK = threading.Lock()
+_NOMIC_SINGLETON: Any | None = None
+_MINILM_SINGLETON: Any | None = None
+_DOC_EMBED_CACHE: dict[tuple[str, str], list[float]] = {}
+
+
+def _get_real_nomic_embedder() -> Any:
+    global _NOMIC_SINGLETON
+    with _MODEL_LOCK:
+        if _NOMIC_SINGLETON is None:
+            from src.retrieval.embedder import Embedder
+
+            _NOMIC_SINGLETON = Embedder(
+                model_name=NOMIC_MODEL_NAME,
+                revision=NOMIC_MODEL_REVISION,
+                code_revision=NOMIC_CODE_REVISION,
+            )
+        return _NOMIC_SINGLETON
+
+
+def _get_real_minilm_reranker() -> Any:
+    global _MINILM_SINGLETON
+    with _MODEL_LOCK:
+        if _MINILM_SINGLETON is None:
+            from sentence_transformers import CrossEncoder
+            from src.retrieval.embedder import resolve_torch_device
+
+            _MINILM_SINGLETON = CrossEncoder(
+                MINILM_MODEL_NAME,
+                revision=MINILM_MODEL_REVISION,
+                device=resolve_torch_device(),
+            )
+        return _MINILM_SINGLETON
+
+
+def _cosine_vectors(a: Sequence[float], b: Sequence[float]) -> float:
+    dot = 0.0
+    na = 0.0
+    nb = 0.0
+    for x, y in zip(a, b, strict=False):
+        dot += x * y
+        na += x * x
+        nb += y * y
+    if na <= 0.0 or nb <= 0.0:
+        return 0.0
+    return dot / (math.sqrt(na) * math.sqrt(nb))
+
+
+def _fts5_bm25_units(units: Sequence[FilingEvidenceUnit], query: str) -> dict[str, float]:
+    """Run in-memory SQLite FTS5 BM25 strictly over the scoped candidate units."""
+    terms = sorted({t for t in _TOKEN_RE.findall(query.casefold()) if len(t) >= 2})
+    if not terms or not units:
+        return {}
+    conn = sqlite3.connect(":memory:")
+    try:
+        conn.execute("CREATE VIRTUAL TABLE mda_units_fts USING fts5(unit_id UNINDEXED, section_path, text)")
+        conn.executemany(
+            "INSERT INTO mda_units_fts (unit_id, section_path, text) VALUES (?, ?, ?)",
+            [(u.unit_id, u.section_path, u.text[:4000]) for u in units],
+        )
+        fts_query = " OR ".join(f'"{t}"' for t in terms)
+        rows = conn.execute(
+            "SELECT unit_id, bm25(mda_units_fts) AS score FROM mda_units_fts WHERE mda_units_fts MATCH ? ORDER BY score ASC",
+            (fts_query,),
+        ).fetchall()
+        return {str(uid): -float(score) for uid, score in rows}
+    finally:
+        conn.close()
+
+
+def _scope_priority_bonus(
+    unit: FilingEvidenceUnit,
+    *,
+    metric_id: str,
+    segment_scope: str,
+    period_scope: str,
+) -> float:
+    """Small structural prior reflecting filing section, period scope, and table/bullet completeness."""
+    bonus = 0.0
+    if unit.is_mda:
+        bonus += 0.25
+    if unit.is_risk_factor:
+        bonus -= 0.40
+    if period_scope != "unspecified":
+        if unit.period_scope == period_scope:
+            bonus += 0.20
+        elif unit.period_scope != "unspecified" and unit.period_scope != period_scope:
+            bonus -= 0.25
+    txt_low = unit.text.casefold()
+    if metric_id == "gross_margin" and "gross margin" in txt_low:
+        bonus += 0.15
+    elif metric_id == "operating_margin" and "operating margin" in txt_low:
+        bonus += 0.15
+    if segment_scope == "product" and "product gross margin" in txt_low:
+        bonus += 0.20
+    elif segment_scope == "services" and "services gross margin" in txt_low:
+        bonus += 0.20
+    if unit.unit_type == "table_group" and any(k in txt_low for k in ("gross margin", "operating margin", "productivity", "pricing", "mix")):
+        bonus += 0.12
+    if unit.unit_type == "narrative_group" and ("basis points" in txt_low or "percentage points" in txt_low):
+        bonus += 0.12
+    return bonus
+
+
+def _unit_looks_complete_bridge(unit: FilingEvidenceUnit, metric_id: str, segment_scope: str) -> bool:
+    """Quick pre-verifier completeness check to decide whether bounded MiniLM reranking is needed."""
+    if not unit.is_mda or unit.is_risk_factor:
+        return False
+    txt_low = unit.text.casefold()
+    if metric_id == "gross_margin" and "gross margin" not in txt_low:
+        return False
+    if metric_id == "operating_margin" and "operating margin" not in txt_low:
+        return False
+    if segment_scope == "product" and "product" not in txt_low:
+        return False
+    if segment_scope == "services" and "services" not in txt_low:
+        return False
+    if unit.unit_type == "table_group" and len(unit.rows) >= 5:
+        return True
+    if unit.unit_type == "narrative_group" and len(unit.bullets) >= 2 and "basis points" in txt_low:
+        return True
+    return False
+
+
+def retrieve_margin_evidence(
+    units: Sequence[FilingEvidenceUnit],
+    *,
+    query: str,
+    metric_id: str = "gross_margin",
+    segment_scope: str = "consolidated",
+    period_scope: str = "three_months",
+    policy: str = "hybrid_minilm",
+    context_budget: int = 5,
+    rerank_cap: int = 4,
+    reviewer_selected_ids: Sequence[str] | None = None,
+    embedder: Any | None = None,
+    reranker_fn: Callable[[list[tuple[str, str]]], list[float]] | None = None,
+    allow_neural_models: bool = True,
+    force_rerank: bool = False,
+) -> dict[str, Any]:
+    """Retrieve scoped MD&A evidence units for a margin-change question with full honest trace.
+
+    Supported arms (`policy`):
+      - `lexical`: SQLite FTS5/BM25 only (explicitly runs zero neural models).
+      - `nomic_bm25`: Pinned Nomic embeddings (`nomic-embed-text-v1.5`) + SQLite FTS5/BM25 RRF fusion.
+      - `hybrid_minilm`: `nomic_bm25` + bounded MiniLM cross-encoder (`<= rerank_cap`, default 4).
+      - `reviewer_selected`: Explicit reviewer-chosen unit IDs (for controlled headroom studies).
+    """
+    started = time.perf_counter()
+    if policy not in {"lexical", "nomic_bm25", "hybrid_minilm", "reviewer_selected"}:
+        raise ValueError(f"Unsupported margin retrieval policy: {policy}")
+
+    # Scope pool: prefer MD&A non-risk units when available; fall back to full filing if none tagged MD&A.
+    mda_units = [u for u in units if u.is_mda and not u.is_risk_factor]
+    pool = mda_units if mda_units else list(units)
+    # Pre-filter huge filings with FTS5 + structural priority to a bounded candidate pool (<= 40) before dense embedding
+    bm25_all = _fts5_bm25_units(pool, query)
+    max_bm25 = max(bm25_all.values()) if bm25_all else 1.0
+    max_bm25 = max_bm25 if max_bm25 > 0 else 1.0
+
+    lexical_ranked = sorted(
+        pool,
+        key=lambda u: (
+            (bm25_all.get(u.unit_id, 0.0) / max_bm25)
+            + _scope_priority_bonus(u, metric_id=metric_id, segment_scope=segment_scope, period_scope=period_scope),
+            -u.order_index,
+        ),
+        reverse=True,
+    )
+
+    trace: dict[str, Any] = {
+        "policy": policy,
+        "embedding_model_id": None,
+        "embedding_revision": None,
+        "embedding_code_revision": None,
+        "reranker_model_id": None,
+        "reranker_revision": None,
+        "actual_model_ran": "lexical_fts5_bm25",
+        "fallback_used": False,
+        "fallback_reason": None,
+        "pool_size": len(pool),
+        "dense_candidates_embedded": 0,
+        "fts_invoked": True,
+        "reranker_triggered": False,
+        "reranker_pairs": 0,
+        "candidate_ids": [],
+        "stage_scores": {},
+        "selected_evidence_ids": [],
+        "latency_ms": 0,
+    }
+
+    if policy == "reviewer_selected":
+        wanted = set(reviewer_selected_ids or [])
+        by_id = {u.unit_id: u for u in units}
+        selected = [by_id[uid] for uid in (reviewer_selected_ids or []) if uid in by_id][:context_budget]
+        if not selected and wanted:
+            selected = [u for u in units if u.unit_id in wanted][:context_budget]
+        trace["actual_model_ran"] = "reviewer_selected_oracle"
+        trace["fts_invoked"] = False
+        trace["candidate_ids"] = [u.unit_id for u in selected]
+        trace["selected_evidence_ids"] = [u.unit_id for u in selected]
+        trace["latency_ms"] = int((time.perf_counter() - started) * 1000)
+        return {"selected_units": selected, "trace": trace}
+
+    if policy == "lexical":
+        selected = lexical_ranked[:context_budget]
+        trace["candidate_ids"] = [u.unit_id for u in lexical_ranked[: max(context_budget, 8)]]
+        trace["stage_scores"] = {
+            u.unit_id: {
+                "bm25": round(bm25_all.get(u.unit_id, 0.0), 4),
+                "bm25_norm": round(bm25_all.get(u.unit_id, 0.0) / max_bm25, 4),
+                "scope_bonus": round(_scope_priority_bonus(u, metric_id=metric_id, segment_scope=segment_scope, period_scope=period_scope), 4),
+            }
+            for u in lexical_ranked[: max(context_budget, 8)]
+        }
+        trace["selected_evidence_ids"] = [u.unit_id for u in selected]
+        trace["latency_ms"] = int((time.perf_counter() - started) * 1000)
+        return {"selected_units": selected, "trace": trace}
+
+    # --- Neural Stage: Pinned Nomic Embeddings + SQLite FTS5/BM25 RRF Fusion ---
+    dense_pool = lexical_ranked[:32]
+    dense_scores: dict[str, float] = {}
+    nomic_ran = False
+    if allow_neural_models or embedder is not None:
+        try:
+            emb = embedder if embedder is not None else _get_real_nomic_embedder()
+            q_vec = emb.embed_query(query)
+            # Reuse per-(content_sha256, unit_id) embedding cache when using the real Nomic model
+            to_embed: list[FilingEvidenceUnit] = []
+            use_cache = embedder is None
+            for u in dense_pool:
+                ckey = (u.content_sha256, u.unit_id)
+                if not (use_cache and ckey in _DOC_EMBED_CACHE):
+                    to_embed.append(u)
+            if to_embed:
+                doc_texts = [f"{u.section_path}\n{u.text[:1600]}" for u in to_embed]
+                vecs = emb.embed_documents(doc_texts, show_progress_bar=False)
+                for u, vec in zip(to_embed, vecs, strict=True):
+                    if use_cache:
+                        _DOC_EMBED_CACHE[(u.content_sha256, u.unit_id)] = vec
+                    else:
+                        dense_scores[u.unit_id] = _cosine_vectors(q_vec, vec)
+            if use_cache:
+                for u in dense_pool:
+                    dense_scores[u.unit_id] = _cosine_vectors(q_vec, _DOC_EMBED_CACHE[(u.content_sha256, u.unit_id)])
+            nomic_ran = True
+            trace["embedding_model_id"] = getattr(emb, "model_name", NOMIC_MODEL_NAME)
+            trace["embedding_revision"] = getattr(emb, "model_revision", NOMIC_MODEL_REVISION)
+            trace["embedding_code_revision"] = getattr(emb, "code_revision", NOMIC_CODE_REVISION)
+            trace["dense_candidates_embedded"] = len(dense_pool)
+            trace["actual_model_ran"] = "nomic_embed_v1.5+fts5_bm25"
+        except Exception as exc:
+            logger.warning("Nomic embedder unavailable; falling back honestly to lexical FTS5/BM25: %s", exc)
+            trace["fallback_used"] = True
+            trace["fallback_reason"] = f"nomic_unavailable:{type(exc).__name__}"
+            trace["actual_model_ran"] = "lexical_fts5_bm25_fallback"
+    else:
+        trace["fallback_used"] = True
+        trace["fallback_reason"] = "neural_models_disabled"
+        trace["actual_model_ran"] = "lexical_fts5_bm25_fallback"
+
+    # Reciprocal Rank Fusion (k=60) + structural scope bonus
+    bm25_order = {u.unit_id: idx + 1 for idx, u in enumerate(lexical_ranked)}
+    dense_order = (
+        {
+            uid: idx + 1
+            for idx, (uid, _) in enumerate(sorted(dense_scores.items(), key=lambda kv: kv[1], reverse=True))
+        }
+        if nomic_ran
+        else {}
+    )
+    fused_scores: dict[str, float] = {}
+    for u in dense_pool:
+        rrf_bm25 = 1.0 / (60.0 + bm25_order.get(u.unit_id, 1000))
+        rrf_dense = (1.0 / (60.0 + dense_order.get(u.unit_id, 1000))) if nomic_ran else 0.0
+        cos_part = 0.25 * max(0.0, dense_scores.get(u.unit_id, 0.0)) if nomic_ran else 0.0
+        bonus = 0.08 * _scope_priority_bonus(u, metric_id=metric_id, segment_scope=segment_scope, period_scope=period_scope)
+        fused_scores[u.unit_id] = rrf_bm25 + (1.25 * rrf_dense) + cos_part + bonus
+
+    fused_ranked = sorted(dense_pool, key=lambda u: (fused_scores.get(u.unit_id, 0.0), -u.order_index), reverse=True)
+    selected = fused_ranked[:context_budget]
+
+    # --- Bounded MiniLM Cross-Encoder Reranker (<= 4 candidates) ---
+    ce_scores: dict[str, float] = {}
+    if policy == "hybrid_minilm" and fused_ranked:
+        top_complete = _unit_looks_complete_bridge(fused_ranked[0], metric_id, segment_scope)
+        need_rerank = force_rerank or (not top_complete)
+        if need_rerank:
+            candidates = fused_ranked[: min(rerank_cap, 4)]
+            pairs = [(query, f"{u.section_path}\n{u.text[:1400]}") for u in candidates]
+            try:
+                if reranker_fn is not None:
+                    scores = [float(s) for s in reranker_fn(pairs)]
+                    trace["reranker_model_id"] = "injected_cross_encoder"
+                    trace["reranker_revision"] = "custom"
+                elif allow_neural_models:
+                    ce = _get_real_minilm_reranker()
+                    raw_scores = ce.predict(pairs)
+                    scores = [float(s) for s in raw_scores]
+                    trace["reranker_model_id"] = MINILM_MODEL_NAME
+                    trace["reranker_revision"] = MINILM_MODEL_REVISION
+                else:
+                    scores = []
+                if scores:
+                    trace["reranker_triggered"] = True
+                    trace["reranker_pairs"] = len(candidates)
+                    trace["actual_model_ran"] = (
+                        f"{trace['actual_model_ran']}+minilm_reranker"
+                        if nomic_ran
+                        else "lexical_fts5_bm25+minilm_reranker"
+                    )
+                    for u, sc in zip(candidates, scores, strict=True):
+                        ce_scores[u.unit_id] = sc
+                    reranked = sorted(
+                        candidates,
+                        key=lambda u: (
+                            ce_scores[u.unit_id]
+                            + 2.0 * _scope_priority_bonus(u, metric_id=metric_id, segment_scope=segment_scope, period_scope=period_scope),
+                            -u.order_index,
+                        ),
+                        reverse=True,
+                    )
+                    selected = (reranked + [u for u in fused_ranked if u not in reranked])[:context_budget]
+            except Exception as exc:
+                logger.warning("MiniLM cross-encoder unavailable; retaining fused ranking honestly: %s", exc)
+                trace["fallback_used"] = True
+                trace["fallback_reason"] = f"minilm_unavailable:{type(exc).__name__}"
+
+    trace["candidate_ids"] = [u.unit_id for u in fused_ranked[: max(context_budget, 8)]]
+    trace["stage_scores"] = {
+        u.unit_id: {
+            "bm25": round(bm25_all.get(u.unit_id, 0.0), 4),
+            "nomic_cosine": round(dense_scores[u.unit_id], 4) if u.unit_id in dense_scores else None,
+            "fused": round(fused_scores.get(u.unit_id, 0.0), 6),
+            "minilm_logit": round(ce_scores[u.unit_id], 4) if u.unit_id in ce_scores else None,
+        }
+        for u in fused_ranked[: max(context_budget, 8)]
+    }
+    trace["selected_evidence_ids"] = [u.unit_id for u in selected]
+    trace["latency_ms"] = int((time.perf_counter() - started) * 1000)
+    return {"selected_units": selected, "trace": trace}
+
+
+# ==============================================================================
+# Backward-compatible M8 helpers (retained so existing M8 tests remain untouched)
+# ==============================================================================
 
 
 @dataclass(frozen=True)
@@ -119,7 +483,6 @@ def _fts5_bm25_scores(passages: list[ScopedMdaPassage], query: str) -> dict[str,
             "SELECT passage_id, bm25(mda_fts) AS score FROM mda_fts WHERE mda_fts MATCH ? ORDER BY score ASC",
             (fts_query,),
         ).fetchall()
-        # FTS5 bm25() is lower-is-better (often negative); invert to positive higher-is-better.
         return {str(pid): -float(score) for pid, score in rows}
     finally:
         conn.close()
@@ -141,7 +504,6 @@ def _bounded_driver_rerank_score(
 ) -> float:
     if reranker_fn is not None:
         return float(reranker_fn(query, passage.text))
-    # Deterministic fallback scorer used when no local MiniLM weights are injected in unit tests.
     score = 0.0
     if passage.is_mda_section:
         score += 1.0
@@ -182,7 +544,6 @@ def analyze_margin_change_with_mda(
     query = f"{issuer} {metric_label} {current_period} {prior_period} driven by primarily due to mix costs"
     q_tokens = _TOKEN_RE.findall(query.casefold())
 
-    # Scope strictly to passages belonging to this issuer and target periods (current + prior)
     scoped = [p for p in passages if p.issuer == issuer and p.period in {current_period, prior_period}]
     mda_scoped = [p for p in scoped if p.is_mda_section]
     pool = mda_scoped if mda_scoped else scoped
@@ -194,7 +555,6 @@ def analyze_margin_change_with_mda(
         wanted = set(reviewer_selected_ids or [])
         selected = [p for p in pool if p.passage_id in wanted][:context_budget]
     else:
-        # Stage 1: Section/statement-aware dense-style similarity
         dense_scores = {
             p.passage_id: _cosine_bow(q_tokens, _TOKEN_RE.findall(f"{p.section} {p.text}".casefold()))
             + (0.25 if p.is_mda_section else 0.0)
@@ -216,7 +576,6 @@ def analyze_margin_change_with_mda(
 
         selected = ranked[:context_budget]
 
-        # Bounded reranker triggers ONLY if top-1 leaves a driver evidence gap!
         if policy == "hybrid_statement_rerank" and ranked:
             top_has_driver = _passage_has_attributable_driver(ranked[0], metric_id)
             if not top_has_driver:

@@ -224,10 +224,17 @@ def export_peer_grid_xlsx(
         ws_mb.append(["Period Comparison", f"{margin_bridge.get('prior_period')} -> {margin_bridge.get('current_period')}", None])
         ws_mb.append(["Start Margin (%)", float(margin_bridge["start_margin_pct"]) if margin_bridge.get("start_margin_pct") is not None else None, None])
         ws_mb.append(["End Margin (%)", float(margin_bridge["end_margin_pct"]) if margin_bridge.get("end_margin_pct") is not None else None, None])
-        ws_mb.append(["Observed Net Change (bp)", int(margin_bridge["net_change_bp"]) if margin_bridge.get("net_change_bp") is not None else None, "=(B6-B5)*100"])
+        has_endpoints = all(margin_bridge.get(k) is not None for k in ("start_margin_pct", "end_margin_pct"))
+        ws_mb.append([
+            "Observed Net Change (bp)", margin_bridge.get("net_change_bp"),
+            "=(B6-B5)*100" if has_endpoints else None,
+        ])
         ws_mb.append(["Reconciliation Status", margin_bridge.get("reconciliation_status"), None])
         ws_mb.append([])
-        ws_mb.append(["Driver", "Signed Contribution (bp)", "Direction", "Kind", "Accession", "Section / Locator", "Quoted Span"])
+        ws_mb.append([
+            "Driver", "Signed Contribution (bp)", "Direction", "Kind", "Accession",
+            "Section / Locator", "Quoted Span", "Official Filing",
+        ])
         hdr_row = ws_mb.max_row
         for cell in ws_mb[hdr_row]:
             cell.font = bold
@@ -242,7 +249,12 @@ def export_peer_grid_xlsx(
                 drv.get("accession"),
                 drv.get("locator"),
                 drv.get("quoted_span"),
+                drv.get("official_url"),
             ])
+            url_cell = ws_mb.cell(row=ws_mb.max_row, column=8)
+            if isinstance(url_cell.value, str) and url_cell.value.startswith("https://www.sec.gov/Archives/edgar/data/"):
+                url_cell.hyperlink = url_cell.value
+                url_cell.style = "Hyperlink"
         last_drv_row = ws_mb.max_row
         if drivers and any(d.get("impact_bp") is not None for d in drivers):
             sum_row = last_drv_row + 1

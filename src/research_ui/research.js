@@ -48,8 +48,10 @@ const language = byId("language");
 const sourceMode = byId("source-mode");
 const cutoffWrap = byId("cutoff-wrap");
 const knowledgeAsOf = byId("knowledge-as-of");
+const marginPolicy = byId("margin-policy");
 const challenger = byId("challenger");
 const compareBtn = byId("compare-btn");
+const explainMarginBtn = byId("explain-margin-btn");
 const policyNote = byId("policy-note");
 const status = byId("status");
 const run = byId("run");
@@ -58,9 +60,14 @@ let busy = false;
 let availableChallengers = new Set();
 let liveSecEnabled = false;
 
-sourceMode?.addEventListener("change", () => {
-  if (cutoffWrap) cutoffWrap.hidden = sourceMode.value !== "live_sec";
-});
+function showLiveControls() {
+  const show = liveSecEnabled && sourceMode.value === "live_sec";
+  cutoffWrap.hidden = !show;
+  byId("margin-policy-wrap").hidden = !show;
+  explainMarginBtn.hidden = !show;
+}
+
+sourceMode?.addEventListener("change", showLiveControls);
 
 function node(tag, text, className) {
   const item = document.createElement(tag);
@@ -634,6 +641,221 @@ async function runComparison() {
 
 compareBtn.addEventListener("click", runComparison);
 
+function renderMarginBridge(payload) {
+  const section = byId("margin-bridge");
+  section.querySelector(".margin-workbook-download")?.remove();
+  const badges = byId("bridge-badges");
+  const body = byId("bridge-body");
+  badges.replaceChildren();
+  body.replaceChildren();
+  const [statusLabel, statusTone] = dispositions[payload.status] || [payload.status, "warn"];
+  badges.append(badge(statusLabel, statusTone));
+  if (payload.net_change_bp !== null && payload.net_change_bp !== undefined) {
+    const sign = payload.net_change_bp > 0 ? "+" : "";
+    badges.append(badge(`Net ${sign}${payload.net_change_bp} bp`, payload.net_change_bp >= 0 ? "good" : "warn"));
+  }
+  badges.append(badge(label(payload.reconciliation_status || "unverified")));
+  if (payload.retrieval_trace?.actual_model_ran) {
+    badges.append(badge(`Retrieval: ${payload.retrieval_trace.actual_model_ran}`));
+  }
+
+  body.append(node("p", payload.summary, "answer-text"));
+  const metaParts = [
+    payload.company || payload.issuer,
+    `${label(payload.segment_scope)} ${label(payload.metric_id)}`,
+    `${payload.prior_period} → ${payload.current_period}`,
+    payload.start_margin_pct && payload.end_margin_pct ? `${payload.start_margin_pct}% → ${payload.end_margin_pct}%` : null,
+    payload.selected_filing?.accession ? `Form ${payload.selected_filing.form} · ${payload.selected_filing.accession}` : null,
+  ].filter(Boolean);
+  body.append(node("p", metaParts.join(" · "), "meta"));
+
+  const drivers = payload.drivers || [];
+  if (drivers.length) {
+    const grid = node("div", null, "bridge-grid");
+    const chartWrap = node("div", null, "waterfall-chart");
+    chartWrap.setAttribute("role", "list");
+    let total = 0;
+    const steps = drivers.map((d) => {
+      const start = total;
+      total += d.impact_bp ?? 0;
+      return [start, total];
+    });
+    const positions = [0, payload.net_change_bp ?? 0, ...steps.flat()];
+    const lower = Math.min(...positions);
+    const range = Math.max(1, Math.max(...positions) - lower);
+    const at = (value) => `${100 * (value - lower) / range}%`;
+
+    const tableWrap = node("div", null, "table-wrap");
+    const tbl = node("table");
+    const thead = node("thead");
+    const hr = node("tr");
+    for (const h of ["Driver", "Impact (bp)", "Locator & Filing Evidence"]) hr.append(node("th", h));
+    thead.append(hr);
+    const tbody = node("tbody");
+    tbl.append(thead, tbody);
+    tableWrap.append(tbl);
+
+    const rowRefs = [];
+    const barRefs = [];
+    const highlightDriver = (idx) => {
+      rowRefs.forEach((r, i) => r.classList.toggle("active", i === idx));
+      barRefs.forEach((b, i) => b.classList.toggle("active", i === idx));
+      rowRefs[idx]?.scrollIntoView({ block: "nearest" });
+    };
+
+    drivers.forEach((d, idx) => {
+      const btn = node("button", null, "wf-row");
+      btn.type = "button";
+      btn.append(node("span", d.driver, "wf-label"));
+      const track = node("span", null, "wf-track");
+      const bar = node("span", null, "wf-bar");
+      if (d.impact_bp == null) {
+        bar.classList.add("qual");
+        bar.style.left = "35%";
+        bar.style.width = "30%";
+      } else {
+        const [start, end] = steps[idx];
+        bar.classList.add(d.impact_bp < 0 ? "neg" : "pos");
+        bar.style.left = at(Math.min(start, end));
+        bar.style.width = `${Math.max(1, 100 * Math.abs(end - start) / range)}%`;
+      }
+      track.append(bar);
+      btn.append(track);
+      const valTxt = d.impact_bp === null || d.impact_bp === undefined
+        ? "Unquant."
+        : `${d.impact_bp > 0 ? "+" : ""}${d.impact_bp} bp`;
+      const valCls = d.impact_bp === null || d.impact_bp === undefined ? "wf-val" : (d.impact_bp >= 0 ? "wf-val pos" : "wf-val neg");
+      btn.append(node("span", valTxt, valCls));
+      btn.addEventListener("click", () => highlightDriver(idx));
+      barRefs.push(btn);
+      chartWrap.append(btn);
+
+      const tr = node("tr", null, "bridge-ev-row");
+      tr.append(node("td", `${d.driver} (${label(d.kind)})`));
+      tr.append(node("td", valTxt));
+      const evCell = node("td");
+      evCell.append(node("div", d.locator, "meta"));
+      evCell.append(node("div", d.quoted_span, "source-excerpt"));
+      if (d.footnote) evCell.append(node("div", d.footnote, "meta"));
+      let reference = d.official_url;
+      if (reference && !reference.includes("#") && d.quoted_span) {
+        const quote = (d.quoted_span.split("|")[0] || "").trim().slice(0, 120);
+        if (quote) reference += "#:~:text=" + encodeURIComponent(quote).replaceAll("-", "%2D");
+      }
+      const link = externalLink(reference, `Open SEC filing (${d.accession})`);
+      if (link) evCell.append(link);
+      tr.append(evCell);
+      tr.addEventListener("click", () => highlightDriver(idx));
+      rowRefs.push(tr);
+      tbody.append(tr);
+    });
+
+    grid.append(chartWrap, tableWrap);
+    body.append(grid);
+  }
+
+  const primary = payload.primary_evidence;
+  if (primary) {
+    const source = externalLink(primary.official_url, `Source for the ${payload.net_change_bp} bp change`);
+    if (source) body.append(source);
+  }
+
+  if (payload.excluded_out_of_scope?.length) {
+    const det = node("details");
+    det.append(node("summary", `Excluded out-of-scope disclosures (${payload.excluded_out_of_scope.length})`));
+    const ul = node("ul");
+    for (const ex of payload.excluded_out_of_scope) {
+      ul.append(node("li", `${ex.reason} — ${ex.section_path}: ${ex.quoted_span}`));
+    }
+    det.append(ul);
+    body.append(det);
+  }
+
+  section.hidden = false;
+  byId("bridge-title").focus();
+}
+
+async function runExplainMarginChange() {
+  if (busy) return;
+  if (!question.value.trim()) {
+    question.value = "Why did Cisco product gross margin change in Q1 FY2027?";
+  }
+  busy = true;
+  run.disabled = true;
+  if (explainMarginBtn) explainMarginBtn.disabled = true;
+  byId("welcome").hidden = true;
+  byId("results").hidden = true;
+  byId("comparison").hidden = true;
+  byId("margin-bridge").hidden = true;
+  byId("error").hidden = true;
+  byId("activity-empty").hidden = true;
+  byId("activity-list").replaceChildren(
+    node("li", "Indexing SEC MD&A structure (tables, bullets, footnotes)…"),
+    node("li", "Retrieving the relevant filing evidence…"),
+    node("li", "Verifying basis-point attribution and reconciliation…"),
+  );
+  status.textContent = "Explaining margin change from SEC filing…";
+  status.classList.remove("visually-hidden");
+  try {
+    const body = {
+      question: question.value,
+      language: language.value,
+      policy: marginPolicy.value,
+    };
+    if (knowledgeAsOf && knowledgeAsOf.value) body.knowledge_as_of = knowledgeAsOf.value;
+    const response = await fetch("/api/v1/explain-margin-change", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.message || "Margin explanation failed.");
+    byId("activity-list").append(node("li", payload.status === "VERIFIED" ? "Margin explanation verified" : "Evidence reviewed"));
+    renderMarginBridge(payload);
+    if (payload.status === "VERIFIED") {
+      const download = node("button", "Download workbook");
+      download.type = "button";
+      download.addEventListener("click", async () => {
+        download.disabled = true;
+        try {
+          const replay = await fetch("/api/v1/explain-margin-change.xlsx", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+              ...body, accession: payload.selected_filing?.accession, knowledge_as_of: payload.knowledge_as_of,
+              evidence_fingerprint: payload.evidence_fingerprint,
+            }),
+          });
+          if (!replay.ok) throw new Error("The workbook could not be exported.");
+          const url = URL.createObjectURL(await replay.blob());
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = "margin-bridge.xlsx";
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (error) {
+          byId("error").textContent = error.message;
+          byId("error").hidden = false;
+        } finally {
+          download.disabled = false;
+        }
+      });
+      byId("margin-bridge").append(download);
+      download.className = "secondary margin-workbook-download";
+    }
+    status.textContent = payload.status === "VERIFIED" ? "Margin explanation verified" : "Evidence reviewed";
+    status.classList.add("visually-hidden");
+  } catch (error) {
+    status.textContent = "";
+    byId("error").textContent = error instanceof Error ? error.message : "Margin explanation failed.";
+    byId("error").hidden = false;
+  } finally {
+    busy = false;
+    run.disabled = false;
+    if (explainMarginBtn) explainMarginBtn.disabled = false;
+  }
+}
+
+explainMarginBtn?.addEventListener("click", runExplainMarginChange);
+
 async function loadWorkspace() {
   try {
     const response = await fetch("/api/workspace");
@@ -649,7 +871,7 @@ async function loadWorkspace() {
         liveOpt.textContent = liveSecEnabled ? "Live SEC EDGAR" : "Live SEC EDGAR (start with -LiveSEC)";
       }
       if (!liveSecEnabled) sourceMode.value = "frozen";
-      if (cutoffWrap) cutoffWrap.hidden = sourceMode.value !== "live_sec";
+      showLiveControls();
     }
     availableChallengers = new Set(avail.map((p) => p.policy));
     challenger.replaceChildren();

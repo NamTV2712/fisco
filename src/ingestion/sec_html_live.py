@@ -6,6 +6,7 @@ import re
 import warnings
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from typing import Iterable
 
 from bs4 import BeautifulSoup, Tag, XMLParsedAsHTMLWarning
@@ -705,6 +706,22 @@ def _find_preceding_heading(table_tag: Tag, *, default: str) -> str:
     return default
 
 
+@lru_cache(maxsize=14)
+def _fact_binding_index(html_bytes: bytes):
+    """Build a read-only index reused by every fact binding for these exact bytes."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+        soup = BeautifulSoup(html_bytes.decode("utf-8", errors="replace"), "lxml")
+    contexts, units = _parse_ixbrl_contexts_and_units(soup)
+    for junk in soup.find_all(["script", "style", "noscript"]):
+        junk.decompose()
+    tables = soup.find_all("table")
+    by_concept: dict[str, list[Tag]] = {}
+    for tag in soup.find_all(re.compile(r"(?:^|:)nonfraction$", re.I)):
+        by_concept.setdefault(str(tag.get("name") or "").casefold().strip(), []).append(tag)
+    return contexts, units, tables, {id(table): i for i, table in enumerate(tables)}, by_concept
+
+
 def bind_fact_to_html_cell(
     html_bytes: bytes,
     *,
@@ -726,34 +743,18 @@ def bind_fact_to_html_cell(
 
     Never attaches an unverified or loosely matching HTML block.
     """
-    html_text = html_bytes.decode("utf-8", errors="replace")
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
-        soup = BeautifulSoup(html_text, "lxml")
-
-    contexts, units = _parse_ixbrl_contexts_and_units(soup)
-    for junk in soup.find_all(["script", "style", "noscript"]):
-        junk.decompose()
+    contexts, units, tables, table_to_idx, by_concept = _fact_binding_index(html_bytes)
 
     context_period = f"{period_start}..{period_end}" if period_start else period_end
     target_unit = unit.strip().upper().removeprefix("ISO4217:")
     concept_cf = xbrl_concept.strip().casefold()
 
-    tables = soup.find_all("table")
-    table_to_idx = {id(tbl): idx for idx, tbl in enumerate(tables)}
-
     # Pass 1: Strict Inline XBRL <ix:nonFraction> match inside an HTML table cell.
     ix_matches: list[FactHtmlCellLocator] = []
-    for ix in soup.find_all(re.compile(r"(?:^|:)nonfraction$", re.I)):
-        name_attr = str(ix.get("name") or "").strip().casefold()
-        if name_attr != concept_cf:
-            continue
+    for ix in by_concept.get(concept_cf, ()):
         ctx_ref = str(ix.get("contextref") or ix.get("contextRef") or "")
         unit_ref = str(ix.get("unitref") or ix.get("unitRef") or "")
-        if contexts:
-            if ctx_ref not in contexts or contexts[ctx_ref] != (period_start, period_end):
-                continue
-        if units and unit_ref in units and units[unit_ref] != target_unit:
+        if contexts.get(ctx_ref) != (period_start, period_end) or units.get(unit_ref) != target_unit:
             continue
         raw_num = _parse_cell_decimal(ix.get_text(" ", strip=True))
         if raw_num is None:

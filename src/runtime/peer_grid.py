@@ -149,6 +149,7 @@ def build_peer_grid(
     knowledge_as_of: date | str | None = None,
     revision_policy: str = "latest_known_by_cutoff",
     requested_currency: str | None = None,
+    fiscal_periods: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Build a verified multi-issuer, 8-quarter (12-quarter history) peer comparison grid."""
     from src.runtime.live_sec import PERIODIC_FORMS, parse_cutoff_date
@@ -238,7 +239,10 @@ def build_peer_grid(
             cutoff=cutoff,
             history_quarters=effective_history,
         )
-        display_slots = slots[-display_quarters:]
+        display_slots = (
+            [slot for slot in slots if f"{slot[0]} FY{slot[1]}" in fiscal_periods]
+            if fiscal_periods is not None else slots[-display_quarters:]
+        )
         issuer_meta_out.append({
             "cik": normalize_cik(issuer.cik),
             "ticker": issuer.ticker,

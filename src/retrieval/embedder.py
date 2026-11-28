@@ -8,12 +8,13 @@ import logging
 import torch
 from sentence_transformers import SentenceTransformer
 
+from src.retrieval.model_revisions import NOMIC_CODE_REPOSITORY as CODE_REPOSITORY
+from src.retrieval.model_revisions import NOMIC_CODE_REVISION as PINNED_CODE_REVISION
+from src.retrieval.model_revisions import NOMIC_MODEL_NAME as MODEL_NAME
+from src.retrieval.model_revisions import NOMIC_MODEL_REVISION as PINNED_MODEL_REVISION
+
 logger = logging.getLogger(__name__)
 
-MODEL_NAME = "nomic-ai/nomic-embed-text-v1.5"
-PINNED_MODEL_REVISION = "e9b6763023c676ca8431644204f50c2b100d9aab"
-CODE_REPOSITORY = "nomic-ai/nomic-bert-2048"
-PINNED_CODE_REVISION = "7710840340a098cfb869c4f65e87cf2b1b70caca"
 DOCUMENT_PREFIX = "search_document: "
 QUERY_PREFIX = "search_query: "
 AUTO_DEVICE = "auto"

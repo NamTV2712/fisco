@@ -466,7 +466,7 @@ def test_m7_missing_standard_tag_filing_table_fallback_and_ambiguous_gap(tmp_pat
     assert by_q["Q2 FY2025"]["derivation_method"] == "filing_html_table"
     src_q2 = next(s for s in grid["sources"] if s["accession"] == "0000858877-25-000022")
     assert src_q2["locator_type"] == "html_table_cell"
-    assert src_q2["concept_mapping_version"] == "filingscope-sec-concept-map-v1"
+    assert src_q2["concept_mapping_version"] == "filingscope-sec-concept-map-v2"
 
     # Q1 returned named ambiguity gap instead of guessing!
     assert by_q["Q1 FY2025"]["status"] == "missing"

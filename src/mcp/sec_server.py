@@ -132,6 +132,34 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
             "additionalProperties": False,
         },
     },
+    {
+        "name": "sec_explain_margin_change",
+        "description": (
+            "Explain why a company's margin changed, by how many basis points, and cite exact SEC MD&A "
+            "tables or narrative passages with signed basis-point reconciliation and retrieval trace."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "description": "English or Vietnamese margin-explanation question."},
+                "issuer": {"type": "string", "description": "Ticker, 10-digit CIK, or company name."},
+                "accession": {"type": "string", "description": "Optional explicit SEC accession number."},
+                "metric_id": {"type": "string", "enum": ["gross_margin", "operating_margin"]},
+                "segment_scope": {"type": "string", "enum": ["consolidated", "product", "services"]},
+                "period_scope": {"type": "string", "enum": ["three_months", "six_months", "fiscal_year"]},
+                "period_label": {"type": "string"},
+                "reporting_basis": {"type": "string", "enum": ["GAAP", "Non-GAAP"]},
+                "knowledge_as_of": {"type": "string", "description": "ISO date cutoff YYYY-MM-DD."},
+                "language": {"type": "string", "enum": ["auto", "en", "vi"], "default": "auto"},
+                "policy": {
+                    "type": "string",
+                    "enum": ["lexical", "nomic_bm25", "hybrid_minilm"],
+                    "default": "lexical",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
 )
 
 
@@ -190,6 +218,20 @@ class FilingScopeSecMcpServer:
                 knowledge_as_of=args.get("knowledge_as_of"),
                 revision_policy=str(args.get("revision_policy", "latest_known_by_cutoff")),
                 requested_currency=args.get("requested_currency"),
+            )
+        if name == "sec_explain_margin_change":
+            return self.service.explain_margin_change(
+                question=args.get("question"),
+                issuer=args.get("issuer"),
+                accession=args.get("accession"),
+                metric_id=args.get("metric_id"),
+                segment_scope=args.get("segment_scope"),
+                period_scope=args.get("period_scope"),
+                period_label=args.get("period_label"),
+                reporting_basis=args.get("reporting_basis"),
+                knowledge_as_of=args.get("knowledge_as_of"),
+                language=str(args.get("language", "auto")),
+                policy=str(args.get("policy", "lexical")),
             )
         raise KeyError(f"Unknown MCP tool: {name}")
 
@@ -277,7 +319,7 @@ def run_mcp_stdio(service: LiveSecService, *, prefer_official_sdk: bool = True) 
     """Run the local MCP server over stdio, using the official `mcp` SDK if installed."""
     if prefer_official_sdk:
         try:
-            from mcp.server.fastmcp import FastMCP  # type: ignore[import-not-found]
+            from mcp.server.fastmcp import FastMCP
 
             mcp = FastMCP("filingscope-sec")
 
@@ -367,6 +409,34 @@ def run_mcp_stdio(service: LiveSecService, *, prefer_official_sdk: bool = True) 
                     knowledge_as_of=knowledge_as_of,
                     revision_policy=revision_policy,
                     requested_currency=requested_currency,
+                )
+
+            @mcp.tool()
+            def sec_explain_margin_change(
+                question: str | None = None,
+                issuer: str | None = None,
+                accession: str | None = None,
+                metric_id: str | None = None,
+                segment_scope: str | None = None,
+                period_scope: str | None = None,
+                period_label: str | None = None,
+                reporting_basis: str | None = None,
+                knowledge_as_of: str | None = None,
+                language: str = "auto",
+                policy: str = "lexical",
+            ) -> dict[str, Any]:
+                return service.explain_margin_change(
+                    question=question,
+                    issuer=issuer,
+                    accession=accession,
+                    metric_id=metric_id,
+                    segment_scope=segment_scope,
+                    period_scope=period_scope,
+                    period_label=period_label,
+                    reporting_basis=reporting_basis,
+                    knowledge_as_of=knowledge_as_of,
+                    language=language,
+                    policy=policy,
                 )
 
             mcp.run(transport="stdio")
