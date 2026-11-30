@@ -564,6 +564,187 @@ def _unit_basis(unit: FilingEvidenceUnit) -> str:
     return "Non-GAAP" if _NON_GAAP_RE.search(context) or _NON_GAAP_RE.search(lead) else "GAAP"
 
 
+def _normalize_ws(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+_EXPLICIT_ATTRIBUTION_RE = re.compile(
+    r"\b(?:driven\s+by|due\s+to|primarily|reflecting|attributable\s+to|offset\s+by|"
+    r"impacted\s+by|resulted\s+from|favorable|unfavorable|higher|lower|increased|decreased|"
+    r"productivity|pricing|mix|leverage|restructuring|amortization|cost\s+efficiencies?)\b",
+    re.I,
+)
+
+
+def _plain_decimal_str(val: Decimal) -> str:
+    s = format(val, "f")
+    return (s.rstrip("0").rstrip(".") or "0") if "." in s else s
+
+
+def _impact_bp_grounded_in_span(impact_bp: Decimal, quoted_span: str) -> bool:
+    """Confirm the absolute magnitude of `impact_bp` is explicitly stated in `quoted_span` (as bp or pp)."""
+    abs_bp = abs(impact_bp)
+    bp_str = _plain_decimal_str(abs_bp)
+    if re.search(rf"(?<!\d){re.escape(bp_str)}\s*(?:bps?|basis\s+points?)\b", quoted_span, re.I):
+        return True
+    pp_val = abs_bp / Decimal(100)
+    pp_plain = _plain_decimal_str(pp_val)
+    pp_candidates = {pp_plain, f"{pp_val:.1f}", f"{pp_val:.2f}"}
+    for pp_str in pp_candidates:
+        if re.search(rf"(?<!\d){re.escape(pp_str)}\s*(?:%|pp\b|percentage\s+points?)", quoted_span, re.I):
+            return True
+    return False
+
+
+_SPAN_FAVORABLE_RE = re.compile(
+    r"\b(?:favorabl[ey]|improv(?:ed|ing|ement)|benefited|benefit|tailwind|increas(?:ed|ing)|expand(?:ed|ing)|"
+    r"positiv(?:e|ely)|higher\s+(?:margin|mix)|lower\s+cost|productivity\s+(?:savings?|gains?)|"
+    r"offset\s+by\s+(?:favorabl|improv|higher|lower\s+cost))\b",
+    re.I,
+)
+_SPAN_UNFAVORABLE_RE = re.compile(
+    r"\b(?:unfavorabl[ey]|adverse(?:ly)?|headwind|decreas(?:ed|ing)|declin(?:ed|ing)|compress(?:ed|ing)|"
+    r"negativ(?:e|ely)|higher\s+(?:cost|expense|r&d|investment|memory|component|tariff)|"
+    r"increased\s+(?:cost|expense|r&d|component|memory)|lower\s+(?:margin|volume|pricing))\b",
+    re.I,
+)
+_DRIVER_STOPWORDS = frozenset({
+    "the", "and", "for", "from", "with", "into", "that", "this", "effect", "impact", "driver",
+    "change", "margin", "basis", "points", "higher", "lower", "increased", "decreased", "other",
+})
+
+
+def _driver_topic_grounded_in_span(driver_name: str, quoted_span: str) -> bool:
+    """Ensure the named driver shares substantive domain tokens with the cited verbatim span."""
+    d_tokens = [
+        tok
+        for tok in re.findall(r"[a-z0-9&]{3,}", driver_name.casefold())
+        if tok not in _DRIVER_STOPWORDS
+    ]
+    if not d_tokens:
+        return True
+    s_low = quoted_span.casefold()
+    return any(tok in s_low for tok in d_tokens)
+
+
+def verify_proposed_margin_drivers(
+    proposals: Sequence[dict[str, Any]],
+    *,
+    units_by_id: dict[str, FilingEvidenceUnit],
+    request: MarginBridgeRequest,
+) -> tuple[list[VerifiedMarginDriver], list[dict[str, Any]], FilingEvidenceUnit | None]:
+    """Independently verify LLM-proposed margin drivers against retrieved SEC filing units.
+
+    Enforces verbatim span matching, scope/basis alignment, management attribution (rejecting
+    guidance/hypothetical risk), direction/sign consistency, and exact Decimal grounding.
+    """
+    verified: list[VerifiedMarginDriver] = []
+    rejected: list[dict[str, Any]] = []
+    primary_unit: FilingEvidenceUnit | None = None
+
+    for raw in proposals:
+        uid = str(raw.get("unit_id") or "").strip()
+        span = str(raw.get("quoted_span") or "").strip()
+        driver_name = str(raw.get("driver") or "").strip()
+        direction = str(raw.get("direction") or "qualitative").strip().casefold()
+        kind = str(raw.get("kind") or "observed_driver").strip().casefold()
+
+        unit = units_by_id.get(uid)
+        if unit is None:
+            rejected.append({"unit_id": uid, "driver": driver_name, "reason": "unknown_unit_id"})
+            continue
+        if not span or _normalize_ws(span).casefold() not in _normalize_ws(unit.text).casefold():
+            rejected.append({"unit_id": uid, "driver": driver_name, "reason": "span_not_verbatim_in_unit"})
+            continue
+        if _unit_basis(unit) != request.reporting_basis:
+            rejected.append({"unit_id": uid, "driver": driver_name, "reason": "reporting_basis_mismatch"})
+            continue
+        attr_kind = classify_attribution_kind(unit)
+        if attr_kind in {"hypothetical_risk", "management_guidance"} or _GUIDANCE_RE.search(span) or _HYPOTHETICAL_RISK_RE.search(span):
+            rejected.append({"unit_id": uid, "driver": driver_name, "reason": f"rejected_{attr_kind}"})
+            continue
+        if (
+            request.period_scope != "unspecified"
+            and unit.period_scope != "unspecified"
+            and unit.period_scope != request.period_scope
+        ):
+            rejected.append({"unit_id": uid, "driver": driver_name, "reason": "period_scope_mismatch"})
+            continue
+        u_seg = _unit_segment_scope(unit)
+        if (
+            request.segment_scope != "unspecified"
+            and u_seg != "unspecified"
+            and u_seg != request.segment_scope
+        ):
+            rejected.append({"unit_id": uid, "driver": driver_name, "reason": "segment_scope_mismatch"})
+            continue
+        if not _EXPLICIT_ATTRIBUTION_RE.search(span):
+            rejected.append({"unit_id": uid, "driver": driver_name, "reason": "missing_explicit_management_attribution"})
+            continue
+
+        raw_impact = raw.get("impact_bp")
+        impact_dec: Decimal | None = None
+        quantified = False
+        if raw_impact is not None and str(raw_impact).strip() != "":
+            try:
+                impact_dec = Decimal(str(raw_impact).strip())
+            except InvalidOperation:
+                rejected.append({"unit_id": uid, "driver": driver_name, "reason": "invalid_impact_bp_decimal"})
+                continue
+            if not _impact_bp_grounded_in_span(impact_dec, span):
+                rejected.append({"unit_id": uid, "driver": driver_name, "reason": "ungrounded_impact_bp"})
+                continue
+            if direction == "unfavorable" and impact_dec > 0:
+                rejected.append({"unit_id": uid, "driver": driver_name, "reason": "direction_sign_mismatch"})
+                continue
+            if direction == "favorable" and impact_dec < 0:
+                rejected.append({"unit_id": uid, "driver": driver_name, "reason": "direction_sign_mismatch"})
+                continue
+            if direction not in {"favorable", "unfavorable", "neutral"}:
+                direction = "favorable" if impact_dec > 0 else ("unfavorable" if impact_dec < 0 else "neutral")
+            quantified = True
+        else:
+            direction = "qualitative" if direction not in {"favorable", "unfavorable", "neutral"} else direction
+
+        if driver_name and not _driver_topic_grounded_in_span(driver_name, span):
+            rejected.append({"unit_id": uid, "driver": driver_name, "reason": "driver_topic_not_in_span"})
+            continue
+
+        span_fav = bool(_SPAN_FAVORABLE_RE.search(span))
+        span_unfav = bool(_SPAN_UNFAVORABLE_RE.search(span))
+        if direction == "favorable" and span_unfav and not span_fav:
+            rejected.append({"unit_id": uid, "driver": driver_name, "reason": "span_direction_contradiction"})
+            continue
+        if direction == "unfavorable" and span_fav and not span_unfav:
+            rejected.append({"unit_id": uid, "driver": driver_name, "reason": "span_direction_contradiction"})
+            continue
+        if not quantified:
+            direction = "qualitative"
+
+        if kind not in {"observed_driver", "offset"}:
+            kind = "offset" if "offset" in span.casefold() else "observed_driver"
+
+        if primary_unit is None:
+            primary_unit = unit
+        verified.append(
+            VerifiedMarginDriver(
+                driver=driver_name or span[:80],
+                impact_bp=impact_dec,
+                direction=direction,
+                kind=kind,
+                quantified=quantified,
+                accession=unit.accession,
+                unit_id=unit.unit_id,
+                locator=unit.locator_label(),
+                quoted_span=span[:480],
+                footnote=unit.footnotes[0] if unit.footnotes else None,
+                official_url=unit.official_url,
+                content_sha256=unit.content_sha256,
+            )
+        )
+    return verified, rejected, primary_unit
+
+
 def explain_margin_change_from_units(
     *,
     units: Sequence[FilingEvidenceUnit],
@@ -572,6 +753,7 @@ def explain_margin_change_from_units(
     current_period: str = "Current Period",
     observed_prior_margin_pct: Decimal | None = None,
     observed_current_margin_pct: Decimal | None = None,
+    endpoint_sources: Sequence[dict[str, Any]] | None = None,
     policy: str = "hybrid_minilm",
     context_budget: int = 5,
     rerank_cap: int = 4,
@@ -579,6 +761,7 @@ def explain_margin_change_from_units(
     embedder: Any | None = None,
     reranker_fn: Callable[[list[tuple[str, str]]], list[float]] | None = None,
     llm_selector_fn: Callable[[str, list[dict[str, Any]]], list[str]] | None = None,
+    driver_proposer: Callable[[MarginBridgeRequest, Sequence[FilingEvidenceUnit]], Sequence[dict[str, Any]]] | None = None,
     allow_neural_models: bool = True,
     force_rerank: bool = False,
 ) -> dict[str, Any]:
@@ -746,6 +929,27 @@ def explain_margin_change_from_units(
 
     chosen = verified_table or verified_bullets or verified_qual
 
+    # Optional structured driver proposal (LLM or pluggable proposer) strictly gated by independent verification.
+    if chosen is None and driver_proposer is not None and selected_units:
+        units_by_id = {u.unit_id: u for u in selected_units}
+        proposed = list(driver_proposer(request, selected_units) or [])
+        prop_verified, prop_rejected, prop_primary = verify_proposed_margin_drivers(
+            proposed,
+            units_by_id=units_by_id,
+            request=request,
+        )
+        rejected_candidates.extend(prop_rejected)
+        if prop_verified:
+            chosen = {
+                "source_type": "verified_proposed_drivers",
+                "primary_unit": prop_primary,
+                "drivers": prop_verified,
+                "start_margin_pct": observed_prior_margin_pct,
+                "end_margin_pct": observed_current_margin_pct,
+                "net_change_bp": None,
+                "rounding_bound_bp": Decimal(10),
+            }
+
     # Compute observed arithmetic & signed reconciliation
     start_pct = observed_prior_margin_pct
     end_pct = observed_current_margin_pct
@@ -758,9 +962,9 @@ def explain_margin_change_from_units(
         source_type = str(chosen["source_type"])
         primary_unit = chosen["primary_unit"]
         drivers = list(chosen["drivers"])
-        if start_pct is None:
+        if chosen.get("start_margin_pct") is not None:
             start_pct = chosen.get("start_margin_pct")
-        if end_pct is None:
+        if chosen.get("end_margin_pct") is not None:
             end_pct = chosen.get("end_margin_pct")
         if chosen.get("net_change_bp") is not None:
             net_change_bp = chosen["net_change_bp"]
@@ -865,6 +1069,35 @@ def explain_margin_change_from_units(
     net_pp = (net_change_bp / Decimal(100)).normalize() if net_change_bp is not None else None
     places = max(2, -net_pp.as_tuple().exponent) if net_pp is not None else 2
 
+    primary_evidence_dict: dict[str, Any] | None = None
+    if primary_unit is not None:
+        primary_evidence_dict = {
+            "accession": primary_unit.accession,
+            "form": primary_unit.form,
+            "filing_date": primary_unit.filing_date,
+            "report_date": primary_unit.report_date,
+            "unit_id": primary_unit.unit_id,
+            "section_path": primary_unit.section_path,
+            "locator": primary_unit.locator_label(),
+            "official_url": primary_unit.official_url,
+            "content_sha256": primary_unit.content_sha256,
+            "footnotes": list(primary_unit.footnotes),
+        }
+    elif status == "PARTIAL" and endpoint_sources:
+        first_ep = next((s for s in endpoint_sources if s.get("accession") and s.get("content_sha256")), endpoint_sources[0])
+        primary_evidence_dict = {
+            "accession": first_ep.get("accession"),
+            "form": first_ep.get("form"),
+            "filing_date": first_ep.get("filed") or first_ep.get("filing_date"),
+            "report_date": first_ep.get("end") or first_ep.get("report_date"),
+            "unit_id": f"sec_fact_engine:{request.metric_id}:{current_period}",
+            "section_path": "Consolidated Financial Statements (SEC Company Facts)",
+            "locator": f"{first_ep.get('form') or 'SEC'} {first_ep.get('accession') or ''} ({request.metric_id})",
+            "official_url": first_ep.get("url") or first_ep.get("official_url"),
+            "content_sha256": first_ep.get("content_sha256"),
+            "footnotes": [],
+        }
+
     return {
         "schema": "filingscope-margin-bridge-v1",
         "status": status,
@@ -886,18 +1119,8 @@ def explain_margin_change_from_units(
         "drivers": [d.to_dict() for d in drivers],
         "adverse_total_bp": _json_bp(sum((v for v in signed_impacts if v < 0), Decimal(0))) if signed_impacts else None,
         "favorable_total_bp": _json_bp(sum((v for v in signed_impacts if v > 0), Decimal(0))) if signed_impacts else None,
-        "primary_evidence": {
-            "accession": primary_unit.accession,
-            "form": primary_unit.form,
-            "filing_date": primary_unit.filing_date,
-            "report_date": primary_unit.report_date,
-            "unit_id": primary_unit.unit_id,
-            "section_path": primary_unit.section_path,
-            "locator": primary_unit.locator_label(),
-            "official_url": primary_unit.official_url,
-            "content_sha256": primary_unit.content_sha256,
-            "footnotes": list(primary_unit.footnotes),
-        } if primary_unit is not None else None,
+        "primary_evidence": primary_evidence_dict,
+        "endpoint_evidence": list(endpoint_sources or ()),
         "excluded_out_of_scope": excluded_out_of_scope,
         "rejected_candidates": rejected_candidates,
         "summary": summary,
@@ -931,7 +1154,7 @@ def _render_summary_en(
     scope_prefix = "" if request.segment_scope == "consolidated" else f"{request.segment_scope} "
     if net_change_bp is None:
         return (
-            f"FilingScope could not verify a {scope_prefix}{metric_label} change for {request.issuer} "
+            f"FiSco could not verify a {scope_prefix}{metric_label} change for {request.issuer} "
             f"within the requested {request.period_scope.replace('_', ' ')} scope."
         )
     range_txt = (
@@ -981,7 +1204,7 @@ def _render_summary_vi(
     scope_vi = {"product": "mảng sản phẩm ", "services": "mảng dịch vụ ", "consolidated": ""}.get(request.segment_scope, "")
     if net_change_bp is None:
         return (
-            f"FilingScope không thể xác minh thay đổi {metric_label} {scope_vi}của {request.issuer} "
+            f"FiSco không thể xác minh thay đổi {metric_label} {scope_vi}của {request.issuer} "
             f"trong phạm vi kỳ báo cáo được yêu cầu."
         )
     range_txt = (

@@ -8,7 +8,13 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from src.ingestion.company_facts import RevisionPolicy, normalize_currency, requested_currencies
+from src.ingestion.company_facts import (
+    ORIGINAL_REPORTING_EN_VI_RE,
+    REVISED_REPORTING_EN_VI_RE,
+    RevisionPolicy,
+    normalize_currency,
+    requested_currencies,
+)
 from src.retrieval.canonical_json import canonical_json_bytes
 
 
@@ -119,6 +125,18 @@ METRIC_SPECS: tuple[tuple[str, str, str, re.Pattern[str]], ...] = (
         re.compile(r"\b(?:net\s+income|net\s+earnings|lợi\s+nhuận\s+(?:ròng|thuần))\b", re.I),
     ),
     (
+        "quick_ratio",
+        "quick ratio",
+        "hệ số thanh toán nhanh",
+        re.compile(r"\b(?:quick\s+ratio|acid[- ]test\s+ratio)\b|(?<!\w)hệ\s+số\s+thanh\s+toán\s+nhanh(?!\w)", re.I),
+    ),
+    (
+        "free_cash_flow",
+        "free cash flow",
+        "dòng tiền tự do",
+        re.compile(r"\b(?:free\s+cash\s+flow|fcf)\b|(?<!\w)dòng\s+tiền\s+tự\s+do(?!\w)", re.I),
+    ),
+    (
         "capital_expenditures",
         "capital expenditures",
         "chi phí vốn",
@@ -136,7 +154,7 @@ METRIC_LABELS: dict[str, tuple[str, str]] = {
     mid: (en, vi) for mid, en, vi, _ in METRIC_SPECS
 }
 
-DERIVED_METRICS = frozenset({"gross_margin", "operating_margin", "yoy_revenue_growth"})
+DERIVED_METRICS = frozenset({"gross_margin", "operating_margin", "yoy_revenue_growth", "free_cash_flow", "quick_ratio"})
 
 _COMPARE_RE = re.compile(
     r"\b(?:compare|comparison|versus|vs\.?|between|so\s+sánh|đối\s+chiếu)\b",
@@ -144,10 +162,8 @@ _COMPARE_RE = re.compile(
 )
 _LATEST_EN_RE = re.compile(r"\b(?:latest|most\s+recent|current|newest)\b", re.I)
 _LATEST_VI_RE = re.compile(r"\b(?:mới\s+nhất|gần\s+nhất|hiện\s+tại)\b", re.I)
-_AS_ORIGINALLY_RE = re.compile(
-    r"\b(?:as\s+originally\s+reported|originally\s+reported|original\s+filing|báo\s+cáo\s+ban\s+đầu|như\s+công\s+bố\s+ban\s+đầu)\b",
-    re.I,
-)
+_AS_ORIGINALLY_RE = ORIGINAL_REPORTING_EN_VI_RE
+_REVISED_LATEST_RE = REVISED_REPORTING_EN_VI_RE
 _CREDIT_FACILITY_RE = re.compile(
     r"\b(?:credit\s+facilit(?:y|ies)|credit\s+agreement|revolving\s+credit|hạn\s+mức\s+tín\s+dụng)\b",
     re.I,
@@ -482,7 +498,7 @@ def _trim_entity_phrase(raw: str) -> str | None:
 
 
 def detect_reporting_basis(question: str) -> tuple[str, RevisionPolicy]:
-    if _AS_ORIGINALLY_RE.search(question):
+    if _AS_ORIGINALLY_RE.search(question) and not _REVISED_LATEST_RE.search(question):
         return "as_originally_reported", RevisionPolicy.AS_REPORTED
     return "latest_known_by_cutoff", RevisionPolicy.LATEST
 
@@ -500,18 +516,40 @@ def strip_volatile_source_fields(source: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in source.items() if k not in {"checked_at"}}
 
 
+def compute_rendered_digest(
+    *,
+    rendered_text: str,
+    evidence_fingerprint: str,
+    metadata: dict[str, Any] | None = None,
+) -> str:
+    """Compute a separate SHA-256 digest over rendered prose/briefs bound to an evidence fingerprint."""
+    payload = {
+        "schema": "filingscope-rendered-digest-v1",
+        "evidence_fingerprint": evidence_fingerprint,
+        "rendered_text": rendered_text,
+        "metadata": metadata or {},
+    }
+    return f"sha256:{hashlib.sha256(canonical_json_bytes(payload)).hexdigest()}"
+
+
 def compute_evidence_fingerprint(
     *,
     status: str,
     plan: dict[str, Any] | None,
-    answer: str,
+    answer: str = "",
     cells: list[dict[str, Any]],
     sources: list[dict[str, Any]],
     knowledge_as_of: str,
     policy: str,
     revision_policy: str | None = None,
 ) -> str:
-    """Compute a deterministic SHA-256 fingerprint strictly over evidence (excluding wall_time_ms & cache telemetry)."""
+    """Compute a language-independent SHA-256 fingerprint strictly over normalized facts, plan, and citations.
+
+    Excludes wall_time_ms, cache telemetry, and localized rendered prose (`answer`) so equivalent
+    English and Vietnamese queries over the same normalized evidence yield identical fingerprints.
+    Use `compute_rendered_digest(...)` when binding approvals to a specific rendered brief.
+    """
+    _ = answer  # Accepted for signature backward compatibility; deliberately excluded from evidence hash.
     source_hashes = sorted(
         {
             str(s.get("content_sha256"))
@@ -520,13 +558,12 @@ def compute_evidence_fingerprint(
         }
     )
     payload = {
-        "schema": "filingscope-evidence-fingerprint-v1",
+        "schema": "filingscope-evidence-fingerprint-v2",
         "status": status,
         "policy": policy,
         "revision_policy": revision_policy,
         "knowledge_as_of": knowledge_as_of,
         "plan": plan,
-        "answer": answer,
         "cells": cells,
         "sources": [strip_volatile_source_fields(s) for s in sources],
         "source_hashes": source_hashes,

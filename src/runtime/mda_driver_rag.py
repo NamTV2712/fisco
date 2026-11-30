@@ -16,8 +16,11 @@ and bounded MiniLM cross-encoder reranking (<=4 candidates).
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import math
+import os
 import re
 import sqlite3
 import threading
@@ -25,7 +28,8 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any
+from pathlib import Path
+from typing import Any, Protocol
 
 from src.ingestion.sec_html_live import HtmlEvidenceBlock
 from src.ingestion.sec_mda_indexer import FilingEvidenceUnit
@@ -61,7 +65,119 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _MODEL_LOCK = threading.Lock()
 _NOMIC_SINGLETON: Any | None = None
 _MINILM_SINGLETON: Any | None = None
-_DOC_EMBED_CACHE: dict[tuple[str, str], list[float]] = {}
+_DOC_EMBED_CACHE: dict[tuple[str, str, str, str, str], list[float]] = {}
+MDA_PARSER_VERSION = "sec-mda-indexer-v1"
+
+
+class MdaEmbeddingCacheBackend(Protocol):
+    """Persistent embedding cache contract (PostgreSQL or disk) keyed by filing, unit, hash, parser, and model."""
+
+    def get_mda_embedding(
+        self,
+        *,
+        filing_id: str,
+        unit_id: str,
+        content_sha256: str,
+        parser_version: str,
+        model_revision: str,
+    ) -> list[float] | None: ...
+
+    def put_mda_embedding(
+        self,
+        *,
+        filing_id: str,
+        unit_id: str,
+        content_sha256: str,
+        parser_version: str,
+        model_revision: str,
+        embedding: list[float],
+    ) -> None: ...
+
+
+class DiskMdaEmbeddingCache:
+    """Content-addressed disk cache for MD&A unit embeddings (survives restarts without PostgreSQL)."""
+
+    def __init__(self, cache_dir: Path) -> None:
+        self.cache_dir = Path(cache_dir)
+
+    def _entry_path(
+        self,
+        *,
+        filing_id: str,
+        unit_id: str,
+        content_sha256: str,
+        parser_version: str,
+        model_revision: str,
+    ) -> Path:
+        key_str = f"{filing_id}|{unit_id}|{content_sha256}|{parser_version}|{model_revision}"
+        digest = hashlib.sha256(key_str.encode("utf-8")).hexdigest()
+        return self.cache_dir / f"{digest}.json"
+
+    def get_mda_embedding(
+        self,
+        *,
+        filing_id: str,
+        unit_id: str,
+        content_sha256: str,
+        parser_version: str,
+        model_revision: str,
+    ) -> list[float] | None:
+        path = self._entry_path(
+            filing_id=filing_id,
+            unit_id=unit_id,
+            content_sha256=content_sha256,
+            parser_version=parser_version,
+            model_revision=model_revision,
+        )
+        if not path.is_file():
+            return None
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            vec = payload.get("embedding")
+            return [float(x) for x in vec] if isinstance(vec, list) and vec else None
+        except (OSError, ValueError, TypeError):
+            return None
+
+    def put_mda_embedding(
+        self,
+        *,
+        filing_id: str,
+        unit_id: str,
+        content_sha256: str,
+        parser_version: str,
+        model_revision: str,
+        embedding: list[float],
+    ) -> None:
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        path = self._entry_path(
+            filing_id=filing_id,
+            unit_id=unit_id,
+            content_sha256=content_sha256,
+            parser_version=parser_version,
+            model_revision=model_revision,
+        )
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps(
+                {
+                    "filing_id": filing_id,
+                    "unit_id": unit_id,
+                    "content_sha256": content_sha256,
+                    "parser_version": parser_version,
+                    "model_revision": model_revision,
+                    "embedding": [float(x) for x in embedding],
+                }
+            ),
+            encoding="utf-8",
+        )
+        tmp.replace(path)
+
+
+def _default_disk_embedding_cache() -> DiskMdaEmbeddingCache | None:
+    env_dir = os.environ.get("FILINGSCOPE_MDA_EMBED_CACHE_DIR")
+    if env_dir:
+        return DiskMdaEmbeddingCache(Path(env_dir))
+    return None
 
 
 def _get_real_nomic_embedder() -> Any:
@@ -197,6 +313,7 @@ def retrieve_margin_evidence(
     reranker_fn: Callable[[list[tuple[str, str]]], list[float]] | None = None,
     allow_neural_models: bool = True,
     force_rerank: bool = False,
+    embedding_cache: MdaEmbeddingCacheBackend | None = None,
 ) -> dict[str, Any]:
     """Retrieve scoped MD&A evidence units for a margin-change question with full honest trace.
 
@@ -285,29 +402,63 @@ def retrieve_margin_evidence(
         try:
             emb = embedder if embedder is not None else _get_real_nomic_embedder()
             q_vec = emb.embed_query(query)
-            # Reuse per-(content_sha256, unit_id) embedding cache when using the real Nomic model
+            model_rev = str(getattr(emb, "model_revision", NOMIC_MODEL_REVISION) or NOMIC_MODEL_REVISION)
+            persistent_cache = embedding_cache if embedding_cache is not None else (
+                _default_disk_embedding_cache() if embedder is None else None
+            )
+            use_mem_cache = embedder is None or embedding_cache is not None
+            cache_hits = 0
+            cache_misses = 0
+            resolved_vecs: dict[str, list[float]] = {}
             to_embed: list[FilingEvidenceUnit] = []
-            use_cache = embedder is None
             for u in dense_pool:
-                ckey = (u.content_sha256, u.unit_id)
-                if not (use_cache and ckey in _DOC_EMBED_CACHE):
+                ckey = (u.accession, u.unit_id, u.content_sha256, MDA_PARSER_VERSION, model_rev)
+                cached_vec: list[float] | None = None
+                if use_mem_cache and ckey in _DOC_EMBED_CACHE:
+                    cached_vec = _DOC_EMBED_CACHE[ckey]
+                elif persistent_cache is not None:
+                    cached_vec = persistent_cache.get_mda_embedding(
+                        filing_id=u.accession,
+                        unit_id=u.unit_id,
+                        content_sha256=u.content_sha256,
+                        parser_version=MDA_PARSER_VERSION,
+                        model_revision=model_rev,
+                    )
+                    if cached_vec is not None and use_mem_cache:
+                        _DOC_EMBED_CACHE[ckey] = cached_vec
+                if cached_vec is not None:
+                    cache_hits += 1
+                    resolved_vecs[u.unit_id] = cached_vec
+                else:
+                    cache_misses += 1
                     to_embed.append(u)
             if to_embed:
                 doc_texts = [f"{u.section_path}\n{u.text[:1600]}" for u in to_embed]
                 vecs = emb.embed_documents(doc_texts, show_progress_bar=False)
                 for u, vec in zip(to_embed, vecs, strict=True):
-                    if use_cache:
-                        _DOC_EMBED_CACHE[(u.content_sha256, u.unit_id)] = vec
-                    else:
-                        dense_scores[u.unit_id] = _cosine_vectors(q_vec, vec)
-            if use_cache:
-                for u in dense_pool:
-                    dense_scores[u.unit_id] = _cosine_vectors(q_vec, _DOC_EMBED_CACHE[(u.content_sha256, u.unit_id)])
+                    vec_list = [float(x) for x in vec]
+                    resolved_vecs[u.unit_id] = vec_list
+                    ckey = (u.accession, u.unit_id, u.content_sha256, MDA_PARSER_VERSION, model_rev)
+                    if use_mem_cache:
+                        _DOC_EMBED_CACHE[ckey] = vec_list
+                    if persistent_cache is not None:
+                        persistent_cache.put_mda_embedding(
+                            filing_id=u.accession,
+                            unit_id=u.unit_id,
+                            content_sha256=u.content_sha256,
+                            parser_version=MDA_PARSER_VERSION,
+                            model_revision=model_rev,
+                            embedding=vec_list,
+                        )
+            for u in dense_pool:
+                dense_scores[u.unit_id] = _cosine_vectors(q_vec, resolved_vecs[u.unit_id])
             nomic_ran = True
             trace["embedding_model_id"] = getattr(emb, "model_name", NOMIC_MODEL_NAME)
-            trace["embedding_revision"] = getattr(emb, "model_revision", NOMIC_MODEL_REVISION)
+            trace["embedding_revision"] = model_rev
             trace["embedding_code_revision"] = getattr(emb, "code_revision", NOMIC_CODE_REVISION)
-            trace["dense_candidates_embedded"] = len(dense_pool)
+            trace["dense_candidates_embedded"] = len(to_embed)
+            trace["embedding_cache_hits"] = cache_hits
+            trace["embedding_cache_misses"] = cache_misses
             trace["actual_model_ran"] = "nomic_embed_v1.5+fts5_bm25"
         except Exception as exc:
             logger.warning("Nomic embedder unavailable; falling back honestly to lexical FTS5/BM25: %s", exc)

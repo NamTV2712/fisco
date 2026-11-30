@@ -230,6 +230,17 @@ class LiveSecService:
         self._publish_lock = threading.Lock()
         self.generations_dir = root / "generations"
         self.pointer_path = root / "active_live.json"
+        from src.runtime.market_provider import DEFAULT_MARKET, MarketProviderRegistry, SecEdgarProvider
+
+        self.sec_provider = SecEdgarProvider(self)
+        self.provider_registry = MarketProviderRegistry(
+            {DEFAULT_MARKET: self.sec_provider},
+            default_market=DEFAULT_MARKET,
+        )
+
+    def require_market(self, market: str | None = None) -> str:
+        """Validate requested market through the MarketProviderRegistry (defaults to US_SEC)."""
+        return self.provider_registry.require_supported_market(market)
 
     # --- Atomic generation staging & publication ---
 
@@ -430,8 +441,10 @@ class LiveSecService:
         start_date: date | str | None = None,
         limit: int = 10,
         force_revalidate: bool = False,
+        market: str | None = None,
     ) -> dict[str, Any]:
         """Discover point-in-time SEC filings for any EDGAR issuer (excluding reserved PFGC)."""
+        self.require_market(market)
         cutoff = parse_cutoff_date(knowledge_as_of)
         start = parse_cutoff_date(start_date) if start_date else None
         allowed_forms = frozenset(forms) if forms else ALL_LIVE_FORMS
@@ -505,8 +518,10 @@ class LiveSecService:
         max_accessions: int = MAX_QUESTION_ACCESSIONS,
         max_exhibits: int = MAX_QUESTION_EXHIBITS,
         max_blocks_per_filing: int = 5,
+        market: str | None = None,
     ) -> dict[str, Any]:
         """Bounded topical SEC search (EFTS -> official metadata -> official HTML fetch -> explicit locators)."""
+        self.require_market(market)
         cutoff = parse_cutoff_date(knowledge_as_of)
         start = parse_cutoff_date(start_date) if start_date else None
         acc_budget = max(1, min(max_accessions, MAX_QUESTION_ACCESSIONS))
@@ -661,8 +676,10 @@ class LiveSecService:
         query: str | None = None,
         max_blocks: int = 8,
         knowledge_as_of: date | str | None = None,
+        market: str | None = None,
     ) -> dict[str, Any]:
         """Read verified HTML sections/blocks from one official SEC filing accession."""
+        self.require_market(market)
         cutoff = parse_cutoff_date(knowledge_as_of)
         resolution = self.resolve_issuer(str(issuer_or_cik))
         if resolution.status != "resolved" or resolution.match is None:
@@ -979,8 +996,16 @@ class LiveSecService:
         knowledge_as_of: date | str | None = None,
         language: str = "auto",
         on_progress: Callable[[ResearchProgress], None] | None = None,
+        market: str | None = None,
+        intent_fallback_llm: Callable[[str, str], str] | None = None,
     ) -> dict[str, Any]:
         """Run one financial question through typed Live SEC planning, strict fact binding, and cell+question verification."""
+        from src.runtime.market_provider import UnsupportedMarketError
+
+        try:
+            self.require_market(market)
+        except UnsupportedMarketError as exc:
+            return exc.to_error_payload()
         started = time.perf_counter()
         cutoff = parse_cutoff_date(knowledge_as_of)
         input_vi = is_vietnamese(question)
@@ -997,6 +1022,25 @@ class LiveSecService:
                 question,
                 knowledge_as_of=cutoff,
             )
+            if (
+                intent_fallback_llm is not None
+                and "reserved" not in plan_meta
+                and not plan.metrics
+                and plan.operation not in {"credit_facility", "advisory_unsupported"}
+            ):
+                from src.runtime.neuro_symbolic import propose_canonical_live_plan_fallback
+
+                fb = propose_canonical_live_plan_fallback(
+                    question,
+                    llm_fn=intent_fallback_llm,
+                    knowledge_as_of=cutoff.isoformat(),
+                    language=out_lang,
+                )
+                if fb.get("fallback_reason") == "llm_structured_intent_verified":
+                    plan, resolved_by_ticker, ambiguous_resolutions, plan_meta = self.plan_live_question(
+                        str(fb["canonical_question"]),
+                        knowledge_as_of=cutoff,
+                    )
         except SecUnavailableWithCacheError as exc:
             return self._unavailable_result(
                 question=question,
@@ -1006,7 +1050,7 @@ class LiveSecService:
                 elapsed_ms=int((time.perf_counter() - started) * 1000),
                 out_lang=out_lang,
             )
-        except (EdgarClientError, Exception) as exc:
+        except EdgarClientError as exc:
             return self._unavailable_result(
                 question=question,
                 cutoff=cutoff,
@@ -1014,6 +1058,17 @@ class LiveSecService:
                 cached_note=f"SEC EDGAR unavailable ({type(exc).__name__}).",
                 elapsed_ms=int((time.perf_counter() - started) * 1000),
                 out_lang=out_lang,
+            )
+        except Exception as exc:
+            return self._abstain_result(
+                question=question,
+                status="ABSTAIN",
+                cutoff=cutoff,
+                freshness_outcome="internal_planning_error",
+                reason_codes=("internal_planning_error",),
+                elapsed_ms=int((time.perf_counter() - started) * 1000),
+                out_lang=out_lang,
+                extra={"internal_error_type": type(exc).__name__},
             )
 
         if "reserved" in plan_meta:
@@ -1280,12 +1335,16 @@ class LiveSecService:
         pspec = cell_plan.period
         req_ccy = cell_plan.requested_currency
 
-        if metric_id not in DERIVED_METRICS:
+        from src.runtime.calc_tree import CalcNode, SubtractNode
+        from src.runtime.formula_registry import evaluate_derived_metric
+        from src.runtime.sec_fact_engine import leaf_node_from_operand
+
+        def _build_base_cell(target_metric: str, target_pspec: LiveSecPeriodSpec, cid: str) -> ResolvedCell:
             val, unit, f_period, p_start, p_end, derived, d_method, formula, ops, rev_info, err = (
                 self._resolve_single_metric_operand(
                     resolver=resolver,
-                    metric_id=metric_id,
-                    period_spec=pspec,
+                    metric_id=target_metric,
+                    period_spec=target_pspec,
                     cutoff=cutoff,
                     revision=rev_policy,
                     requested_currency=req_ccy,
@@ -1298,34 +1357,48 @@ class LiveSecService:
                 )
             )
             if err is not None or val is None or unit is None:
-                status = "incomparable" if err in {"currency_mismatch", "accounting_basis_mismatch", "fiscal_start_mismatch"} else "missing"
+                status = (
+                    "incomparable"
+                    if err in {"currency_mismatch", "accounting_basis_mismatch", "fiscal_start_mismatch"}
+                    else "missing"
+                )
                 return ResolvedCell(
-                    cell_id=cell_plan.cell_id,
+                    cell_id=cid,
                     issuer_query=cell_plan.issuer_query,
                     cik=cell_plan.cik,
                     ticker=issuer.ticker,
                     company=issuer.title,
-                    metric_id=metric_id,
-                    fiscal_period=f_period or pspec.fiscal_period,
+                    metric_id=target_metric,
+                    fiscal_period=f_period or target_pspec.fiscal_period,
                     status=status,
                     reason=err or "fact_unresolved",
                 )
+            node: CalcNode | None = None
+            if ops:
+                if d_method == "ytd_difference" and len(ops) == 2:
+                    node = SubtractNode(
+                        left=leaf_node_from_operand(ops[0], cik=cell_plan.cik),
+                        right=leaf_node_from_operand(ops[1], cik=cell_plan.cik),
+                        unit=unit,
+                    )
+                else:
+                    node = leaf_node_from_operand(ops[0], cik=cell_plan.cik)
             flags = detect_period_comparability_flags(
                 period_start=p_start,
                 period_end=p_end,
                 fiscal_period=f_period,
             )
             return ResolvedCell(
-                cell_id=cell_plan.cell_id,
+                cell_id=cid,
                 issuer_query=cell_plan.issuer_query,
                 cik=cell_plan.cik,
                 ticker=issuer.ticker,
                 company=issuer.title,
-                metric_id=metric_id,
+                metric_id=target_metric,
                 fiscal_period=f_period,
                 status="verified",
                 value=val,
-                display_value=format_kpi_value(metric_id, val, unit),
+                display_value=format_kpi_value(target_metric, val, unit),
                 unit=unit,
                 period_start=p_start,
                 period_end=p_end,
@@ -1336,174 +1409,50 @@ class LiveSecService:
                 operands=ops,
                 comparability_flags=flags,
                 revision_info=rev_info,
+                calc_tree=node,
             )
 
-        # Derived ratios & YoY growth computed strictly from period-matched verified Decimal operands.
-        if metric_id == "operating_margin":
-            num_id, den_id = "operating_income", "revenue"
-        elif metric_id == "gross_margin":
-            num_id, den_id = "gross_profit", "revenue"
-        else:  # yoy_revenue_growth
-            num_id, den_id = "revenue", "revenue"
+        if metric_id not in DERIVED_METRICS:
+            return _build_base_cell(metric_id, pspec, cell_plan.cell_id)
 
-        if metric_id in {"operating_margin", "gross_margin"}:
-            den = self._resolve_single_metric_operand(
-                resolver=resolver, metric_id=den_id, period_spec=pspec, cutoff=cutoff,
-                revision=rev_policy, requested_currency=req_ccy, periodic_filings=periodic_filings,
-                allowed_accessions=allowed_accessions, amendment_links=amendment_links,
-                cache_events=cache_events, acquired_filings=acquired_filings, emit=emit,
-            )
-            if den[10] is not None or den[0] is None:
-                err = den[10] or "missing_revenue_operand"
+        # Shared versioned formula registry & CalcNode evaluator (exact parity with Peer Grid!)
+        def _resolve_operand(operand_metric: str, is_prior_year: bool) -> ResolvedCell:
+            if not is_prior_year:
+                return _build_base_cell(operand_metric, pspec, f"{cell_plan.cell_id}_{operand_metric}")
+            if pspec.mode != "explicit" or pspec.year is None:
                 return ResolvedCell(
-                    cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
-                    ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+                    cell_id=f"{cell_plan.cell_id}_{operand_metric}_prior",
+                    issuer_query=cell_plan.issuer_query,
+                    cik=cell_plan.cik,
+                    ticker=issuer.ticker,
+                    company=issuer.title,
+                    metric_id=operand_metric,
                     fiscal_period=pspec.fiscal_period,
-                    status="incomparable" if err == "currency_mismatch" else "missing",
-                    reason=err,
+                    status="missing",
+                    reason="explicit_period_required_for_yoy",
                 )
-            num = self._resolve_single_metric_operand(
-                resolver=resolver, metric_id=num_id, period_spec=pspec, cutoff=cutoff,
-                revision=rev_policy, requested_currency=req_ccy, periodic_filings=periodic_filings,
-                allowed_accessions=allowed_accessions, amendment_links=amendment_links,
-                cache_events=cache_events, acquired_filings=acquired_filings, emit=emit,
+            prior_spec = LiveSecPeriodSpec(
+                mode="explicit",
+                fiscal_period=(
+                    f"{pspec.quarter} {'YTD ' if pspec.year_to_date else ''}FY{pspec.year - 1}"
+                    if pspec.quarter
+                    else f"FY{pspec.year - 1}"
+                ),
+                quarter=pspec.quarter,
+                year=pspec.year - 1,
+                year_to_date=pspec.year_to_date,
             )
-            formula_expr: str
-            all_ops: tuple[BoundOperand, ...]
-            if metric_id == "gross_margin" and (num[10] is not None or num[0] is None):
-                # Fallback to (revenue - cost_of_revenue) / revenue when GrossProfit tag is absent.
-                cogs = self._resolve_single_metric_operand(
-                    resolver=resolver, metric_id="cost_of_revenue", period_spec=pspec, cutoff=cutoff,
-                    revision=rev_policy, requested_currency=req_ccy, periodic_filings=periodic_filings,
-                    allowed_accessions=allowed_accessions, amendment_links=amendment_links,
-                    cache_events=cache_events, acquired_filings=acquired_filings, emit=emit,
-                )
-                if cogs[10] is not None or cogs[0] is None:
-                    err = cogs[10] or "missing_gross_margin_operands"
-                    return ResolvedCell(
-                        cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
-                        ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                        fiscal_period=den[2] or pspec.fiscal_period,
-                        status="incomparable" if err == "currency_mismatch" else "missing",
-                        reason=err,
-                    )
-                if cogs[1] != den[1] or (cogs[3], cogs[4]) != (den[3], den[4]):
-                    return ResolvedCell(
-                        cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
-                        ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                        fiscal_period=den[2] or pspec.fiscal_period,
-                        status="incomparable", reason="operand_period_or_currency_mismatch",
-                    )
-                if den[0] == Decimal(0):
-                    return ResolvedCell(
-                        cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
-                        ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                        fiscal_period=den[2] or pspec.fiscal_period,
-                        status="incomparable", reason="zero_denominator",
-                    )
-                ratio_val = (den[0] - cogs[0]) / den[0]
-                formula_expr = f"({den[0]} - {cogs[0]}) / {den[0]}"
-                all_ops = (*den[8], *cogs[8])
-            else:
-                if num[10] is not None or num[0] is None:
-                    err = num[10] or f"missing_{num_id}_operand"
-                    return ResolvedCell(
-                        cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
-                        ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                        fiscal_period=den[2] or pspec.fiscal_period,
-                        status="incomparable" if err == "currency_mismatch" else "missing",
-                        reason=err,
-                    )
-                if num[1] != den[1] or (num[3], num[4]) != (den[3], den[4]):
-                    return ResolvedCell(
-                        cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
-                        ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                        fiscal_period=den[2] or pspec.fiscal_period,
-                        status="incomparable", reason="operand_period_or_currency_mismatch",
-                    )
-                if den[0] == Decimal(0):
-                    return ResolvedCell(
-                        cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
-                        ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                        fiscal_period=den[2] or pspec.fiscal_period,
-                        status="incomparable", reason="zero_denominator",
-                    )
-                ratio_val = num[0] / den[0]
-                formula_expr = f"{num[0]} / {den[0]}"
-                all_ops = (*num[8], *den[8])
-            flags = detect_period_comparability_flags(
-                period_start=den[3], period_end=den[4], fiscal_period=den[2],
-            )
-            return ResolvedCell(
-                cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
-                ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                fiscal_period=den[2], status="verified", value=ratio_val,
-                display_value=format_kpi_value(metric_id, ratio_val, "percent"),
-                unit="percent", period_start=den[3], period_end=den[4],
-                duration_days=compute_duration_days(den[3], den[4]),
-                derived=True, derivation_method="margin_ratio", formula_expression=formula_expr,
-                operands=all_ops, comparability_flags=flags, revision_info=den[9],
-            )
+            return _build_base_cell(operand_metric, prior_spec, f"{cell_plan.cell_id}_{operand_metric}_prior")
 
-        # YoY revenue growth
-        if pspec.mode != "explicit" or pspec.year is None:
-            return ResolvedCell(
-                cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
-                ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                fiscal_period=pspec.fiscal_period, status="missing", reason="explicit_period_required_for_yoy",
-            )
-        cur = self._resolve_single_metric_operand(
-            resolver=resolver, metric_id="revenue", period_spec=pspec, cutoff=cutoff,
-            revision=rev_policy, requested_currency=req_ccy, periodic_filings=periodic_filings,
-            allowed_accessions=allowed_accessions, amendment_links=amendment_links,
-            cache_events=cache_events, acquired_filings=acquired_filings, emit=emit,
-        )
-        prior_spec = LiveSecPeriodSpec(
-            mode="explicit",
-            fiscal_period=f"{pspec.quarter} {'YTD ' if pspec.year_to_date else ''}FY{pspec.year - 1}" if pspec.quarter else f"FY{pspec.year - 1}",
-            quarter=pspec.quarter,
-            year=pspec.year - 1,
-            year_to_date=pspec.year_to_date,
-        )
-        prev = self._resolve_single_metric_operand(
-            resolver=resolver, metric_id="revenue", period_spec=prior_spec, cutoff=cutoff,
-            revision=rev_policy, requested_currency=req_ccy, periodic_filings=periodic_filings,
-            allowed_accessions=allowed_accessions, amendment_links=amendment_links,
-            cache_events=cache_events, acquired_filings=acquired_filings, emit=emit,
-        )
-        if cur[10] is not None or cur[0] is None or prev[10] is not None or prev[0] is None:
-            err = cur[10] or prev[10] or "yoy_operands_unavailable"
-            return ResolvedCell(
-                cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
-                ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                fiscal_period=pspec.fiscal_period,
-                status="incomparable" if err == "currency_mismatch" else "missing",
-                reason=err,
-            )
-        if cur[1] != prev[1]:
-            return ResolvedCell(
-                cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
-                ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                fiscal_period=pspec.fiscal_period, status="incomparable", reason="currency_mismatch",
-            )
-        if prev[0] == Decimal(0):
-            return ResolvedCell(
-                cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
-                ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                fiscal_period=pspec.fiscal_period, status="incomparable", reason="zero_denominator",
-            )
-        growth = (cur[0] - prev[0]) / prev[0]
-        flags = detect_period_comparability_flags(period_start=cur[3], period_end=cur[4], fiscal_period=cur[2])
-        return ResolvedCell(
-            cell_id=cell_plan.cell_id, issuer_query=cell_plan.issuer_query, cik=cell_plan.cik,
-            ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-            fiscal_period=cur[2], status="verified", value=growth,
-            display_value=format_kpi_value(metric_id, growth, "percent"),
-            unit="percent", period_start=cur[3], period_end=cur[4],
-            duration_days=compute_duration_days(cur[3], cur[4]),
-            derived=True, derivation_method="yoy_growth",
-            formula_expression=f"({cur[0]} - {prev[0]}) / {prev[0]}",
-            operands=(*cur[8], *prev[8]), comparability_flags=flags, revision_info=cur[9],
+        return evaluate_derived_metric(
+            metric_id=metric_id,
+            cell_id=cell_plan.cell_id,
+            issuer_query=cell_plan.issuer_query,
+            cik=cell_plan.cik,
+            ticker=issuer.ticker,
+            company=issuer.title,
+            requested_period=pspec.fiscal_period,
+            resolve_operand=_resolve_operand,
         )
 
     def _execute_metric_plan(
@@ -2396,6 +2345,11 @@ class LiveSecService:
             "snapshot_id": None,
             "source_capability": "live_sec_edgar",
             "plan": plan,
+            "plan_sha256": (
+                f"sha256:{hashlib.sha256(canonical_json_bytes(plan)).hexdigest()}"
+                if plan is not None
+                else None
+            ),
             "cells": [],
             "comparability_flags": [],
             "ranking_suppressed": False,
@@ -2474,10 +2428,25 @@ class LiveSecService:
         revision_policy: str = "latest_known_by_cutoff",
         requested_currency: str | None = None,
         fiscal_periods: list[str] | tuple[str, ...] | None = None,
+        market: str | None = None,
     ) -> dict[str, Any]:
         """Build a verified multi-issuer 8-quarter (12-quarter history) peer grid."""
+        from src.runtime.market_provider import DEFAULT_MARKET, build_peer_grid_from_provider
         from src.runtime.peer_grid import build_peer_grid as _build_peer_grid
         from src.runtime.sec_fact_engine import PEER_GRID_KPIS
+
+        resolved_market = self.require_market(market)
+        if resolved_market != DEFAULT_MARKET:
+            provider = self.provider_registry.get(resolved_market)
+            return build_peer_grid_from_provider(
+                provider,
+                issuers,
+                kpis=tuple(kpis) if kpis else PEER_GRID_KPIS,
+                knowledge_as_of=knowledge_as_of,
+                revision_policy=revision_policy,
+                requested_currency=requested_currency,
+                fiscal_periods=fiscal_periods,
+            )
 
         return _build_peer_grid(
             self,
@@ -2524,10 +2493,13 @@ class LiveSecService:
         embedder: Any | None = None,
         reranker_fn: Any | None = None,
         llm_selector_fn: Any | None = None,
+        driver_proposer: Any | None = None,
         allow_neural_models: bool = True,
         force_rerank: bool = False,
+        market: str | None = None,
     ) -> dict[str, Any]:
         """Explain why a company's margin changed, by how many basis points, and cite the exact SEC MD&A disclosure."""
+        self.require_market(market)
         import warnings
         from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 
@@ -2681,11 +2653,64 @@ class LiveSecService:
             if target else "Prior Year Comparable Period"
         )
 
+        observed_prior_pct: Decimal | None = None
+        observed_current_pct: Decimal | None = None
+        endpoint_sources: list[dict[str, Any]] = []
+        if req.segment_scope == "consolidated" and target is not None and req.reporting_basis == "GAAP":
+            try:
+                from decimal import ROUND_HALF_UP
+
+                metric_phrase = req.metric_id.replace("_", " ")
+                cik_label = f"CIK {found['issuer']['cik']}"
+                pri_resp = self.answer_live_question(
+                    f"What was the {metric_phrase} of {cik_label} in {prior_period} as originally reported?",
+                    knowledge_as_of=cutoff,
+                    language="en",
+                )
+                cur_resp = self.answer_live_question(
+                    f"What was the {metric_phrase} of {cik_label} in {current_period} as originally reported?",
+                    knowledge_as_of=cutoff,
+                    language="en",
+                )
+                pri_c = next(
+                    (
+                        c for c in (pri_resp.get("cells") or [])
+                        if c.get("status") == "verified" and c.get("metric_id") == req.metric_id and c.get("value") is not None
+                    ),
+                    None,
+                )
+                cur_c = next(
+                    (
+                        c for c in (cur_resp.get("cells") or [])
+                        if c.get("status") == "verified" and c.get("metric_id") == req.metric_id and c.get("value") is not None
+                    ),
+                    None,
+                )
+                if pri_c is not None and cur_c is not None:
+                    observed_prior_pct = (Decimal(str(pri_c["value"])) * Decimal("100")).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                    observed_current_pct = (Decimal(str(cur_c["value"])) * Decimal("100")).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                    for resp_obj, cell_obj in ((cur_resp, cur_c), (pri_resp, pri_c)):
+                        sids = set(cell_obj.get("source_ids") or [])
+                        for s in resp_obj.get("sources") or []:
+                            if s.get("id") in sids:
+                                endpoint_sources.append(s)
+            except Exception:
+                observed_prior_pct = None
+                observed_current_pct = None
+                endpoint_sources = []
+
         result = explain_margin_change_from_units(
             units=units,
             request=req,
             prior_period=prior_period,
             current_period=current_period,
+            observed_prior_margin_pct=observed_prior_pct,
+            observed_current_margin_pct=observed_current_pct,
+            endpoint_sources=endpoint_sources,
             policy=policy,
             context_budget=context_budget,
             rerank_cap=rerank_cap,
@@ -2693,6 +2718,7 @@ class LiveSecService:
             embedder=embedder,
             reranker_fn=reranker_fn,
             llm_selector_fn=llm_selector_fn,
+            driver_proposer=driver_proposer,
             allow_neural_models=allow_neural_models,
             force_rerank=force_rerank,
         )

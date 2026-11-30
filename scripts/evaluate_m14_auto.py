@@ -268,7 +268,7 @@ def grade(predictions: dict[str, Any], gold: dict[str, Any], refs: dict[str, Sec
             group[f"status_{status}"] += 1
             group["number_or_expected_withholding_match"] += numeric
             group["number_and_source_match"] += numeric and source
-            group["incorrect_verified_release"] += status == "VERIFIED" and not numeric
+            group["incorrect_verified_release"] += status == "VERIFIED" and not (numeric and source)
             group["fallback"] += bool(trace.get("fallback_used"))
             outcomes[policy] = int(numeric and source)
             rows.append({

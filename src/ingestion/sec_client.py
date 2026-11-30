@@ -175,7 +175,7 @@ class SECEdgarClient:
         if "@" not in user_agent:
             raise ValueError(
                 "user_agent must contain a real contact email, "
-                "e.g., 'FilingScope Research contact@example.com'"
+                "e.g., 'FiSco Research contact@example.com'"
             )
         self.user_agent = user_agent
         self.session = requests.Session()

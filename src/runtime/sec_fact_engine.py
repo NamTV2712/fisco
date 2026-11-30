@@ -15,6 +15,7 @@ Provides:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
@@ -104,6 +105,11 @@ class BoundOperand:
     html_locator: FactHtmlCellLocator | None
     concept_mapping_version: str = CONCEPT_MAPPING_VERSION
     fallback_source: str | None = None  # None | "filing_html_table"
+    market: str = "US_SEC"
+    provider: str = "sec_edgar"
+    accounting_basis: str = "US-GAAP"
+    reporting_scope: str = "consolidated"
+    scale: int = 1
 
     def to_source_dict(self, *, source_id: str, citation: int, issuer: IssuerMatch, checked_at: str) -> dict[str, Any]:
         loc = self.html_locator
@@ -234,10 +240,18 @@ class ResolvedCell:
     derived: bool = False
     derivation_method: str | None = None  # None | "ytd_difference" | "margin_ratio" | "yoy_growth" | "filing_html_table"
     formula_expression: str | None = None
+    formula_version: str | None = None
+    formula_variant: str | None = None
+    snapshot_revision: str | None = None
     operands: tuple[BoundOperand, ...] = ()
     comparability_flags: tuple[str, ...] = ()
     revision_info: dict[str, Any] | None = None
     calc_tree: CalcNode | None = None
+    market: str = "US_SEC"
+    provider: str = "sec_edgar"
+    issuer_id: str | None = None
+    accounting_basis: str = "US-GAAP"
+    reporting_scope: str = "consolidated"
 
     def to_dict(self, *, source_id_map: dict[tuple[str, str, str], str] | None = None) -> dict[str, Any]:
         s_ids: list[str] = []
@@ -250,12 +264,18 @@ class ResolvedCell:
                 sid = source_id_map.get(key)
                 if sid and sid not in s_ids:
                     s_ids.append(sid)
+        resolved_issuer_id = self.issuer_id or self.cik
         return {
             "cell_id": self.cell_id,
             "issuer_query": self.issuer_query,
+            "issuer_id": resolved_issuer_id,
             "cik": self.cik,
             "ticker": self.ticker,
             "company": self.company,
+            "market": self.market,
+            "provider": self.provider,
+            "accounting_basis": self.accounting_basis,
+            "reporting_scope": self.reporting_scope,
             "metric_id": self.metric_id,
             "fiscal_period": self.fiscal_period,
             "status": self.status,
@@ -269,7 +289,11 @@ class ResolvedCell:
             "derived": self.derived,
             "derivation_method": self.derivation_method,
             "formula_expression": self.formula_expression,
+            "formula_version": self.formula_version,
+            "formula_variant": self.formula_variant,
+            "snapshot_revision": self.snapshot_revision,
             "operand_accessions": accessions,
+            "operand_filing_ids": accessions,
             "source_ids": s_ids,
             "comparability_flags": list(self.comparability_flags),
             "revision_info": self.revision_info,
@@ -277,22 +301,35 @@ class ResolvedCell:
         }
 
 
-def leaf_node_from_operand(op: BoundOperand, *, cik: str) -> LeafNode:
-    """Create a typed CalcNode leaf carrying full SEC provenance for one verified operand."""
+def leaf_node_from_operand(
+    op: BoundOperand,
+    *,
+    cik: str | None = None,
+    issuer_id: str | None = None,
+) -> LeafNode:
+    """Create a typed CalcNode leaf carrying full market-independent provenance for one verified operand."""
+    resolved_issuer = issuer_id or (normalize_cik(cik) if cik and cik.isdigit() else (cik or ""))
     return LeafNode(
         operand_key=operand_key_for(
-            accession=op.accession,
+            filing_id=op.accession,
             metric_id=op.metric_id,
             period_start=op.period_start,
             period_end=op.period_end,
         ),
-        cik=normalize_cik(cik),
+        issuer_id=resolved_issuer,
+        filing_id=op.accession,
+        cik=resolved_issuer,
+        accession=op.accession,
+        market=op.market,
+        provider=op.provider,
+        accounting_basis=op.accounting_basis,
+        reporting_scope=op.reporting_scope,
+        scale=op.scale,
         metric_id=op.metric_id,
         fiscal_period=op.fiscal_period,
         period_start=op.period_start,
         period_end=op.period_end,
         reporting_basis=op.revision_policy,
-        accession=op.accession,
         unit=op.unit,
         value=op.value,
         locator_type=op.html_locator.locator_type if op.html_locator is not None else "xbrl_fact",
@@ -308,17 +345,22 @@ def compute_duration_days(start_iso: str | None, end_iso: str | None) -> int | N
         return None
 
 
-def format_usd_human(amount: Decimal) -> str:
+def format_monetary_human(amount: Decimal, currency: str = "USD") -> str:
     abs_val = abs(amount)
     sign = "-" if amount < 0 else ""
+    cur = currency.upper()
     if abs_val >= Decimal("1000000") and abs_val % Decimal("1000000") == 0:
         millions = int(abs_val // Decimal("1000000"))
-        return f"USD {sign}{millions:,} million"
+        return f"{cur} {sign}{millions:,} million"
     if abs_val >= Decimal("1000000"):
         millions_dec = (abs_val / Decimal("1000000")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         txt = f"{millions_dec:,.2f}".rstrip("0").rstrip(".")
-        return f"USD {sign}{txt} million"
-    return f"USD {sign}{abs_val:,.2f}".rstrip("0").rstrip(".")
+        return f"{cur} {sign}{txt} million"
+    return f"{cur} {sign}{abs_val:,.2f}".rstrip("0").rstrip(".")
+
+
+def format_usd_human(amount: Decimal) -> str:
+    return format_monetary_human(amount, "USD")
 
 
 def format_kpi_value(metric_id: str, value: Decimal, unit: str) -> str:
@@ -326,11 +368,14 @@ def format_kpi_value(metric_id: str, value: Decimal, unit: str) -> str:
         pts = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         sign = "+" if pts > 0 else ""
         return f"{sign}{pts} pp"
+    if unit == "ratio" or metric_id in {"quick_ratio"}:
+        ratio = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return f"{ratio}x"
     if unit == "percent" or metric_id in {"gross_margin", "operating_margin", "yoy_revenue_growth"}:
         pct = (value * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         return f"{pct}%"
-    if unit == "USD":
-        return format_usd_human(value)
+    if unit in {"USD", "VND", "EUR", "GBP", "JPY", "CAD", "CHF", "AUD", "CNY"}:
+        return format_monetary_human(value, unit)
     return f"{unit} {value:,}"
 
 
@@ -359,42 +404,76 @@ def detect_period_comparability_flags(
     return tuple(flags)
 
 
+def _cell_field(cell: Any, key: str, default: Any = None) -> Any:
+    if isinstance(cell, dict):
+        return cell.get(key, default)
+    return getattr(cell, key, default)
+
+
 def cross_entity_comparability_by_column(
-    cells: list[ResolvedCell],
+    cells: list[Any],
 ) -> tuple[dict[str, dict[str, Any]], tuple[str, ...], bool]:
     """M11.3: Compute peer comparability flags strictly per (metric_id, fiscal_period) column across distinct issuers.
 
     A single issuer observed across multiple quarters NEVER triggers cross-company calendar flags against itself.
     """
-    by_col: dict[tuple[str, str], list[ResolvedCell]] = {}
+    by_col: dict[tuple[str, str], list[Any]] = {}
     for c in cells:
-        if c.status == "verified" and c.fiscal_period:
-            by_col.setdefault((c.metric_id, c.fiscal_period), []).append(c)
+        status = _cell_field(c, "status")
+        fp = _cell_field(c, "fiscal_period")
+        mid = _cell_field(c, "metric_id")
+        if status == "verified" and fp and mid:
+            by_col.setdefault((str(mid), str(fp)), []).append(c)
 
     per_column: dict[str, dict[str, Any]] = {}
     all_flags: list[str] = []
     any_suppressed = False
 
     for (metric_id, fiscal_period), bucket in sorted(by_col.items()):
-        distinct_entities = {c.cik or c.ticker or c.issuer_query for c in bucket}
+        distinct_entities = {
+            _cell_field(c, "issuer_id") or _cell_field(c, "cik") or _cell_field(c, "ticker") or _cell_field(c, "issuer_query")
+            for c in bucket
+        }
         if len(distinct_entities) < 2:
             continue
         col_flags: list[str] = []
-        currencies = {c.unit for c in bucket if c.unit and c.unit not in {"percent", "pp"}}
+        currencies = {
+            _cell_field(c, "unit")
+            for c in bucket
+            if _cell_field(c, "unit") and _cell_field(c, "unit") not in {"percent", "pp", "ratio"}
+        }
         if len(currencies) > 1:
             col_flags.append("currency_mismatch")
-        durations = [c.duration_days for c in bucket if c.duration_days is not None]
+        durations = [_cell_field(c, "duration_days") for c in bucket if _cell_field(c, "duration_days") is not None]
         if len(durations) >= 2 and (max(durations) - min(durations)) >= 5:
             col_flags.append("unequal_quarter_length")
         for c in bucket:
-            if "53_week_fiscal_year" in c.comparability_flags and "52_53_week_year" not in col_flags:
+            if "53_week_fiscal_year" in (_cell_field(c, "comparability_flags") or ()) and "52_53_week_year" not in col_flags:
                 col_flags.append("52_53_week_year")
-        end_dates = [date.fromisoformat(c.period_end) for c in bucket if c.period_end]
+        end_dates = [date.fromisoformat(str(_cell_field(c, "period_end"))) for c in bucket if _cell_field(c, "period_end")]
         if len(end_dates) >= 2 and abs((max(end_dates) - min(end_dates)).days) > 45:
             col_flags.append("non_coterminous_fiscal_calendar")
+        variants = {str(_cell_field(c, "formula_variant")) for c in bucket if _cell_field(c, "formula_variant")}
+        if len(variants) > 1:
+            col_flags.append("incompatible_formula_variants")
+        bases = {str(_cell_field(c, "accounting_basis")) for c in bucket if _cell_field(c, "accounting_basis")}
+        if len(bases) > 1:
+            col_flags.append("accounting_basis_mismatch")
+        scopes = {str(_cell_field(c, "reporting_scope")) for c in bucket if _cell_field(c, "reporting_scope")}
+        if len(scopes) > 1:
+            col_flags.append("reporting_scope_mismatch")
         col_flags_sorted = sorted(dict.fromkeys(col_flags))
         col_suppressed = bool(
-            {"currency_mismatch", "unequal_quarter_length", "52_53_week_year", "scope_change"} & set(col_flags_sorted)
+            {
+                "currency_mismatch",
+                "unequal_quarter_length",
+                "52_53_week_year",
+                "scope_change",
+                "incompatible_formula_variants",
+                "accounting_basis_mismatch",
+                "reporting_scope_mismatch",
+            }
+            & set(col_flags_sorted)
         )
         col_key = f"{metric_id}:{fiscal_period}"
         per_column[col_key] = {
@@ -452,6 +531,27 @@ def build_revision_info(fact: ResolvedCompanyFact) -> dict[str, Any]:
     }
 
 
+_TABLE_CURRENCY_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bVND\b|₫|\b(?:triệu|tỷ|nghìn)\s+đồng\b|\bvietnam(?:ese)?\s+dong\b", re.I), "VND"),
+    (re.compile(r"\bEUR\b|€|\beuros?\b", re.I), "EUR"),
+    (re.compile(r"\bGBP\b|£|\bpounds?\s+sterling\b", re.I), "GBP"),
+    (re.compile(r"\bJPY\b|¥|\bjapanese\s+yen\b", re.I), "JPY"),
+    (re.compile(r"\bCAD\b|\bcanadian\s+dollars?\b", re.I), "CAD"),
+    (re.compile(r"\bAUD\b|\baustralian\s+dollars?\b", re.I), "AUD"),
+    (re.compile(r"\bCHF\b|\bswiss\s+francs?\b", re.I), "CHF"),
+    (re.compile(r"\bCNY\b|\bRMB\b|\brenminbi\b", re.I), "CNY"),
+    (re.compile(r"\bUSD\b|\bU\.S\.\s*dollars?\b|\bUS\$|\$", re.I), "USD"),
+)
+
+
+def detect_table_currency(text: str) -> str | None:
+    """Detect an explicit currency declaration in table headings, headers, or cells."""
+    for pat, code in _TABLE_CURRENCY_PATTERNS:
+        if pat.search(text):
+            return code
+    return None
+
+
 def extract_filing_html_table_fallback(
     html_bytes: bytes,
     *,
@@ -463,10 +563,17 @@ def extract_filing_html_table_fallback(
     period_end: str,
     fiscal_period: str,
     requested_currency: str | None = None,
+    default_currency: str | None = None,
+    market: str = "US_SEC",
+    provider: str = "sec_edgar",
+    accounting_basis: str = "US-GAAP",
+    reporting_scope: str = "consolidated",
 ) -> tuple[BoundOperand | None, str | None]:
-    """Filing-level HTML table fallback when standard SEC Company Facts tags are missing.
+    """Filing-level HTML table fallback when standard structured tags are missing.
 
-    Returns (BoundOperand, None) on unambiguous match, or (None, named_gap_reason).
+    Never silently assumes USD: resolves currency from explicit table declarations,
+    `requested_currency`, or adapter-supplied `default_currency`, failing closed with
+    `missing_table_currency_declaration` when undeclared.
     """
     from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
     import warnings
@@ -480,6 +587,7 @@ def extract_filing_html_table_fallback(
         junk.decompose()
 
     candidates: list[tuple[Decimal, FactHtmlCellLocator]] = []
+    saw_undeclared_currency = False
     tables = soup.find_all("table")
     for t_idx, tbl in enumerate(tables):
         trs = tbl.find_all("tr")
@@ -501,8 +609,9 @@ def extract_filing_html_table_fallback(
                 data_start = r_idx + 1
             else:
                 break
-        scale = _detect_table_scale(f"{sec_heading} {' '.join(header_texts)}")
-        unit = requested_currency or "USD"
+        header_blob = f"{sec_heading} {' '.join(header_texts)}"
+        scale = _detect_table_scale(header_blob)
+        table_currency = detect_table_currency(header_blob)
         for r_idx in range(data_start, len(trs)):
             cells = trs[r_idx].find_all(["th", "td"])
             if len(cells) < 2:
@@ -517,6 +626,13 @@ def extract_filing_html_table_fallback(
                 cell_text = _clean_text(cells[c_idx].get_text(" ", strip=True))
                 cell_dec = _parse_cell_decimal(cell_text)
                 if cell_dec is None:
+                    continue
+                detected_cur = table_currency or detect_table_currency(cell_text) or default_currency
+                if requested_currency and detected_cur and detected_cur != requested_currency:
+                    continue
+                unit = requested_currency or detected_cur
+                if not unit:
+                    saw_undeclared_currency = True
                     continue
                 norm_val = cell_dec * Decimal(scale)
                 loc = FactHtmlCellLocator(
@@ -545,6 +661,8 @@ def extract_filing_html_table_fallback(
                 candidates.append((norm_val, loc))
 
     if not candidates:
+        if saw_undeclared_currency:
+            return None, "missing_table_currency_declaration"
         return None, "missing_standard_tag_and_table_fallback"
     distinct_vals = {val for val, _ in candidates}
     if len(distinct_vals) > 1:
@@ -576,6 +694,11 @@ def extract_filing_html_table_fallback(
             html_locator=loc,
             concept_mapping_version=CONCEPT_MAPPING_VERSION,
             fallback_source="filing_html_table",
+            market=market,
+            provider=provider,
+            accounting_basis=accounting_basis,
+            reporting_scope=reporting_scope,
+            scale=loc.scale_multiplier,
         ),
         None,
     )

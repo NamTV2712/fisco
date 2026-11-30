@@ -10,34 +10,62 @@ from typing import Any
 
 def operand_key_for(
     *,
-    accession: str,
+    accession: str | None = None,
+    filing_id: str | None = None,
     metric_id: str,
     period_start: str | None,
     period_end: str,
 ) -> str:
-    return f"{accession}:{metric_id}:{period_start}..{period_end}"
+    resolved_filing = filing_id or accession or ""
+    return f"{resolved_filing}:{metric_id}:{period_start}..{period_end}"
 
 
 @dataclass(frozen=True)
 class LeafNode:
     operand_key: str
-    cik: str
     metric_id: str
     fiscal_period: str
     period_start: str | None
     period_end: str
     reporting_basis: str
-    accession: str
     unit: str
     value: Decimal
+    issuer_id: str = ""
+    filing_id: str = ""
+    cik: str = ""
+    accession: str = ""
+    market: str = "US_SEC"
+    provider: str = "sec_edgar"
+    accounting_basis: str = "US-GAAP"
+    reporting_scope: str = "consolidated"
+    scale: int = 1
     locator_type: str = "xbrl_fact"
     kind: str = "leaf"
+
+    def __post_init__(self) -> None:
+        resolved_issuer = self.issuer_id or self.cik
+        resolved_filing = self.filing_id or self.accession
+        if not self.issuer_id and resolved_issuer:
+            object.__setattr__(self, "issuer_id", resolved_issuer)
+        if not self.cik and resolved_issuer:
+            object.__setattr__(self, "cik", resolved_issuer)
+        if not self.filing_id and resolved_filing:
+            object.__setattr__(self, "filing_id", resolved_filing)
+        if not self.accession and resolved_filing:
+            object.__setattr__(self, "accession", resolved_filing)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "kind": self.kind,
             "operand_key": self.operand_key,
+            "issuer_id": self.issuer_id,
+            "filing_id": self.filing_id,
             "cik": self.cik,
+            "market": self.market,
+            "provider": self.provider,
+            "accounting_basis": self.accounting_basis,
+            "reporting_scope": self.reporting_scope,
+            "scale": self.scale,
             "metric_id": self.metric_id,
             "fiscal_period": self.fiscal_period,
             "period_start": self.period_start,
@@ -47,6 +75,22 @@ class LeafNode:
             "unit": self.unit,
             "value": str(self.value),
             "locator_type": self.locator_type,
+        }
+
+
+@dataclass(frozen=True)
+class AddNode:
+    left: CalcNode
+    right: CalcNode
+    unit: str
+    kind: str = "add"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "left": self.left.to_dict(),
+            "right": self.right.to_dict(),
+            "unit": self.unit,
         }
 
 
@@ -114,25 +158,40 @@ class MarginChangePpNode:
         }
 
 
-CalcNode = LeafNode | SubtractNode | DivideNode | GrowthNode | MarginChangePpNode
+CalcNode = LeafNode | AddNode | SubtractNode | DivideNode | GrowthNode | MarginChangePpNode
 
 
 def calc_tree_from_dict(data: Mapping[str, Any]) -> CalcNode:
     """Reconstruct a typed CalcNode tree from its JSON dictionary representation."""
     kind = str(data.get("kind") or "")
     if kind == "leaf":
+        issuer_id = str(data.get("issuer_id") or data.get("cik") or "")
+        filing_id = str(data.get("filing_id") or data.get("accession") or "")
         return LeafNode(
             operand_key=str(data["operand_key"]),
-            cik=str(data["cik"]),
+            issuer_id=issuer_id,
+            filing_id=filing_id,
+            cik=str(data.get("cik") or issuer_id),
+            accession=str(data.get("accession") or filing_id),
+            market=str(data.get("market") or "US_SEC"),
+            provider=str(data.get("provider") or "sec_edgar"),
+            accounting_basis=str(data.get("accounting_basis") or "US-GAAP"),
+            reporting_scope=str(data.get("reporting_scope") or "consolidated"),
+            scale=int(data.get("scale") or 1),
             metric_id=str(data["metric_id"]),
             fiscal_period=str(data["fiscal_period"]),
             period_start=data.get("period_start"),
             period_end=str(data["period_end"]),
             reporting_basis=str(data["reporting_basis"]),
-            accession=str(data["accession"]),
             unit=str(data["unit"]),
             value=Decimal(str(data["value"])),
             locator_type=str(data.get("locator_type") or "xbrl_fact"),
+        )
+    if kind == "add":
+        return AddNode(
+            left=calc_tree_from_dict(data["left"]),
+            right=calc_tree_from_dict(data["right"]),
+            unit=str(data["unit"]),
         )
     if kind == "subtract":
         return SubtractNode(
@@ -165,6 +224,8 @@ def evaluate_calc_tree(node: CalcNode) -> Decimal:
     """Evaluate a CalcNode tree strictly in exact Decimal arithmetic."""
     if isinstance(node, LeafNode):
         return node.value
+    if isinstance(node, AddNode):
+        return evaluate_calc_tree(node.left) + evaluate_calc_tree(node.right)
     if isinstance(node, SubtractNode):
         return evaluate_calc_tree(node.left) - evaluate_calc_tree(node.right)
     if isinstance(node, DivideNode):
@@ -195,6 +256,10 @@ def _compile_expr(
         if row is None:
             raise KeyError(f"Missing Operands row for leaf {node.operand_key}")
         return f"{sheet}!{value_col}{row}"
+    if isinstance(node, AddNode):
+        left = _compile_expr(node.left, row_by_operand_key, sheet=sheet, value_col=value_col)
+        right = _compile_expr(node.right, row_by_operand_key, sheet=sheet, value_col=value_col)
+        return f"({left}+{right})"
     if isinstance(node, SubtractNode):
         left = _compile_expr(node.left, row_by_operand_key, sheet=sheet, value_col=value_col)
         right = _compile_expr(node.right, row_by_operand_key, sheet=sheet, value_col=value_col)
@@ -247,7 +312,7 @@ def collect_leaf_nodes(node: CalcNode) -> tuple[LeafNode, ...]:
     def _walk(cur: CalcNode) -> None:
         if isinstance(cur, LeafNode):
             seen.setdefault(cur.operand_key, cur)
-        elif isinstance(cur, SubtractNode):
+        elif isinstance(cur, (AddNode, SubtractNode)):
             _walk(cur.left)
             _walk(cur.right)
         elif isinstance(cur, DivideNode):

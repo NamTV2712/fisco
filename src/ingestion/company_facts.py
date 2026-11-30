@@ -19,7 +19,7 @@ from src.ingestion.period_identity import (
 
 COMPANY_FACTS_POLICY_VERSION = "sec-company-facts-v2"
 MONETARY_CURRENCIES = frozenset(
-    "AUD BRL CAD CHF CNY DKK EUR GBP HKD ILS INR JPY KRW MXN NOK NZD SEK SGD TWD USD ZAR".split()
+    "AUD BRL CAD CHF CNY DKK EUR GBP HKD ILS INR JPY KRW MXN NOK NZD SEK SGD TWD USD VND ZAR".split()
 )
 _ANNUAL_FORMS = frozenset({"10-K", "20-F", "40-F"})
 _PERIODIC_FORMS = _ANNUAL_FORMS | {"10-Q"}
@@ -67,6 +67,12 @@ METRIC_CONCEPTS: dict[str, tuple[str, ...]] = {
     "cash_and_equivalents": (
         "us-gaap:CashAndCashEquivalentsAtCarryingValue", "ifrs-full:CashAndCashEquivalents",
     ),
+    "short_term_investments": (
+        "us-gaap:ShortTermInvestments",
+        "us-gaap:MarketableSecuritiesCurrent",
+        "us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent",
+    ),
+    "inventory": ("us-gaap:InventoryNet", "ifrs-full:Inventories"),
     "operating_cash_flow": (
         "us-gaap:NetCashProvidedByUsedInOperatingActivities",
         "ifrs-full:CashFlowsFromUsedInOperatingActivities",
@@ -78,8 +84,8 @@ METRIC_CONCEPTS: dict[str, tuple[str, ...]] = {
 }
 INSTANT_METRICS = frozenset({
     "total_assets", "total_liabilities", "cash_and_equivalents", "current_net_accounts_receivable",
-    "current_assets", "noncurrent_assets", "current_liabilities", "net_inventory", "net_property_plant_equipment",
-    "stockholders_equity", "accounts_payable", "short_term_investments",
+    "current_assets", "noncurrent_assets", "current_liabilities", "net_inventory", "inventory",
+    "net_property_plant_equipment", "stockholders_equity", "accounts_payable", "short_term_investments",
 })
 
 
@@ -95,9 +101,28 @@ class RevisionKind(StrEnum):
     COMPARATIVE_REVISION = "COMPARATIVE_REVISION"
 
 
+ORIGINAL_REPORTING_EN_VI_RE = re.compile(
+    r"(?:"
+    r"\b(?:as\s+originally\s+reported|originally\s+reported|original\s+filing|original\s+disclosure)\b"
+    r"|(?<!\w)(?:theo\s+báo\s+cáo\s+(?:tài\s+chính\s+)?gốc|báo\s+cáo\s+gốc|"
+    r"theo\s+báo\s+cáo\s+ban\s+đầu|báo\s+cáo\s+ban\s+đầu|như\s+(?:đã\s+)?công\s+bố\s+ban\s+đầu|"
+    r"theo\s+số\s+liệu\s+(?:công\s+bố\s+)?(?:gốc|ban\s+đầu)|công\s+bố\s+lần\s+đầu)(?!\w)"
+    r")",
+    re.I,
+)
+REVISED_REPORTING_EN_VI_RE = re.compile(
+    r"(?:"
+    r"\b(?:restated|revised|latest\s+revision|amended\s+filing|as\s+revised|as\s+restated)\b"
+    r"|(?<!\w)(?:đã\s+điều\s+chỉnh|sau\s+điều\s+chỉnh|điều\s+chỉnh\s+lại|báo\s+cáo\s+sửa\s+đổi|"
+    r"bản\s+sửa\s+đổi|số\s+liệu\s+(?:đã\s+)?(?:sửa\s+đổi|điều\s+chỉnh|cập\s+nhật\s+mới\s+nhất))(?!\w)"
+    r")",
+    re.I,
+)
+
+
 def requested_revision_policies(question: str) -> frozenset[RevisionPolicy]:
     policies = set()
-    explicit_original = re.search(r"\b(?:originally reported|original filing)\b", question, re.I)
+    explicit_original = ORIGINAL_REPORTING_EN_VI_RE.search(question)
     as_reported = re.search(r"\bas[- ]reported\b", question, re.I)
     ordinary_source_reference = re.search(
         r"\bas[- ]reported\s+(?:in|by|according to)\s+(?:the\s+)?"
@@ -107,7 +132,7 @@ def requested_revision_policies(question: str) -> frozenset[RevisionPolicy]:
     )
     if explicit_original or (as_reported and not ordinary_source_reference):
         policies.add(RevisionPolicy.AS_REPORTED)
-    if re.search(r"\b(?:restated|revised|latest revision)\b", question, re.I):
+    if REVISED_REPORTING_EN_VI_RE.search(question):
         policies.add(RevisionPolicy.LATEST)
     return frozenset(policies)
 
