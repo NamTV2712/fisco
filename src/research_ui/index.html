@@ -4,21 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>FilingScope · Research workspace</title>
+  <title>FiSco · Research workspace</title>
   <link rel="stylesheet" href="/research.css">
   <script src="/research.js" defer></script>
 </head>
 <body>
   <header class="masthead">
     <div class="masthead-inner">
-      <a class="brand" href="/" aria-label="FilingScope home"><span class="brand-mark" aria-hidden="true">F</span>FilingScope</a>
+      <a class="brand" href="/" aria-label="FiSco home"><span class="brand-mark" aria-hidden="true">F</span>FiSco</a>
       <span class="workspace-label">Research workspace</span>
+      <a class="workspace-label" href="/evaluation" target="_blank" rel="noopener" style="text-decoration:none;color:#dcebe0">Evaluation Scorecard ↗</a>
       <span class="local"><span aria-hidden="true"></span>Private loopback demo</span>
     </div>
   </header>
   <main class="shell">
     <section class="intro" aria-labelledby="research-title">
-      <h1 id="research-title">Filing research</h1>
+      <h1 id="research-title">From Filings to Insights</h1>
       <p>Ask a financial question and inspect the evidence behind the result.</p>
     </section>
     <div class="layout">
@@ -81,14 +82,182 @@
           </div>
           <p id="policy-note" class="meta" hidden></p>
         </form>
+        <section id="peer-workbench" class="card peer-workbench" aria-labelledby="peer-workbench-title" hidden>
+          <div class="peer-workbench-head">
+            <h2 id="peer-workbench-title">Live SEC Analysis Studio</h2>
+            <span class="meta">Verified SEC comparison, scenarios, 80% forecast, redline diff &amp; KPI alerts</span>
+          </div>
+          <div class="studio-tabs" role="tablist" aria-label="Analysis studio tools">
+            <button type="button" class="studio-tab" data-studio-tab="peers" aria-selected="true">Peer Charts</button>
+            <button type="button" class="studio-tab" data-studio-tab="scenarios" aria-selected="false">Scenarios &amp; Heatmap</button>
+            <button type="button" class="studio-tab" data-studio-tab="forecast" aria-selected="false">80% Forecast</button>
+            <button type="button" class="studio-tab" data-studio-tab="diff" aria-selected="false">Filing Diff</button>
+            <button type="button" class="studio-tab" data-studio-tab="alerts" aria-selected="false">KPI Alerts</button>
+          </div>
+          <datalist id="ticker-suggestions"></datalist>
+
+          <div id="studio-pane-peers" class="studio-pane">
+            <div class="peer-workbench-row">
+              <div class="mode-control peer-issuers-field">
+                <label for="peer-issuers">Tickers or CIKs (2–5 companies)</label>
+                <input id="peer-issuers" type="text" value="CSCO, PEP" placeholder="e.g. CSCO, PEP, AAPL" maxlength="120" autocomplete="off">
+                <div id="peer-suggest-chips" class="suggest-chips" aria-label="Ticker suggestions"></div>
+              </div>
+              <div class="mode-control">
+                <label for="peer-kpis">Chart KPIs</label>
+                <select id="peer-kpis">
+                  <option value="revenue,operating_margin,gross_margin,yoy_revenue_growth">Revenue, margins &amp; YoY growth</option>
+                  <option value="revenue,operating_income,operating_cash_flow,free_cash_flow">Revenue, Operating Income, OCF &amp; FCF</option>
+                  <option value="gross_margin,operating_margin,quick_ratio,yoy_revenue_growth">Margins, Quick Ratio &amp; YoY growth</option>
+                </select>
+              </div>
+              <div class="action-buttons">
+                <button id="peer-chart-btn" class="primary" type="button">Compare peers &amp; chart</button>
+                <button id="peer-xlsx-btn" class="secondary" type="button">Download Excel</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="studio-pane-scenarios" class="studio-pane" hidden>
+            <div class="peer-workbench-row">
+              <div class="mode-control">
+                <label for="scenario-issuer">Ticker / CIK</label>
+                <input id="scenario-issuer" type="text" value="CSCO" list="ticker-suggestions" maxlength="32" placeholder="e.g. CSCO">
+              </div>
+              <div class="mode-control">
+                <label for="scenario-rev-growth">Revenue growth (%)</label>
+                <input id="scenario-rev-growth" type="number" step="0.5" value="8">
+              </div>
+              <div class="mode-control">
+                <label for="scenario-cost-growth">Operating cost growth (%)</label>
+                <input id="scenario-cost-growth" type="number" step="0.5" value="5">
+              </div>
+              <div class="action-buttons">
+                <button id="scenario-run-btn" class="primary" type="button">Run scenario &amp; heatmap</button>
+                <button id="scenario-xlsx-btn" class="secondary" type="button">Download Excel</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="studio-pane-forecast" class="studio-pane" hidden>
+            <div class="peer-workbench-row">
+              <div class="mode-control">
+                <label for="forecast-issuer">Ticker / CIK</label>
+                <input id="forecast-issuer" type="text" value="CSCO" list="ticker-suggestions" maxlength="32" placeholder="e.g. CSCO">
+              </div>
+              <div class="mode-control">
+                <label for="forecast-guidance">Mgmt guidance YoY (%)</label>
+                <input id="forecast-guidance" type="number" step="0.5" placeholder="Optional">
+              </div>
+              <div class="mode-control">
+                <label for="forecast-scenario">Analyst scenario YoY (%)</label>
+                <input id="forecast-scenario" type="number" step="0.5" placeholder="Optional">
+              </div>
+              <div class="action-buttons">
+                <button id="forecast-run-btn" class="primary" type="button">Run 80% forecast</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="studio-pane-diff" class="studio-pane" hidden>
+            <div class="peer-workbench-row">
+              <div class="mode-control">
+                <label for="diff-issuer">Ticker / CIK</label>
+                <input id="diff-issuer" type="text" value="CSCO" list="ticker-suggestions" maxlength="32" placeholder="e.g. CSCO">
+              </div>
+              <div class="mode-control">
+                <label for="diff-left-acc">Prior accession (optional)</label>
+                <input id="diff-left-acc" type="text" placeholder="Auto: prior same-form">
+              </div>
+              <div class="mode-control">
+                <label for="diff-right-acc">Current accession (optional)</label>
+                <input id="diff-right-acc" type="text" placeholder="Auto: latest filing">
+              </div>
+              <div class="action-buttons">
+                <button id="diff-run-btn" class="primary" type="button">Compare filings (Redline)</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="studio-pane-alerts" class="studio-pane" hidden>
+            <div class="peer-workbench-row">
+              <div class="mode-control peer-issuers-field">
+                <label for="alert-issuers">Watch tickers (comma-separated)</label>
+                <input id="alert-issuers" type="text" value="CSCO, PEP" maxlength="120">
+              </div>
+              <div class="mode-control">
+                <label for="alert-metric">Metric</label>
+                <select id="alert-metric">
+                  <option value="operating_margin">Operating margin</option>
+                  <option value="gross_margin">Gross margin</option>
+                  <option value="yoy_revenue_growth">YoY revenue growth</option>
+                  <option value="quick_ratio">Quick ratio</option>
+                  <option value="free_cash_flow">Free cash flow</option>
+                  <option value="revenue">Revenue</option>
+                </select>
+              </div>
+              <div class="mode-control">
+                <label for="alert-operator">Condition</label>
+                <select id="alert-operator">
+                  <option value="<">&lt;</option>
+                  <option value="<=">&le;</option>
+                  <option value=">">&gt;</option>
+                  <option value=">=">&ge;</option>
+                </select>
+              </div>
+              <div class="mode-control">
+                <label for="alert-threshold">Threshold</label>
+                <input id="alert-threshold" type="number" step="0.1" value="20" style="width:92px">
+              </div>
+              <div class="mode-control">
+                <label for="alert-unit">Unit</label>
+                <select id="alert-unit">
+                  <option value="percent">%</option>
+                  <option value="ratio">x (ratio)</option>
+                  <option value="USD">USD</option>
+                </select>
+              </div>
+              <div class="action-buttons">
+                <button id="alert-add-btn" class="secondary" type="button">Add rule</button>
+                <button id="alert-eval-btn" class="primary" type="button">Evaluate alerts</button>
+              </div>
+            </div>
+            <div id="alert-rules-list" class="suggest-chips" aria-label="Configured alert rules"></div>
+          </div>
+        </section>
         <p id="status" class="live-status" role="status" aria-live="polite"></p>
         <div id="error" class="error" role="alert" hidden></div>
+        <section id="peer-charts" class="card results" aria-labelledby="peer-charts-title" hidden>
+          <header class="result-header">
+            <h2 id="peer-charts-title" tabindex="-1">Peer comparison charts</h2>
+            <div id="peer-charts-badges" class="compare-badges"></div>
+          </header>
+          <div id="peer-charts-body" class="panel"></div>
+        </section>
+        <section id="studio-output" class="card results" aria-labelledby="studio-output-title" hidden>
+          <header class="result-header">
+            <h2 id="studio-output-title" tabindex="-1">Studio analysis</h2>
+            <div id="studio-output-badges" class="compare-badges"></div>
+          </header>
+          <div id="studio-output-body" class="panel"></div>
+        </section>
         <section id="welcome" class="card welcome">
           <h2>Try a question</h2>
           <div id="example-questions" class="examples">
             <button type="button" data-example="What was Apple's FY2024 revenue as originally reported?" data-mode="auto">Apple’s FY2024 revenue as originally reported <span aria-hidden="true">↗</span></button>
             <button type="button" data-example="What was the percentage growth in Apple revenue from FY2023 to FY2024 as originally reported?" data-mode="research">Apple’s revenue growth from FY2023 to FY2024 <span aria-hidden="true">↗</span></button>
             <button type="button" data-example="What was Apple's FY2030 revenue?" data-mode="research">Apple’s FY2030 revenue <span aria-hidden="true">↗</span></button>
+          </div>
+          <div id="prompt-templates" class="template-groups">
+            <h3>Prompt templates (EN / VI)</h3>
+            <div class="template-chips">
+              <button type="button" class="chip-btn" data-template="Compare Cisco and PepsiCo operating margin and YoY revenue growth in the latest quarter." data-live="1">Compare Peers (EN)</button>
+              <button type="button" class="chip-btn" data-template="So sánh doanh thu và biên lợi nhuận hoạt động của Cisco và PepsiCo quý gần nhất." data-live="1" data-lang="vi">So sánh doanh nghiệp (VI)</button>
+              <button type="button" class="chip-btn" data-template="Doanh thu năm tài chính 2024 của Cisco theo báo cáo gốc là bao nhiêu?" data-live="1" data-lang="vi">Theo báo cáo gốc (VI)</button>
+              <button type="button" class="chip-btn" data-template="What was Apple's FY2024 revenue as revised in later filings?" data-live="1">Original vs Revised (EN)</button>
+              <button type="button" class="chip-btn" data-template="Why did Cisco product gross margin change in Q1 FY2027?" data-live="1" data-action="margin">Margin Bridge (EN)</button>
+              <button type="button" class="chip-btn" data-template="What was Microsoft's free cash flow and quick ratio in the latest quarter?" data-live="1">FCF &amp; Quick Ratio (EN)</button>
+            </div>
           </div>
           <div id="compare-examples-wrap" class="compare-examples" hidden>
             <h3>Compare retrieval policies</h3>
@@ -136,6 +305,17 @@
           <p id="activity-empty" class="muted">Progress appears when you run a question.</p>
           <ol id="activity-list" class="timeline"></ol>
         </section>
+        <section id="history-card" class="card activity" aria-labelledby="history-title">
+          <div class="history-head">
+            <h2 id="history-title">History &amp; Pins</h2>
+            <div class="history-actions">
+              <button id="export-one-pager-btn" class="chip-btn" type="button" title="Export print-ready Executive One-Pager">One-Pager</button>
+              <button id="clear-history-btn" class="link-button meta" type="button">Clear</button>
+            </div>
+          </div>
+          <p id="history-empty" class="muted">Completed runs are saved locally in this browser.</p>
+          <ul id="history-list" class="history-list"></ul>
+        </section>
         <section class="scope" aria-labelledby="scope-title">
           <h2 id="scope-title">Source scope</h2>
           <p id="scope-description">Loading the verified filing inventory and retrieval configuration.</p>
@@ -143,5 +323,13 @@
       </aside>
     </div>
   </main>
+  <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+  <aside id="evidence-drawer" class="evidence-drawer" role="dialog" aria-labelledby="drawer-title" hidden>
+    <header class="drawer-header">
+      <h2 id="drawer-title">Filing evidence</h2>
+      <button id="drawer-close" class="secondary" type="button" aria-label="Close evidence drawer">Close</button>
+    </header>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
 </body>
 </html>

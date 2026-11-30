@@ -52,6 +52,11 @@ const marginPolicy = byId("margin-policy");
 const challenger = byId("challenger");
 const compareBtn = byId("compare-btn");
 const explainMarginBtn = byId("explain-margin-btn");
+const peerWorkbench = byId("peer-workbench");
+const peerIssuersInput = byId("peer-issuers");
+const peerKpisSelect = byId("peer-kpis");
+const peerChartBtn = byId("peer-chart-btn");
+const peerXlsxBtn = byId("peer-xlsx-btn");
 const policyNote = byId("policy-note");
 const status = byId("status");
 const run = byId("run");
@@ -59,12 +64,25 @@ const tabs = [...document.querySelectorAll('[role="tab"]')];
 let busy = false;
 let availableChallengers = new Set();
 let liveSecEnabled = false;
+const CHART_PALETTE = ["#1f5c3f", "#1d5b82", "#b45309", "#6d28d9", "#9f1239"];
+const HISTORY_KEY = "fisco_session_history_v1";
+let lastResult = null;
+let lastQuestion = "";
+let lastPeerGrid = null;
+let lastMarginBridge = null;
+let lastScenario = null;
+let lastResearchContext = null;
+let alertRules = [
+  { ticker: "*", metric_id: "operating_margin", operator: "<", threshold: 20, threshold_unit: "percent" },
+  { ticker: "*", metric_id: "yoy_revenue_growth", operator: "<", threshold: 5, threshold_unit: "percent" },
+];
 
 function showLiveControls() {
   const show = liveSecEnabled && sourceMode.value === "live_sec";
   cutoffWrap.hidden = !show;
   byId("margin-policy-wrap").hidden = !show;
   explainMarginBtn.hidden = !show;
+  if (peerWorkbench) peerWorkbench.hidden = !show;
 }
 
 sourceMode?.addEventListener("change", showLiveControls);
@@ -175,6 +193,378 @@ function reasonList(reasons) {
   return list;
 }
 
+function renderHighlightedText(container, fullText, needle) {
+  const text = String(fullText || "");
+  const quote = String(needle || "").trim();
+  if (!quote || quote.length < 4) {
+    container.textContent = text;
+    return;
+  }
+  const idx = text.toLowerCase().indexOf(quote.toLowerCase());
+  if (idx === -1) {
+    container.textContent = text;
+    return;
+  }
+  container.replaceChildren(
+    document.createTextNode(text.slice(0, idx)),
+    node("mark", text.slice(idx, idx + quote.length)),
+    document.createTextNode(text.slice(idx + quote.length)),
+  );
+}
+
+function closeEvidenceDrawer() {
+  const drawer = byId("evidence-drawer");
+  const backdrop = byId("drawer-backdrop");
+  if (drawer) drawer.hidden = true;
+  if (backdrop) backdrop.hidden = true;
+}
+
+byId("drawer-close")?.addEventListener("click", closeEvidenceDrawer);
+byId("drawer-backdrop")?.addEventListener("click", closeEvidenceDrawer);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && byId("evidence-drawer") && !byId("evidence-drawer").hidden) {
+    closeEvidenceDrawer();
+  }
+});
+
+async function openEvidenceDrawer(source) {
+  const drawer = byId("evidence-drawer");
+  const backdrop = byId("drawer-backdrop");
+  const titleEl = byId("drawer-title");
+  const bodyEl = byId("drawer-body");
+  if (!drawer || !bodyEl || !source) return;
+  titleEl.textContent = [source.company || source.ticker || "Filing evidence", source.form, source.period].filter(Boolean).join(" · ");
+  bodyEl.replaceChildren();
+
+  const metaParts = [
+    source.accession ? `Accession ${source.accession}` : null,
+    source.section_path || source.section || null,
+    source.page != null ? `Page ${source.page}` : null,
+    source.filed ? `Filed ${source.filed}` : null,
+    source.content_sha256 ? `SHA-256 ${String(source.content_sha256).slice(0, 18)}…` : null,
+  ].filter(Boolean);
+  if (metaParts.length) bodyEl.append(node("p", metaParts.join(" · "), "meta"));
+  if (source.value) bodyEl.append(node("p", [source.metric || source.metric_id, source.value, source.unit].filter(Boolean).join(" · ")));
+
+  const linkRow = node("div", null, "reference-row");
+  const ext = externalLink(source.official_url || source.url, "Open official SEC filing ↗");
+  const pdf = localFilingLink(source.local_url, "Open cited PDF page ↗");
+  const facts = externalLink(source.facts_url, "Open SEC Company Facts ↗");
+  if (ext) linkRow.append(ext);
+  if (pdf) linkRow.append(pdf);
+  if (facts) linkRow.append(facts);
+  if (linkRow.childElementCount) bodyEl.append(linkRow);
+
+  const primaryText = source.excerpt || source.quoted_span || "";
+  if (primaryText) {
+    const pre = node("pre", null, "source-excerpt");
+    renderHighlightedText(pre, primaryText, source.quoted_span || source.value || "");
+    bodyEl.append(node("h3", "Cited passage"), pre);
+  }
+
+  drawer.hidden = false;
+  if (backdrop) backdrop.hidden = false;
+  byId("drawer-close")?.focus();
+
+  const issuerKey = source.cik || source.ticker || source.company;
+  if (liveSecEnabled && source.accession && issuerKey) {
+    const liveWrap = node("div", null, "entry-list");
+    const loadingMsg = node("p", "Loading surrounding filing blocks from SEC cache…", "meta");
+    liveWrap.append(loadingMsg);
+    bodyEl.append(node("h3", "Filing context (SEC HTML)"), liveWrap);
+    try {
+      const resp = await fetch("/api/evidence/read", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          issuer: String(issuerKey),
+          accession: String(source.accession),
+          query: source.quoted_span || source.metric || source.section || "",
+          max_blocks: 6,
+          knowledge_as_of: knowledgeAsOf?.value || undefined,
+        }),
+      });
+      if (!resp.ok) throw new Error("Unable to load surrounding SEC blocks.");
+      const data = await resp.json();
+      liveWrap.replaceChildren();
+      const blocks = data.blocks || [];
+      if (!blocks.length) {
+        liveWrap.append(node("p", "No additional HTML blocks matched this locator.", "muted"));
+      } else {
+        for (const blk of blocks) {
+          const card = node("article", null, "entry");
+          if (blk.section_heading) card.append(node("p", blk.section_heading, "meta"));
+          const pre = node("pre", null, "source-excerpt");
+          renderHighlightedText(pre, blk.text || blk.excerpt || "", source.quoted_span || "");
+          card.append(pre);
+          liveWrap.append(card);
+        }
+      }
+    } catch {
+      loadingMsg.textContent = "Surrounding filing blocks unavailable offline (showing cited excerpt above).";
+    }
+  }
+}
+
+function loadHistory() {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeHistory(items) {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 25)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function saveHistoryEntry(questionText, result) {
+  if (!questionText || !result) return;
+  const items = loadHistory();
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const entry = {
+    id,
+    question: questionText.trim(),
+    status: result.status || "VERIFIED",
+    answer: String(result.answer || "").slice(0, 2000),
+    pinned: false,
+    savedAt: new Date().toISOString(),
+    result,
+  };
+  const deduped = items.filter((it) => it.pinned || it.question !== entry.question);
+  deduped.unshift(entry);
+  writeHistory(deduped);
+  renderHistory();
+}
+
+function renderHistory() {
+  const list = byId("history-list");
+  const empty = byId("history-empty");
+  if (!list || !empty) return;
+  const items = loadHistory();
+  items.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  list.replaceChildren();
+  empty.hidden = items.length > 0;
+  for (const item of items.slice(0, 12)) {
+    const li = node("li", null, `history-item${item.pinned ? " pinned" : ""}`);
+    const openBtn = node("button", null, "history-item-btn");
+    openBtn.type = "button";
+    const qShort = item.question.length > 68 ? `${item.question.slice(0, 65)}…` : item.question;
+    openBtn.append(
+      node("strong", qShort),
+      node("span", `${label(item.status)} · ${new Date(item.savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`, "meta"),
+    );
+    openBtn.addEventListener("click", () => {
+      question.value = item.question;
+      lastQuestion = item.question;
+      if (item.result) {
+        byId("welcome").hidden = true;
+        byId("comparison").hidden = true;
+        render(item.result, []);
+      }
+    });
+    const pinBtn = node("button", item.pinned ? "★" : "☆", `pin-btn${item.pinned ? " active" : ""}`);
+    pinBtn.type = "button";
+    pinBtn.title = item.pinned ? "Unpin item" : "Pin item";
+    pinBtn.setAttribute("aria-label", pinBtn.title);
+    pinBtn.addEventListener("click", () => {
+      const updated = loadHistory().map((x) => (x.id === item.id ? { ...x, pinned: !x.pinned } : x));
+      writeHistory(updated);
+      renderHistory();
+    });
+    li.append(openBtn, pinBtn);
+    list.append(li);
+  }
+}
+
+byId("clear-history-btn")?.addEventListener("click", () => {
+  const pinnedOnly = loadHistory().filter((x) => x.pinned);
+  writeHistory(pinnedOnly);
+  renderHistory();
+});
+
+function extractResearchContext(questionText, result) {
+  const isVi = language?.value === "vi" || /[àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ]/i.test(questionText || "");
+  const cells = result?.cells || [];
+  let issuer = "";
+  let period = "";
+  for (const c of cells) {
+    if (!issuer && (c.ticker || c.company || c.issuer_query)) issuer = c.ticker || c.company || c.issuer_query;
+    if (!period && c.fiscal_period) period = c.fiscal_period;
+  }
+  if (!issuer) {
+    for (const s of result?.sources || []) {
+      if (s.ticker || s.company) {
+        issuer = s.ticker || s.company;
+        if (!period && s.period) period = s.period;
+        break;
+      }
+    }
+  }
+  if (!issuer) {
+    for (const sc of result?.scopes || []) {
+      if (sc.company) {
+        issuer = sc.company;
+        if (!period && sc.period) period = sc.period;
+        break;
+      }
+    }
+  }
+  return issuer ? { issuer, period, isVi } : null;
+}
+
+function buildAnswerMarkdown(result) {
+  const lines = [];
+  if (lastQuestion) lines.push(`### ${lastQuestion}`, "");
+  lines.push(result.answer || "", "");
+  const cited = (result.sources || []).filter((s) => s.citation);
+  if (cited.length) {
+    lines.push("#### Cited Sources");
+    for (const s of cited) {
+      const desc = [s.company || s.ticker, s.form, s.period, s.accession, s.section || s.metric].filter(Boolean).join(" · ");
+      const url = s.official_url || s.url || "";
+      lines.push(`- [Source ${s.citation}] ${desc}${url ? ` (${url})` : ""}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+function downloadCsvFile(filename, headers, rows) {
+  const esc = (v) => {
+    const s = String(v ?? "");
+    return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+  };
+  const csv = "\uFEFF" + [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\r\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function exportExecutiveOnePager() {
+  const hist = loadHistory();
+  const pinned = hist.filter((h) => h.pinned);
+  const picked = pinned.length ? pinned : hist.slice(0, 3);
+  const summaryItems = picked.map((h) => ({ question: h.question, answer: h.answer, status: h.status }));
+  if (!summaryItems.length && lastResult) {
+    summaryItems.push({ question: lastQuestion || "Research result", answer: lastResult.answer || "", status: lastResult.status || "" });
+  }
+  const sources = [];
+  if (lastResult?.sources) sources.push(...lastResult.sources);
+  const lang = language?.value === "vi" || lastResearchContext?.isVi ? "vi" : "en";
+  try {
+    const resp = await fetch("/api/export/one-pager", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: lastResearchContext?.issuer
+          ? `FiSco Brief — ${lastResearchContext.issuer}`
+          : "FiSco Executive Research Brief",
+        language: lang,
+        summary_items: summaryItems,
+        peer_grid: lastPeerGrid,
+        margin_bridge: lastMarginBridge,
+        scenario: lastScenario,
+        sources,
+      }),
+    });
+    if (!resp.ok) throw new Error("Unable to generate Executive One-Pager.");
+    const htmlDoc = await resp.text();
+    const blob = new Blob([htmlDoc], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    window.open(url, "_blank", "noopener");
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (err) {
+    byId("error").textContent = err instanceof Error ? err.message : "Export failed.";
+    byId("error").hidden = false;
+  }
+}
+
+byId("export-one-pager-btn")?.addEventListener("click", exportExecutiveOnePager);
+
+let suggestTimer = null;
+async function updateTickerSuggestions(rawInput, renderPeerChips = false) {
+  const token = String(rawInput || "").split(",").pop().trim();
+  const datalist = byId("ticker-suggestions");
+  const chipsWrap = byId("peer-suggest-chips");
+  if (!token && !renderPeerChips) return;
+  try {
+    const resp = await fetch(`/api/issuers/suggest?q=${encodeURIComponent(token)}&limit=8`);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const items = data.suggestions || [];
+    if (datalist) {
+      datalist.replaceChildren(
+        ...items.map((it) => {
+          const opt = document.createElement("option");
+          opt.value = it.ticker;
+          opt.label = `${it.ticker} — ${it.title}`;
+          return opt;
+        }),
+      );
+    }
+    if (renderPeerChips && chipsWrap) {
+      chipsWrap.replaceChildren();
+      if (token.length >= 1) {
+        for (const it of items.slice(0, 6)) {
+          const chip = node("button", `+ ${it.ticker} (${it.title.slice(0, 22)})`, "chip-btn");
+          chip.type = "button";
+          chip.addEventListener("click", () => {
+            const parts = (peerIssuersInput.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+            parts.pop();
+            if (!parts.map((p) => p.toUpperCase()).includes(it.ticker)) parts.push(it.ticker);
+            peerIssuersInput.value = parts.join(", ");
+            chipsWrap.replaceChildren();
+            peerIssuersInput.focus();
+          });
+          chipsWrap.append(chip);
+        }
+      }
+    }
+  } catch {
+    // ignore suggestion network hiccups
+  }
+}
+
+function wireAutocompleteInput(inputEl, isMulti = false) {
+  if (!inputEl) return;
+  inputEl.addEventListener("input", () => {
+    clearTimeout(suggestTimer);
+    suggestTimer = setTimeout(() => updateTickerSuggestions(inputEl.value, isMulti), 180);
+  });
+}
+
+wireAutocompleteInput(peerIssuersInput, true);
+wireAutocompleteInput(byId("scenario-issuer"), false);
+wireAutocompleteInput(byId("forecast-issuer"), false);
+wireAutocompleteInput(byId("diff-issuer"), false);
+
+byId("prompt-templates")?.addEventListener("click", (event) => {
+  const btn = event.target.closest("[data-template]");
+  if (!btn) return;
+  question.value = btn.dataset.template;
+  question.setCustomValidity("");
+  if (btn.dataset.lang && language) language.value = btn.dataset.lang;
+  if (btn.dataset.live === "1" && liveSecEnabled && sourceMode) {
+    sourceMode.value = "live_sec";
+    showLiveControls();
+  }
+  if (btn.dataset.action === "margin" && liveSecEnabled) {
+    runExplainMarginChange();
+  } else {
+    question.focus();
+  }
+});
+
 function renderAnswer(result, sources) {
   const panel = byId("answer");
   const answer = node("p", null, "answer-text");
@@ -185,6 +575,87 @@ function renderAnswer(result, sources) {
     answer.append(source ? reference(source, part) : document.createTextNode(part));
   }
   panel.append(answer);
+
+  // Group 1 Answer Toolbar: Copy Markdown, Download CSV, Executive One-Pager
+  const toolbar = node("div", null, "answer-toolbar");
+  const copyBtn = node("button", "Copy Markdown", "chip-btn");
+  copyBtn.type = "button";
+  copyBtn.addEventListener("click", async () => {
+    const md = buildAnswerMarkdown(result);
+    try {
+      await navigator.clipboard.writeText(md);
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => { copyBtn.textContent = "Copy Markdown"; }, 1600);
+    } catch {
+      copyBtn.textContent = "Clipboard unavailable";
+    }
+  });
+  toolbar.append(copyBtn);
+
+  const exportableCells = (result.cells || []).filter((c) => c && c.value != null);
+  if (exportableCells.length || (result.calculations || []).length) {
+    const csvBtn = node("button", "Download CSV", "chip-btn");
+    csvBtn.type = "button";
+    csvBtn.addEventListener("click", () => {
+      if (exportableCells.length) {
+        downloadCsvFile(
+          "fisco-research-facts.csv",
+          ["Issuer", "Metric", "Period", "Value", "Display", "Unit", "Status"],
+          exportableCells.map((c) => [c.ticker || c.company || c.issuer_query, c.metric_id, c.fiscal_period, c.value, c.display_value, c.unit, c.status]),
+        );
+      } else {
+        downloadCsvFile(
+          "fisco-calculations.csv",
+          ["Operation", "Period", "Formula", "Result", "Unit", "Status"],
+          (result.calculations || []).map((c) => [c.operation, c.period, c.formula, c.result, c.unit, c.status]),
+        );
+      }
+    });
+    toolbar.append(csvBtn);
+  }
+
+  const briefBtn = node("button", "Executive One-Pager", "chip-btn");
+  briefBtn.type = "button";
+  briefBtn.addEventListener("click", exportExecutiveOnePager);
+  toolbar.append(briefBtn);
+  panel.append(toolbar);
+
+  // Contextual follow-up chips
+  if (lastResearchContext?.issuer) {
+    const { issuer, period, isVi } = lastResearchContext;
+    const pSuffix = period ? (isVi ? ` kỳ ${period}` : ` in ${period}`) : "";
+    const followups = isVi
+      ? [
+          { label: `Biên lợi nhuận hoạt động (${issuer})?`, q: `Biên lợi nhuận hoạt động của ${issuer}${pSuffix} là bao nhiêu?` },
+          { label: `Biên lợi nhuận gộp (${issuer})?`, q: `Biên lợi nhuận gộp của ${issuer}${pSuffix} là bao nhiêu?` },
+          { label: `Dòng tiền tự do (FCF)?`, q: `Dòng tiền tự do (free cash flow) của ${issuer}${pSuffix} là bao nhiêu?` },
+          { label: `Giải trình biên lợi nhuận`, q: `Tại sao biên lợi nhuận của ${issuer}${pSuffix} thay đổi?`, margin: true },
+        ]
+      : [
+          { label: `Operating margin (${issuer})?`, q: `What was ${issuer}'s operating margin${pSuffix}?` },
+          { label: `Gross margin (${issuer})?`, q: `What was ${issuer}'s gross margin${pSuffix}?` },
+          { label: `Free cash flow?`, q: `What was ${issuer}'s free cash flow${pSuffix}?` },
+          { label: `Explain margin change`, q: `Why did ${issuer} operating margin change${pSuffix}?`, margin: true },
+        ];
+    const row = node("div", null, "followup-row");
+    row.append(node("span", isVi ? "Hỏi tiếp:" : "Follow up:", "followup-label"));
+    for (const f of followups) {
+      const chip = node("button", f.label, "chip-btn");
+      chip.type = "button";
+      chip.addEventListener("click", () => {
+        question.value = f.q;
+        if (f.margin && liveSecEnabled && sourceMode?.value === "live_sec") {
+          runExplainMarginChange();
+        } else {
+          form.requestSubmit();
+        }
+      });
+      row.append(chip);
+    }
+    panel.append(row);
+  }
+
+  renderAnswerCharts(result, sources, panel);
   if (result.source_mode === "live_sec") {
     const liveMeta = [
       "Live SEC EDGAR",
@@ -243,6 +714,1343 @@ function renderAnswer(result, sources) {
   }
 }
 
+function renderMetricBarChartCard({ title, unitLabel, rows, comparabilityNote }) {
+  const card = node("article", null, "comp-chart-card");
+  const head = node("div", null, "comp-chart-head");
+  head.append(node("h3", title));
+  if (unitLabel) head.append(node("span", unitLabel, "meta"));
+  card.append(head);
+  if (comparabilityNote) card.append(node("p", comparabilityNote, "meta"));
+
+  const nums = rows.map((r) => r.numValue);
+  const minVal = Math.min(0, ...nums);
+  const maxVal = Math.max(0, ...nums);
+  const span = Math.max(1e-9, maxVal - minVal);
+  const zeroPct = ((0 - minVal) / span) * 100;
+
+  const list = node("div", null, "comp-bar-list");
+  rows.forEach((item, idx) => {
+    const btn = node("button", null, "comp-bar-row");
+    btn.type = "button";
+    btn.title = item.tooltip || `${item.label}: ${item.displayValue}`;
+    const meta = node("div", null, "comp-bar-meta");
+    meta.append(node("span", item.label), node("strong", item.displayValue));
+    const track = node("div", null, "comp-bar-track");
+    if (minVal < 0 && maxVal > 0) {
+      const axis = node("span", null, "comp-zero-axis");
+      axis.style.left = `${zeroPct}%`;
+      track.append(axis);
+    }
+    const fill = node("span", null, `comp-bar-fill${item.numValue < 0 ? " negative" : ""}`);
+    const valPct = ((item.numValue - minVal) / span) * 100;
+    const leftPct = Math.min(zeroPct, valPct);
+    const widthPct = Math.max(1.5, Math.abs(valPct - zeroPct));
+    fill.style.left = `${leftPct}%`;
+    fill.style.width = `${widthPct}%`;
+    if (item.numValue >= 0) fill.style.background = item.color || CHART_PALETTE[idx % CHART_PALETTE.length];
+    track.append(fill);
+    btn.append(meta, track);
+    if (item.onClick) btn.addEventListener("click", item.onClick);
+    list.append(btn);
+  });
+  card.append(list);
+  return card;
+}
+
+function renderAnswerCharts(result, sources, panel) {
+  const verifiedCells = (result.cells || []).filter(
+    (c) => c && c.status === "verified" && c.value != null && Number.isFinite(Number(c.value)),
+  );
+  const groups = new Map();
+  if (verifiedCells.length >= 2) {
+    for (const cell of verifiedCells) {
+      const unit = String(cell.unit || "");
+      const key = `${cell.metric_id}|${unit}`;
+      if (!groups.has(key)) groups.set(key, { metricId: cell.metric_id, unit, items: [] });
+      const rawNum = Number(cell.value);
+      const isMonetary = !["percent", "pp", "ratio"].includes(unit);
+      const numValue = unit === "percent" ? rawNum * 100 : (isMonetary ? rawNum / 1e6 : rawNum);
+      const sids = cell.source_ids || [];
+      const firstSource = sids.length ? sources.get(sids[0]) : null;
+      const ticker = cell.ticker || cell.issuer_query || cell.company || "";
+      const periodPart = cell.fiscal_period ? `${cell.fiscal_period}${cell.duration_days ? ` (${cell.duration_days}d)` : ""}` : "";
+      groups.get(key).items.push({
+        label: [ticker, periodPart].filter(Boolean).join(" · "),
+        numValue,
+        displayValue: cell.display_value || String(cell.value),
+        tooltip: firstSource ? `Click to inspect source: ${firstSource.document || firstSource.accession || ""}` : "",
+        onClick: firstSource
+          ? () => {
+              selectTab("sources");
+              const target = byId(`source-${firstSource.id}`);
+              target?.focus();
+              target?.scrollIntoView({ block: "nearest" });
+            }
+          : null,
+      });
+    }
+  } else if (Array.isArray(result.calculations)) {
+    for (const calc of result.calculations) {
+      const inputs = (calc.inputs || []).filter((inp) => inp && Number.isFinite(Number(inp.value)));
+      if (inputs.length < 2) continue;
+      const units = new Set(inputs.map((inp) => sources.get(inp.source_id)?.unit || ""));
+      if (units.size !== 1) continue;
+      const unit = [...units][0];
+      const key = `calc:${calc.id}`;
+      groups.set(key, {
+        metricId: `${label(calc.operation)}${calc.period ? ` (${calc.period})` : ""}`,
+        unit,
+        items: inputs.map((inp, idx) => {
+          const src = sources.get(inp.source_id);
+          const lbl = [src?.company || `Input ${idx + 1}`, src?.period].filter(Boolean).join(" · ");
+          return {
+            label: lbl,
+            numValue: Number(inp.value),
+            displayValue: [unit, Number(inp.value).toLocaleString()].filter(Boolean).join(" "),
+            onClick: src
+              ? () => {
+                  selectTab("sources");
+                  const target = byId(`source-${src.id}`);
+                  target?.focus();
+                  target?.scrollIntoView({ block: "nearest" });
+                }
+              : null,
+          };
+        }),
+      });
+    }
+  }
+
+  const eligible = [...groups.values()].filter((g) => g.items.length >= 2);
+  if (!eligible.length) return;
+
+  const section = node("div", null, "comp-charts-wrap");
+  if (result.comparability_flags?.length) {
+    const warnRow = node("div", null, "reference-row");
+    for (const fl of result.comparability_flags) warnRow.append(badge(label(fl), "warn"));
+    if (result.ranking_suppressed) warnRow.append(badge("Ranking suppressed (non-comparable calendar/basis)", "warn"));
+    section.append(warnRow);
+  }
+  const grid = node("div", null, "comp-charts");
+  for (const g of eligible) {
+    const unitLabel = g.unit === "percent" ? "%" : (g.unit === "ratio" ? "x" : (g.unit ? `${g.unit} millions` : ""));
+    grid.append(
+      renderMetricBarChartCard({
+        title: label(g.metricId),
+        unitLabel,
+        rows: g.items,
+        comparabilityNote: "Click any bar to jump to its verified filing citation.",
+      }),
+    );
+  }
+  section.append(grid);
+  panel.append(section);
+}
+
+function renderWhyThisNumberPanel(container, records, sourcesById, lang = "en") {
+  const isVi = String(lang || "").toLowerCase().startsWith("vi");
+  container.replaceChildren();
+  const valid = (records || []).filter(Boolean);
+  if (!valid.length) {
+    container.hidden = true;
+    return;
+  }
+  const panel = node("article", null, "comp-chart-card");
+  panel.style.marginTop = "12px";
+  const head = node("div", null, "comp-chart-head");
+  const titleText = isVi ? "Vì sao ra số này?" : "Why this number?";
+  head.append(node("h3", titleText));
+  const closeBtn = node("button", isVi ? "Đóng" : "Close", "chip-btn");
+  closeBtn.type = "button";
+  closeBtn.addEventListener("click", () => {
+    container.hidden = true;
+    container.replaceChildren();
+  });
+  head.append(closeBtn);
+  panel.append(head);
+
+  for (const rec of valid) {
+    const block = node("div", null, "stacked-row");
+    block.style.padding = "8px 0";
+    block.style.borderTop = "1px solid #e2eae4";
+    const periodSpan = rec.period_start && rec.period_end
+      ? `${rec.period_start} → ${rec.period_end}`
+      : (rec.period_end || "");
+    block.append(
+      node(
+        "p",
+        `${rec.ticker || rec.company || ""} · ${label(rec.metric_id || "")} · ${rec.fiscal_period || ""} (${periodSpan}) = ${rec.display_value || rec.value || ""}`,
+      ),
+    );
+    const defText = isVi ? (rec.definition_vi || rec.definition_en) : (rec.definition_en || rec.definition_vi);
+    const metaParts = [];
+    if (rec.formula_expression) metaParts.push(`${isVi ? "Công thức" : "Formula"}: ${rec.formula_expression}`);
+    if (rec.formula_version) metaParts.push(`v=${rec.formula_version}`);
+    if (rec.formula_variant) metaParts.push(`${isVi ? "Biến thể" : "Variant"}: ${rec.formula_variant}`);
+    if (rec.filing_date) metaParts.push(`${isVi ? "Ngày nộp" : "Filed"}: ${rec.filing_date}`);
+    metaParts.push(isVi ? (rec.original_vs_revised_vi || "") : (rec.original_vs_revised_en || ""));
+    if (defText) block.append(node("p", defText, "meta"));
+    if (metaParts.filter(Boolean).length) block.append(node("p", metaParts.filter(Boolean).join(" · "), "meta"));
+
+    if ((rec.operands || []).length) {
+      const list = node("ul", null, "meta");
+      list.style.margin = "6px 0 0 18px";
+      for (const op of rec.operands) {
+        const li = node("li");
+        const desc = `${label(op.metric_id || "")}: ${op.value || ""} ${op.unit || ""} (${op.period_start ? `${op.period_start}..` : ""}${op.period_end || ""}) · ${op.form || ""} ${op.accession || ""}${op.filing_date ? ` (${op.filing_date})` : ""}${op.xbrl_concept ? ` [${op.xbrl_concept}]` : ""}`;
+        li.append(document.createTextNode(desc + " "));
+        const src = sourcesById.get(op.source_id);
+        if (src) {
+          const btn = node("button", isVi ? "Mở hồ sơ gốc" : "Open filing source", "chip-btn");
+          btn.type = "button";
+          btn.addEventListener("click", () => openEvidenceDrawer(src));
+          li.append(btn);
+        }
+        list.append(li);
+      }
+      block.append(list);
+    }
+    panel.append(block);
+  }
+  container.append(panel);
+  container.hidden = false;
+}
+
+function renderPeerGridCharts(gridPayload) {
+  lastPeerGrid = gridPayload;
+  const section = byId("peer-charts");
+  const badges = byId("peer-charts-badges");
+  const body = byId("peer-charts-body");
+  badges.replaceChildren();
+  body.replaceChildren();
+
+  const chartSpec = gridPayload.chart_spec || null;
+  const uiLang = (byId("language")?.value || chartSpec?.language || "en");
+  const isVi = String(uiLang).toLowerCase().startsWith("vi");
+
+  badges.append(
+    badge(label(gridPayload.status || "VERIFIED"), gridPayload.status === "VERIFIED" ? "good" : "warn"),
+    badge(`Cutoff ${gridPayload.knowledge_as_of || ""}`),
+  );
+  if (gridPayload.snapshot_revision) badges.append(badge(`Rev ${gridPayload.snapshot_revision}`));
+  for (const fl of gridPayload.comparability_flags || []) badges.append(badge(label(fl), "warn"));
+  if (gridPayload.ranking_suppressed) badges.append(badge("Ranking suppressed", "warn"));
+  const briefBtn = node("button", "Executive One-Pager", "chip-btn");
+  briefBtn.type = "button";
+  briefBtn.addEventListener("click", exportExecutiveOnePager);
+  badges.append(briefBtn);
+
+  const sourcesById = new Map((gridPayload.sources || []).map((s) => [s.id, s]));
+  const whyMap = (chartSpec && chartSpec.why_this_number) || {};
+  const whySlot = node("div", null, "why-number-slot");
+  whySlot.hidden = true;
+
+  const inspectCells = (cellIds, fallbackSource = null) => {
+    const recs = (cellIds || []).map((cid) => whyMap[cid]).filter(Boolean);
+    if (recs.length) {
+      renderWhyThisNumberPanel(whySlot, recs, sourcesById, uiLang);
+      whySlot.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+    if (fallbackSource) openEvidenceDrawer(fallbackSource);
+  };
+
+  // 1. Multi-quarter SVG trend charts (driven by backend chart_spec: multi-line for 1-5 peers, small-multiples for 6-10)
+  const trendEntries = chartSpec && chartSpec.trends
+    ? Object.entries(chartSpec.trends).filter(([m]) => ["yoy_revenue_growth", "operating_margin", "gross_margin", "free_cash_flow", "quick_ratio"].includes(m))
+    : Object.entries((gridPayload.trends && gridPayload.trends.metrics) || {});
+
+  if (trendEntries.length) {
+    const trendGrid = node("div", null, "comp-charts");
+    const svgNS = "http://www.w3.org/2000/svg";
+
+    for (const [metricId, spec] of trendEntries) {
+      const periods = (spec.periods || gridPayload.trends?.periods || []).map((p) => (typeof p === "string" ? p : p.fiscal_period));
+      if (!periods.length) continue;
+      const isPercent = spec.unit === "percent" || ["yoy_revenue_growth", "operating_margin", "gross_margin"].includes(metricId);
+      const isMonetary = !isPercent && spec.unit !== "ratio" && spec.unit !== "pp";
+      const scaleVal = (v) => (isPercent ? v * 100 : (isMonetary ? v / 1e6 : v));
+      const unitSuffix = isPercent ? "%" : (spec.unit === "ratio" ? "x" : (isMonetary ? "M" : ""));
+
+      const card = node("article", null, "comp-chart-card");
+      const head = node("div", null, "comp-chart-head");
+      const layoutTag = spec.layout === "small_multiples" ? "small multiples · same scale" : "quarterly trend";
+      head.append(node("h3", `${label(metricId)} (${layoutTag})`), node("span", unitSuffix || (spec.unit || ""), "meta"));
+      card.append(head);
+
+      const allVals = [];
+      for (const iss of spec.issuers || []) {
+        for (const pt of iss.points || []) if (!pt.gap && pt.value != null) allVals.push(scaleVal(pt.value));
+      }
+      for (const m of spec.comparable_peer_median || []) {
+        if (!m.gap && !m.suppressed && m.median != null) allVals.push(scaleVal(m.median));
+      }
+      if (!allVals.length) {
+        card.append(node("p", "No verified quarterly observations for this KPI.", "muted"));
+        trendGrid.append(card);
+        continue;
+      }
+      const padMargin = isPercent ? 2 : Math.max(0.1, (Math.max(...allVals) - Math.min(...allVals)) * 0.1);
+      const minY = Math.min(...allVals) - padMargin;
+      const maxY = Math.max(...allVals) + padMargin;
+      const spanY = Math.max(1e-6, maxY - minY);
+
+      if (spec.layout === "small_multiples") {
+        // 6-10 issuers: same-scale small-multiples facets + company filter
+        const facetWrap = node("div", null, "comp-charts");
+        (spec.issuers || []).forEach((iss, sIdx) => {
+          const color = CHART_PALETTE[sIdx % CHART_PALETTE.length];
+          const fCard = node("div", null, "stacked-row");
+          fCard.append(node("strong", `${iss.ticker} · ${iss.company || ""}`));
+          const W = 220;
+          const H = 100;
+          const padX = 24;
+          const padY = 12;
+          const xAt = (idx) => periods.length <= 1 ? W / 2 : padX + (idx * (W - 2 * padX)) / (periods.length - 1);
+          const yAt = (v) => H - padY - ((v - minY) * (H - 2 * padY)) / spanY;
+          const svg = document.createElementNS(svgNS, "svg");
+          svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+          svg.setAttribute("class", "trend-svg");
+          let d = "";
+          (iss.points || []).forEach((pt, idx) => {
+            if (pt.gap || pt.value == null) return;
+            const prevGap = idx === 0 || iss.points[idx - 1].gap;
+            d += `${prevGap ? "M" : "L"}${xAt(idx).toFixed(1)},${yAt(scaleVal(pt.value)).toFixed(1)} `;
+          });
+          if (d) {
+            const p = document.createElementNS(svgNS, "path");
+            p.setAttribute("d", d.trim());
+            p.setAttribute("fill", "none");
+            p.setAttribute("stroke", color);
+            p.setAttribute("stroke-width", "2");
+            svg.append(p);
+          }
+          (iss.points || []).forEach((pt, idx) => {
+            if (pt.gap || pt.value == null) return;
+            const circle = document.createElementNS(svgNS, "circle");
+            circle.setAttribute("cx", xAt(idx).toFixed(1));
+            circle.setAttribute("cy", yAt(scaleVal(pt.value)).toFixed(1));
+            circle.setAttribute("r", "3.6");
+            circle.setAttribute("fill", color);
+            circle.setAttribute("class", "trend-point");
+            const tip = document.createElementNS(svgNS, "title");
+            tip.textContent = `${iss.ticker} · ${pt.fiscal_period} (${pt.period_end || ""}): ${pt.display_value}`;
+            circle.append(tip);
+            circle.addEventListener("click", () => inspectCells([pt.cell_id], pt.primary_source || sourcesById.get((pt.source_ids || [])[0])));
+            svg.append(circle);
+          });
+          fCard.append(svg);
+          facetWrap.append(fCard);
+        });
+        card.append(facetWrap);
+      } else {
+        const W = 460;
+        const H = 180;
+        const padX = 36;
+        const padY = 20;
+        const xAt = (idx) => periods.length <= 1 ? W / 2 : padX + (idx * (W - 2 * padX)) / (periods.length - 1);
+        const yAt = (v) => H - padY - ((v - minY) * (H - 2 * padY)) / spanY;
+        const svg = document.createElementNS(svgNS, "svg");
+        svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+        svg.setAttribute("class", "trend-svg");
+        svg.setAttribute("role", "img");
+        svg.setAttribute("aria-label", `${label(metricId)} peer trend chart`);
+
+        for (const tickVal of [maxY, (maxY + minY) / 2, minY]) {
+          const y = yAt(tickVal);
+          const gridLine = document.createElementNS(svgNS, "line");
+          gridLine.setAttribute("x1", String(padX));
+          gridLine.setAttribute("x2", String(W - padX));
+          gridLine.setAttribute("y1", y.toFixed(1));
+          gridLine.setAttribute("y2", y.toFixed(1));
+          gridLine.setAttribute("stroke", "#e2eae4");
+          gridLine.setAttribute("stroke-width", "1");
+          svg.append(gridLine);
+          const txt = document.createElementNS(svgNS, "text");
+          txt.setAttribute("x", "2");
+          txt.setAttribute("y", (y + 3).toFixed(1));
+          txt.setAttribute("class", "trend-axis-label");
+          txt.textContent = `${tickVal.toFixed(isPercent ? 0 : 1)}${unitSuffix}`;
+          svg.append(txt);
+        }
+        for (const idx of [0, periods.length - 1]) {
+          if (idx < 0 || !periods[idx]) continue;
+          const lbl = document.createElementNS(svgNS, "text");
+          lbl.setAttribute("x", xAt(idx).toFixed(1));
+          lbl.setAttribute("y", String(H - 3));
+          lbl.setAttribute("text-anchor", idx === 0 ? "start" : "end");
+          lbl.setAttribute("class", "trend-axis-label");
+          lbl.textContent = periods[idx];
+          svg.append(lbl);
+        }
+
+        // Comparable-peer median dashed line — ONLY when NOT gap AND NOT suppressed!
+        let medD = "";
+        (spec.comparable_peer_median || []).forEach((m, idx) => {
+          if (m.gap || m.suppressed || m.median == null) return;
+          const prev = idx > 0 ? spec.comparable_peer_median[idx - 1] : null;
+          const prevGap = !prev || prev.gap || prev.suppressed || prev.median == null;
+          medD += `${prevGap ? "M" : "L"}${xAt(idx).toFixed(1)},${yAt(scaleVal(m.median)).toFixed(1)} `;
+        });
+        if (medD) {
+          const medPath = document.createElementNS(svgNS, "path");
+          medPath.setAttribute("d", medD.trim());
+          medPath.setAttribute("fill", "none");
+          medPath.setAttribute("stroke", "#52635b");
+          medPath.setAttribute("stroke-width", "1.6");
+          medPath.setAttribute("stroke-dasharray", "4 3");
+          svg.append(medPath);
+        }
+
+        const legend = node("div", null, "trend-legend");
+        (spec.issuers || []).forEach((iss, sIdx) => {
+          const color = CHART_PALETTE[sIdx % CHART_PALETTE.length];
+          let d = "";
+          (iss.points || []).forEach((pt, idx) => {
+            if (pt.gap || pt.value == null) return;
+            const prevGap = idx === 0 || iss.points[idx - 1].gap;
+            d += `${prevGap ? "M" : "L"}${xAt(idx).toFixed(1)},${yAt(scaleVal(pt.value)).toFixed(1)} `;
+          });
+          if (d) {
+            const path = document.createElementNS(svgNS, "path");
+            path.setAttribute("d", d.trim());
+            path.setAttribute("fill", "none");
+            path.setAttribute("stroke", color);
+            path.setAttribute("stroke-width", "2.3");
+            svg.append(path);
+          }
+          (iss.points || []).forEach((pt, idx) => {
+            if (pt.gap || pt.value == null) return;
+            const circle = document.createElementNS(svgNS, "circle");
+            circle.setAttribute("cx", xAt(idx).toFixed(1));
+            circle.setAttribute("cy", yAt(scaleVal(pt.value)).toFixed(1));
+            circle.setAttribute("r", "4.2");
+            circle.setAttribute("fill", color);
+            circle.setAttribute("class", "trend-point");
+            const tip = document.createElementNS(svgNS, "title");
+            tip.textContent = `${iss.ticker} · ${pt.fiscal_period} (${pt.period_end || ""}): ${pt.display_value} (${isVi ? "bấm để xem Vì sao ra số này?" : "click for Why this number?"})`;
+            circle.append(tip);
+            circle.addEventListener("click", () => inspectCells([pt.cell_id], pt.primary_source || sourcesById.get((pt.source_ids || [])[0])));
+            svg.append(circle);
+          });
+          const item = node("span", null, "trend-legend-item");
+          const sw = node("span", null, "trend-swatch");
+          sw.style.background = color;
+          item.append(sw, document.createTextNode(iss.ticker));
+          legend.append(item);
+        });
+
+        const latestMed = [...(spec.comparable_peer_median || [])].reverse().find((m) => !m.gap && !m.suppressed && m.median != null);
+        if (latestMed) {
+          legend.append(node("span", `Median: ${latestMed.display_median} (n=${latestMed.comparable_peer_count || latestMed.peer_count})`, "trend-legend-item"));
+        } else if (spec.median_suppressed_in_some_periods) {
+          legend.append(
+            node(
+              "span",
+              `${isVi ? "Ẩn trung vị nhóm" : "Peer median suppressed"}: ${(spec.suppression_reasons || []).map(label).join(", ")}`,
+              "trend-legend-item",
+            ),
+          );
+        }
+        card.append(svg, legend);
+      }
+      trendGrid.append(card);
+    }
+    if (trendGrid.childElementCount) body.append(trendGrid);
+  }
+
+  // 2. Backend-governed horizontal bar charts (latest common comparable period, or explicit suppression + dated rows)
+  const barGrid = node("div", null, "comp-charts");
+  if (chartSpec && chartSpec.bars) {
+    for (const [metricId, barSpec] of Object.entries(chartSpec.bars)) {
+      const items = barSpec.items || [];
+      if (!items.length) continue;
+      const firstUnit = items[0].unit || "";
+      const isMonetary = !["percent", "pp", "ratio"].includes(firstUnit);
+      const unitLabel = firstUnit === "percent" ? "%" : (firstUnit === "ratio" ? "x" : (firstUnit ? `${firstUnit} millions` : ""));
+      const rows = items.map((it) => {
+        const rawNum = Number(it.value);
+        const numValue = firstUnit === "percent" ? rawNum * 100 : (isMonetary ? rawNum / 1e6 : rawNum);
+        const firstSrc = (it.source_ids || []).length ? sourcesById.get(it.source_ids[0]) : null;
+        return {
+          label: `${it.ticker || it.company} · ${it.fiscal_period || ""} (${it.period_end || ""})`,
+          numValue,
+          displayValue: it.display_value || String(it.value),
+          tooltip: isVi ? "Bấm để xem Vì sao ra số này? và hồ sơ SEC" : "Click to inspect Why this number? and SEC operands",
+          onClick: () => inspectCells([it.cell_id], firstSrc),
+        };
+      });
+      const periodHeading = barSpec.selected_period
+        ? `${label(metricId)} (${barSpec.selected_period})`
+        : `${label(metricId)} (${isVi ? "chưa xếp hạng — ngày công bố riêng" : "unranked — individually dated"})`;
+      const noteText = barSpec.ranking_suppressed
+        ? `${isVi ? "Không xếp hạng chung" : "Ranking suppressed"}: ${(barSpec.suppression_reasons || []).map(label).join(", ")}`
+        : (isVi ? "Bấm thanh để xem Vì sao ra số này?" : "Click any bar to inspect Why this number?");
+      barGrid.append(
+        renderMetricBarChartCard({
+          title: periodHeading,
+          unitLabel,
+          rows,
+          comparabilityNote: noteText,
+        }),
+      );
+    }
+  }
+  if (barGrid.childElementCount) body.append(barGrid);
+
+  // 3. Backend-governed Growth vs. Operating Margin Scatter (STRICTLY same issuer + same fiscal interval!) + Cost Composition
+  const advGrid = node("div", null, "comp-charts");
+  const scatterSpec = chartSpec && chartSpec.scatter;
+  const scatterPts = (scatterSpec && scatterSpec.points) || [];
+  if (scatterPts.length >= 1) {
+    const card = node("article", null, "comp-chart-card");
+    const head = node("div", null, "comp-chart-head");
+    head.append(
+      node("h3", "Growth vs. Operating Margin (Quadrant)"),
+      node("span", scatterSpec.cross_peer_aligned ? "Matched same fiscal interval" : "Fiscal calendars differ — inspect dates", "meta"),
+    );
+    card.append(head);
+
+    if (scatterPts.length >= 2) {
+      const xs = scatterPts.map((p) => p.x_value * 100);
+      const ys = scatterPts.map((p) => p.y_value * 100);
+      const med = (arr) => {
+        const s = [...arr].sort((a, b) => a - b);
+        const mid = Math.floor(s.length / 2);
+        return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+      };
+      const medX = med(xs);
+      const medY = med(ys);
+      const minX = Math.min(...xs) - 4;
+      const maxX = Math.max(...xs) + 4;
+      const minY = Math.min(...ys) - 4;
+      const maxY = Math.max(...ys) + 4;
+      const W = 440;
+      const H = 220;
+      const padX = 44;
+      const padY = 24;
+      const sx = (v) => padX + ((v - minX) / Math.max(1, maxX - minX)) * (W - 2 * padX);
+      const sy = (v) => H - padY - ((v - minY) / Math.max(1, maxY - minY)) * (H - 2 * padY);
+      const svgNS = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(svgNS, "svg");
+      svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+      svg.setAttribute("class", "scatter-svg");
+      svg.setAttribute("role", "img");
+      svg.setAttribute("aria-label", "Growth versus operating margin quadrant scatter chart");
+
+      const rect = document.createElementNS(svgNS, "rect");
+      rect.setAttribute("x", String(padX));
+      rect.setAttribute("y", String(padY));
+      rect.setAttribute("width", String(W - 2 * padX));
+      rect.setAttribute("height", String(H - 2 * padY));
+      rect.setAttribute("fill", "#f8fbf9");
+      rect.setAttribute("stroke", "#dce4df");
+      svg.append(rect);
+
+      if (scatterSpec.cross_peer_aligned) {
+        const vLine = document.createElementNS(svgNS, "line");
+        vLine.setAttribute("x1", sx(medX).toFixed(1));
+        vLine.setAttribute("x2", sx(medX).toFixed(1));
+        vLine.setAttribute("y1", String(padY));
+        vLine.setAttribute("y2", String(H - padY));
+        vLine.setAttribute("stroke", "#7c9487");
+        vLine.setAttribute("stroke-dasharray", "4 3");
+        svg.append(vLine);
+
+        const hLine = document.createElementNS(svgNS, "line");
+        hLine.setAttribute("x1", String(padX));
+        hLine.setAttribute("x2", String(W - padX));
+        hLine.setAttribute("y1", sy(medY).toFixed(1));
+        hLine.setAttribute("y2", sy(medY).toFixed(1));
+        hLine.setAttribute("stroke", "#7c9487");
+        hLine.setAttribute("stroke-dasharray", "4 3");
+        svg.append(hLine);
+      }
+
+      const xCap = document.createElementNS(svgNS, "text");
+      xCap.setAttribute("x", String(W / 2));
+      xCap.setAttribute("y", String(H - 4));
+      xCap.setAttribute("text-anchor", "middle");
+      xCap.setAttribute("class", "trend-axis-label");
+      xCap.textContent = scatterSpec.cross_peer_aligned
+        ? `YoY Revenue Growth % (median ${medX.toFixed(1)}%)`
+        : "YoY Revenue Growth % (cross-peer median suppressed)";
+      svg.append(xCap);
+
+      const yCap = document.createElementNS(svgNS, "text");
+      yCap.setAttribute("x", "4");
+      yCap.setAttribute("y", "14");
+      yCap.setAttribute("class", "trend-axis-label");
+      yCap.textContent = scatterSpec.cross_peer_aligned
+        ? `Op. Margin % (med ${medY.toFixed(1)}%)`
+        : "Op. Margin %";
+      svg.append(yCap);
+
+      scatterPts.forEach((pt, idx) => {
+        const color = CHART_PALETTE[idx % CHART_PALETTE.length];
+        const cx = sx(pt.x_value * 100);
+        const cy = sy(pt.y_value * 100);
+        const c = document.createElementNS(svgNS, "circle");
+        c.setAttribute("cx", cx.toFixed(1));
+        c.setAttribute("cy", cy.toFixed(1));
+        c.setAttribute("r", "6");
+        c.setAttribute("fill", color);
+        c.setAttribute("stroke", "#fff");
+        c.setAttribute("stroke-width", "1.5");
+        c.setAttribute("class", "trend-point");
+        const tip = document.createElementNS(svgNS, "title");
+        tip.textContent = `${pt.ticker} (${pt.fiscal_period} · ${pt.period_end || ""}): Growth ${pt.x_display}, Operating Margin ${pt.y_display} — click to inspect BOTH axes`;
+        c.append(tip);
+        c.addEventListener("click", () => inspectCells([pt.x_cell_id, pt.y_cell_id], sourcesById.get((pt.y_source_ids || [])[0])));
+        svg.append(c);
+
+        const lbl = document.createElementNS(svgNS, "text");
+        lbl.setAttribute("x", (cx + 8).toFixed(1));
+        lbl.setAttribute("y", (cy + 3).toFixed(1));
+        lbl.setAttribute("class", "trend-axis-label");
+        lbl.setAttribute("font-weight", "700");
+        lbl.textContent = pt.ticker;
+        svg.append(lbl);
+      });
+      card.append(svg);
+    }
+    if ((scatterSpec.excluded_mismatches || []).length) {
+      const exList = scatterSpec.excluded_mismatches.map((e) => `${e.ticker} (X: ${e.latest_x_period || "n/a"}, Y: ${e.latest_y_period || "n/a"})`).join("; ");
+      card.append(node("p", `Omitted non-matching quarters: ${exList}`, "meta"));
+    }
+    advGrid.append(card);
+  }
+
+  // 3b. Backend-governed Cost Composition (100% revenue reconciliation enforced!)
+  const costSpec = chartSpec && chartSpec.cost_composition;
+  if (costSpec && ((costSpec.items || []).length || (costSpec.unreconciled_issuers || []).length)) {
+    const card = node("article", null, "comp-chart-card");
+    const head = node("div", null, "comp-chart-head");
+    head.append(node("h3", "Cost Structure (% of Revenue)"), node("span", "Reconciled to 100% Revenue", "meta"));
+    card.append(head);
+    const list = node("div", null, "stacked-bar-list");
+    for (const r of costSpec.items || []) {
+      const row = node("div", null, "stacked-row");
+      const meta = node("div", null, "comp-bar-meta");
+      const summary = r.has_cogs_split
+        ? `COGS ${r.cogs_pct.toFixed(1)}% · OpEx ${r.opex_pct.toFixed(1)}% · OpInc ${r.operating_income_pct.toFixed(1)}%`
+        : `Total Costs ${r.opex_pct.toFixed(1)}% · OpInc ${r.operating_income_pct.toFixed(1)}%`;
+      meta.append(
+        node("span", `${r.ticker} · ${r.fiscal_period} (${r.period_end || ""})`),
+        node("span", summary, "meta"),
+      );
+      row.append(meta);
+      const track = node("div", null, "stacked-track");
+      const segs = r.has_cogs_split
+        ? [["cogs", r.cogs_pct, "COGS"], ["opex", r.opex_pct, "OpEx"], ["opinc", r.operating_income_pct, "OpInc"]]
+        : [["opex", r.opex_pct, "Total Costs"], ["opinc", r.operating_income_pct, "OpInc"]];
+      for (const [cls, pct, lbl] of segs) {
+        const seg = node("span", pct >= 12 ? `${pct.toFixed(0)}%` : "", `stacked-seg ${cls}`);
+        seg.style.width = `${pct.toFixed(2)}%`;
+        seg.title = `${r.ticker} ${lbl}: ${pct.toFixed(1)}% of revenue`;
+        seg.addEventListener("click", () => inspectCells([r.revenue_cell_id, r.gross_profit_cell_id, r.operating_income_cell_id].filter(Boolean)));
+        track.append(seg);
+      }
+      row.append(track);
+      list.append(row);
+    }
+    for (const u of costSpec.unreconciled_issuers || []) {
+      list.append(node("p", `${u.ticker}: omitted from 100% stack (${label(u.reason || "unreconciled")}).`, "meta"));
+    }
+    const legend = node("div", null, "trend-legend");
+    for (const [color, text] of [["#64748b", "COGS"], ["#b45309", "OpEx"], ["#1f5c3f", "Operating Income"]]) {
+      const item = node("span", null, "trend-legend-item");
+      const sw = node("span", null, "trend-swatch");
+      sw.style.background = color;
+      item.append(sw, document.createTextNode(text));
+      legend.append(item);
+    }
+    card.append(list, legend);
+    advGrid.append(card);
+  }
+  if (advGrid.childElementCount) body.append(advGrid);
+  body.append(whySlot);
+
+  section.hidden = false;
+  byId("peer-charts-title").focus({ preventScroll: true });
+}
+
+async function runPeerComparisonChart(downloadXlsx = false) {
+  if (busy) return;
+  const rawIssuers = (peerIssuersInput?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!rawIssuers.length) {
+    byId("error").textContent = "Enter at least one ticker or CIK (e.g. CSCO, PEP).";
+    byId("error").hidden = false;
+    return;
+  }
+  const kpis = (peerKpisSelect?.value || "revenue,operating_margin,gross_margin,yoy_revenue_growth")
+    .split(",").map((s) => s.trim()).filter(Boolean);
+  busy = true;
+  if (peerChartBtn) peerChartBtn.disabled = true;
+  if (peerXlsxBtn) peerXlsxBtn.disabled = true;
+  byId("error").hidden = true;
+  if (!downloadXlsx) {
+    byId("welcome").hidden = true;
+    byId("peer-charts").hidden = true;
+  }
+  status.textContent = downloadXlsx ? "Building verified Excel workbook…" : "Fetching verified SEC peer comparison…";
+  status.classList.remove("visually-hidden");
+  try {
+    const body = { issuers: rawIssuers, kpis, display_quarters: 8 };
+    if (knowledgeAsOf && knowledgeAsOf.value) body.knowledge_as_of = knowledgeAsOf.value;
+    const endpoint = downloadXlsx ? "/api/peer-grid.xlsx" : "/api/peer-grid";
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) {
+      let msg = "Peer comparison failed.";
+      try {
+        const err = await resp.json();
+        msg = err.message || err.error || msg;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    if (downloadXlsx) {
+      const url = URL.createObjectURL(await resp.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "fisco-peer-grid.xlsx";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } else {
+      const grid = await resp.json();
+      renderPeerGridCharts(grid);
+    }
+    status.textContent = "Peer comparison ready";
+    status.classList.add("visually-hidden");
+  } catch (error) {
+    status.textContent = "";
+    byId("error").textContent = error instanceof Error ? error.message : "Peer comparison failed.";
+    byId("error").hidden = false;
+  } finally {
+    busy = false;
+    if (peerChartBtn) peerChartBtn.disabled = false;
+    if (peerXlsxBtn) peerXlsxBtn.disabled = false;
+  }
+}
+
+peerChartBtn?.addEventListener("click", () => runPeerComparisonChart(false));
+peerXlsxBtn?.addEventListener("click", () => runPeerComparisonChart(true));
+
+// Live SEC Analysis Studio tab switcher
+const studioTabs = [...document.querySelectorAll("[data-studio-tab]")];
+function selectStudioTab(name) {
+  for (const btn of studioTabs) {
+    const active = btn.dataset.studioTab === name;
+    btn.setAttribute("aria-selected", String(active));
+    const pane = byId(`studio-pane-${btn.dataset.studioTab}`);
+    if (pane) pane.hidden = !active;
+  }
+}
+studioTabs.forEach((btn) => btn.addEventListener("click", () => selectStudioTab(btn.dataset.studioTab)));
+
+function showStudioOutput(title, badgeList, contentNodes) {
+  const section = byId("studio-output");
+  const titleEl = byId("studio-output-title");
+  const badgesEl = byId("studio-output-badges");
+  const bodyEl = byId("studio-output-body");
+  if (!section || !bodyEl) return;
+  titleEl.textContent = title;
+  badgesEl.replaceChildren(...badgeList);
+  bodyEl.replaceChildren(...contentNodes);
+  section.hidden = false;
+  titleEl.focus({ preventScroll: true });
+}
+
+function renderScenarioAndHeatmap(payload) {
+  const sc = payload.scenario;
+  const sens = payload.sensitivity;
+  lastScenario = sc;
+  const nodes = [];
+
+  const kpis = node("div", null, "scenario-kpis");
+  const cards = [
+    ["Base revenue", sc.base_revenue_display],
+    ["Base operating income", sc.base_operating_income_display],
+    ["Base operating margin", sc.base_operating_margin_display],
+    ["Projected revenue", sc.projected_revenue_display],
+    ["Projected operating income", sc.projected_operating_income_display],
+    ["Projected margin", `${sc.projected_operating_margin_display} (${sc.margin_delta_bp >= 0 ? "+" : ""}${sc.margin_delta_bp} bp)`],
+  ];
+  for (const [lbl, val] of cards) {
+    const c = node("div", null, "scenario-kpi");
+    c.append(node("span", lbl, "meta"), node("strong", val || "—"));
+    kpis.append(c);
+  }
+  nodes.push(kpis);
+  if (sc.formula) nodes.push(node("p", `Formula: ${sc.formula}`, "meta"));
+  if (sc.base_filing_id) {
+    nodes.push(node("p", `Cited base filing: ${sc.issuer} · ${sc.base_period} · ${sc.base_filing_id} (${sc.currency})`, "meta"));
+  }
+
+  // 5x5 Sensitivity Heatmap
+  if (sens && Array.isArray(sens.matrix) && sens.matrix.length) {
+    nodes.push(node("h3", "5×5 Operating-Margin Sensitivity Heatmap (Revenue growth × Cost growth)"));
+    const wrap = node("div", null, "table-wrap");
+    const tbl = node("table", null, "heatmap-table");
+    const thead = tbl.createTHead();
+    const hr = thead.insertRow();
+    hr.append(node("th", "Cost \\ Rev"));
+    for (const rLbl of sens.revenue_growth_labels || []) hr.append(node("th", `Rev ${rLbl}`));
+    const tbody = tbl.createTBody();
+    const allBps = sens.matrix.flat().map((c) => Math.abs(Number(c.margin_delta_bp) || 0));
+    const maxAbsBp = Math.max(50, ...allBps);
+
+    sens.matrix.forEach((rowCells, rIdx) => {
+      const tr = tbody.insertRow();
+      tr.append(node("th", `Cost ${(sens.cost_growth_labels || [])[rIdx] || ""}`));
+      for (const cell of rowCells) {
+        const bp = Number(cell.margin_delta_bp) || 0;
+        const intensity = Math.min(1, Math.abs(bp) / maxAbsBp);
+        const bg = bp >= 0
+          ? `rgba(31, 92, 63, ${(0.08 + intensity * 0.34).toFixed(2)})`
+          : `rgba(180, 67, 50, ${(0.08 + intensity * 0.34).toFixed(2)})`;
+        const td = node("td", null, `hm-cell${cell.is_center ? " hm-center" : ""}`);
+        td.style.background = bg;
+        td.append(
+          document.createTextNode(cell.projected_operating_margin_display || "—"),
+          node("small", `${bp >= 0 ? "+" : ""}${bp} bp`),
+        );
+        tr.append(td);
+      }
+    });
+    wrap.append(tbl);
+    nodes.push(wrap);
+  }
+
+  const briefBtn = node("button", "Executive One-Pager", "chip-btn");
+  briefBtn.type = "button";
+  briefBtn.addEventListener("click", exportExecutiveOnePager);
+  showStudioOutput(
+    `Scenario & Sensitivity — ${sc.issuer} (${sc.base_period})`,
+    [
+      badge("User scenario", "good"),
+      badge(`${sc.margin_delta_bp >= 0 ? "+" : ""}${sc.margin_delta_bp} bp`, sc.margin_delta_bp >= 0 ? "good" : "warn"),
+      briefBtn,
+    ],
+    nodes,
+  );
+}
+
+async function runScenarioTool(downloadXlsx = false) {
+  if (busy) return;
+  const issuer = (byId("scenario-issuer")?.value || "").trim();
+  if (!issuer) {
+    byId("error").textContent = "Enter a ticker or CIK for scenario modeling.";
+    byId("error").hidden = false;
+    return;
+  }
+  const revPct = Number(byId("scenario-rev-growth")?.value ?? 8);
+  const costPct = Number(byId("scenario-cost-growth")?.value ?? 5);
+  busy = true;
+  byId("error").hidden = true;
+  status.textContent = downloadXlsx ? "Exporting scenario workbook…" : "Computing exact-Decimal scenario & 5×5 heatmap…";
+  status.classList.remove("visually-hidden");
+  try {
+    const body = {
+      issuer,
+      revenue_growth_assumption: (revPct / 100).toFixed(4),
+      operating_cost_growth_assumption: (costPct / 100).toFixed(4),
+    };
+    if (knowledgeAsOf?.value) body.knowledge_as_of = knowledgeAsOf.value;
+    const resp = await fetch(downloadXlsx ? "/api/scenarios.xlsx" : "/api/scenarios", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) {
+      let msg = "Scenario calculation failed.";
+      try { msg = (await resp.json()).message || msg; } catch { /* ignore */ }
+      throw new Error(msg);
+    }
+    if (downloadXlsx) {
+      const url = URL.createObjectURL(await resp.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `fisco-scenario-${issuer.toLowerCase()}.xlsx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } else {
+      byId("welcome").hidden = true;
+      renderScenarioAndHeatmap(await resp.json());
+    }
+    status.textContent = "Scenario ready";
+    status.classList.add("visually-hidden");
+  } catch (err) {
+    status.textContent = "";
+    byId("error").textContent = err instanceof Error ? err.message : "Scenario failed.";
+    byId("error").hidden = false;
+  } finally {
+    busy = false;
+  }
+}
+
+byId("scenario-run-btn")?.addEventListener("click", () => runScenarioTool(false));
+byId("scenario-xlsx-btn")?.addEventListener("click", () => runScenarioTool(true));
+
+function renderForecastFanChart(fc) {
+  const nodes = [];
+  const hist = (fc.historical_yoy || []).slice(-12);
+  const isOk = fc.status === "FORECAST_READY" || fc.status === "OK";
+  if (!isOk) {
+    nodes.push(node("p", fc.reason || "Insufficient comparable quarterly history to issue a validated 80% forecast.", "muted"));
+  } else {
+    const pt = Number(fc.point_estimate_yoy) * 100;
+    const lo = Number(fc.interval_80?.lower_yoy) * 100;
+    const hi = Number(fc.interval_80?.upper_yoy) * 100;
+    const bSame = fc.baselines?.seasonal_yoy_baseline?.value_yoy != null ? Number(fc.baselines.seasonal_yoy_baseline.value_yoy) * 100 : null;
+    const bCont = fc.baselines?.latest_yoy_baseline?.value_yoy != null ? Number(fc.baselines.latest_yoy_baseline.value_yoy) * 100 : null;
+    const guid = fc.management_guidance?.value_yoy != null ? Number(fc.management_guidance.value_yoy) * 100 : null;
+    const scen = fc.analyst_scenario?.value_yoy != null ? Number(fc.analyst_scenario.value_yoy) * 100 : null;
+
+    const kpis = node("div", null, "scenario-kpis");
+    const summaryCards = [
+      ["Target quarter", fc.target_quarter || "Next Q"],
+      ["Model estimate (YoY)", `${pt.toFixed(1)}%`],
+      ["80% Prediction Interval", `${lo.toFixed(1)}% to ${hi.toFixed(1)}%`],
+      ["Continuation baseline", bCont != null ? `${bCont.toFixed(1)}%` : "—"],
+      ["Same-Q last year", bSame != null ? `${bSame.toFixed(1)}%` : "—"],
+    ];
+    if (guid != null) summaryCards.push(["Management guidance", `${guid.toFixed(1)}%`]);
+    if (scen != null) summaryCards.push(["Analyst scenario", `${scen.toFixed(1)}%`]);
+    for (const [k, v] of summaryCards) {
+      const c = node("div", null, "scenario-kpi");
+      c.append(node("span", k, "meta"), node("strong", v));
+      kpis.append(c);
+    }
+    nodes.push(kpis);
+
+    // SVG Fan Chart
+    const allY = [...hist.map((h) => h.yoy_growth * 100), pt, lo, hi];
+    if (guid != null) allY.push(guid);
+    if (scen != null) allY.push(scen);
+    if (bSame != null) allY.push(bSame);
+    const minY = Math.min(...allY) - 3;
+    const maxY = Math.max(...allY) + 3;
+    const spanY = Math.max(1, maxY - minY);
+    const W = 560;
+    const H = 225;
+    const padX = 44;
+    const padY = 22;
+    const totalPts = hist.length + 1;
+    const xAt = (idx) => totalPts <= 1 ? W / 2 : padX + (idx * (W - 2 * padX)) / (totalPts - 1);
+    const yAt = (v) => H - padY - ((v - minY) * (H - 2 * padY)) / spanY;
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.setAttribute("class", "fan-svg");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", `${fc.issuer} 80% revenue growth forecast fan chart`);
+
+    for (const tickVal of [maxY, (maxY + minY) / 2, minY]) {
+      const y = yAt(tickVal);
+      const gl = document.createElementNS(svgNS, "line");
+      gl.setAttribute("x1", String(padX));
+      gl.setAttribute("x2", String(W - padX));
+      gl.setAttribute("y1", y.toFixed(1));
+      gl.setAttribute("y2", y.toFixed(1));
+      gl.setAttribute("stroke", "#e2eae4");
+      svg.append(gl);
+      const t = document.createElementNS(svgNS, "text");
+      t.setAttribute("x", "2");
+      t.setAttribute("y", (y + 3).toFixed(1));
+      t.setAttribute("class", "trend-axis-label");
+      t.textContent = `${tickVal.toFixed(0)}%`;
+      svg.append(t);
+    }
+
+    // Historical line
+    if (hist.length) {
+      const d = hist.map((h, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)},${yAt(h.yoy_growth * 100).toFixed(1)}`).join(" ");
+      const p = document.createElementNS(svgNS, "path");
+      p.setAttribute("d", d);
+      p.setAttribute("fill", "none");
+      p.setAttribute("stroke", "#1d5b82");
+      p.setAttribute("stroke-width", "2.4");
+      svg.append(p);
+
+      // Shaded 80% fan polygon from last actual to target
+      const lastIdx = hist.length - 1;
+      const lastX = xAt(lastIdx);
+      const lastY = yAt(hist[lastIdx].yoy_growth * 100);
+      const fcX = xAt(hist.length);
+      const poly = document.createElementNS(svgNS, "polygon");
+      poly.setAttribute(
+        "points",
+        `${lastX.toFixed(1)},${lastY.toFixed(1)} ${fcX.toFixed(1)},${yAt(hi).toFixed(1)} ${fcX.toFixed(1)},${yAt(lo).toFixed(1)}`,
+      );
+      poly.setAttribute("fill", "rgba(31, 92, 63, 0.22)");
+      poly.setAttribute("stroke", "rgba(31, 92, 63, 0.45)");
+      poly.setAttribute("stroke-width", "1");
+      svg.append(poly);
+
+      // Dashed line to point forecast
+      const fcLine = document.createElementNS(svgNS, "line");
+      fcLine.setAttribute("x1", lastX.toFixed(1));
+      fcLine.setAttribute("y1", lastY.toFixed(1));
+      fcLine.setAttribute("x2", fcX.toFixed(1));
+      fcLine.setAttribute("y2", yAt(pt).toFixed(1));
+      fcLine.setAttribute("stroke", "#1f5c3f");
+      fcLine.setAttribute("stroke-width", "2.2");
+      fcLine.setAttribute("stroke-dasharray", "5 3");
+      svg.append(fcLine);
+
+      hist.forEach((h, i) => {
+        const dot = document.createElementNS(svgNS, "circle");
+        dot.setAttribute("cx", xAt(i).toFixed(1));
+        dot.setAttribute("cy", yAt(h.yoy_growth * 100).toFixed(1));
+        dot.setAttribute("r", "3.5");
+        dot.setAttribute("fill", "#1d5b82");
+        const tip = document.createElementNS(svgNS, "title");
+        tip.textContent = `${h.fiscal_period}: ${(h.yoy_growth * 100).toFixed(1)}% YoY (${h.filing_id || ""})`;
+        dot.append(tip);
+        svg.append(dot);
+      });
+    }
+
+    // Forecast point & overlay markers at x = hist.length
+    const fx = xAt(hist.length);
+    const fcDot = document.createElementNS(svgNS, "circle");
+    fcDot.setAttribute("cx", fx.toFixed(1));
+    fcDot.setAttribute("cy", yAt(pt).toFixed(1));
+    fcDot.setAttribute("r", "5.5");
+    fcDot.setAttribute("fill", "#1f5c3f");
+    const fcTip = document.createElementNS(svgNS, "title");
+    fcTip.textContent = `Model estimate (${fc.target_quarter}): ${pt.toFixed(1)}% [80% PI: ${lo.toFixed(1)}% .. ${hi.toFixed(1)}%]`;
+    fcDot.append(fcTip);
+    svg.append(fcDot);
+
+    if (guid != null) {
+      const gy = yAt(guid);
+      const diam = document.createElementNS(svgNS, "polygon");
+      diam.setAttribute("points", `${fx},${gy - 6} ${fx + 6},${gy} ${fx},${gy + 6} ${fx - 6},${gy}`);
+      diam.setAttribute("fill", "#b45309");
+      const tip = document.createElementNS(svgNS, "title");
+      tip.textContent = `Management guidance: ${guid.toFixed(1)}% YoY`;
+      diam.append(tip);
+      svg.append(diam);
+    }
+    if (scen != null) {
+      const syVal = yAt(scen);
+      const sq = document.createElementNS(svgNS, "rect");
+      sq.setAttribute("x", (fx - 5).toFixed(1));
+      sq.setAttribute("y", (syVal - 5).toFixed(1));
+      sq.setAttribute("width", "10");
+      sq.setAttribute("height", "10");
+      sq.setAttribute("fill", "#6d28d9");
+      const tip = document.createElementNS(svgNS, "title");
+      tip.textContent = `Analyst scenario: ${scen.toFixed(1)}% YoY`;
+      sq.append(tip);
+      svg.append(sq);
+    }
+
+    // X labels
+    const xLbls = [
+      [0, hist[0]?.fiscal_period || ""],
+      [hist.length, fc.target_quarter || "Next Q"],
+    ];
+    for (const [idx, txt] of xLbls) {
+      if (!txt) continue;
+      const el = document.createElementNS(svgNS, "text");
+      el.setAttribute("x", xAt(idx).toFixed(1));
+      el.setAttribute("y", String(H - 3));
+      el.setAttribute("text-anchor", idx === 0 ? "start" : "end");
+      el.setAttribute("class", "trend-axis-label");
+      el.textContent = txt;
+      svg.append(el);
+    }
+
+    const card = node("article", null, "comp-chart-card");
+    const legend = node("div", null, "trend-legend");
+    const legItems = [
+      ["#1d5b82", "Historical YoY"],
+      ["#1f5c3f", "Model estimate + 80% band"],
+    ];
+    if (guid != null) legItems.push(["#b45309", "Management guidance"]);
+    if (scen != null) legItems.push(["#6d28d9", "Analyst scenario"]);
+    for (const [col, txt] of legItems) {
+      const it = node("span", null, "trend-legend-item");
+      const sw = node("span", null, "trend-swatch");
+      sw.style.background = col;
+      it.append(sw, document.createTextNode(txt));
+      legend.append(it);
+    }
+    card.append(svg, legend);
+    nodes.push(card);
+    nodes.push(node("p", `Model: ${fc.model_version} · Cutoff: ${fc.publication_cutoff} · Cited inputs: ${(fc.cited_inputs || []).length} SEC quarters`, "meta"));
+  }
+
+  showStudioOutput(
+    `80% Revenue Growth Forecast — ${fc.issuer || ""}`,
+    [
+      badge(isOk ? "Model forecast" : label(fc.status || "ABSTAIN"), isOk ? "good" : "warn"),
+      badge(`Cutoff ${fc.publication_cutoff || ""}`),
+    ],
+    nodes,
+  );
+}
+
+async function runForecastTool() {
+  if (busy) return;
+  const issuer = (byId("forecast-issuer")?.value || "").trim();
+  if (!issuer) {
+    byId("error").textContent = "Enter a ticker or CIK to run the 80% forecast.";
+    byId("error").hidden = false;
+    return;
+  }
+  busy = true;
+  byId("error").hidden = true;
+  status.textContent = "Backfilling SEC revenue history & computing 80% forecast…";
+  status.classList.remove("visually-hidden");
+  try {
+    const body = { issuer };
+    if (knowledgeAsOf?.value) body.knowledge_as_of = knowledgeAsOf.value;
+    const gVal = byId("forecast-guidance")?.value;
+    if (gVal !== undefined && gVal !== "") body.published_guidance_yoy = (Number(gVal) / 100).toFixed(4);
+    const sVal = byId("forecast-scenario")?.value;
+    if (sVal !== undefined && sVal !== "") body.analyst_scenario_yoy = (Number(sVal) / 100).toFixed(4);
+    const resp = await fetch("/api/forecast", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const payload = await resp.json();
+    if (!resp.ok) throw new Error(payload.message || "Forecast failed.");
+    byId("welcome").hidden = true;
+    renderForecastFanChart(payload);
+    status.textContent = "Forecast ready";
+    status.classList.add("visually-hidden");
+  } catch (err) {
+    status.textContent = "";
+    byId("error").textContent = err instanceof Error ? err.message : "Forecast failed.";
+    byId("error").hidden = false;
+  } finally {
+    busy = false;
+  }
+}
+
+byId("forecast-run-btn")?.addEventListener("click", runForecastTool);
+
+// Group 3: Filing Redline / Diff
+function renderFilingDiff(diff) {
+  const nodes = [];
+  const lf = diff.left_filing || {};
+  const rf = diff.right_filing || {};
+
+  const headCards = node("div", null, "scenario-kpis");
+  for (const [roleLbl, f] of [["Prior / Left filing", lf], ["Current / Right filing", rf]]) {
+    const c = node("div", null, "scenario-kpi");
+    c.append(
+      node("span", roleLbl, "meta"),
+      node("strong", `${f.form || ""} · ${f.report_date || f.filing_date || ""}`),
+      node("span", `Accession ${f.accession || ""}`, "meta"),
+    );
+    const link = externalLink(f.official_url, "Open SEC filing ↗");
+    if (link) c.append(link);
+    headCards.append(c);
+  }
+  nodes.push(headCards);
+
+  if (diff.numeric_diffs?.length) {
+    nodes.push(node("h3", "Numeric changes"));
+    const wrap = node("div", null, "table-wrap");
+    const tbl = node("table");
+    const hr = tbl.createTHead().insertRow();
+    for (const h of ["Metric", "Prior", "Current", "Delta", "% Change"]) hr.append(node("th", h));
+    const tbody = tbl.createTBody();
+    for (const row of diff.numeric_diffs) {
+      const tr = tbody.insertRow();
+      tr.append(
+        node("td", label(row.metric_id)),
+        node("td", row.left_display || row.left_value),
+        node("td", row.right_display || row.right_value),
+        node("td", row.delta_display || row.delta),
+        node("td", row.pct_change || "—"),
+      );
+    }
+    wrap.append(tbl);
+    nodes.push(wrap);
+  }
+
+  const nd = diff.narrative_diff || {};
+  nodes.push(node("h3", "MD&A & Risk Factors redline"));
+  const list = node("div", null, "diff-list");
+  for (const m of nd.modified || []) {
+    const blk = node("article", null, "diff-block diff-modified");
+    blk.append(
+      node("strong", `Modified · ${m.section || "Narrative"} (${Math.round((m.similarity || 0) * 100)}% match)`),
+      node("span", `- ${m.before}`, "diff-before"),
+      node("span", `+ ${m.after}`, "diff-after"),
+    );
+    list.append(blk);
+  }
+  for (const a of nd.added || []) {
+    const blk = node("article", null, "diff-block diff-added");
+    blk.append(node("strong", `Added · ${a.section || "Narrative"}`), node("p", `+ ${a.text}`));
+    list.append(blk);
+  }
+  for (const r of nd.removed || []) {
+    const blk = node("article", null, "diff-block diff-removed");
+    blk.append(node("strong", `Removed · ${r.section || "Narrative"}`), node("p", `- ${r.text}`));
+    list.append(blk);
+  }
+  if (!list.childElementCount) {
+    list.append(node("p", "No material narrative changes detected in MD&A or Risk Factors.", "muted"));
+  }
+  nodes.push(list);
+
+  showStudioOutput(
+    `Filing Redline / Diff — ${diff.issuer || ""}`,
+    [
+      badge(`+${nd.added_count || 0} added`, "good"),
+      badge(`-${nd.removed_count || 0} removed`, "warn"),
+      badge(`~${nd.modified_count || 0} modified`),
+    ],
+    nodes,
+  );
+}
+
+async function runFilingDiffTool() {
+  if (busy) return;
+  const issuer = (byId("diff-issuer")?.value || "").trim();
+  if (!issuer) {
+    byId("error").textContent = "Enter a ticker or CIK to compare SEC filings.";
+    byId("error").hidden = false;
+    return;
+  }
+  busy = true;
+  byId("error").hidden = true;
+  status.textContent = "Comparing SEC filings (numbers + MD&A / Risk Factors redline)…";
+  status.classList.remove("visually-hidden");
+  try {
+    const body = { issuer };
+    const lAcc = (byId("diff-left-acc")?.value || "").trim();
+    const rAcc = (byId("diff-right-acc")?.value || "").trim();
+    if (lAcc) body.left_accession = lAcc;
+    if (rAcc) body.right_accession = rAcc;
+    if (knowledgeAsOf?.value) body.knowledge_as_of = knowledgeAsOf.value;
+    const resp = await fetch("/api/filing-diff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const payload = await resp.json();
+    if (!resp.ok) throw new Error(payload.message || "Filing diff failed.");
+    byId("welcome").hidden = true;
+    renderFilingDiff(payload);
+    status.textContent = "Filing diff ready";
+    status.classList.add("visually-hidden");
+  } catch (err) {
+    status.textContent = "";
+    byId("error").textContent = err instanceof Error ? err.message : "Filing diff failed.";
+    byId("error").hidden = false;
+  } finally {
+    busy = false;
+  }
+}
+
+byId("diff-run-btn")?.addEventListener("click", runFilingDiffTool);
+
+// Group 3: KPI Threshold Alerts
+function renderAlertRulesList() {
+  const wrap = byId("alert-rules-list");
+  if (!wrap) return;
+  wrap.replaceChildren();
+  alertRules.forEach((rule, idx) => {
+    const unitTxt = rule.threshold_unit === "percent" ? "%" : (rule.threshold_unit === "ratio" ? "x" : ` ${rule.threshold_unit || ""}`);
+    const chip = node("button", `${rule.ticker} · ${label(rule.metric_id)} ${rule.operator} ${rule.threshold}${unitTxt} ×`, "chip-btn");
+    chip.type = "button";
+    chip.title = "Click to remove rule";
+    chip.addEventListener("click", () => {
+      alertRules.splice(idx, 1);
+      renderAlertRulesList();
+    });
+    wrap.append(chip);
+  });
+}
+
+byId("alert-add-btn")?.addEventListener("click", () => {
+  const metric_id = byId("alert-metric")?.value || "operating_margin";
+  const operator = byId("alert-operator")?.value || "<";
+  const threshold = Number(byId("alert-threshold")?.value ?? 20);
+  const threshold_unit = byId("alert-unit")?.value || "percent";
+  if (!Number.isFinite(threshold)) return;
+  alertRules.push({ ticker: "*", metric_id, operator, threshold, threshold_unit });
+  renderAlertRulesList();
+});
+
+async function runAlertRulesEval() {
+  if (busy) return;
+  const issuers = (byId("alert-issuers")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!issuers.length || !alertRules.length) {
+    byId("error").textContent = "Provide at least one ticker and one threshold alert rule.";
+    byId("error").hidden = false;
+    return;
+  }
+  busy = true;
+  byId("error").hidden = true;
+  status.textContent = "Evaluating KPI threshold rules against live SEC filings…";
+  status.classList.remove("visually-hidden");
+  try {
+    const body = { issuers, rules: alertRules };
+    if (knowledgeAsOf?.value) body.knowledge_as_of = knowledgeAsOf.value;
+    const resp = await fetch("/api/alerts/rules/evaluate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const payload = await resp.json();
+    if (!resp.ok) throw new Error(payload.message || "Alert evaluation failed.");
+    byId("welcome").hidden = true;
+    const nodes = [];
+    const alerts = payload.alerts || [];
+    if (!alerts.length) {
+      nodes.push(node("p", `No threshold alerts triggered across ${issuers.join(", ")} (${payload.evaluated_rules} rule(s) checked).`, "muted"));
+    } else {
+      const list = node("div", null, "entry-list");
+      for (const al of alerts) {
+        const card = node("article", null, "alert-card");
+        card.append(
+          node("strong", `${al.ticker} · ${label(al.metric_id)} (${al.fiscal_period || ""}): ${al.observed_display} ${al.operator} ${al.threshold_display}`),
+          node("p", `${al.company} · Accession ${al.source_accession || "SEC"} · SHA ${String(al.content_sha256 || "").slice(0, 14)}`, "meta"),
+        );
+        const link = externalLink(al.official_url, "Open SEC filing ↗");
+        if (link) card.append(link);
+        list.append(card);
+      }
+      nodes.push(list);
+    }
+    showStudioOutput(
+      `KPI Threshold Alerts — ${issuers.join(", ")}`,
+      [
+        badge(`${alerts.length} triggered`, alerts.length ? "warn" : "good"),
+        badge(`${payload.evaluated_rules} rule(s)`),
+        badge(`Cutoff ${payload.knowledge_as_of || ""}`),
+      ],
+      nodes,
+    );
+    status.textContent = "Alerts evaluated";
+    status.classList.add("visually-hidden");
+  } catch (err) {
+    status.textContent = "";
+    byId("error").textContent = err instanceof Error ? err.message : "Alert evaluation failed.";
+    byId("error").hidden = false;
+  } finally {
+    busy = false;
+  }
+}
+
+byId("alert-eval-btn")?.addEventListener("click", runAlertRulesEval);
+
 function renderSources(result) {
   const panel = byId("sources");
   if (!result.sources.length) {
@@ -284,6 +2092,7 @@ function renderSources(result) {
       item.append(node("p", [source.tag, source.start, source.end, source.filed && `Filed ${source.filed}`].filter(Boolean).join(" · "), "meta"));
     }
     const links = node("div", null, "reference-row");
+    links.append(linkButton("Inspect inline", () => openEvidenceDrawer(source)));
     for (const link of [localFilingLink(source.local_url, "Open cited PDF page"),
       localFilingLink(source.unit_source_url, `Units declaration · page ${source.unit_source_page}`)]) {
       if (link) links.append(link);
@@ -414,6 +2223,8 @@ function renderTrace(result, progress) {
 }
 
 function render(result, progress) {
+  lastResult = result;
+  lastResearchContext = extractResearchContext(lastQuestion, result);
   const sources = new Map(result.sources.map((source) => [source.id, source]));
   for (const tab of tabs) byId(tab.getAttribute("aria-controls")).replaceChildren();
   byId("result-status").replaceChildren(badge(...dispositions[result.status]));
@@ -642,6 +2453,7 @@ async function runComparison() {
 compareBtn.addEventListener("click", runComparison);
 
 function renderMarginBridge(payload) {
+  lastMarginBridge = payload;
   const section = byId("margin-bridge");
   section.querySelector(".margin-workbook-download")?.remove();
   const badges = byId("bridge-badges");
@@ -955,6 +2767,8 @@ async function loadWorkspace() {
   }
 }
 loadWorkspace();
+renderHistory();
+renderAlertRulesList();
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -990,7 +2804,9 @@ form.addEventListener("submit", async (event) => {
       body: JSON.stringify(payload),
     });
     const result = await readResearch(response, progress);
+    lastQuestion = question.value.trim();
     render(result, progress);
+    saveHistoryEntry(lastQuestion, result);
     status.textContent = dispositions[result.status][0];
     status.classList.add("visually-hidden");
   } catch (error) {

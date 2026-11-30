@@ -12,6 +12,17 @@ header, main { padding-inline: max(1rem, calc((100vw - 80rem) / 2)); }
 header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; background: #102b3e; color: #f9fcff; padding-block: .8rem; }
 header a { color: #c7f0ff; }
 header span { margin-inline-start: .6rem; }
+.header-actions { display: flex; align-items: center; gap: .75rem; }
+.lang-switch { display: inline-flex; align-items: center; gap: .35rem; font-weight: 500; font-size: .9rem; }
+.lang-switch select { min-height: 1.9rem; background: #193e58; color: #f9fcff; border-color: #4b738f; }
+.trends-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1rem; margin-top: .75rem; }
+.trend-card { border: 1px solid #d5e1e9; border-radius: .5rem; padding: .85rem; background: #fbfdff; }
+.trend-svg { width: 100%; height: 180px; display: block; overflow: visible; }
+.trend-legend { display: flex; flex-wrap: wrap; gap: .6rem; font-size: .85rem; margin-top: .4rem; color: #314b5e; }
+.trend-point { cursor: pointer; }
+.scenario-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .6rem; margin-top: .5rem; }
+.scenario-kpi { border: 1px solid #d5e1e9; border-radius: .45rem; padding: .6rem .75rem; background: #f8fbfd; }
+.scenario-kpi strong { display: block; font-size: 1.05rem; color: #102b3e; }
 main { padding-block: 1rem 3rem; }
 h1, h2, h3 { line-height: 1.2; margin: 0 0 .9rem; }
 section { padding: 1.2rem; border: 1px solid #cdd8e2; border-radius: .6rem; background: white; margin-block: 1rem; }

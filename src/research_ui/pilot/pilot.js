@@ -8,6 +8,51 @@ let base;
 let permissions;
 let watchlists = [];
 let currentExplanation = null;
+let lastScenarioInput = null;
+
+const I18N = {
+  en: {
+    subtitle: "Peer research",
+    language: "Language",
+    trendsTitle: "Quarterly peer trends",
+    scenarioTitle: "Editable operating-margin scenario",
+    issuer: "Issuer",
+    revGrowth: "Revenue growth (%)",
+    costGrowth: "Operating cost growth (%)",
+    runScenario: "Model scenario",
+    exportScenario: "Export scenario Excel",
+    alertsTitle: "Filing and approval alerts",
+    timelineTitle: "Filing-event timeline",
+    medianLabel: "Comparable-peer median",
+    medianSuppressed: "Peer median suppressed",
+    whyThisNumber: "Why this number?",
+  },
+  vi: {
+    subtitle: "Phân tích doanh nghiệp cùng ngành",
+    language: "Ngôn ngữ",
+    trendsTitle: "Xu hướng quý nhóm doanh nghiệp",
+    scenarioTitle: "Kịch bản biên lợi nhuận hoạt động",
+    issuer: "Doanh nghiệp",
+    revGrowth: "Tăng trưởng doanh thu (%)",
+    costGrowth: "Tăng trưởng chi phí hoạt động (%)",
+    runScenario: "Chạy kịch bản",
+    exportScenario: "Xuất Excel kịch bản",
+    alertsTitle: "Cảnh báo hồ sơ & phê duyệt",
+    timelineTitle: "Dòng thời gian sự kiện công bố",
+    medianLabel: "Trung vị nhóm so sánh",
+    medianSuppressed: "Ẩn trung vị nhóm",
+    whyThisNumber: "Vì sao ra số này?",
+  },
+};
+
+function applyLanguage(lang) {
+  const dict = I18N[lang] || I18N.en;
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const key = el.getAttribute("data-i18n");
+    if (dict[key]) el.textContent = dict[key];
+  });
+}
 
 async function api(path, { body, method = body === undefined ? "GET" : "POST" } = {}) {
   const options = { method, credentials: "same-origin" };
@@ -86,8 +131,13 @@ function updateIssuerOptions() {
   byId("grid-export").hidden = true;
   byId("grid").replaceChildren();
   byId("explanation").replaceChildren();
+  byId("trends-wrap").hidden = true;
+  byId("trends-chart").replaceChildren();
+  byId("scenario-output").replaceChildren();
+  byId("scenario-export").hidden = true;
   const selected = watchlists.find((wl) => wl.watchlist_id === byId("watchlist").value);
   selectOptions(byId("explain").elements.issuer, selected?.issuers || [], "ticker", "company");
+  selectOptions(byId("scenario-form").elements.issuer, selected?.issuers || [], "ticker", "company");
 }
 
 async function loadLists() {
@@ -132,6 +182,35 @@ function openSource(row) {
 function showGrid(result) {
   const [out, body] = table(["Issuer", "Fiscal period", "KPI", "Result", "Evidence"]);
   const sources = new Map(result.sources.map((s) => [s.id, s]));
+  const lang = byId("lang-select")?.value || "en";
+  const dict = I18N[lang] || I18N.en;
+  const whyBox = node("div");
+  whyBox.className = "why-number-panel";
+  const showWhy = (rec) => {
+    if (!rec) return;
+    whyBox.replaceChildren();
+    whyBox.append(node("h4", `${dict.whyThisNumber} — ${rec.ticker || ""} ${rec.metric_id || ""} (${rec.fiscal_period || ""})`));
+    const defText = lang === "vi" ? (rec.definition_vi || rec.definition_en) : (rec.definition_en || rec.definition_vi);
+    if (defText) whyBox.append(node("p", defText));
+    const meta = [
+      rec.formula_expression ? `Formula: ${rec.formula_expression}` : null,
+      rec.formula_version ? `v=${rec.formula_version}` : null,
+      rec.formula_variant ? `variant=${rec.formula_variant}` : null,
+      rec.filing_date ? `filed=${rec.filing_date}` : null,
+      lang === "vi" ? rec.original_vs_revised_vi : rec.original_vs_revised_en,
+    ].filter(Boolean).join(" · ");
+    if (meta) whyBox.append(node("p", meta));
+    if ((rec.operands || []).length) {
+      const ul = node("ul");
+      for (const op of rec.operands) {
+        const li = node("li", `${op.metric_id || ""}: ${op.value || ""} ${op.unit || ""} (${op.period_end || ""}) · ${op.form || ""} ${op.accession || ""} `);
+        if (op.url) li.append(openSource(op));
+        ul.append(li);
+      }
+      whyBox.append(ul);
+    }
+  };
+  const whyMap = result.chart_spec?.why_this_number || {};
   for (const cell of result.cells) {
     const row = body.insertRow();
     [
@@ -143,6 +222,12 @@ function showGrid(result) {
     const actions = row.insertCell();
     for (const id of cell.source_ids || []) {
       if (sources.has(id)) actions.append(openSource(sources.get(id)), document.createElement("br"));
+    }
+    if (cell.status === "verified" && whyMap[cell.cell_id]) {
+      const whyBtn = node("button", dict.whyThisNumber);
+      whyBtn.type = "button";
+      whyBtn.addEventListener("click", () => showWhy(whyMap[cell.cell_id]));
+      actions.append(whyBtn, document.createTextNode(" "));
     }
     if (has("grid:run") && cell.status === "verified" && ["gross_margin", "operating_margin"].includes(cell.metric_id)) {
       const shortcut = node("button", "Explain change");
@@ -159,9 +244,168 @@ function showGrid(result) {
       actions.append(shortcut);
     }
   }
-  byId("grid").replaceChildren(out);
+  byId("grid").replaceChildren(out, whyBox);
   byId("grid-export").href = `${selectedWatch()}/grid.xlsx?knowledge_as_of=${encodeURIComponent(cutoff())}`;
   byId("grid-export").hidden = false;
+  loadTrends().catch(() => {});
+  loadTimeline().catch(() => {});
+}
+
+async function loadTrends() {
+  const trends = await api(`${selectedWatch()}/trends?knowledge_as_of=${encodeURIComponent(cutoff())}`);
+  const wrap = byId("trends-wrap");
+  const container = byId("trends-chart");
+  container.replaceChildren();
+  const periods = trends.periods || [];
+  if (!periods.length) {
+    wrap.hidden = true;
+    return;
+  }
+  const palette = ["#164e68", "#b45309", "#15803d", "#7c3aed", "#be123c"];
+  const lang = byId("lang-select")?.value || "en";
+  const dict = I18N[lang] || I18N.en;
+  const medianText = dict.medianLabel;
+  const specSource = trends.chart_spec?.trends || trends.metrics || {};
+  for (const metricId of ["yoy_revenue_growth", "operating_margin"]) {
+    const spec = specSource[metricId];
+    if (!spec) continue;
+    const card = node("div");
+    card.className = "trend-card";
+    card.append(node("strong", metricId.replaceAll("_", " ")));
+    const allVals = [];
+    for (const iss of spec.issuers || []) {
+      for (const pt of iss.points || []) if (!pt.gap && pt.value != null) allVals.push(pt.value * 100);
+    }
+    for (const m of spec.comparable_peer_median || []) {
+      if (!m.gap && !m.suppressed && m.median != null) allVals.push(m.median * 100);
+    }
+    if (!allVals.length) {
+      card.append(node("p", "No verified observations yet."));
+      container.append(card);
+      continue;
+    }
+    const minY = Math.min(...allVals) - 2;
+    const maxY = Math.max(...allVals) + 2;
+    const spanY = Math.max(1, maxY - minY);
+    const W = 420;
+    const H = 160;
+    const padX = 28;
+    const padY = 16;
+    const xAt = (idx) => periods.length <= 1 ? W / 2 : padX + (idx * (W - 2 * padX)) / (periods.length - 1);
+    const yAt = (pct) => H - padY - ((pct - minY) * (H - 2 * padY)) / spanY;
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.setAttribute("class", "trend-svg");
+    // Draw comparable-peer median dashed line (ONLY when NOT gap AND NOT suppressed!)
+    let medD = "";
+    (spec.comparable_peer_median || []).forEach((m, idx) => {
+      if (m.gap || m.suppressed || m.median == null) return;
+      const prev = idx > 0 ? spec.comparable_peer_median[idx - 1] : null;
+      const prevGap = !prev || prev.gap || prev.suppressed || prev.median == null;
+      medD += `${prevGap ? "M" : "L"}${xAt(idx).toFixed(1)},${yAt(m.median * 100).toFixed(1)} `;
+    });
+    if (medD) {
+      const medPath = document.createElementNS(svgNS, "path");
+      medPath.setAttribute("d", medD.trim());
+      medPath.setAttribute("fill", "none");
+      medPath.setAttribute("stroke", "#475569");
+      medPath.setAttribute("stroke-width", "1.8");
+      medPath.setAttribute("stroke-dasharray", "4 3");
+      svg.append(medPath);
+    }
+    const legend = node("div");
+    legend.className = "trend-legend";
+    const latestMed = [...(spec.comparable_peer_median || [])].reverse().find((m) => !m.gap && !m.suppressed && m.median != null);
+    if (latestMed) {
+      legend.append(node("span", `${medianText}: ${latestMed.display_median} (n=${latestMed.comparable_peer_count || latestMed.peer_count})`));
+    } else if (spec.median_suppressed_in_some_periods) {
+      legend.append(node("span", `${dict.medianSuppressed}: ${(spec.suppression_reasons || []).join(", ")}`));
+    }
+    (spec.issuers || []).forEach((iss, sIdx) => {
+      const color = palette[sIdx % palette.length];
+      let d = "";
+      (iss.points || []).forEach((pt, idx) => {
+        if (pt.gap || pt.value == null) return;
+        const prevGap = idx === 0 || iss.points[idx - 1].gap;
+        d += `${prevGap ? "M" : "L"}${xAt(idx).toFixed(1)},${yAt(pt.value * 100).toFixed(1)} `;
+      });
+      if (d) {
+        const path = document.createElementNS(svgNS, "path");
+        path.setAttribute("d", d.trim());
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", color);
+        path.setAttribute("stroke-width", "2.2");
+        svg.append(path);
+      }
+      (iss.points || []).forEach((pt, idx) => {
+        if (pt.gap || pt.value == null) return;
+        const circle = document.createElementNS(svgNS, "circle");
+        circle.setAttribute("cx", xAt(idx).toFixed(1));
+        circle.setAttribute("cy", yAt(pt.value * 100).toFixed(1));
+        circle.setAttribute("r", "4");
+        circle.setAttribute("fill", color);
+        circle.setAttribute("class", "trend-point");
+        const title = document.createElementNS(svgNS, "title");
+        title.textContent = `${iss.ticker} ${pt.fiscal_period}: ${pt.display_value}`;
+        circle.append(title);
+        if (pt.primary_source?.url) {
+          circle.addEventListener("click", () => {
+            const link = openSource(pt.primary_source);
+            if (link.href) window.open(link.href, "_blank", "noopener,noreferrer");
+          });
+        }
+        svg.append(circle);
+      });
+      legend.append(node("span", iss.ticker));
+    });
+    card.append(svg, legend);
+    container.append(card);
+  }
+  wrap.hidden = false;
+}
+
+async function loadTimeline() {
+  const res = await api(`${selectedWatch()}/timeline`);
+  const list = byId("timeline");
+  list.replaceChildren(
+    ...(res.events || []).map((ev) => {
+      const forms = (ev.sources || []).map((s) => s.form).filter(Boolean).join(" + ");
+      const li = node("li", `${ev.ticker || ""} · ${ev.category} · ${ev.period || ""} (${forms || ev.published_at || ""})`);
+      const firstSrc = (ev.sources || []).find((s) => s.official_url);
+      if (firstSrc) {
+        li.append(" ", openSource(firstSrc));
+      }
+      return li;
+    }),
+  );
+}
+
+function showScenario(result) {
+  const out = byId("scenario-output");
+  const cards = node("div");
+  cards.className = "scenario-summary";
+  const items = [
+    ["Base period", `${result.issuer} · ${result.base_period}`],
+    ["Base revenue (cited)", result.base_revenue_display],
+    ["Base operating margin", result.base_operating_margin_display],
+    ["Projected revenue", result.projected_revenue_display],
+    ["Projected operating margin", result.projected_operating_margin_display],
+    ["Margin delta", `${Number(result.margin_delta_bp) > 0 ? "+" : ""}${result.margin_delta_bp} bp`],
+  ];
+  for (const [label, val] of items) {
+    const box = node("div");
+    box.className = "scenario-kpi";
+    box.append(node("span", label), node("strong", String(val ?? "")));
+    cards.append(box);
+  }
+  const formulaNote = node("p", `Formula: ${result.formulas?.projected_operating_margin || ""} · ${result.formulas?.margin_delta_bp || ""}`);
+  formulaNote.className = "muted";
+  out.replaceChildren(cards, formulaNote);
+  for (const src of result.cited_starting_sources || []) {
+    out.append(openSource(src), " ");
+  }
+  byId("scenario-export").hidden = false;
 }
 
 function showExplanation(result) {
@@ -291,6 +535,34 @@ async function start() {
 
 byId("watchlist").addEventListener("change", updateIssuerOptions);
 byId("cutoff").addEventListener("change", updateIssuerOptions);
+byId("lang-select").addEventListener("change", (e) => applyLanguage(e.target.value));
+handle(byId("scenario-form"), "submit", async () => {
+  const data = Object.fromEntries(new FormData(byId("scenario-form")));
+  const body = {
+    issuer: data.issuer,
+    revenue_growth_assumption: Number(data.revenue_growth_pct) / 100,
+    operating_cost_growth_assumption: Number(data.operating_cost_growth_pct) / 100,
+    knowledge_as_of: cutoff(),
+  };
+  lastScenarioInput = body;
+  const result = await api(`${selectedWatch()}/scenarios`, { body });
+  showScenario(result);
+});
+handle(byId("scenario-export"), "click", async () => {
+  if (!lastScenarioInput) return;
+  const resp = await fetch(`${selectedWatch()}/scenarios.xlsx`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+    body: JSON.stringify(lastScenarioInput),
+  });
+  if (!resp.ok) throw new Error(`Scenario export failed (${resp.status}).`);
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement("a"), { href: url, download: "scenario.xlsx" });
+  a.click();
+  URL.revokeObjectURL(url);
+});
 handle(byId("sign-out"), "click", async () => {
   await api("/auth/logout", { method: "POST" });
   location.reload();

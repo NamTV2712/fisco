@@ -3,15 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FilingScope · Peer research</title>
+  <title>FiSco · Peer research</title>
   <link rel="stylesheet" href="/pilot/pilot.css">
   <script src="/pilot/pilot.js" defer></script>
 </head>
 <body>
   <header>
-    <div><strong>FilingScope</strong> <span>Peer research</span></div>
-    <a id="sign-in" href="/auth/login">Sign in</a>
-    <button id="sign-out" type="button" hidden>Sign out</button>
+    <div><strong>FiSco</strong> <span data-i18n="subtitle">Peer research</span></div>
+    <div class="header-actions">
+      <label class="lang-switch">
+        <span data-i18n="language">Language</span>
+        <select id="lang-select" aria-label="Interface language">
+          <option value="en">EN</option>
+          <option value="vi">VI</option>
+        </select>
+      </label>
+      <a id="sign-in" href="/auth/login">Sign in</a>
+      <button id="sign-out" type="button" hidden>Sign out</button>
+    </div>
   </header>
   <main>
     <p id="status" role="status">Checking workspace session…</p>
@@ -32,6 +41,22 @@
           <a id="grid-export" hidden>Download grid</a>
         </div>
         <div id="grid" class="table-wrap"></div>
+        <div id="trends-wrap" hidden>
+          <h3 data-i18n="trendsTitle">Quarterly peer trends</h3>
+          <div id="trends-chart" class="trends-grid"></div>
+        </div>
+      </section>
+
+      <section aria-labelledby="scenario-title" id="scenario-section">
+        <h2 id="scenario-title" data-i18n="scenarioTitle">Editable operating-margin scenario</h2>
+        <form id="scenario-form">
+          <label><span data-i18n="issuer">Issuer</span> <select name="issuer" required></select></label>
+          <label><span data-i18n="revGrowth">Revenue growth (%)</span> <input name="revenue_growth_pct" type="number" step="0.1" value="8.0" required></label>
+          <label><span data-i18n="costGrowth">Operating cost growth (%)</span> <input name="operating_cost_growth_pct" type="number" step="0.1" value="5.0" required></label>
+          <button type="submit" data-i18n="runScenario">Model scenario</button>
+          <button id="scenario-export" type="button" hidden data-i18n="exportScenario">Export scenario Excel</button>
+        </form>
+        <div id="scenario-output"></div>
       </section>
 
       <section aria-labelledby="explanation-title">
@@ -64,7 +89,11 @@
       </section>
 
       <section aria-labelledby="alerts-title">
-        <h2 id="alerts-title">Filing and approval alerts</h2>
+        <h2 id="alerts-title" data-i18n="alertsTitle">Filing and approval alerts</h2>
+        <div id="timeline-wrap">
+          <h3 data-i18n="timelineTitle">Filing-event timeline</h3>
+          <ul id="timeline"></ul>
+        </div>
         <ul id="alerts"></ul>
       </section>
     </div>
