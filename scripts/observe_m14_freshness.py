@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -84,6 +85,70 @@ def report(store: PilotStore, plan: dict, now: datetime) -> dict:
     }
 
 
+def poll_once(store: PilotStore, plan: dict, cache: Path, *, prime: bool) -> dict:
+    """Use the regular PostgreSQL worker to record one scheduled slot."""
+    from configs.settings import settings
+    from src.enterprise.pilot_worker import POLL_SECONDS, PilotWorker, _EdgarWorkerClient
+    from src.runtime.live_sec import LiveSecService
+
+    now = datetime.now(UTC)
+    start, end = utc(plan["start"]), utc(plan["end"])
+    if end - start != timedelta(days=14) or start.timestamp() % POLL_SECONDS:
+        raise ValueError("Expected a 14-day window aligned to a UTC polling slot.")
+    if now >= end:
+        return {"status": "WINDOW_ENDED"}
+    if (now < start) != prime:
+        return {"status": "WAITING_FOR_START" if now < start else "PRIME_AFTER_START"}
+    ciks = sorted({normalize_cik(cik) for cik in plan["ciks"]})
+    if not ciks:
+        raise ValueError("The frozen window must specify at least one issuer.")
+    for cik in ciks:
+        assert_issuer_not_reserved(cik=cik)
+    if "@" not in settings.sec_user_agent:
+        raise ValueError("Set SEC_USER_AGENT with a real contact email.")
+
+    workspace = plan["workspace"]
+    store.migrate(workspace)
+    with store.connection(autocommit=True) as owner:
+        lock = owner.execute("SELECT pg_try_advisory_lock(825487, 2) AS owned").fetchone()
+        if not lock or not lock["owned"]:
+            raise RuntimeError("The pilot database already has an EDGAR acquisition worker.")
+        client = _EdgarWorkerClient(settings.sec_user_agent, owner)
+        worker = PilotWorker(store, LiveSecService(root=cache, client=client), workspace)
+
+        def execute(kind: str, payload: dict, key: str) -> dict:
+            ref = store.enqueue(workspace, kind, payload, key)
+            deadline = time.monotonic() + 240
+            while time.monotonic() < deadline:
+                job = store.job(workspace, ref["job_id"])
+                if job and job["status"] in {"COMPLETED", "FAILED"}:
+                    return job
+                if not worker.run_one():
+                    time.sleep(0.5)
+            raise TimeoutError("The slot did not finish within its retry window.")
+
+        if prime and not store.watchlists(workspace):
+            watchlist = execute("watchlist", {
+                "name": "Frozen M14 observation", "issuers": ciks,
+                "actor": "m14-observation", "role": "administrator",
+            }, "m14-observation-watchlist")
+            if watchlist["status"] != "COMPLETED":
+                raise RuntimeError("Could not provision the frozen watchlist.")
+        registered = sorted({cik for watchlist in store.watchlists(workspace) for cik in watchlist["ciks"]})
+        if registered != ciks:
+            raise ValueError("The live watchlist does not match the frozen issuer cohort.")
+
+        slot = int(now.timestamp()) // POLL_SECONDS
+        key = "m14-observation-prime" if prime else f"scheduled-poll:{slot}"
+        job = execute("poll", {}, key)
+        payload = job.get("result_json") or {}
+        return {
+            "status": job["status"], "mode": "preflight" if prime else "scheduled_slot",
+            "slot": slot, "job_id": job["job_id"], "sec_requests": (job.get("trace_json") or {}).get("sec_requests"),
+            "checked_ciks": payload.get("checked_ciks", []), "error": job.get("error_text"),
+        }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
@@ -95,6 +160,11 @@ def main() -> None:
     inspect = actions.add_parser("report")
     inspect.add_argument("--window", required=True, type=Path)
     inspect.add_argument("--output", required=True, type=Path)
+    observe = actions.add_parser("poll", help="Run one scheduled poll through the PostgreSQL pilot worker")
+    observe.add_argument("--window", required=True, type=Path)
+    observe.add_argument("--output", required=True, type=Path)
+    observe.add_argument("--cache", required=True, type=Path)
+    observe.add_argument("--prime", action="store_true", help="Initialize the watchlist and verify acquisition before the window")
     args = parser.parse_args()
     now = datetime.now(UTC)
     if args.action == "freeze":
@@ -116,10 +186,16 @@ def main() -> None:
     plan = json.loads(args.window.read_bytes())
     if plan.get("schema") != "filingscope-m14-freshness-window-v1":
         parser.error("Use a frozen freshness window.")
-    result = report(PilotStore(dsn), plan, now)
+    store = PilotStore(dsn)
+    slot_result = poll_once(store, plan, args.cache, prime=args.prime) if args.action == "poll" else None
+    result = report(store, plan, datetime.now(UTC))
+    if slot_result is not None:
+        result["last_poll"] = slot_result
     result["window_sha256"] = sha256_file(args.window)
     SourceCache._atomic_write(args.output, canonical_json_bytes(result))
     print(sha256_file(args.output))
+    if slot_result and slot_result["status"] in {"FAILED", "PRIME_AFTER_START"}:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

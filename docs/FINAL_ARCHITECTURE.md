@@ -1,4 +1,4 @@
-# FilingScope — Final Product Architecture
+# FiSco · Final Product Architecture
 
 **Target:** a single-user Windows demo by December 20, 2026. Continue from the
 existing D8 runtime. PageIndex is excluded from the product path. The release

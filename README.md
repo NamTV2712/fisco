@@ -1,6 +1,12 @@
-# FilingScope — Trustworthy Financial QA & Retrieval Architecture
+# FiSco · Financial Scope
 
-FilingScope is an evidence-first SEC filing QA engine built on Python, LangGraph, pinned local embeddings (`nomic-embed-text-v1.5`), SQLite FTS5 hybrid search, optional MiniLM cross-encoder reranking, deterministic `Decimal` financial arithmetic, and claim-level release verification. It answers only when every required filing operand and citation is verified — and explains exactly why it withholds when evidence is missing, conflicted, or outside scope.
+**From Filings to Insights — Từ báo cáo tài chính đến thông tin chuyên sâu.**
+
+FiSco is an AI-powered financial analysis platform for investors and analysts. It uses Agentic RAG to retrieve SEC filings, analyze financial metrics, compare companies, examine disclosed risks, and prepare research briefs with verifiable citations. FiSco aims to reduce research time, improve accuracy, and support informed decisions.
+
+*Financial Scope* mang ý nghĩa **góc nhìn toàn diện về tài chính**. FiSco giúp nhà đầu tư và chuyên viên phân tích đi từ báo cáo gốc đến số liệu, so sánh doanh nghiệp và nhận định có thể kiểm chứng.
+
+The Python and LangGraph runtime routes requests to direct SEC fact lookup or filing research. Retrieval combines pinned `nomic-embed-text-v1.5` embeddings with scoped FTS5 full-text search and optional MiniLM cross-encoder reranking. Financial calculations use `Decimal`, and claim-level verification checks every published result against its evidence.
 
 ## Why did Cisco’s product gross margin fall 270 bp?
 
@@ -77,11 +83,15 @@ For historical milestones, SEC Inline XBRL replay (`docs/G2_SEC_INLINE_TRANSFORM
 
 ## Run the local demo (details)
 
+Clone the [FiSco repository](https://github.com/NamTV2712/fisco) into a folder named `fisco` and open PowerShell there.
+
 Set `GROQ_API_KEY` in the environment or a local `.env`, then run
 `.\demo.ps1` from PowerShell. The first run prepares the locked Python
 environment, downloads the embedding model and registered PG/Cisco FY2026
 filings, builds an immutable runtime generation, and atomically activates it
 through `.local/filingscope/active.json`. Open the URL printed by the server.
+Existing caches and pilot settings continue to use `.local/filingscope/` and
+`FILINGSCOPE_*` so previously configured workspaces can be reused.
 The answer-language selector supports automatic language matching, Vietnamese,
 and English. Groq GPT-OSS 120B handles eligible narrative writing and
 translation; structured calculations, citations and verification run in code.
@@ -237,7 +247,7 @@ $env:TRANSFORMERS_OFFLINE = '1'
 uv run --offline python -m scripts.run_local_research
 ```
 
-Open [FilingScope on localhost](http://127.0.0.1:8765).
+Open [FiSco on localhost](http://127.0.0.1:8765).
 [Artifact setup and validation](docs/LOCAL_RESEARCH.md)
 
 ## FinanceBench retrieval evaluation
@@ -291,7 +301,7 @@ python -m scripts.run_end_to_end_benchmark
 ```
 
 After approving a maximum call count and spend cap, set `GROQ_API_KEY` only in
-the local FilingScope environment and run with both limits:
+the local FiSco environment and run with both limits:
 
 ```powershell
 python -m scripts.run_end_to_end_benchmark `

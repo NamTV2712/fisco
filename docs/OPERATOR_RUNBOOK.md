@@ -1,4 +1,4 @@
-# FilingScope Windows demo operator runbook
+# FiSco Windows demo operator runbook
 
 Updated: 2026-11-23
 
@@ -19,7 +19,7 @@ publish the port through a reverse proxy or expose it to a network.
 1. Install `uv` and copy `.env.example` to `.env`.
 2. Set `GROQ_API_KEY` in `.env` or the PowerShell environment. For first-time
    SEC acquisition, also set `SEC_USER_AGENT` to a descriptive project name
-   and a real contact email, for example `FilingScope demo <you@example.com>`.
+   and a real contact email, for example `FiSco demo <you@example.com>`.
 3. Run from the project root in PowerShell:
 
    ```powershell

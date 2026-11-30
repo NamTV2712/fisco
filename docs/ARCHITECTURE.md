@@ -1,4 +1,4 @@
-# FilingScope Architecture
+# FiSco Architecture
 
 ## Current implementation (P0–P5 and M1–M9)
 

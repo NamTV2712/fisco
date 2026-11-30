@@ -1,4 +1,4 @@
-# FilingScope margin-change pilot
+# FiSco margin-change pilot
 
 An FP&A or IR analyst can open a peer grid, choose a quarter, trace the change in gross or operating margin to a filing, and export the approved explanation. The grid and its workbook share a typed calculation tree. The explanation records the contributions management quantified, qualitative drivers and any unexplained residual.
 

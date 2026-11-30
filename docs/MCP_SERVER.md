@@ -1,6 +1,6 @@
-# FilingScope Local SEC MCP Server
+# FiSco Local SEC MCP Server
 
-FilingScope exposes its unified SEC discovery and official-evidence service (`src/runtime/live_sec.py`) over **stdio** via the Model Context Protocol (MCP). External agents and the FilingScope web/CLI app share the exact same content-addressed `SourceCache`, 2 req/s rate limit, `knowledge_as_of` cutoff enforcement, and PFGC reservation guard.
+FiSco exposes its unified SEC discovery and official-evidence service (`src/runtime/live_sec.py`) over **stdio** via the Model Context Protocol (MCP). External agents and the FiSco web/CLI app share the exact same content-addressed `SourceCache`, 2 req/s rate limit, `knowledge_as_of` cutoff enforcement, and PFGC reservation guard.
 
 ## Tools
 
@@ -11,24 +11,30 @@ FilingScope exposes its unified SEC discovery and official-evidence service (`sr
 | `sec_read_evidence` | Read verified HTML evidence blocks from one official SEC accession with explicit HTML locators (`page: null`). |
 | `sec_answer_question` | Answer a point-in-time SEC financial question (single-issuer, multi-issuer comparison, explicit period or latest, or 8-K disclosure) with verified cells, fact-bound HTML/XBRL locators, source hashes, and a stable `evidence_fingerprint`. |
 | `sec_peer_grid` | Build an 8-quarter (12-quarter history) verified peer grid across 8 KPIs with standalone-quarter YTD derivation, fiscal comparability flags, and amendment policies. |
+| `sec_explain_margin_change` | Reconcile a historical margin change to quantified or qualitative management disclosures, with exact source locators. |
 
 ## Windows MCP Client Configuration (Copyable)
 
-Add this entry to your MCP client configuration (e.g., Claude Desktop, Cursor, or VS Code MCP settings):
+Use the path to your `fisco` checkout. If your MCP client does not inherit a PATH containing `uv`, use the absolute path to `uv.exe` as the command.
 
 ```json
 {
   "mcpServers": {
-    "filingscope-sec": {
-      "command": "D:\\Project\\filingscope\\.venv\\Scripts\\python.exe",
+    "fisco-sec": {
+      "command": "uv",
       "args": [
+        "--directory",
+        "D:\\Project\\fisco",
+        "run",
+        "--locked",
+        "--extra",
+        "mcp",
+        "python",
         "-m",
-        "scripts.run_sec_mcp",
-        "--live-sec-dir",
-        "D:\\Project\\filingscope\\.local\\filingscope\\live-sec"
+        "scripts.run_sec_mcp"
       ],
       "env": {
-        "SEC_USER_AGENT": "FilingScope Research your-email@example.com"
+        "SEC_USER_AGENT": "FiSco Research your-email@example.com"
       }
     }
   }

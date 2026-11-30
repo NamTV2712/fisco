@@ -11,7 +11,7 @@ Rules:
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update . --no-cluster`, then `graphify cluster-only . --no-label --no-viz --graph graphify-out/graph.json`; this refreshes the local map without semantic labeling calls.
 
-### FilingScope graph scope
+### FiSco graph scope
 
 - The local graph is built with `--code-only`; it maps code symbols and relationships, but excludes project docs, financial filings, benchmark labels, `.local/` receipts, and user-local model experiments. For architecture decisions, milestones, evaluation results, or data provenance, inspect the relevant files under `docs/` directly.
 - Treat graph edges as navigation hints. Confirm implementation details in source and tests before changing runtime behavior; Graphify can report inferred edges and the graph can lag behind code.

@@ -1,6 +1,6 @@
-# Graphify for FilingScope
+# Graphify for FiSco
 
-Graphify is installed as a local coding-agent aid. It maps Python and frontend code symbols, imports, calls, and cross-file relationships. It is not part of FilingScope's runtime, retrieval index, Windows package, or financial answer pipeline.
+Graphify maps the project's Python and frontend symbols, imports, and cross-file relationships for coding agents.
 
 The project-scoped Codex skill is under `.codex/skills/graphify/`; `AGENTS.md` tells coding agents when to query the map. The `graphifyy` CLI was installed with `uv tool` and Codex integration was registered with `graphify install --platform codex --project`. On this workstation, restart the shell after `uv tool update-shell` before using `graphify` by name.
 
@@ -34,4 +34,4 @@ graphify path answer_question ComplexityRouter --undirected --graph graphify-out
 graphify query "retrieval calls and evidence verification" --seed answer_question --context calls --context references --depth 3 --budget 1200 --graph graphify-out/graph.json
 ```
 
-Graphify's relationships are a navigation aid, not a substitute for tests or source review. Code changes still follow the normal FilingScope verification and acceptance gates.
+Use Graphify relationships to locate code, then verify the behavior in source and tests. Code changes follow the FiSco verification and acceptance gates.

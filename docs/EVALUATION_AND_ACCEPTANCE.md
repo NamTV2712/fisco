@@ -1,4 +1,4 @@
-# FilingScope — Evaluation and Acceptance
+# FiSco · Evaluation and Acceptance
 
 ## Separate evaluation cohorts
 

@@ -2,7 +2,7 @@
 
 Updated: 2026-11-24<br>
 Branch: `main`<br>
-Remote: `origin` (`https://github.com/NamTV2712/filingscope.git`)<br>
+Remote: `origin` (`https://github.com/NamTV2712/fisco.git`)<br>
 Deployment: none; explicitly out of scope
 
 ## Completed milestones
