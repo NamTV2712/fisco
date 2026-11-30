@@ -97,6 +97,95 @@ class PilotWorker:
             poll = monitor.poll_watchlists(knowledge_as_of=payload.get("cutoff"), force=payload.get("force", True))
             new = set(poll["newly_observed_accessions"])
             return poll, lambda db: self.store.save_poll(db, workspace, monitor.state, new)
+        if kind == "comparison":
+            from src.enterprise.auth_rbac import EnterprisePrincipal
+            from src.runtime.comparison_service import execute_on_demand_comparison
+            from src.runtime.sec_fact_engine import PEER_GRID_KPIS
+
+            comp_id = str(payload.get("comparison_id") or ("cmp-" + uuid.uuid4().hex[:16]))
+            kpis = tuple(payload.get("kpis") or PEER_GRID_KPIS)
+            comp = execute_on_demand_comparison(
+                self.service,
+                payload["issuers"],
+                kpis=kpis,
+                knowledge_as_of=payload["cutoff"],
+                display_quarters=int(payload.get("display_quarters", 8)),
+                revision_policy=str(payload.get("revision_policy") or "latest_known_by_cutoff"),
+                requested_currency="USD",
+                requested_period=payload.get("requested_period"),
+                language=str(payload.get("language") or "en"),
+            )
+            principal_obj = EnterprisePrincipal(
+                subject=str(payload.get("actor") or "worker"),
+                email=str(payload.get("actor") or "worker"),
+                workspace_id=workspace,
+                role=str(payload.get("role") or "analyst"),
+                issuer="pilot",
+            )
+            saved = self.store.save_comparison_revision(
+                principal=principal_obj,
+                comparison_id=comp_id,
+                title=payload.get("title"),
+                knowledge_as_of=comp["knowledge_as_of"],
+                requested_issuers=comp["requested_issuers"],
+                kpis=list(kpis),
+                status=comp["status"],
+                evidence_fingerprint=comp["evidence_fingerprint"],
+                issuer_statuses=comp["issuer_statuses"],
+                result_payload=comp.get("grid") or {},
+                chart_spec=comp.get("chart_spec") or {},
+            )
+            return {**comp, "comparison_id": comp_id, "revision_id": saved["revision_id"], "revision_number": saved["revision_number"]}, None
+        if kind == "comparison_select_issuer":
+            from src.enterprise.auth_rbac import EnterprisePrincipal
+            from src.runtime.comparison_service import execute_on_demand_comparison
+            from src.runtime.sec_fact_engine import PEER_GRID_KPIS
+
+            comp_id = str(payload["comparison_id"])
+            prev = self.store.get_comparison_revision(workspace, comp_id)
+            prev_issuers = [str(s.get("query") or s.get("cik") or "") for s in (prev.get("issuer_statuses") or []) if s]
+            target_norm = str(payload["query"]).strip().casefold()
+            clean_cik = str(payload["selected_cik"]).strip().zfill(10)
+            replaced = False
+            updated_issuers: list[str] = []
+            for item in prev_issuers:
+                if not replaced and item.strip().casefold() == target_norm:
+                    updated_issuers.append(clean_cik)
+                    replaced = True
+                else:
+                    updated_issuers.append(item)
+            if not replaced:
+                updated_issuers.append(clean_cik)
+            kpis = tuple((prev.get("result") or {}).get("kpis") or PEER_GRID_KPIS)
+            comp = execute_on_demand_comparison(
+                self.service,
+                updated_issuers,
+                kpis=kpis,
+                knowledge_as_of=prev["knowledge_as_of"],
+                revision_policy=str((prev.get("result") or {}).get("revision_policy") or "latest_known_by_cutoff"),
+                requested_currency="USD",
+            )
+            principal_obj = EnterprisePrincipal(
+                subject=str(payload.get("actor") or "worker"),
+                email=str(payload.get("actor") or "worker"),
+                workspace_id=workspace,
+                role=str(payload.get("role") or "analyst"),
+                issuer="pilot",
+            )
+            saved = self.store.save_comparison_revision(
+                principal=principal_obj,
+                comparison_id=comp_id,
+                title=None,
+                knowledge_as_of=prev["knowledge_as_of"],
+                requested_issuers=comp["requested_issuers"],
+                kpis=list(kpis),
+                status=comp["status"],
+                evidence_fingerprint=comp["evidence_fingerprint"],
+                issuer_statuses=comp["issuer_statuses"],
+                result_payload=comp.get("grid") or {},
+                chart_spec=comp.get("chart_spec") or {},
+            )
+            return {**comp, "comparison_id": comp_id, "revision_id": saved["revision_id"], "revision_number": saved["revision_number"]}, None
         watchlist = payload["watchlist"]
         cutoff = payload["cutoff"]
         if kind == "explanation":

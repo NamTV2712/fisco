@@ -1,4 +1,4 @@
-"""Serve the evidence-first FilingScope workspace on IPv4 loopback."""
+"""Serve the evidence-first FiSco workspace on IPv4 loopback."""
 
 from __future__ import annotations
 
@@ -70,6 +70,9 @@ class LocalResearchServer(ThreadingHTTPServer):
         self.lab_reranker = lab_reranker
         self.research_lab = research_lab
         self.live_sec_service = live_sec_service
+        from src.runtime.comparison_service import InMemoryComparisonStore
+
+        self.comparison_store = InMemoryComparisonStore()
 
     @property
     def url(self) -> str:
@@ -120,8 +123,20 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if self.path == "/api/workspace":
             self._workspace()
             return
+        if self.path.startswith("/api/issuers/suggest"):
+            self._handle_issuer_suggest()
+            return
+        if self.path == "/api/evaluation/scorecard":
+            self._handle_evaluation_scorecard(as_html=False)
+            return
+        if self.path == "/evaluation":
+            self._handle_evaluation_scorecard(as_html=True)
+            return
         if self.path == "/api/watchlists":
             self._handle_list_watchlists()
+            return
+        if self.path.startswith("/api/comparisons/"):
+            self._handle_get_comparison()
             return
         if self.path.startswith("/api/watchlists/") and self.path.endswith("/brief"):
             self._handle_watchlist_brief()
@@ -373,11 +388,47 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if self.path == "/api/peer-grid.xlsx":
             self._handle_peer_grid(as_xlsx=True)
             return
+        if self.path == "/api/comparisons":
+            self._handle_create_comparison()
+            return
+        if self.path.startswith("/api/comparisons/") and self.path.endswith("/select-issuer"):
+            self._handle_select_comparison_issuer()
+            return
+        if self.path == "/api/evaluation/scorecard":
+            self._handle_evaluation_scorecard(as_html=False)
+            return
+        if self.path == "/evaluation":
+            self._handle_evaluation_scorecard(as_html=True)
+            return
         if self.path == "/api/watchlists":
             self._handle_save_watchlist()
             return
         if self.path == "/api/watchlists/poll":
             self._handle_poll_watchlists()
+            return
+        if self.path == "/api/evidence/read":
+            self._handle_read_evidence()
+            return
+        if self.path == "/api/scenarios":
+            self._handle_scenarios(as_xlsx=False)
+            return
+        if self.path == "/api/scenarios.xlsx":
+            self._handle_scenarios(as_xlsx=True)
+            return
+        if self.path == "/api/forecast":
+            self._handle_forecast()
+            return
+        if self.path == "/api/filing-diff":
+            self._handle_filing_diff()
+            return
+        if self.path == "/api/alerts/rules/evaluate":
+            self._handle_alert_rules_evaluate()
+            return
+        if self.path == "/api/export/one-pager":
+            self._handle_export_one_pager()
+            return
+        if self.path == "/api/shock-radar/analyze":
+            self._handle_shock_radar()
             return
         if self.path != "/api/research":
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
@@ -592,6 +643,9 @@ class ResearchHandler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.BAD_REQUEST, "kpis must be a list of KPI names.")
             return
         try:
+            from src.runtime.market_provider import UnsupportedMarketError
+            from src.runtime.scenarios import build_peer_trend_series
+
             grid = live_svc.build_peer_grid(
                 issuers,
                 kpis=kpis,
@@ -600,6 +654,7 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 knowledge_as_of=data.get("knowledge_as_of"),
                 revision_policy=str(data.get("revision_policy", "latest_known_by_cutoff")),
                 requested_currency=data.get("requested_currency"),
+                market=data.get("market"),
             )
             if as_xlsx:
                 xlsx_bytes = live_svc.export_peer_grid_xlsx(grid)
@@ -607,11 +662,17 @@ class ResearchHandler(BaseHTTPRequestHandler):
                     HTTPStatus.OK,
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     len(xlsx_bytes),
-                    disposition='attachment; filename="filingscope-peer-grid.xlsx"',
+                    disposition='attachment; filename="fisco-peer-grid.xlsx"',
                 )
                 self.wfile.write(xlsx_bytes)
                 return
+            trend_metrics = tuple(k for k in (grid.get("kpis") or ()) if k in {"yoy_revenue_growth", "operating_margin", "gross_margin"})
+            if not trend_metrics:
+                trend_metrics = ("yoy_revenue_growth", "operating_margin")
+            grid["trends"] = build_peer_trend_series(grid, metrics=trend_metrics)
             self._send_json(grid)
+        except UnsupportedMarketError as exc:
+            self._send_json(exc.to_error_payload(), status=HTTPStatus.BAD_REQUEST)
         except ValueError as exc:
             self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:
@@ -672,6 +733,467 @@ class ResearchHandler(BaseHTTPRequestHandler):
             self._send_json(brief)
         except KeyError:
             self._error(HTTPStatus.NOT_FOUND, f"Watchlist not found: {wid}")
+
+    def _handle_issuer_suggest(self) -> None:
+        from urllib.parse import parse_qs, urlsplit
+        from src.runtime.end_user_tools import search_issuers_autocomplete
+
+        qs = parse_qs(urlsplit(self.path).query)
+        query = (qs.get("q") or [""])[0]
+        try:
+            limit = int((qs.get("limit") or ["8"])[0])
+        except ValueError:
+            limit = 8
+        ticker_map = None
+        live_svc = self.server.live_sec_service
+        if live_svc is not None:
+            try:
+                ticker_map, _ = live_svc._load_ticker_map(force_revalidate=False)
+            except Exception:
+                ticker_map = None
+        matches = search_issuers_autocomplete(query, ticker_map_payload=ticker_map, limit=limit)
+        self._send_json({"suggestions": matches})
+
+    def _handle_read_evidence(self) -> None:
+        live_svc = self.server.live_sec_service
+        if live_svc is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        issuer = str(data.get("issuer") or "").strip()
+        accession = str(data.get("accession") or "").strip()
+        if not issuer or not accession:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide issuer and accession.")
+            return
+        try:
+            res = live_svc.read_evidence(
+                issuer,
+                accession,
+                document=data.get("document"),
+                query=data.get("query"),
+                max_blocks=int(data.get("max_blocks", 8)),
+                knowledge_as_of=data.get("knowledge_as_of"),
+            )
+            self._send_json(res)
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+
+    def _handle_scenarios(self, *, as_xlsx: bool = False) -> None:
+        from decimal import Decimal
+        from src.runtime.end_user_tools import build_scenario_sensitivity_matrix
+        from src.runtime.peer_grid_export import export_peer_grid_xlsx
+        from src.runtime.scenarios import evaluate_operating_margin_scenario
+
+        live_svc = self.server.live_sec_service
+        if live_svc is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        issuer = str(data.get("issuer") or "").strip()
+        if not issuer:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide an issuer ticker or CIK.")
+            return
+        try:
+            rev_g = Decimal(str(data.get("revenue_growth_assumption", "0.08")))
+            cost_g = Decimal(str(data.get("operating_cost_growth_assumption", "0.05")))
+            grid = live_svc.build_peer_grid(
+                [issuer],
+                kpis=("revenue", "operating_income", "operating_margin"),
+                display_quarters=8,
+                knowledge_as_of=data.get("knowledge_as_of"),
+            )
+            verified = [c for c in (grid.get("cells") or []) if c.get("status") == "verified" and c.get("value") is not None]
+            rev_cells = [c for c in verified if c.get("metric_id") == "revenue"]
+            oi_by_fp = {str(c.get("fiscal_period") or ""): c for c in verified if c.get("metric_id") == "operating_income"}
+            paired = [c for c in rev_cells if str(c.get("fiscal_period") or "") in oi_by_fp]
+            base_period = data.get("base_period")
+            if base_period:
+                paired = [c for c in paired if str(c.get("fiscal_period") or "") == str(base_period)]
+            if not paired:
+                self._error(HTTPStatus.NOT_FOUND, "No verified revenue and operating income base period found for this issuer.")
+                return
+            paired.sort(key=lambda c: str(c.get("period_end") or ""))
+            rev_cell = paired[-1]
+            oi_cell = oi_by_fp[str(rev_cell["fiscal_period"])]
+            src_ids = set(rev_cell.get("source_ids") or []) | set(oi_cell.get("source_ids") or [])
+            base_sources = [s for s in (grid.get("sources") or []) if s.get("id") in src_ids]
+            scenario = evaluate_operating_margin_scenario(
+                issuer=str(rev_cell.get("ticker") or issuer),
+                base_period=str(rev_cell["fiscal_period"]),
+                base_revenue=str(rev_cell["value"]),
+                base_operating_income=str(oi_cell["value"]),
+                revenue_growth_assumption=rev_g,
+                operating_cost_growth_assumption=cost_g,
+                currency=str(rev_cell.get("unit") or "USD"),
+                market=str(grid.get("market") or "US_SEC"),
+                base_filing_id=(rev_cell.get("operand_accessions") or [None])[0],
+                base_sources=base_sources,
+                scenario_name=str(data.get("scenario_name") or "Analyst scenario"),
+            )
+            if as_xlsx:
+                xlsx_bytes = export_peer_grid_xlsx(grid, scenario=scenario)
+                self._headers(
+                    HTTPStatus.OK,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    len(xlsx_bytes),
+                    disposition='attachment; filename="fisco-scenario.xlsx"',
+                )
+                self.wfile.write(xlsx_bytes)
+                return
+            sensitivity = build_scenario_sensitivity_matrix(
+                issuer=str(rev_cell.get("ticker") or issuer),
+                base_period=str(rev_cell["fiscal_period"]),
+                base_revenue=str(rev_cell["value"]),
+                base_operating_income=str(oi_cell["value"]),
+                center_revenue_growth=rev_g,
+                center_cost_growth=cost_g,
+                currency=str(rev_cell.get("unit") or "USD"),
+                market=str(grid.get("market") or "US_SEC"),
+                base_filing_id=(rev_cell.get("operand_accessions") or [None])[0],
+            )
+            self._send_json({"scenario": scenario, "sensitivity": sensitivity})
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+
+    def _handle_forecast(self) -> None:
+        from decimal import Decimal
+        from src.runtime.forecasting import QuarterRevenuePoint, forecast_next_quarter_revenue_growth
+        from src.runtime.live_sec import parse_cutoff_date
+
+        live_svc = self.server.live_sec_service
+        if live_svc is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        issuer = str(data.get("issuer") or "").strip()
+        if not issuer:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide an issuer ticker or CIK.")
+            return
+        try:
+            cutoff = parse_cutoff_date(data.get("knowledge_as_of"))
+            grid = live_svc.build_peer_grid(
+                [issuer],
+                kpis=("revenue",),
+                display_quarters=24,
+                history_quarters=28,
+                knowledge_as_of=cutoff,
+            )
+            src_by_id = {str(s["id"]): s for s in (grid.get("sources") or []) if s.get("id")}
+            pts: list[QuarterRevenuePoint] = []
+            for c in grid.get("cells") or []:
+                if c.get("status") != "verified" or c.get("metric_id") != "revenue" or c.get("value") is None:
+                    continue
+                sids = list(c.get("source_ids") or [])
+                src = src_by_id.get(sids[0]) if sids else None
+                pub_date = str((src or {}).get("filed") or c.get("period_end") or cutoff.isoformat())
+                filing_id = str((src or {}).get("accession") or ((c.get("operand_accessions") or [""])[0]))
+                pts.append(
+                    QuarterRevenuePoint(
+                        fiscal_period=str(c.get("fiscal_period") or ""),
+                        period_end=str(c.get("period_end") or ""),
+                        publication_date=pub_date,
+                        revenue=Decimal(str(c["value"])),
+                        filing_id=filing_id,
+                        currency=str(c.get("unit") or "USD"),
+                    )
+                )
+            pts.sort(key=lambda p: (p.period_end, p.fiscal_period))
+            min_q = int(data.get("min_quarters", 8))
+            guidance = data.get("published_guidance_yoy")
+            scenario_yoy = data.get("analyst_scenario_yoy")
+            fc = forecast_next_quarter_revenue_growth(
+                issuer=issuer.upper(),
+                history=pts,
+                publication_cutoff=cutoff.isoformat(),
+                published_guidance_yoy=Decimal(str(guidance)) if guidance not in (None, "") else None,
+                analyst_scenario_yoy=Decimal(str(scenario_yoy)) if scenario_yoy not in (None, "") else None,
+                min_quarters=max(8, min_q),
+            )
+            # Attach historical YoY series using exact fiscal-quarter YoY matching (preserving missing-quarter gaps)
+            from src.runtime.forecasting import _compute_yoy_series
+
+            hist_yoy = []
+            for pt, yoy in _compute_yoy_series(pts):
+                if yoy is not None:
+                    hist_yoy.append({
+                        "fiscal_period": pt.fiscal_period,
+                        "period_end": pt.period_end,
+                        "yoy_growth": round(yoy, 6),
+                        "filing_id": pt.filing_id,
+                    })
+            fc["historical_yoy"] = hist_yoy
+            self._send_json(fc)
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+
+    def _handle_filing_diff(self) -> None:
+        from decimal import Decimal
+        from src.ingestion.sec_corpus import MAX_ARCHIVE_BYTES
+        from src.runtime.end_user_tools import compute_filing_diff
+
+        live_svc = self.server.live_sec_service
+        if live_svc is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        issuer = str(data.get("issuer") or "").strip()
+        if not issuer:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide an issuer ticker or CIK.")
+            return
+        try:
+            found = live_svc.find_filings(
+                issuer,
+                forms=("10-Q", "10-Q/A", "10-K", "10-K/A"),
+                knowledge_as_of=data.get("knowledge_as_of"),
+                limit=12,
+            )
+            filings = found.get("filings") or []
+            if len(filings) < 2:
+                self._error(HTTPStatus.NOT_FOUND, "At least two periodic SEC filings are required to run a diff.")
+                return
+            left_acc = data.get("left_accession")
+            right_acc = data.get("right_accession")
+            if left_acc and right_acc:
+                right_f = next((f for f in filings if f.get("accession") == right_acc), None)
+                left_f = next((f for f in filings if f.get("accession") == left_acc), None)
+            else:
+                # Default: compare newest periodic filing (right) against prior same-form filing (left)
+                right_f = filings[0]
+                base_form = str(right_f.get("form") or "").removesuffix("/A")
+                left_f = next(
+                    (f for f in filings[1:] if str(f.get("form") or "").removesuffix("/A") == base_form),
+                    filings[1],
+                )
+            if left_f is None or right_f is None:
+                self._error(HTTPStatus.NOT_FOUND, "Requested filing accessions not found on or before cutoff.")
+                return
+            l_path, l_rec = live_svc.cache.source(str(left_f["official_url"]), max_bytes=MAX_ARCHIVE_BYTES)
+            r_path, r_rec = live_svc.cache.source(str(right_f["official_url"]), max_bytes=MAX_ARCHIVE_BYTES)
+            left_f_with_sha = {**left_f, "content_sha256": l_rec.get("sha256")}
+            right_f_with_sha = {**right_f, "content_sha256": r_rec.get("sha256")}
+
+            # Pull verified KPIs for both filing report dates if available
+            left_metrics: dict[str, tuple[Decimal, str]] = {}
+            right_metrics: dict[str, tuple[Decimal, str]] = {}
+            try:
+                grid = live_svc.build_peer_grid(
+                    [found["issuer"]["cik"]],
+                    kpis=("revenue", "operating_income", "gross_margin", "operating_margin", "total_assets", "operating_cash_flow"),
+                    display_quarters=8,
+                    knowledge_as_of=data.get("knowledge_as_of"),
+                )
+                l_end = str(left_f.get("report_date") or "")
+                r_end = str(right_f.get("report_date") or "")
+                for c in grid.get("cells") or []:
+                    if c.get("status") != "verified" or c.get("value") is None:
+                        continue
+                    c_end = str(c.get("period_end") or "")
+                    if c_end == l_end:
+                        left_metrics[str(c["metric_id"])] = (Decimal(str(c["value"])), str(c.get("unit") or "USD"))
+                    if c_end == r_end:
+                        right_metrics[str(c["metric_id"])] = (Decimal(str(c["value"])), str(c.get("unit") or "USD"))
+            except Exception:
+                pass
+
+            diff = compute_filing_diff(
+                issuer=str(found["issuer"]["ticker"]),
+                left_filing=left_f_with_sha,
+                right_filing=right_f_with_sha,
+                left_html=l_path.read_bytes(),
+                right_html=r_path.read_bytes(),
+                left_metrics=left_metrics,
+                right_metrics=right_metrics,
+            )
+            self._send_json(diff)
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+
+    def _handle_alert_rules_evaluate(self) -> None:
+        from src.runtime.end_user_tools import evaluate_kpi_threshold_rules
+
+        live_svc = self.server.live_sec_service
+        if live_svc is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        issuers = data.get("issuers")
+        rules = data.get("rules")
+        if not isinstance(issuers, list) or not issuers or not isinstance(rules, list) or not rules:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide non-empty issuers and rules lists.")
+            return
+        try:
+            kpis = tuple(dict.fromkeys([str(r.get("metric_id")) for r in rules if r.get("metric_id")]))
+            grid = live_svc.build_peer_grid(
+                [str(x) for x in issuers],
+                kpis=kpis or None,
+                display_quarters=8,
+                knowledge_as_of=data.get("knowledge_as_of"),
+            )
+            alerts = evaluate_kpi_threshold_rules(grid, rules)
+            self._send_json({
+                "status": "OK",
+                "knowledge_as_of": grid.get("knowledge_as_of"),
+                "evaluated_rules": len(rules),
+                "triggered_count": len(alerts),
+                "alerts": alerts,
+            })
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+
+    def _handle_evaluation_scorecard(self, *, as_html: bool = False) -> None:
+        from scripts.build_eval_scorecard import (
+            DEFAULT_AUDIT,
+            DEFAULT_FORECAST,
+            DEFAULT_IR_SCORE,
+            DEFAULT_M5,
+            DEFAULT_M14_FALLBACK,
+            DEFAULT_M14_POST,
+            DEFAULT_PROD_BENCH,
+        )
+        from src.evaluation.scorecard import build_fisco_scorecard, render_scorecard_dashboard_html
+
+        m14_path = DEFAULT_M14_POST if DEFAULT_M14_POST.is_file() else DEFAULT_M14_FALLBACK
+        scorecard = build_fisco_scorecard(
+            m5_analysis_path=DEFAULT_M5,
+            m14_task_score_path=m14_path,
+            m14_audit_path=DEFAULT_AUDIT,
+            forecast_backtest_path=DEFAULT_FORECAST,
+            ir_score_path=DEFAULT_IR_SCORE,
+            production_benchmark_path=DEFAULT_PROD_BENCH,
+        )
+        if as_html:
+            body = render_scorecard_dashboard_html(scorecard).encode("utf-8")
+            self._headers(HTTPStatus.OK, "text/html; charset=utf-8", len(body))
+            self.wfile.write(body)
+            return
+        self._send_json(scorecard)
+
+    def _handle_export_one_pager(self) -> None:
+        from src.runtime.end_user_tools import render_executive_one_pager_html
+
+        data = self._read_json_body()
+        if data is None:
+            return
+        html_doc = render_executive_one_pager_html(
+            title=str(data.get("title") or "FiSco Financial Research Brief"),
+            language=str(data.get("language") or "en"),
+            summary_items=data.get("summary_items") or (),
+            peer_grid=data.get("peer_grid"),
+            margin_bridge=data.get("margin_bridge"),
+            scenario=data.get("scenario"),
+            sources=data.get("sources") or (),
+        )
+        body = html_doc.encode("utf-8")
+        self._headers(HTTPStatus.OK, "text/html; charset=utf-8", len(body))
+        self.wfile.write(body)
+
+    def _handle_create_comparison(self) -> None:
+        live_svc = self.server.live_sec_service
+        if live_svc is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        issuers = data.get("issuers")
+        if not isinstance(issuers, list) or not issuers:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide a non-empty list of companies (up to 10).")
+            return
+        try:
+            from src.runtime.sec_fact_engine import PEER_GRID_KPIS
+
+            kpis = tuple(data["kpis"]) if isinstance(data.get("kpis"), list) and data["kpis"] else PEER_GRID_KPIS
+            rev = self.server.comparison_store.create_comparison(
+                live_svc,
+                issuers=[str(x) for x in issuers],
+                kpis=kpis,
+                knowledge_as_of=data.get("knowledge_as_of"),
+                display_quarters=int(data.get("display_quarters", 8)),
+                revision_policy=str(data.get("revision_policy") or "latest_known_by_cutoff"),
+                requested_currency=data.get("requested_currency", "USD"),
+                requested_period=data.get("requested_period"),
+                language=str(data.get("language") or "en"),
+            )
+            self._send_json(rev, status=HTTPStatus.CREATED)
+        except ValueError as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+        except Exception as exc:
+            LOGGER.error("On-demand comparison failed (%s)", type(exc).__name__)
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "On-demand comparison failed.")
+
+    def _handle_get_comparison(self) -> None:
+        path_only = urlsplit(self.path).path.removeprefix("/api/comparisons/").strip("/")
+        parts = [p for p in path_only.split("/") if p]
+        if not parts:
+            self._error(HTTPStatus.NOT_FOUND, "Comparison not found.")
+            return
+        cid = unquote(parts[0])
+        rev_num: int | None = None
+        if len(parts) == 3 and parts[1] == "revisions":
+            try:
+                rev_num = int(parts[2])
+            except ValueError:
+                self._error(HTTPStatus.BAD_REQUEST, "Invalid revision number.")
+                return
+        elif len(parts) != 1:
+            self._error(HTTPStatus.NOT_FOUND, "Comparison path not found.")
+            return
+        rec = self.server.comparison_store.get_comparison(cid, revision_number=rev_num)
+        if rec is None:
+            self._error(HTTPStatus.NOT_FOUND, f"Comparison not found: {cid}")
+            return
+        self._send_json(rec)
+
+    def _handle_select_comparison_issuer(self) -> None:
+        live_svc = self.server.live_sec_service
+        if live_svc is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
+            return
+        cid = unquote(self.path.removeprefix("/api/comparisons/").removesuffix("/select-issuer")).strip("/")
+        data = self._read_json_body()
+        if data is None:
+            return
+        query = str(data.get("query") or "").strip()
+        selected_cik = str(data.get("selected_cik") or "").strip()
+        if not query or not selected_cik:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide both query and selected_cik.")
+            return
+        try:
+            rev = self.server.comparison_store.select_issuer(
+                live_svc,
+                cid,
+                query=query,
+                selected_cik=selected_cik,
+            )
+            self._send_json(rev, status=HTTPStatus.CREATED)
+        except KeyError:
+            self._error(HTTPStatus.NOT_FOUND, f"Comparison not found: {cid}")
+        except ValueError as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+
+    def _handle_shock_radar(self) -> None:
+        from src.runtime.shock_radar import evaluate_external_shock_events
+
+        data = self._read_json_body()
+        if data is None:
+            return
+        items = data.get("items")
+        if not isinstance(items, list):
+            self._error(HTTPStatus.BAD_REQUEST, "Provide a list of external news items under 'items'.")
+            return
+        min_sources = int(data.get("min_corroborating_sources", 2))
+        result = evaluate_external_shock_events(items, min_corroborating_sources=max(1, min_sources))
+        self._send_json(result)
 
     def _event(self, record: dict[str, Any]) -> None:
         body = json.dumps(record, ensure_ascii=False, allow_nan=False).encode("utf-8")
@@ -889,7 +1411,7 @@ def main() -> None:
         research_lab=args.research_lab,
         live_sec_service=live_sec_service,
     ) as server:
-        print(f"FilingScope is ready at {server.url}", flush=True)
+        print(f"FiSco is ready at {server.url}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

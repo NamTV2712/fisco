@@ -1,4 +1,4 @@
-"""Authenticated HTTP entry point for the self-hosted FilingScope pilot."""
+"""Authenticated HTTP entry point for the self-hosted FiSco pilot."""
 
 from __future__ import annotations
 
@@ -25,7 +25,13 @@ from src.enterprise.pilot_worker import grid_key
 from src.enterprise.postgres import Conflict, PilotStore
 from src.retrieval.canonical_json import sha256_file
 from src.runtime.live_sec import parse_cutoff_date
+from src.runtime.market_provider import DEFAULT_MARKET, UnsupportedMarketError, normalize_market_code
 from src.runtime.peer_grid_export import export_peer_grid_xlsx
+from src.runtime.scenarios import (
+    build_filing_event_timeline,
+    build_peer_trend_series,
+    evaluate_operating_margin_scenario,
+)
 from src.runtime.weekly_brief import WeeklyBriefStore
 
 
@@ -70,10 +76,35 @@ class _Input(BaseModel):
 class WatchlistInput(_Input):
     name: StrictStr = Field(min_length=1, max_length=100)
     issuers: list[StrictStr] = Field(min_length=1, max_length=10)
+    market: StrictStr | None = Field(default=None, max_length=24)
 
 
 class CutoffInput(_Input):
     knowledge_as_of: date | None = None
+    market: StrictStr | None = Field(default=None, max_length=24)
+
+
+class ComparisonInput(CutoffInput):
+    issuers: list[StrictStr] = Field(min_length=1, max_length=10)
+    kpis: list[StrictStr] | None = Field(default=None, max_length=16)
+    display_quarters: int = Field(default=8, ge=1, le=12)
+    revision_policy: Literal["latest_known_by_cutoff", "as_originally_reported"] = "latest_known_by_cutoff"
+    requested_period: StrictStr | None = Field(default=None, max_length=40)
+    language: Literal["en", "vi"] = "en"
+    title: StrictStr | None = Field(default=None, max_length=160)
+
+
+class SelectIssuerInput(_Input):
+    query: StrictStr = Field(min_length=1, max_length=120)
+    selected_cik: StrictStr = Field(min_length=1, max_length=20)
+
+
+class ScenarioInput(CutoffInput):
+    issuer: StrictStr = Field(min_length=1, max_length=120)
+    base_period: StrictStr | None = Field(default=None, max_length=40)
+    revenue_growth_assumption: float = Field(ge=-0.95, le=5.0)
+    operating_cost_growth_assumption: float = Field(ge=-0.95, le=5.0)
+    scenario_name: StrictStr = Field(default="Analyst scenario", min_length=1, max_length=100)
 
 
 class MarginInput(CutoffInput):
@@ -103,6 +134,13 @@ class EditInput(_Input):
 
 class ApprovalInput(_Input):
     evidence_fingerprint: StrictStr = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+
+
+def _require_pilot_market(market: str | None) -> str:
+    code = normalize_market_code(market)
+    if code != DEFAULT_MARKET:
+        raise UnsupportedMarketError(code, available_markets=(DEFAULT_MARKET,))
+    return code
 
 
 def _cutoff(value: str | date | None) -> str:
@@ -163,7 +201,7 @@ def create_app(config: PilotConfig, store: PilotStore) -> Starlette:
         token = request.cookies.get(_COOKIE)
         user = await run_in_threadpool(store.principal, token) if token and len(token) <= 128 else None
         if user is None:
-            raise HTTPException(401, "Sign in to the FilingScope workspace.")
+            raise HTTPException(401, "Sign in to the FiSco workspace.")
         if workspace != user.workspace_id:
             raise HTTPException(404, "Workspace not found.")
         if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.headers.get("Origin") != config.public_origin:
@@ -227,9 +265,10 @@ def create_app(config: PilotConfig, store: PilotStore) -> Starlette:
         if request.method == "GET":
             return JSONResponse(await run_in_threadpool(store.watchlists, user.workspace_id))
         payload = await _body(request, WatchlistInput)
+        market = _require_pilot_market(payload.market)
         row = await run_in_threadpool(
             store.enqueue, user.workspace_id, "watchlist",
-            {**payload.model_dump(), "actor": user.email, "role": user.role}, _key(request),
+            {**payload.model_dump(exclude={"market"}), "market": market, "actor": user.email, "role": user.role}, _key(request),
         )
         return _job_reply(row)
 
@@ -251,17 +290,167 @@ def create_app(config: PilotConfig, store: PilotStore) -> Starlette:
         user, wl = await scoped_watchlist(request, "grid:read" if request.method == "GET" else "grid:run")
         if request.method == "POST":
             payload = await _body(request, CutoffInput)
+            _require_pilot_market(payload.market)
             row = await run_in_threadpool(
                 store.enqueue, user.workspace_id, "grid",
                 {"watchlist": wl, "cutoff": _cutoff(payload.knowledge_as_of)}, _key(request),
             )
             return _job_reply(row)
+        _require_pilot_market(request.query_params.get("market"))
         cutoff = _cutoff(request.query_params.get("knowledge_as_of"))
         version = await run_in_threadpool(store.grid_version, wl["ciks"], cutoff)
         result = await run_in_threadpool(store.grid, user.workspace_id, grid_key(wl, cutoff), version)
         if result is None:
             raise HTTPException(404, "No current grid for this cutoff. Ask an analyst to refresh it.")
         return JSONResponse(result)
+
+    async def trends(request: Request) -> Response:
+        from src.runtime.chart_spec import build_declarative_chart_spec
+
+        user, wl = await scoped_watchlist(request, "grid:read")
+        _require_pilot_market(request.query_params.get("market"))
+        cutoff = _cutoff(request.query_params.get("knowledge_as_of"))
+        version = await run_in_threadpool(store.grid_version, wl["ciks"], cutoff)
+        result = await run_in_threadpool(store.grid, user.workspace_id, grid_key(wl, cutoff), version)
+        if result is None:
+            raise HTTPException(404, "No current grid for this cutoff. Ask an analyst to refresh it.")
+        trend_payload = build_peer_trend_series(result)
+        trend_payload["chart_spec"] = result.get("chart_spec") or build_declarative_chart_spec(result)
+        return JSONResponse(trend_payload)
+
+    async def comparisons(request: Request) -> Response:
+        user = await principal(request, "grid:run")
+        payload = await _body(request, ComparisonInput)
+        market = _require_pilot_market(payload.market)
+        import uuid as _uuid
+
+        comparison_id = "cmp-" + _uuid.uuid4().hex[:16]
+        row = await run_in_threadpool(
+            store.enqueue,
+            user.workspace_id,
+            "comparison",
+            {
+                "comparison_id": comparison_id,
+                "issuers": list(payload.issuers),
+                "kpis": list(payload.kpis) if payload.kpis else None,
+                "cutoff": _cutoff(payload.knowledge_as_of),
+                "display_quarters": payload.display_quarters,
+                "revision_policy": payload.revision_policy,
+                "requested_period": payload.requested_period,
+                "language": payload.language,
+                "title": payload.title,
+                "market": market,
+                "actor": user.email,
+                "role": user.role,
+            },
+            _key(request),
+        )
+        return _job_reply(row)
+
+    async def comparison_detail(request: Request) -> Response:
+        user = await principal(request, "grid:read")
+        cid = request.path_params["comparison_id"]
+        rev_id = request.path_params.get("revision_id")
+        rev = await run_in_threadpool(store.get_comparison_revision, user.workspace_id, cid, rev_id)
+        return JSONResponse(rev)
+
+    async def comparison_select_issuer(request: Request) -> Response:
+        user = await principal(request, "grid:run")
+        cid = request.path_params["comparison_id"]
+        payload = await _body(request, SelectIssuerInput)
+        # Ensure comparison exists in this workspace before queueing disambiguation job.
+        await run_in_threadpool(store.get_comparison_revision, user.workspace_id, cid, None)
+        row = await run_in_threadpool(
+            store.enqueue,
+            user.workspace_id,
+            "comparison_select_issuer",
+            {
+                "comparison_id": cid,
+                "query": payload.query,
+                "selected_cik": payload.selected_cik,
+                "actor": user.email,
+                "role": user.role,
+            },
+            _key(request),
+        )
+        return _job_reply(row)
+
+    async def comparison_export(request: Request) -> Response:
+        user = await principal(request, "grid:read")
+        cid = request.path_params["comparison_id"]
+        rev_id = request.path_params.get("revision_id")
+        rev = await run_in_threadpool(store.get_comparison_revision, user.workspace_id, cid, rev_id)
+        grid_payload = rev.get("result") or {}
+        data = await run_in_threadpool(export_peer_grid_xlsx, grid_payload)
+        return Response(
+            data,
+            media_type=_XLSX,
+            headers={"Content-Disposition": f'attachment; filename="comparison-{cid}-{rev["revision_id"]}.xlsx"'},
+        )
+
+    async def timeline(request: Request) -> Response:
+        user, wl = await scoped_watchlist(request, "watchlist:read")
+        _require_pilot_market(request.query_params.get("market"))
+        raw_alerts = await run_in_threadpool(store.alerts, user.workspace_id)
+        tickers = {str(i.get("ticker") or "").upper() for i in (wl.get("issuers") or [])}
+        ciks = set(wl.get("ciks") or [])
+        scoped = [
+            a for a in raw_alerts
+            if (not tickers and not ciks)
+            or str(a.get("ticker") or "").upper() in tickers
+            or str(a.get("cik") or "") in ciks
+        ]
+        return JSONResponse({"events": build_filing_event_timeline(scoped)})
+
+    async def scenarios(request: Request) -> Response:
+        user, wl = await scoped_watchlist(request, "grid:read")
+        payload = await _body(request, ScenarioInput)
+        _require_pilot_market(payload.market)
+        cutoff = _cutoff(payload.knowledge_as_of)
+        version = await run_in_threadpool(store.grid_version, wl["ciks"], cutoff)
+        grid_payload = await run_in_threadpool(store.grid, user.workspace_id, grid_key(wl, cutoff), version)
+        if grid_payload is None:
+            raise HTTPException(404, "No current grid for this cutoff. Refresh the grid before modeling scenarios.")
+        issuer_upper = payload.issuer.strip().upper()
+        cells = [
+            c for c in (grid_payload.get("cells") or [])
+            if c.get("status") == "verified"
+            and c.get("value") is not None
+            and (
+                str(c.get("ticker") or "").upper() == issuer_upper
+                or str(c.get("issuer_id") or "").upper() == issuer_upper
+                or str(c.get("cik") or "") == payload.issuer.strip()
+            )
+        ]
+        rev_cells = [c for c in cells if c.get("metric_id") == "revenue"]
+        oi_cells = {str(c.get("fiscal_period") or ""): c for c in cells if c.get("metric_id") == "operating_income"}
+        paired = [c for c in rev_cells if str(c.get("fiscal_period") or "") in oi_cells]
+        if payload.base_period:
+            paired = [c for c in paired if str(c.get("fiscal_period") or "") == payload.base_period]
+        if not paired:
+            raise HTTPException(404, "No verified revenue and operating income base period found for this issuer.")
+        paired.sort(key=lambda c: str(c.get("period_end") or ""))
+        rev_cell = paired[-1]
+        oi_cell = oi_cells[str(rev_cell["fiscal_period"])]
+        src_ids = set(rev_cell.get("source_ids") or []) | set(oi_cell.get("source_ids") or [])
+        base_sources = [s for s in (grid_payload.get("sources") or []) if s.get("id") in src_ids]
+        scenario = evaluate_operating_margin_scenario(
+            issuer=str(rev_cell.get("ticker") or payload.issuer),
+            base_period=str(rev_cell["fiscal_period"]),
+            base_revenue=str(rev_cell["value"]),
+            base_operating_income=str(oi_cell["value"]),
+            revenue_growth_assumption=payload.revenue_growth_assumption,
+            operating_cost_growth_assumption=payload.operating_cost_growth_assumption,
+            currency=str(rev_cell.get("unit") or "USD"),
+            market=str(grid_payload.get("market") or DEFAULT_MARKET),
+            base_filing_id=(rev_cell.get("operand_accessions") or [None])[0],
+            base_sources=base_sources,
+            scenario_name=payload.scenario_name,
+        )
+        if request.url.path.endswith(".xlsx"):
+            data = await run_in_threadpool(export_peer_grid_xlsx, grid_payload, scenario=scenario)
+            return Response(data, media_type=_XLSX, headers={"Content-Disposition": 'attachment; filename="scenario.xlsx"'})
+        return JSONResponse(scenario)
 
     async def explain(request: Request) -> Response:
         user, wl = await scoped_watchlist(request, "grid:run")
@@ -383,6 +572,8 @@ def create_app(config: PilotConfig, store: PilotStore) -> Starlette:
         return JSONResponse({"error": str(exc.detail)}, status_code=exc.status_code)
 
     async def invalid(request: Request, exc: Exception) -> Response:
+        if isinstance(exc, UnsupportedMarketError):
+            return JSONResponse(exc.to_error_payload(), status_code=400)
         if isinstance(exc, ValidationError):
             return JSONResponse({"error": "The request is invalid."}, status_code=422)
         if isinstance(exc, Conflict):
@@ -400,6 +591,7 @@ def create_app(config: PilotConfig, store: PilotStore) -> Starlette:
 
     watch = _API + "/watchlists/{watchlist_id}"
     brief = _API + "/briefs/{brief_id}"
+    comp = _API + "/comparisons/{comparison_id}"
     app = Starlette(
         routes=[
             Route("/", home), Route("/pilot/{name}", asset), Route("/health/ready", ready),
@@ -407,8 +599,17 @@ def create_app(config: PilotConfig, store: PilotStore) -> Starlette:
             Route("/api/v1/session", session_info),
             Route(_API + "/watchlists", watchlists, methods=["GET", "POST"]),
             Route(_API + "/poll", poll, methods=["POST"]),
+            Route(_API + "/comparisons", comparisons, methods=["POST"]),
+            Route(comp, comparison_detail),
+            Route(comp + "/revisions/{revision_id}", comparison_detail),
+            Route(comp + "/revisions/{revision_id}/export.xlsx", comparison_export),
+            Route(comp + "/select-issuer", comparison_select_issuer, methods=["POST"]),
             Route(watch + "/grid", grid, methods=["GET", "POST"]),
             Route(watch + "/grid.xlsx", grid_export),
+            Route(watch + "/trends", trends),
+            Route(watch + "/timeline", timeline),
+            Route(watch + "/scenarios", scenarios, methods=["POST"]),
+            Route(watch + "/scenarios.xlsx", scenarios, methods=["POST"]),
             Route(watch + "/explanations", explain, methods=["POST"]),
             Route(watch + "/briefs", new_brief, methods=["POST"]),
             Route(_API + "/jobs/{job_id}", jobs),
