@@ -1,4 +1,4 @@
-"""Operate the PostgreSQL-backed FilingScope pilot."""
+"""Operate the PostgreSQL-backed FiSco pilot."""
 
 from __future__ import annotations
 

@@ -1,1 +1,1 @@
-"""Local MCP server package backed by FilingScope's unified LiveSecService."""
+"""Local MCP server package backed by FiSco's unified LiveSecService."""

@@ -19,6 +19,7 @@ from src.ingestion.company_facts import (
 from src.ingestion.sec_client import FilingMetadata, IssuerMatch
 from src.ingestion.sec_corpus import discover_filings, revision_links
 from src.runtime.calc_tree import (
+    AddNode,
     CalcNode,
     DivideNode,
     GrowthNode,
@@ -332,6 +333,15 @@ def build_peer_grid(
                             pass
                     if acc in acquired_filings:
                         acq = acquired_filings[acc]
+                        inferred_sec_currency = next(
+                            (
+                                normalize_currency(u)
+                                for c in METRIC_CONCEPTS.get("revenue", ())
+                                for u in (facts_payload.get("facts", {}).get("us-gaap", {}).get(c.split(":")[-1], {}).get("units") or {})
+                                if normalize_currency(u) is not None
+                            ),
+                            "USD" if filing_meta.form_type.removesuffix("/A") in {"10-K", "10-Q"} else None,
+                        )
                         fb_op, fb_gap = extract_filing_html_table_fallback(
                             acq["html_bytes"],
                             filing=filing_meta,
@@ -342,6 +352,7 @@ def build_peer_grid(
                             period_end=slot_end,
                             fiscal_period=f"{quarter} FY{fy}",
                             requested_currency=requested_currency,
+                            default_currency=inferred_sec_currency,
                         )
                         if fb_op is not None:
                             val = fb_op.value
@@ -371,8 +382,19 @@ def build_peer_grid(
             if err is not None or val is None or unit is None:
                 status = (
                     "incomparable"
-                    if err in {"currency_mismatch", "accounting_basis_mismatch", "fiscal_start_mismatch"}
+                    if err in {
+                        "currency_mismatch",
+                        "accounting_basis_mismatch",
+                        "fiscal_start_mismatch",
+                        "conflicting_original_values",
+                        "ambiguous_original_value",
+                    }
                     else "missing"
+                )
+                conflict_rev_info = (
+                    {"review_required": True, "conflict_reason": err, "revision_policy": str(rev_enum)}
+                    if err in {"conflicting_original_values", "ambiguous_original_value"}
+                    else None
                 )
                 cell = ResolvedCell(
                     cell_id=cid,
@@ -384,6 +406,7 @@ def build_peer_grid(
                     fiscal_period=f"{quarter} FY{fy}",
                     status=status,
                     reason=err or "original_period_unavailable",
+                    revision_info=conflict_rev_info,
                 )
                 base_cache[ckey] = (cell, err)
                 return cell
@@ -431,73 +454,20 @@ def build_peer_grid(
             base_cache[ckey] = (cell, None)
             return cell
 
-        def _compute_margin(metric_id: str, quarter: str, fy: int, cid: str) -> ResolvedCell:
-            rev_c = _resolve_base("revenue", quarter, fy, f"{cid}_rev")
-            if rev_c.status != "verified" or rev_c.value is None or rev_c.calc_tree is None:
-                return ResolvedCell(
-                    cell_id=cid, issuer_query=issuer.ticker, cik=normalize_cik(issuer.cik),
-                    ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                    fiscal_period=f"{quarter} FY{fy}", status=rev_c.status, reason=rev_c.reason,
-                )
-            if rev_c.value == Decimal(0):
-                return ResolvedCell(
-                    cell_id=cid, issuer_query=issuer.ticker, cik=normalize_cik(issuer.cik),
-                    ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                    fiscal_period=rev_c.fiscal_period, status="incomparable", reason="zero_denominator",
-                )
-            if metric_id == "operating_margin":
-                op_c = _resolve_base("operating_income", quarter, fy, f"{cid}_opinc")
-                if op_c.status != "verified" or op_c.value is None or op_c.calc_tree is None:
-                    return ResolvedCell(
-                        cell_id=cid, issuer_query=issuer.ticker, cik=normalize_cik(issuer.cik),
-                        ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                        fiscal_period=rev_c.fiscal_period, status=op_c.status, reason=op_c.reason,
-                    )
-                if op_c.unit != rev_c.unit or (op_c.period_start, op_c.period_end) != (rev_c.period_start, rev_c.period_end):
-                    return ResolvedCell(
-                        cell_id=cid, issuer_query=issuer.ticker, cik=normalize_cik(issuer.cik),
-                        ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                        fiscal_period=rev_c.fiscal_period, status="incomparable", reason="operand_period_or_currency_mismatch",
-                    )
-                margin_tree: CalcNode = DivideNode(numerator=op_c.calc_tree, denominator=rev_c.calc_tree, unit="percent")
-                ratio = evaluate_calc_tree(margin_tree)
-                ops = (*op_c.operands, *rev_c.operands)
-                expr = f"{op_c.value} / {rev_c.value}"
-            else:  # gross_margin
-                gp_c = _resolve_base("gross_profit", quarter, fy, f"{cid}_gp")
-                if gp_c.status == "verified" and gp_c.value is not None and gp_c.calc_tree is not None and gp_c.unit == rev_c.unit and (gp_c.period_start, gp_c.period_end) == (rev_c.period_start, rev_c.period_end):
-                    margin_tree = DivideNode(numerator=gp_c.calc_tree, denominator=rev_c.calc_tree, unit="percent")
-                    ratio = evaluate_calc_tree(margin_tree)
-                    ops = (*gp_c.operands, *rev_c.operands)
-                    expr = f"{gp_c.value} / {rev_c.value}"
-                else:
-                    cogs_c = _resolve_base("cost_of_revenue", quarter, fy, f"{cid}_cogs")
-                    if cogs_c.status != "verified" or cogs_c.value is None or cogs_c.calc_tree is None:
-                        return ResolvedCell(
-                            cell_id=cid, issuer_query=issuer.ticker, cik=normalize_cik(issuer.cik),
-                            ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                            fiscal_period=rev_c.fiscal_period, status=cogs_c.status, reason=cogs_c.reason,
-                        )
-                    if cogs_c.unit != rev_c.unit or (cogs_c.period_start, cogs_c.period_end) != (rev_c.period_start, rev_c.period_end):
-                        return ResolvedCell(
-                            cell_id=cid, issuer_query=issuer.ticker, cik=normalize_cik(issuer.cik),
-                            ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                            fiscal_period=rev_c.fiscal_period, status="incomparable", reason="operand_period_or_currency_mismatch",
-                        )
-                    gp_tree = SubtractNode(left=rev_c.calc_tree, right=cogs_c.calc_tree, unit=rev_c.unit or "USD")
-                    margin_tree = DivideNode(numerator=gp_tree, denominator=rev_c.calc_tree, unit="percent")
-                    ratio = evaluate_calc_tree(margin_tree)
-                    ops = (*rev_c.operands, *cogs_c.operands)
-                    expr = f"({rev_c.value} - {cogs_c.value}) / {rev_c.value}"
-            return ResolvedCell(
-                cell_id=cid, issuer_query=issuer.ticker, cik=normalize_cik(issuer.cik),
-                ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
-                fiscal_period=rev_c.fiscal_period, status="verified", value=ratio,
-                display_value=format_kpi_value(metric_id, ratio, "percent"),
-                unit="percent", period_start=rev_c.period_start, period_end=rev_c.period_end,
-                duration_days=rev_c.duration_days, derived=True, derivation_method="margin_ratio",
-                formula_expression=expr, operands=ops, comparability_flags=rev_c.comparability_flags,
-                revision_info=rev_c.revision_info, calc_tree=margin_tree,
+        from src.runtime.formula_registry import evaluate_derived_metric
+
+        def _compute_derived(metric_id: str, quarter: str, fy: int, cid: str) -> ResolvedCell:
+            return evaluate_derived_metric(
+                metric_id=metric_id,
+                cell_id=cid,
+                issuer_query=issuer.ticker,
+                cik=normalize_cik(issuer.cik),
+                ticker=issuer.ticker,
+                company=issuer.title,
+                requested_period=f"{quarter} FY{fy}",
+                resolve_operand=lambda op_metric, is_prior: _resolve_base(
+                    op_metric, quarter, fy - 1 if is_prior else fy, f"{cid}_{op_metric}{'_prior' if is_prior else ''}"
+                ),
             )
 
         checked_at_local = max(checked_at_values) if checked_at_values else datetime.now(UTC).isoformat()
@@ -508,11 +478,15 @@ def build_peer_grid(
                 cid = f"grid_cell_{cell_seq}"
                 if kpi not in DERIVED_METRICS:
                     cell = _resolve_base(kpi, quarter, fy, cid)
-                elif kpi in {"gross_margin", "operating_margin"}:
-                    cell = _compute_margin(kpi, quarter, fy, cid)
-                    # Compute YoY margin change in percentage points (pp) using the exact same CalcNode tree!
-                    if cell.status == "verified" and cell.value is not None and cell.calc_tree is not None:
-                        prior_m = _compute_margin(kpi, quarter, fy - 1, f"{cid}_prior")
+                else:
+                    cell = _compute_derived(kpi, quarter, fy, cid)
+                    if (
+                        kpi in {"gross_margin", "operating_margin"}
+                        and cell.status == "verified"
+                        and cell.value is not None
+                        and cell.calc_tree is not None
+                    ):
+                        prior_m = _compute_derived(kpi, quarter, fy - 1, f"{cid}_prior")
                         if prior_m.status == "verified" and prior_m.value is not None and prior_m.calc_tree is not None:
                             pp_tree = MarginChangePpNode(current_margin=cell.calc_tree, prior_margin=prior_m.calc_tree)
                             delta_pp_raw = evaluate_calc_tree(pp_tree)
@@ -522,49 +496,6 @@ def build_peer_grid(
                             yoy_margin_pp_tree_by_cell_id[cid] = pp_tree.to_dict()
                             if prior_m.operands:
                                 _register_operands(issuer, prior_m.operands, checked_at_local)
-                else:  # yoy_revenue_growth
-                    cur_r = _resolve_base("revenue", quarter, fy, f"{cid}_cur")
-                    prev_r = _resolve_base("revenue", quarter, fy - 1, f"{cid}_prev")
-                    if cur_r.status != "verified" or cur_r.value is None or cur_r.calc_tree is None:
-                        cell = ResolvedCell(
-                            cell_id=cid, issuer_query=issuer.ticker, cik=normalize_cik(issuer.cik),
-                            ticker=issuer.ticker, company=issuer.title, metric_id=kpi,
-                            fiscal_period=f"{quarter} FY{fy}", status=cur_r.status, reason=cur_r.reason,
-                        )
-                    elif prev_r.status != "verified" or prev_r.value is None or prev_r.calc_tree is None:
-                        cell = ResolvedCell(
-                            cell_id=cid, issuer_query=issuer.ticker, cik=normalize_cik(issuer.cik),
-                            ticker=issuer.ticker, company=issuer.title, metric_id=kpi,
-                            fiscal_period=cur_r.fiscal_period, status=prev_r.status, reason=prev_r.reason or "prior_year_revenue_missing",
-                        )
-                    elif cur_r.unit != prev_r.unit:
-                        cell = ResolvedCell(
-                            cell_id=cid, issuer_query=issuer.ticker, cik=normalize_cik(issuer.cik),
-                            ticker=issuer.ticker, company=issuer.title, metric_id=kpi,
-                            fiscal_period=cur_r.fiscal_period, status="incomparable", reason="currency_mismatch",
-                        )
-                    elif prev_r.value == Decimal(0):
-                        cell = ResolvedCell(
-                            cell_id=cid, issuer_query=issuer.ticker, cik=normalize_cik(issuer.cik),
-                            ticker=issuer.ticker, company=issuer.title, metric_id=kpi,
-                            fiscal_period=cur_r.fiscal_period, status="incomparable", reason="zero_denominator",
-                        )
-                    else:
-                        growth_tree = GrowthNode(current=cur_r.calc_tree, prior=prev_r.calc_tree, unit="percent")
-                        g = evaluate_calc_tree(growth_tree)
-                        cell = ResolvedCell(
-                            cell_id=cid, issuer_query=issuer.ticker, cik=normalize_cik(issuer.cik),
-                            ticker=issuer.ticker, company=issuer.title, metric_id=kpi,
-                            fiscal_period=cur_r.fiscal_period, status="verified", value=g,
-                            display_value=format_kpi_value(kpi, g, "percent"),
-                            unit="percent", period_start=cur_r.period_start, period_end=cur_r.period_end,
-                            duration_days=cur_r.duration_days, derived=True, derivation_method="yoy_growth",
-                            formula_expression=f"({cur_r.value} - {prev_r.value}) / {prev_r.value}",
-                            operands=(*cur_r.operands, *prev_r.operands),
-                            comparability_flags=cur_r.comparability_flags,
-                            revision_info=cur_r.revision_info,
-                            calc_tree=growth_tree,
-                        )
                 if cell.operands:
                     _register_operands(issuer, cell.operands, checked_at_local)
                 all_cells.append(cell)
@@ -633,12 +564,19 @@ def build_peer_grid(
         revision_policy=rev_label,
     )
 
-    return {
+    from src.runtime.chart_spec import build_declarative_chart_spec
+    from src.runtime.formula_registry import FORMULA_REGISTRY_VERSION
+
+    grid_out: dict[str, Any] = {
         "schema": "filingscope-peer-grid-v1",
+        "market": "US_SEC",
+        "provider": "sec_edgar",
         "status": grid_status,
         "knowledge_as_of": cutoff.isoformat(),
         "revision_policy": rev_label,
         "concept_mapping_version": CONCEPT_MAPPING_VERSION,
+        "formula_registry_version": FORMULA_REGISTRY_VERSION,
+        "snapshot_revision": f"snap_{fp[:12]}",
         "display_quarters": display_quarters,
         "history_quarters": effective_history,
         "kpis": list(requested_kpis),
@@ -657,3 +595,5 @@ def build_peer_grid(
             "cache_events": cache_events,
         },
     }
+    grid_out["chart_spec"] = build_declarative_chart_spec(grid_out)
+    return grid_out

@@ -17,7 +17,7 @@ from openpyxl import load_workbook
 
 from src.ingestion.sec_corpus import SourceCache
 from src.retrieval.canonical_json import canonical_json_bytes
-from src.runtime.live_sec_planner import compute_evidence_fingerprint, extract_metrics_from_question
+from src.runtime.live_sec_planner import compute_evidence_fingerprint, compute_rendered_digest, extract_metrics_from_question
 from src.runtime.peer_grid_export import export_peer_grid_xlsx
 
 
@@ -471,18 +471,24 @@ class WeeklyBriefStore:
             alerts=alerts,
         )
         brief_id = f"brief-{hashlib.sha256(f'{workspace_id}:{title}:{ts}'.encode('utf-8')).hexdigest()[:12]}"
+        rendered_text = "\n".join(s["text"] for s in sentences)
         rev_fp = compute_evidence_fingerprint(
             status="DRAFT",
             plan={
                 "brief_id": brief_id, "revision": 1, "title": title, "claims": sentences,
                 "explanations": [exp.get("evidence_fingerprint") for exp in management_explanations],
             },
-            answer="\n".join(s["text"] for s in sentences),
+            answer=rendered_text,
             cells=grid.get("cells") or [],
             sources=grid.get("sources") or [],
             knowledge_as_of=str(grid.get("knowledge_as_of") or ""),
             policy="weekly_brief",
             revision_policy=grid.get("revision_policy"),
+        )
+        rendered_digest = compute_rendered_digest(
+            rendered_text=rendered_text,
+            evidence_fingerprint=rev_fp,
+            metadata={"brief_id": brief_id, "revision": 1, "title": title},
         )
         rev1 = {
             "revision_number": 1,
@@ -493,6 +499,7 @@ class WeeklyBriefStore:
             "sentences": sentences,
             "recheck": recheck,
             "evidence_fingerprint": rev_fp,
+            "rendered_brief_digest": rendered_digest,
             "approved_by": None,
             "approved_at": None,
         }
@@ -545,18 +552,24 @@ class WeeklyBriefStore:
             )
             rev_num = len(brief["revisions"]) + 1
             rev_id = f"{brief_id}:r{rev_num}"
+            rendered_text = "\n".join(str(s.get("text") or "") for s in sentences)
             rev_fp = compute_evidence_fingerprint(
                 status="DRAFT" if recheck["passed"] else "RECHECK_FAILED",
                 plan={
                     "brief_id": brief_id, "revision": rev_num, "title": brief["title"], "claims": sentences,
                     "explanations": [exp.get("evidence_fingerprint") for exp in brief["management_explanations"]],
                 },
-                answer="\n".join(str(s.get("text") or "") for s in sentences),
+                answer=rendered_text,
                 cells=brief["grid"].get("cells") or [],
                 sources=brief["grid"].get("sources") or [],
                 knowledge_as_of=str(brief.get("knowledge_as_of") or ""),
                 policy="weekly_brief",
                 revision_policy=brief["grid"].get("revision_policy"),
+            )
+            rendered_digest = compute_rendered_digest(
+                rendered_text=rendered_text,
+                evidence_fingerprint=rev_fp,
+                metadata={"brief_id": brief_id, "revision": rev_num, "title": brief["title"]},
             )
             new_rev = {
                 "revision_number": rev_num,
@@ -567,6 +580,7 @@ class WeeklyBriefStore:
                 "sentences": sentences,
                 "recheck": recheck,
                 "evidence_fingerprint": rev_fp,
+                "rendered_brief_digest": rendered_digest,
                 "approved_by": None,
                 "approved_at": None,
             }
@@ -581,9 +595,10 @@ class WeeklyBriefStore:
         revision_id: str,
         *,
         reviewer: str,
+        expected_rendered_digest: str | None = None,
         now: datetime | None = None,
     ) -> dict[str, Any]:
-        """Approve one specific verified revision; blocks approval if claim recheck failed."""
+        """Approve one specific verified revision; blocks approval if claim recheck or digest mismatches."""
         with self._lock:
             store = self._load()
             brief = store.get("briefs", {}).get(brief_id)
@@ -596,6 +611,10 @@ class WeeklyBriefStore:
                 raise ValueError(
                     f"Cannot approve revision {revision_id}: edited financial claim recheck failed "
                     f"({rev['recheck']['issues']})"
+                )
+            if expected_rendered_digest is not None and rev.get("rendered_brief_digest") != expected_rendered_digest:
+                raise ValueError(
+                    f"Cannot approve revision {revision_id}: rendered_brief_digest mismatch."
                 )
             ts = (now or datetime.now(UTC)).isoformat()
             rev["status"] = "APPROVED"

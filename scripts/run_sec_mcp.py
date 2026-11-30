@@ -1,4 +1,4 @@
-"""Run the FilingScope local SEC MCP server over stdio."""
+"""Run the FiSco local SEC MCP server over stdio."""
 
 from __future__ import annotations
 

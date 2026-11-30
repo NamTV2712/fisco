@@ -23,6 +23,8 @@ def _scale_monetary_to_millions(value_str: str, unit: str) -> tuple[float, str]:
         return float(val), "percent"
     if unit == "pp":
         return float(val), "pp"
+    if unit == "ratio":
+        return float(val), "ratio"
     if unit == "USD":
         return float(val / Decimal("1000000")), "USD millions"
     return float(val / Decimal("1000000")), f"{unit} millions"
@@ -33,6 +35,7 @@ def export_peer_grid_xlsx(
     output_path: Path | None = None,
     *,
     margin_bridge: dict[str, Any] | None = None,
+    scenario: dict[str, Any] | None = None,
 ) -> bytes:
     """Export a Peer Grid payload to an .xlsx workbook by compiling each cell's CalcNode tree into Excel formulas."""
     wb = Workbook()
@@ -84,7 +87,7 @@ def export_peer_grid_xlsx(
         source_row_by_id[sid] = idx
         source_by_id[sid] = src
         okey = operand_key_for(
-            accession=str(src.get("accession") or ""),
+            filing_id=str(src.get("filing_id") or src.get("accession") or ""),
             metric_id=str(src.get("metric_id") or src.get("metric") or ""),
             period_start=src.get("start"),
             period_end=str(src.get("end") or ""),
@@ -145,6 +148,9 @@ def export_peer_grid_xlsx(
         "Comparability Flags",
         "Accessions",
         "Official URLs",
+        "Formula Version",
+        "Formula Variant",
+        "Snapshot Revision",
     ]
     ws_grid.append(grid_headers)
     for cell in ws_grid[1]:
@@ -192,7 +198,7 @@ def export_peer_grid_xlsx(
             c.get("cell_id"),
             c.get("company") or c.get("issuer_query"),
             c.get("ticker"),
-            c.get("cik"),
+            c.get("cik") or c.get("issuer_id"),
             c.get("metric_id"),
             c.get("fiscal_period"),
             c.get("period_start"),
@@ -211,6 +217,9 @@ def export_peer_grid_xlsx(
             ", ".join(c.get("comparability_flags") or []),
             ", ".join(accessions),
             ", ".join(urls),
+            c.get("formula_version"),
+            c.get("formula_variant"),
+            c.get("snapshot_revision") or grid.get("snapshot_revision"),
         ])
 
     # Optional Sheet 4: Margin Bridge (M12 — exact signed basis-point contributions + live SUM reconciliation formula!)
@@ -281,15 +290,42 @@ def export_peer_grid_xlsx(
                 None,
             ])
 
+    # Optional Sheet 5: Editable Scenario (cited starting values, explicit assumptions, live Excel formulas)
+    if scenario is not None:
+        ws_sc = wb.create_sheet(title="Scenario")
+        ws_sc.append(["Field", "Value", "Excel Formula", "Unit / Note"])
+        for cell in ws_sc[1]:
+            cell.font = bold
+        sc_unit = str(scenario.get("currency") or "USD")
+        base_rev, scaled_unit = _scale_monetary_to_millions(str(scenario["base_revenue"]), sc_unit)
+        base_cost, _ = _scale_monetary_to_millions(str(scenario["base_operating_costs"]), sc_unit)
+        ws_sc.append(["Issuer", scenario.get("issuer"), None, str(scenario.get("market") or "US_SEC")])
+        ws_sc.append(["Base Fiscal Period", scenario.get("base_period"), None, str(scenario.get("base_filing_id") or "")])
+        ws_sc.append(["Base Revenue (Cited)", base_rev, None, scaled_unit])
+        ws_sc.append(["Base Operating Costs (Cited)", base_cost, None, scaled_unit])
+        ws_sc.append(["Base Operating Income", float(Decimal(str(scenario["base_operating_income"])) / Decimal("1000000")), "=B4-B5", scaled_unit])
+        ws_sc.append(["Base Operating Margin", float(Decimal(str(scenario["base_operating_margin"]))), "=B6/B4", "ratio"])
+        ws_sc.append(["Revenue Growth Assumption", float(Decimal(str(scenario["revenue_growth_assumption"]))), None, "ratio (e.g. 0.08 = +8%)"])
+        ws_sc.append(["Operating Cost Growth Assumption", float(Decimal(str(scenario["operating_cost_growth_assumption"]))), None, "ratio"])
+        ws_sc.append(["Projected Revenue", float(Decimal(str(scenario["projected_revenue"])) / Decimal("1000000")), "=B4*(1+B8)", scaled_unit])
+        ws_sc.append(["Projected Operating Costs", float(Decimal(str(scenario["projected_operating_costs"])) / Decimal("1000000")), "=B5*(1+B9)", scaled_unit])
+        ws_sc.append(["Projected Operating Income", float(Decimal(str(scenario["projected_operating_income"])) / Decimal("1000000")), "=C10-C11", scaled_unit])
+        ws_sc.append(["Projected Operating Margin", float(Decimal(str(scenario["projected_operating_margin"]))), "=C12/C10", "ratio"])
+        ws_sc.append(["Operating Margin Delta (bp)", float(Decimal(str(scenario["margin_delta_bp"]))), "=(C13-C7)*10000", "bp"])
+
     ws_prov.append(["Field", "Value"])
     for cell in ws_prov[1]:
         cell.font = bold
     for key in (
         "schema",
+        "market",
+        "provider",
         "status",
         "knowledge_as_of",
         "revision_policy",
         "concept_mapping_version",
+        "formula_registry_version",
+        "snapshot_revision",
         "display_quarters",
         "history_quarters",
         "ranking_suppressed",

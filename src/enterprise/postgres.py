@@ -449,3 +449,407 @@ class PilotStore:
             })
             self.audit(db, workspace, principal.email, principal.role, "brief.approve", revision_id)
         return rev
+
+    # --- Unified PostgreSQL Evidence Ledgers, FTS/Vector Chunks, MD&A Embedding Cache, Scenarios & Forecasts ---
+
+    def save_evidence_ledger(
+        self,
+        workspace: str,
+        *,
+        request_id: str,
+        evidence_fingerprint: str,
+        knowledge_as_of: str,
+        snapshot: dict[str, Any],
+        rendered_digest: str | None = None,
+        market: str = "US_SEC",
+        provider: str = "sec_edgar",
+    ) -> str:
+        ledger_id = f"ledger-{uuid.uuid4().hex[:16]}"
+        with self.connection() as db:
+            db.execute(
+                """INSERT INTO evidence_ledgers
+                   (ledger_id, workspace_id, request_id, market, provider, evidence_fingerprint,
+                    rendered_digest, knowledge_as_of, snapshot_json)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (ledger_id, workspace, request_id, market, provider, evidence_fingerprint,
+                 rendered_digest, knowledge_as_of, Jsonb(snapshot)),
+            )
+        return ledger_id
+
+    def get_evidence_ledger(self, workspace: str, evidence_fingerprint: str) -> dict[str, Any] | None:
+        with self.connection() as db:
+            row = db.execute(
+                """SELECT ledger_id, request_id, market, provider, evidence_fingerprint,
+                          rendered_digest, knowledge_as_of, snapshot_json, created_at
+                   FROM evidence_ledgers
+                   WHERE workspace_id=%s AND evidence_fingerprint=%s
+                   ORDER BY created_at DESC LIMIT 1""",
+                (workspace, evidence_fingerprint),
+            ).fetchone()
+        if row is None:
+            return None
+        row["created_at"] = row["created_at"].isoformat() if row.get("created_at") else None
+        return row
+
+    def get_mda_embedding(
+        self,
+        *,
+        filing_id: str,
+        unit_id: str,
+        content_sha256: str,
+        parser_version: str,
+        model_revision: str,
+    ) -> list[float] | None:
+        with self.connection() as db:
+            row = db.execute(
+                """SELECT embedding_json FROM mda_embedding_cache
+                   WHERE filing_id=%s AND unit_id=%s AND content_sha256=%s
+                     AND parser_version=%s AND model_revision=%s""",
+                (filing_id, unit_id, content_sha256, parser_version, model_revision),
+            ).fetchone()
+        return list(row["embedding_json"]) if row and row.get("embedding_json") else None
+
+    def put_mda_embedding(
+        self,
+        *,
+        filing_id: str,
+        unit_id: str,
+        content_sha256: str,
+        parser_version: str,
+        model_revision: str,
+        embedding: list[float],
+    ) -> None:
+        with self.connection() as db:
+            db.execute(
+                """INSERT INTO mda_embedding_cache
+                   (filing_id, unit_id, content_sha256, parser_version, model_revision, embedding_json)
+                   VALUES (%s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (filing_id, unit_id, content_sha256, parser_version, model_revision)
+                   DO UPDATE SET embedding_json = EXCLUDED.embedding_json""",
+                (filing_id, unit_id, content_sha256, parser_version, model_revision, Jsonb(list(embedding))),
+            )
+
+    def search_filing_chunks_fts(
+        self,
+        *,
+        market: str,
+        issuer_id: str,
+        query: str,
+        filing_id: str | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        with self.connection() as db:
+            return db.execute(
+                """SELECT chunk_id, market, provider, issuer_id, filing_id, content_sha256,
+                          section_path, page_number, chunk_text,
+                          ts_rank_cd(search_tsv, plainto_tsquery('simple', %s)) AS fts_rank
+                   FROM filing_chunks
+                   WHERE market=%s AND issuer_id=%s
+                     AND (%s IS NULL OR filing_id=%s)
+                     AND search_tsv @@ plainto_tsquery('simple', %s)
+                   ORDER BY fts_rank DESC LIMIT %s""",
+                (query, market, issuer_id, filing_id, filing_id, query, limit),
+            ).fetchall()
+
+    def save_scenario_run(
+        self,
+        principal: EnterprisePrincipal,
+        scenario: dict[str, Any],
+    ) -> dict[str, Any]:
+        scenario_id = f"scen-{uuid.uuid4().hex[:12]}"
+        with self.connection() as db:
+            db.execute(
+                """INSERT INTO scenario_runs
+                   (scenario_id, workspace_id, market, issuer, base_period, scenario_fingerprint, payload_json, created_by)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                (
+                    scenario_id,
+                    principal.workspace_id,
+                    str(scenario.get("market") or "US_SEC"),
+                    str(scenario.get("issuer") or ""),
+                    str(scenario.get("base_period") or ""),
+                    str(scenario.get("scenario_fingerprint") or ""),
+                    Jsonb(scenario),
+                    principal.email,
+                ),
+            )
+            self.audit(db, principal.workspace_id, principal.email, principal.role, "scenario.create", scenario_id)
+        return {"scenario_id": scenario_id, **scenario}
+
+    def list_scenario_runs(self, workspace: str, *, limit: int = 50) -> list[dict[str, Any]]:
+        with self.connection() as db:
+            rows = db.execute(
+                """SELECT scenario_id, market, issuer, base_period, scenario_fingerprint,
+                          payload_json, created_by, created_at
+                   FROM scenario_runs WHERE workspace_id=%s ORDER BY created_at DESC LIMIT %s""",
+                (workspace, limit),
+            ).fetchall()
+        out = []
+        for r in rows:
+            out.append({
+                "scenario_id": r["scenario_id"],
+                "created_by": r["created_by"],
+                "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
+                **(r["payload_json"] or {}),
+            })
+        return out
+
+    def save_forecast_run(self, workspace: str, forecast: dict[str, Any]) -> str:
+        forecast_id = f"fc-{uuid.uuid4().hex[:12]}"
+        with self.connection() as db:
+            db.execute(
+                """INSERT INTO forecast_runs
+                   (forecast_id, workspace_id, market, issuer, target_quarter, publication_cutoff,
+                    model_version, forecast_fingerprint, payload_json)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (
+                    forecast_id,
+                    workspace,
+                    str(forecast.get("market") or "US_SEC"),
+                    str(forecast.get("issuer") or ""),
+                    str(forecast.get("target_quarter") or ""),
+                    str(forecast.get("publication_cutoff") or ""),
+                    str(forecast.get("model_version") or ""),
+                    str(forecast.get("forecast_fingerprint") or ""),
+                    Jsonb(forecast),
+                ),
+            )
+        return forecast_id
+
+    def save_comparison_revision(
+        self,
+        principal: EnterprisePrincipal,
+        *,
+        comparison_id: str,
+        title: str,
+        knowledge_as_of: str,
+        requested_issuers: list[str],
+        kpis: list[str],
+        status: str,
+        evidence_fingerprint: str,
+        issuer_statuses: list[dict[str, Any]],
+        result_payload: dict[str, Any],
+        chart_spec: dict[str, Any],
+        market: str = "US_SEC",
+    ) -> dict[str, Any]:
+        """Atomically persist the comparison revision AND immutable evidence ledger in one PostgreSQL transaction."""
+        workspace = principal.workspace_id
+        ledger_id = f"ledger-{uuid.uuid4().hex[:16]}"
+        revision_id = f"rev-{uuid.uuid4().hex[:12]}"
+        resolved_count = sum(1 for item in issuer_statuses if item.get("status") == "verified")
+        with self.connection() as db:
+            db.execute(
+                """INSERT INTO comparisons
+                   (comparison_id, workspace_id, market, title, knowledge_as_of,
+                    requested_issuers_json, kpis_json, latest_revision_id, created_by)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (comparison_id) DO UPDATE
+                   SET requested_issuers_json = EXCLUDED.requested_issuers_json,
+                       latest_revision_id = EXCLUDED.latest_revision_id,
+                       updated_at = clock_timestamp()""",
+                (
+                    comparison_id,
+                    workspace,
+                    market,
+                    title,
+                    knowledge_as_of,
+                    Jsonb(requested_issuers),
+                    Jsonb(kpis),
+                    revision_id,
+                    principal.email,
+                ),
+            )
+            row = db.execute(
+                "SELECT COALESCE(MAX(revision_number), 0) AS n FROM comparison_revisions WHERE comparison_id=%s",
+                (comparison_id,),
+            ).fetchone()
+            rev_num = int((row or {}).get("n") or 0) + 1
+            db.execute(
+                """INSERT INTO evidence_ledgers
+                   (ledger_id, workspace_id, request_id, market, provider, evidence_fingerprint,
+                    rendered_digest, knowledge_as_of, snapshot_json)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (
+                    ledger_id,
+                    workspace,
+                    f"{comparison_id}:{revision_id}",
+                    market,
+                    "sec_edgar",
+                    evidence_fingerprint,
+                    None,
+                    knowledge_as_of,
+                    Jsonb({"sources": result_payload.get("sources") or [], "cells": result_payload.get("cells") or []}),
+                ),
+            )
+            db.execute(
+                """INSERT INTO comparison_revisions
+                   (revision_id, comparison_id, workspace_id, revision_number, status, knowledge_as_of,
+                    evidence_fingerprint, ledger_id, resolved_count, total_requested,
+                    issuer_statuses_json, result_json, chart_spec_json, created_by)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (
+                    revision_id,
+                    comparison_id,
+                    workspace,
+                    rev_num,
+                    status,
+                    knowledge_as_of,
+                    evidence_fingerprint,
+                    ledger_id,
+                    resolved_count,
+                    len(requested_issuers),
+                    Jsonb(issuer_statuses),
+                    Jsonb(result_payload),
+                    Jsonb(chart_spec),
+                    principal.email,
+                ),
+            )
+            self.audit(db, workspace, principal.email, principal.role, "comparison.revision", revision_id)
+        return {
+            "comparison_id": comparison_id,
+            "revision_id": revision_id,
+            "revision_number": rev_num,
+            "ledger_id": ledger_id,
+            "status": status,
+            "knowledge_as_of": knowledge_as_of,
+            "evidence_fingerprint": evidence_fingerprint,
+            "resolved_count": resolved_count,
+            "total_requested": len(requested_issuers),
+            "issuer_statuses": issuer_statuses,
+            "result": result_payload,
+            "chart_spec": chart_spec,
+        }
+
+    def get_comparison_revision(
+        self,
+        workspace: str,
+        comparison_id: str,
+        revision_id: str | None = None,
+    ) -> dict[str, Any]:
+        with self.connection() as db:
+            if revision_id:
+                row = db.execute(
+                    """SELECT * FROM comparison_revisions
+                       WHERE workspace_id=%s AND comparison_id=%s AND revision_id=%s""",
+                    (workspace, comparison_id, revision_id),
+                ).fetchone()
+            else:
+                row = db.execute(
+                    """SELECT * FROM comparison_revisions
+                       WHERE workspace_id=%s AND comparison_id=%s
+                       ORDER BY revision_number DESC LIMIT 1""",
+                    (workspace, comparison_id),
+                ).fetchone()
+        if row is None:
+            raise KeyError(f"Comparison revision not found: {comparison_id}")
+        return {
+            "comparison_id": row["comparison_id"],
+            "revision_id": row["revision_id"],
+            "revision_number": row["revision_number"],
+            "ledger_id": row["ledger_id"],
+            "status": row["status"],
+            "knowledge_as_of": row["knowledge_as_of"],
+            "evidence_fingerprint": row["evidence_fingerprint"],
+            "resolved_count": row["resolved_count"],
+            "total_requested": row["total_requested"],
+            "issuer_statuses": row["issuer_statuses_json"],
+            "result": row["result_json"],
+            "chart_spec": row["chart_spec_json"],
+            "created_by": row["created_by"],
+            "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
+        }
+
+
+def export_legacy_state_for_postgres(
+    *,
+    sqlite_path: Path | None = None,
+    source_cache_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Export legacy SQLite tables and content-addressed source SHA-256 receipts for PostgreSQL 17 migration."""
+    import json
+    import sqlite3
+
+    tables: dict[str, list[dict[str, Any]]] = {}
+    if sqlite_path is not None and sqlite_path.is_file():
+        conn = sqlite3.connect(str(sqlite_path))
+        conn.row_factory = sqlite3.Row
+        try:
+            names = [
+                r["name"]
+                for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchall()
+            ]
+            for name in sorted(names):
+                rows = [dict(r) for r in conn.execute(f'SELECT * FROM "{name}"').fetchall()]
+                tables[name] = rows
+        finally:
+            conn.close()
+
+    source_hashes: dict[str, str] = {}
+    if source_cache_dir is not None and (source_cache_dir / "urls").is_dir():
+        for rec_file in sorted((source_cache_dir / "urls").glob("*.json")):
+            try:
+                rec = json.loads(rec_file.read_bytes())
+                if rec.get("url") and rec.get("sha256"):
+                    source_hashes[str(rec["url"])] = str(rec["sha256"])
+            except Exception:
+                continue
+
+    return {
+        "schema": "fisco-legacy-migration-bundle-v1",
+        "exported_at": datetime.now(UTC).isoformat(),
+        "table_counts": {k: len(v) for k, v in tables.items()},
+        "tables": tables,
+        "source_hash_count": len(source_hashes),
+        "source_hashes": source_hashes,
+    }
+
+
+def verify_postgres_migration_parity(
+    *,
+    legacy_bundle: dict[str, Any],
+    migrated_counts: dict[str, int],
+    migrated_source_hashes: dict[str, str],
+    approved_revision_digests_before: dict[str, str],
+    approved_revision_digests_after: dict[str, str],
+    search_top_k_before: dict[str, list[str]],
+    search_top_k_after: dict[str, list[str]],
+) -> dict[str, Any]:
+    """Verify row counts, source SHA-256 hashes, approved revisions, and search recall before retiring SQLite/Qdrant."""
+    count_mismatches = {
+        tbl: {"before": cnt, "after": migrated_counts.get(tbl, 0)}
+        for tbl, cnt in (legacy_bundle.get("table_counts") or {}).items()
+        if migrated_counts.get(tbl, 0) < cnt
+    }
+    hash_mismatches = [
+        url
+        for url, sha in (legacy_bundle.get("source_hashes") or {}).items()
+        if migrated_source_hashes.get(url) != sha
+    ]
+    approval_mismatches = [
+        bid
+        for bid, dig in approved_revision_digests_before.items()
+        if approved_revision_digests_after.get(bid) != dig
+    ]
+    overlap_scores: list[float] = []
+    for qid, before_ids in search_top_k_before.items():
+        after_ids = search_top_k_after.get(qid) or []
+        if before_ids:
+            overlap_scores.append(len(set(before_ids) & set(after_ids)) / len(set(before_ids)))
+    mean_search_overlap = round(sum(overlap_scores) / len(overlap_scores), 4) if overlap_scores else 1.0
+
+    passed = (
+        not count_mismatches
+        and not hash_mismatches
+        and not approval_mismatches
+        and mean_search_overlap >= 0.95
+    )
+    return {
+        "schema": "fisco-postgres-migration-parity-v1",
+        "ready_to_retire_sqlite_and_qdrant": passed,
+        "count_mismatches": count_mismatches,
+        "source_hash_mismatches": hash_mismatches,
+        "approved_revision_mismatches": approval_mismatches,
+        "mean_top_k_search_overlap": mean_search_overlap,
+    }

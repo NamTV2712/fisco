@@ -1,4 +1,4 @@
-"""Local stdio MCP server exposing FilingScope's unified LiveSecService tools.
+"""Local stdio MCP server exposing FiSco's unified LiveSecService tools.
 
 Uses the official Python `mcp` SDK (`mcp.server.fastmcp.FastMCP`) when the
 optional `mcp` extra is installed, and falls back to a standards-compliant
@@ -13,7 +13,7 @@ from typing import Any, Optional, TextIO
 from src.runtime.live_sec import LiveSecService
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "filingscope-sec", "version": "0.1.0"}
+SERVER_INFO = {"name": "fisco-sec", "version": "0.1.0"}
 
 
 TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
@@ -42,6 +42,7 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
                 },
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10},
                 "force_revalidate": {"type": "boolean", "default": False},
+                "market": {"type": "string", "description": "Optional market code (defaults to US_SEC)."},
             },
             "required": ["issuer"],
             "additionalProperties": False,
@@ -101,6 +102,7 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
                 "question": {"type": "string", "description": "English or Vietnamese financial question."},
                 "knowledge_as_of": {"type": "string", "description": "ISO date cutoff YYYY-MM-DD."},
                 "language": {"type": "string", "enum": ["auto", "en", "vi"], "default": "auto"},
+                "market": {"type": "string", "description": "Optional market code (defaults to US_SEC)."},
             },
             "required": ["question"],
             "additionalProperties": False,
@@ -127,6 +129,7 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
                     "default": "latest_known_by_cutoff",
                 },
                 "requested_currency": {"type": "string"},
+                "market": {"type": "string", "description": "Optional market code (defaults to US_SEC)."},
             },
             "required": ["issuers"],
             "additionalProperties": False,
@@ -170,69 +173,82 @@ class FilingScopeSecMcpServer:
         self.service = service
 
     def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        from src.runtime.market_provider import UnsupportedMarketError
+
         args = arguments or {}
-        if name == "sec_find_filings":
-            forms_raw = args.get("forms")
-            forms = tuple(str(x) for x in forms_raw) if forms_raw else None
-            return self.service.find_filings(
-                str(args["issuer"]),
-                forms=forms,
-                knowledge_as_of=args.get("knowledge_as_of"),
-                start_date=args.get("start_date"),
-                limit=int(args.get("limit", 10)),
-                force_revalidate=bool(args.get("force_revalidate", False)),
-            )
-        if name == "sec_search_evidence":
-            forms_raw = args.get("forms")
-            forms = tuple(str(x) for x in forms_raw) if forms_raw else None
-            return self.service.search_evidence(
-                str(args["issuer"]),
-                str(args["query"]),
-                forms=forms,
-                knowledge_as_of=args.get("knowledge_as_of"),
-                start_date=args.get("start_date"),
-                max_accessions=int(args.get("max_accessions", 2)),
-                max_exhibits=int(args.get("max_exhibits", 2)),
-            )
-        if name == "sec_read_evidence":
-            return self.service.read_evidence(
-                str(args["issuer"]),
-                str(args["accession"]),
-                document=args.get("document"),
-                query=args.get("query"),
-                max_blocks=int(args.get("max_blocks", 8)),
-                knowledge_as_of=args.get("knowledge_as_of"),
-            )
-        if name == "sec_answer_question":
-            return self.service.answer_live_question(
-                str(args["question"]),
-                knowledge_as_of=args.get("knowledge_as_of"),
-                language=str(args.get("language", "auto")),
-            )
-        if name == "sec_peer_grid":
-            return self.service.build_peer_grid(
-                [str(x) for x in args["issuers"]],
-                kpis=[str(x) for x in args["kpis"]] if args.get("kpis") else None,
-                display_quarters=int(args.get("display_quarters", 8)),
-                history_quarters=int(args.get("history_quarters", 12)),
-                knowledge_as_of=args.get("knowledge_as_of"),
-                revision_policy=str(args.get("revision_policy", "latest_known_by_cutoff")),
-                requested_currency=args.get("requested_currency"),
-            )
-        if name == "sec_explain_margin_change":
-            return self.service.explain_margin_change(
-                question=args.get("question"),
-                issuer=args.get("issuer"),
-                accession=args.get("accession"),
-                metric_id=args.get("metric_id"),
-                segment_scope=args.get("segment_scope"),
-                period_scope=args.get("period_scope"),
-                period_label=args.get("period_label"),
-                reporting_basis=args.get("reporting_basis"),
-                knowledge_as_of=args.get("knowledge_as_of"),
-                language=str(args.get("language", "auto")),
-                policy=str(args.get("policy", "lexical")),
-            )
+        market = args.get("market")
+        try:
+            if name == "sec_find_filings":
+                forms_raw = args.get("forms")
+                forms = tuple(str(x) for x in forms_raw) if forms_raw else None
+                return self.service.find_filings(
+                    str(args["issuer"]),
+                    forms=forms,
+                    knowledge_as_of=args.get("knowledge_as_of"),
+                    start_date=args.get("start_date"),
+                    limit=int(args.get("limit", 10)),
+                    force_revalidate=bool(args.get("force_revalidate", False)),
+                    market=market,
+                )
+            if name == "sec_search_evidence":
+                forms_raw = args.get("forms")
+                forms = tuple(str(x) for x in forms_raw) if forms_raw else None
+                return self.service.search_evidence(
+                    str(args["issuer"]),
+                    str(args["query"]),
+                    forms=forms,
+                    knowledge_as_of=args.get("knowledge_as_of"),
+                    start_date=args.get("start_date"),
+                    max_accessions=int(args.get("max_accessions", 2)),
+                    max_exhibits=int(args.get("max_exhibits", 2)),
+                    market=market,
+                )
+            if name == "sec_read_evidence":
+                return self.service.read_evidence(
+                    str(args["issuer"]),
+                    str(args["accession"]),
+                    document=args.get("document"),
+                    query=args.get("query"),
+                    max_blocks=int(args.get("max_blocks", 8)),
+                    knowledge_as_of=args.get("knowledge_as_of"),
+                    market=market,
+                )
+            if name == "sec_answer_question":
+                return self.service.answer_live_question(
+                    str(args["question"]),
+                    knowledge_as_of=args.get("knowledge_as_of"),
+                    language=str(args.get("language", "auto")),
+                    market=market,
+                )
+            if name == "sec_peer_grid":
+                return self.service.build_peer_grid(
+                    [str(x) for x in args["issuers"]],
+                    kpis=[str(x) for x in args["kpis"]] if args.get("kpis") else None,
+                    display_quarters=int(args.get("display_quarters", 8)),
+                    history_quarters=int(args.get("history_quarters", 12)),
+                    knowledge_as_of=args.get("knowledge_as_of"),
+                    revision_policy=str(args.get("revision_policy", "latest_known_by_cutoff")),
+                    requested_currency=args.get("requested_currency"),
+                    market=market,
+                )
+            if name == "sec_explain_margin_change":
+                if market is not None:
+                    self.service.require_market(market)
+                return self.service.explain_margin_change(
+                    question=args.get("question"),
+                    issuer=args.get("issuer"),
+                    accession=args.get("accession"),
+                    metric_id=args.get("metric_id"),
+                    segment_scope=args.get("segment_scope"),
+                    period_scope=args.get("period_scope"),
+                    period_label=args.get("period_label"),
+                    reporting_basis=args.get("reporting_basis"),
+                    knowledge_as_of=args.get("knowledge_as_of"),
+                    language=str(args.get("language", "auto")),
+                    policy=str(args.get("policy", "lexical")),
+                )
+        except UnsupportedMarketError as exc:
+            return exc.to_error_payload()
         raise KeyError(f"Unknown MCP tool: {name}")
 
     def handle_jsonrpc(self, request: dict[str, Any]) -> dict[str, Any] | None:
@@ -321,7 +337,7 @@ def run_mcp_stdio(service: LiveSecService, *, prefer_official_sdk: bool = True) 
         try:
             from mcp.server.fastmcp import FastMCP
 
-            mcp = FastMCP("filingscope-sec")
+            mcp = FastMCP(SERVER_INFO["name"])
 
             @mcp.tool()
             def sec_find_filings(
@@ -384,11 +400,13 @@ def run_mcp_stdio(service: LiveSecService, *, prefer_official_sdk: bool = True) 
                 question: str,
                 knowledge_as_of: str | None = None,
                 language: str = "auto",
+                market: str | None = None,
             ) -> dict[str, Any]:
                 return service.answer_live_question(
                     question,
                     knowledge_as_of=knowledge_as_of,
                     language=language,
+                    market=market,
                 )
 
             @mcp.tool()
@@ -400,16 +418,23 @@ def run_mcp_stdio(service: LiveSecService, *, prefer_official_sdk: bool = True) 
                 knowledge_as_of: str | None = None,
                 revision_policy: str = "latest_known_by_cutoff",
                 requested_currency: str | None = None,
+                market: str | None = None,
             ) -> dict[str, Any]:
-                return service.build_peer_grid(
-                    issuers,
-                    kpis=kpis,
-                    display_quarters=display_quarters,
-                    history_quarters=history_quarters,
-                    knowledge_as_of=knowledge_as_of,
-                    revision_policy=revision_policy,
-                    requested_currency=requested_currency,
-                )
+                from src.runtime.market_provider import UnsupportedMarketError
+
+                try:
+                    return service.build_peer_grid(
+                        issuers,
+                        kpis=kpis,
+                        display_quarters=display_quarters,
+                        history_quarters=history_quarters,
+                        knowledge_as_of=knowledge_as_of,
+                        revision_policy=revision_policy,
+                        requested_currency=requested_currency,
+                        market=market,
+                    )
+                except UnsupportedMarketError as exc:
+                    return exc.to_error_payload()
 
             @mcp.tool()
             def sec_explain_margin_change(
