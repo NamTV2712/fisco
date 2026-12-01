@@ -29,21 +29,53 @@ def _classify_resolved_issuer_outcome(
     ticker: str,
     company: str,
     grid: dict[str, Any],
+    requested_kpis: Sequence[str],
+    requested_period: str | None = None,
 ) -> dict[str, Any]:
     issuer_cells = [
         c for c in (grid.get("cells") or [])
         if str(c.get("cik") or "").zfill(10) == cik.zfill(10)
     ]
-    verified = [c for c in issuer_cells if c.get("status") == "verified"]
-    if verified:
+    if requested_period is not None:
+        issuer_cells = [
+            c for c in issuer_cells
+            if str(c.get("fiscal_period") or "") == str(requested_period)
+        ]
+    verified = [c for c in issuer_cells if c.get("status") == "verified" and c.get("value") is not None]
+    expected_total = len(issuer_cells) if issuer_cells else len(requested_kpis)
+    missing_cells = [c for c in issuer_cells if c.get("status") != "verified" or c.get("value") is None]
+    missing_reasons = list(
+        dict.fromkeys(str(c.get("reason") or c.get("status") or "missing") for c in missing_cells)
+    )
+    missing_kpis = list(dict.fromkeys(str(c.get("metric_id") or "") for c in missing_cells if c.get("metric_id")))
+
+    if expected_total > 0 and len(verified) == expected_total and not missing_cells:
         return {
             "status": "verified",
             "cik": cik.zfill(10),
             "ticker": ticker,
             "company": company,
             "verified_cells": len(verified),
-            "total_cells": len(issuer_cells),
+            "requested_cells": expected_total,
+            "total_cells": expected_total,
+            "missing_kpis": [],
+            "missing_reasons": [],
             "next_action": None,
+        }
+
+    if verified:
+        return {
+            "status": "partial",
+            "cik": cik.zfill(10),
+            "ticker": ticker,
+            "company": company,
+            "verified_cells": len(verified),
+            "requested_cells": expected_total,
+            "total_cells": expected_total,
+            "missing_kpis": missing_kpis,
+            "missing_reasons": missing_reasons,
+            "reason": missing_reasons[0] if missing_reasons else "some_requested_cells_unavailable",
+            "next_action": "inspect_missing_kpis_or_choose_available_period",
         }
 
     issuer_meta = next(
@@ -58,9 +90,26 @@ def _classify_resolved_issuer_outcome(
             "ticker": ticker,
             "company": company,
             "verified_cells": 0,
-            "total_cells": len(issuer_cells),
+            "requested_cells": expected_total,
+            "total_cells": expected_total,
+            "missing_kpis": list(requested_kpis),
+            "missing_reasons": ["no_supported_10k_or_10q_filings_by_cutoff"],
             "reason": "no_supported_10k_or_10q_filings_by_cutoff",
             "next_action": "check_supported_sec_periodic_filings_or_adjust_cutoff",
+        }
+    if requested_period is not None and "requested_period_unavailable" in missing_reasons:
+        return {
+            "status": "period_unavailable",
+            "cik": cik.zfill(10),
+            "ticker": ticker,
+            "company": company,
+            "verified_cells": 0,
+            "requested_cells": expected_total,
+            "total_cells": expected_total,
+            "missing_kpis": list(requested_kpis),
+            "missing_reasons": ["requested_period_unavailable"],
+            "reason": "requested_period_unavailable",
+            "next_action": "choose_available_period",
         }
     return {
         "status": "metric_unavailable",
@@ -68,8 +117,11 @@ def _classify_resolved_issuer_outcome(
         "ticker": ticker,
         "company": company,
         "verified_cells": 0,
-        "total_cells": len(issuer_cells),
-        "reason": "requested_metrics_not_reported_in_eligible_filings",
+        "requested_cells": expected_total,
+        "total_cells": expected_total,
+        "missing_kpis": missing_kpis or list(requested_kpis),
+        "missing_reasons": missing_reasons or ["requested_metrics_not_reported_in_eligible_filings"],
+        "reason": missing_reasons[0] if missing_reasons else "requested_metrics_not_reported_in_eligible_filings",
         "next_action": "choose_available_period_or_metrics",
     }
 
@@ -183,13 +235,18 @@ def execute_on_demand_comparison(
     sec_error: str | None = None
     if resolved_entries:
         try:
+            grid_kwargs: dict[str, Any] = {
+                "kpis": tuple(kpis),
+                "display_quarters": display_quarters,
+                "knowledge_as_of": cutoff,
+                "revision_policy": revision_policy,
+                "requested_currency": requested_currency,
+            }
+            if requested_period:
+                grid_kwargs["fiscal_periods"] = (requested_period,)
             grid = service.build_peer_grid(
                 [e["cik"] for e in resolved_entries],
-                kpis=tuple(kpis),
-                display_quarters=display_quarters,
-                knowledge_as_of=cutoff,
-                revision_policy=revision_policy,
-                requested_currency=requested_currency,
+                **grid_kwargs,
             )
         except EdgarClientError as exc:
             sec_error = str(exc)
@@ -209,6 +266,8 @@ def execute_on_demand_comparison(
                     ticker=st["ticker"],
                     company=st["company"],
                     grid=grid,
+                    requested_kpis=tuple(kpis),
+                    requested_period=requested_period,
                 )
                 st.update(outcome)
     else:
@@ -221,37 +280,67 @@ def execute_on_demand_comparison(
                     st["next_action"] = "retry_when_sec_available"
 
     verified_issuers = sum(1 for s in issuer_statuses if s["status"] == "verified")
+    partial_issuers = sum(1 for s in issuer_statuses if s["status"] == "partial")
+    usable_issuers = verified_issuers + partial_issuers
     total_requested = len(cleaned)
-    unresolved_or_ambiguous = [
+    unresolved_or_incomplete = [
         s for s in issuer_statuses if s["status"] != "verified"
     ]
 
-    if verified_issuers == total_requested and total_requested > 0:
+    # Separate cell-level counts from issuer-level counts so partial KPI coverage
+    # (e.g. Home Depot + PepsiCo with 2/4 cells verified) NEVER reports VERIFIED!
+    expected_per_unresolved = len(kpis) if requested_period else (len(kpis) * max(1, display_quarters))
+    verified_cells_total = 0
+    requested_cells_total = 0
+    for s in issuer_statuses:
+        if "requested_cells" in s:
+            requested_cells_total += int(s["requested_cells"])
+            verified_cells_total += int(s.get("verified_cells") or 0)
+        else:
+            requested_cells_total += expected_per_unresolved
+
+    if (
+        verified_issuers == total_requested
+        and total_requested > 0
+        and requested_cells_total > 0
+        and verified_cells_total == requested_cells_total
+    ):
         overall_status = "VERIFIED"
-    elif verified_issuers > 0:
+    elif verified_cells_total > 0:
         overall_status = "PARTIAL"
     elif sec_error:
         overall_status = "UNAVAILABLE"
     else:
         overall_status = "ABSTAIN"
 
+    cell_fraction = f"{verified_cells_total}/{requested_cells_total}"
+    status_label = f"{overall_status} · {cell_fraction} cells"
+
     return {
         "schema": "filingscope-comparison-v1",
         "status": overall_status,
+        "status_label": status_label,
         "knowledge_as_of": cutoff,
         "revision_policy": revision_policy,
         "requested_currency": requested_currency,
+        "requested_period": requested_period,
+        "language": "vi" if str(language).lower().startswith("vi") else "en",
         "requested_issuers": cleaned,
         "kpis": list(kpis),
         "display_quarters": display_quarters,
-        "resolved_count": verified_issuers,
+        "resolved_count": usable_issuers,
+        "verified_issuers": verified_issuers,
+        "partial_issuers": partial_issuers,
         "total_requested": total_requested,
-        "usable_fraction": f"{verified_issuers}/{total_requested}",
+        "usable_fraction": f"{usable_issuers}/{total_requested}",
+        "verified_cells": verified_cells_total,
+        "requested_cells": requested_cells_total,
+        "cell_fraction": cell_fraction,
         "issuer_statuses": issuer_statuses,
         "pending_disambiguations": [
             s for s in issuer_statuses if s["status"] == "ambiguous_issuer"
         ],
-        "has_unresolved_issuers": bool(unresolved_or_ambiguous),
+        "has_unresolved_issuers": bool(unresolved_or_incomplete),
         "grid": grid,
         "chart_spec": chart_spec,
         "evidence_fingerprint": (grid or {}).get("evidence_fingerprint") or "",

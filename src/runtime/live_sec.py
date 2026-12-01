@@ -915,16 +915,41 @@ class LiveSecService:
             )
             return plan, resolved_by_ticker, ambiguous_resolutions, {"cache_events": cache_events}
 
+        from src.runtime.live_sec_planner import (
+            assess_question_accounting,
+            extract_accounting_basis,
+            extract_narrative_topic,
+            extract_scope_from_question,
+            extract_window_quarters,
+        )
+
         metrics = extract_metrics_from_question(question)
         periods = extract_periods_from_question(question)
         requested_ccy = extract_requested_currency(question)
         reporting_basis, rev_policy = detect_reporting_basis(question)
-        total_entity_count = len(ordered_issuers) + len(unresolved_entities)
-        operation = (
-            "compare"
-            if is_comparison_question(question, total_entity_count)
-            else ("lookup" if metrics and total_entity_count > 0 else "unsupported")
+        scope, scope_label = extract_scope_from_question(question)
+        topic = extract_narrative_topic(question)
+        window_quarters = extract_window_quarters(question)
+        accounting_basis = extract_accounting_basis(question)
+        question_fully_accounted, unaccounted_clauses = assess_question_accounting(
+            question,
+            metrics=metrics,
+            scope=scope,
+            topic=topic,
+            window_quarters=window_quarters,
+            accounting_basis=accounting_basis,
         )
+        total_entity_count = len(ordered_issuers) + len(unresolved_entities)
+        if topic is not None:
+            operation = "narrative_qa"
+            # Narrative questions must NEVER masquerade as bare consolidated metric lookups!
+            metrics = ()
+        elif is_comparison_question(question, total_entity_count):
+            operation = "compare"
+        elif metrics and total_entity_count > 0:
+            operation = "lookup"
+        else:
+            operation = "unsupported"
 
         cells: list[LiveSecCellPlan] = []
         cell_idx = 0
@@ -984,6 +1009,13 @@ class LiveSecService:
             knowledge_as_of=cutoff.isoformat(),
             required_cells=tuple(cells),
             unresolved_entities=tuple(sorted(unresolved_entities)),
+            scope=scope,
+            scope_label=scope_label,
+            topic=topic,
+            window_quarters=window_quarters,
+            accounting_basis=accounting_basis,
+            question_fully_accounted=question_fully_accounted,
+            unaccounted_clauses=unaccounted_clauses,
         )
         return plan, resolved_by_ticker, ambiguous_resolutions, {"cache_events": cache_events}
 
@@ -1025,8 +1057,8 @@ class LiveSecService:
             if (
                 intent_fallback_llm is not None
                 and "reserved" not in plan_meta
-                and not plan.metrics
-                and plan.operation not in {"credit_facility", "advisory_unsupported"}
+                and (not plan.metrics or not plan.question_fully_accounted)
+                and plan.operation not in {"disclosure_credit_facility", "narrative_qa", "advisory_unsupported"}
             ):
                 from src.runtime.neuro_symbolic import propose_canonical_live_plan_fallback
 
@@ -1129,6 +1161,89 @@ class LiveSecService:
                 started=started,
                 emit=_emit,
                 plan_dict=plan.to_canonical_dict(),
+            )
+
+        # 1b. Open narrative / disclosure QA route (never release bare consolidated revenue for a narrative question!)
+        if plan.operation == "narrative_qa":
+            return self._abstain_result(
+                question=question,
+                status="UNSUPPORTED",
+                cutoff=cutoff,
+                freshness_outcome="narrative_qa_required",
+                reason_codes=("narrative_disclosure_question", *(plan.unaccounted_clauses or ())),
+                message_en=(
+                    f"This question asks for management disclosure/commentary ({plan.topic or 'narrative'}) "
+                    "rather than a bare consolidated financial figure; consolidated revenue was not substituted."
+                ),
+                message_vi=(
+                    f"Câu hỏi này yêu cầu nội dung thuyết minh/công bố ({plan.topic or 'văn bản'}) "
+                    "chứ không phải con số doanh thu hợp nhất đơn lẻ; hệ thống không thay thế bằng số hợp nhất."
+                ),
+                elapsed_ms=int((time.perf_counter() - started) * 1000),
+                out_lang=out_lang,
+                plan=plan.to_canonical_dict(),
+            )
+
+        # 1c. Scoped dimensional / segment / geography / Non-GAAP / multi-quarter window release guards:
+        # A simple consolidated lookup must NEVER silently answer a scoped, Non-GAAP, or multi-quarter question!
+        if plan.scope != "consolidated":
+            return self._abstain_result(
+                question=question,
+                status="UNSUPPORTED",
+                cutoff=cutoff,
+                freshness_outcome="scoped_dimension_required",
+                reason_codes=("scoped_dimension_required", *(plan.unaccounted_clauses or ())),
+                message_en=(
+                    f"This question requests {plan.scope} scope ({plan.scope_label or plan.scope}) "
+                    "rather than consolidated entity-wide totals; consolidated figures were not substituted."
+                ),
+                message_vi=(
+                    f"Câu hỏi này yêu cầu số liệu theo phạm vi {plan.scope} ({plan.scope_label or plan.scope}) "
+                    "chứ không phải tổng hợp nhất toàn công ty; hệ thống không thay thế bằng số hợp nhất."
+                ),
+                elapsed_ms=int((time.perf_counter() - started) * 1000),
+                out_lang=out_lang,
+                plan=plan.to_canonical_dict(),
+            )
+
+        if plan.window_quarters > 1 and "ttm_free_cash_flow" not in plan.metrics:
+            return self._abstain_result(
+                question=question,
+                status="UNSUPPORTED",
+                cutoff=cutoff,
+                freshness_outcome="multi_quarter_window_required",
+                reason_codes=("multi_quarter_window_required", *(plan.unaccounted_clauses or ())),
+                message_en=(
+                    f"This question requests a {plan.window_quarters}-quarter rolling total/window; "
+                    "a single-quarter value was not substituted."
+                ),
+                message_vi=(
+                    f"Câu hỏi này yêu cầu tổng/cửa sổ {plan.window_quarters} quý liên tiếp; "
+                    "hệ thống không thay thế bằng số liệu của một quý đơn lẻ."
+                ),
+                elapsed_ms=int((time.perf_counter() - started) * 1000),
+                out_lang=out_lang,
+                plan=plan.to_canonical_dict(),
+            )
+
+        if not plan.question_fully_accounted:
+            return self._abstain_result(
+                question=question,
+                status="UNSUPPORTED",
+                cutoff=cutoff,
+                freshness_outcome="question_not_fully_accounted",
+                reason_codes=("question_not_fully_accounted", *(plan.unaccounted_clauses or ())),
+                message_en=(
+                    "The deterministic lookup did not account for every clause in the question "
+                    f"({', '.join(plan.unaccounted_clauses)}); refusing to release an incomplete VERIFIED figure."
+                ),
+                message_vi=(
+                    "Bộ tra cứu chưa bao quát hết mọi yêu cầu trong câu hỏi "
+                    f"({', '.join(plan.unaccounted_clauses)}); từ chối gắn nhãn VERIFIED chưa đầy đủ."
+                ),
+                elapsed_ms=int((time.perf_counter() - started) * 1000),
+                out_lang=out_lang,
+                plan=plan.to_canonical_dict(),
             )
 
         # 2. Periodic financial metrics (single or multi-issuer, explicit period or latest)

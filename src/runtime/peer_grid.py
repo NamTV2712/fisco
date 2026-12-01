@@ -500,6 +500,29 @@ def build_peer_grid(
                     _register_operands(issuer, cell.operands, checked_at_local)
                 all_cells.append(cell)
 
+        # If explicit fiscal_periods were requested, emit explicit missing cells for any
+        # requested period absent from this issuer's discovered slots (never silently drop or substitute another period!).
+        if fiscal_periods is not None:
+            present_fps = {f"{q} FY{fy}" for q, fy, _ in display_slots}
+            for req_fp in fiscal_periods:
+                if req_fp in present_fps:
+                    continue
+                for kpi in requested_kpis:
+                    cell_seq += 1
+                    all_cells.append(
+                        ResolvedCell(
+                            cell_id=f"grid_cell_{cell_seq}",
+                            issuer_query=issuer.ticker,
+                            cik=normalize_cik(issuer.cik),
+                            ticker=issuer.ticker,
+                            company=issuer.title,
+                            metric_id=kpi,
+                            fiscal_period=req_fp,
+                            status="missing",
+                            reason="requested_period_unavailable",
+                        )
+                    )
+
     for miss_q, miss_reason in missing_issuers:
         issuer_meta_out.append({
             "cik": None,

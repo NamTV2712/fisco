@@ -22,6 +22,21 @@ from src.retrieval.canonical_json import canonical_json_bytes
 # Ordered longest/most-specific first so compound metrics never double-match bare sub-phrases.
 METRIC_SPECS: tuple[tuple[str, str, str, re.Pattern[str]], ...] = (
     (
+        "rd_to_revenue",
+        "R&D expense as a percentage of revenue",
+        "tỷ lệ chi phí R&D trên doanh thu",
+        re.compile(
+            r"\b(?:r\s*&\s*d|research\s+and\s+development)(?:\s+expenses?)?\s+"
+            r"(?:as\s+a\s+percentage\s+of|%\s+of|to|over|/\s*)\s*(?:total\s+)?(?:revenue|net\s+sales|sales)\b|"
+            r"\bwhat\s+(?:percentage|percent|%)\s+of\s+(?:total\s+)?(?:revenue|net\s+sales|sales)\s+"
+            r"(?:was|were|is)\s+(?:[a-z0-9&.'’\s]{0,30}?)?(?:r\s*&\s*d|research\s+and\s+development)(?:\s+expenses?)?\b|"
+            r"(?:chi\s+phí\s+)?(?:r\s*&\s*d|nghiên\s+cứu\s+và\s+phát\s+triển)[^?.]{0,60}?"
+            r"(?:chiếm\s+bao\s+nhiêu\s+(?:phần\s+trăm|%)|trên|so\s+với)\s*(?:tổng\s+)?doanh\s+thu|"
+            r"tỷ\s+lệ\s+(?:chi\s+phí\s+)?(?:r\s*&\s*d|nghiên\s+cứu\s+và\s+phát\s+triển)\s*(?:trên|/)\s*doanh\s+thu",
+            re.I,
+        ),
+    ),
+    (
         "yoy_revenue_growth",
         "year-over-year revenue growth",
         "tăng trưởng doanh thu theo năm",
@@ -125,10 +140,26 @@ METRIC_SPECS: tuple[tuple[str, str, str, re.Pattern[str]], ...] = (
         re.compile(r"\b(?:net\s+income|net\s+earnings|lợi\s+nhuận\s+(?:ròng|thuần))\b", re.I),
     ),
     (
+        "current_ratio",
+        "current ratio",
+        "hệ số thanh toán hiện hành",
+        re.compile(r"\bcurrent\s+ratio\b|(?<!\w)hệ\s+số\s+thanh\s+toán\s+hiện\s+hành(?!\w)", re.I),
+    ),
+    (
         "quick_ratio",
         "quick ratio",
         "hệ số thanh toán nhanh",
         re.compile(r"\b(?:quick\s+ratio|acid[- ]test\s+ratio)\b|(?<!\w)hệ\s+số\s+thanh\s+toán\s+nhanh(?!\w)", re.I),
+    ),
+    (
+        "research_and_development_expense",
+        "research and development expense",
+        "chi phí nghiên cứu và phát triển (R&D)",
+        re.compile(
+            r"\b(?:r\s*&\s*d(?:\s+expenses?)?|research\s+and\s+development(?:\s+expenses?)?)\b|"
+            r"(?<!\w)(?:chi\s+phí\s+)?(?:r\s*&\s*d|nghiên\s+cứu\s+và\s+phát\s+triển)(?!\w)",
+            re.I,
+        ),
     ),
     (
         "free_cash_flow",
@@ -154,7 +185,172 @@ METRIC_LABELS: dict[str, tuple[str, str]] = {
     mid: (en, vi) for mid, en, vi, _ in METRIC_SPECS
 }
 
-DERIVED_METRICS = frozenset({"gross_margin", "operating_margin", "yoy_revenue_growth", "free_cash_flow", "quick_ratio"})
+DERIVED_METRICS = frozenset({
+    "gross_margin",
+    "operating_margin",
+    "yoy_revenue_growth",
+    "free_cash_flow",
+    "quick_ratio",
+    "rd_to_revenue",
+    "current_ratio",
+    "ttm_free_cash_flow",
+})
+
+# --- Scope, Narrative Topic, Window & Full-Question Accounting Detectors (EN + VI) ---
+
+_NARRATIVE_INTENT_RE = re.compile(
+    r"\b(?:what\s+did\s+.{1,40}?\s+say\s+about|what\s+does\s+.{1,40}?\s+say\s+about|"
+    r"risk\s+factors?|tariff\s+risks?|tariffs?|trade\s+restrictions?|litigation|legal\s+proceedings?|"
+    r"lawsuits?|supply\s+chain|guidance|outlook|strategy|commentary|disclos(?:e|ed|ure)\s+about)\b|"
+    r"(?:nói\s+gì\s+về|rủi\s+ro|thuế\s+quan|kiện\s+tụng|tranh\s+chấp\s+pháp\s+lý|chuỗi\s+cung\s+ứng|chiến\s+lược|triển\s+vọng)",
+    re.I,
+)
+
+_NARRATIVE_TOPICS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("tariff_risk", re.compile(r"\b(?:tariffs?|trade\s+war|import\s+dut(?:y|ies)|customs\s+dut(?:y|ies))\b|thuế\s+quan", re.I)),
+    ("legal_proceedings", re.compile(r"\b(?:litigation|legal\s+proceedings?|lawsuits?|antitrust)\b|kiện\s+tụng|pháp\s+lý", re.I)),
+    ("supply_chain_risk", re.compile(r"\bsupply\s+chain\b|chuỗi\s+cung\s+ứng", re.I)),
+    ("risk_factors", re.compile(r"\brisk(?:s|\s+factors?)?\b|rủi\s+ro", re.I)),
+    ("management_outlook", re.compile(r"\b(?:guidance|outlook|forecast|expectations?)\b|triển\s+vọng|dự\s+báo", re.I)),
+    ("business_strategy", re.compile(r"\b(?:strategy|ai\s+strategy|commentary)\b|chiến\s+lược", re.I)),
+)
+
+_SCOPE_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
+    (
+        "product_category",
+        "Services",
+        re.compile(
+            r"\bservices?\s+(?:revenue|net\s+sales|sales|gross\s+margin|margin)\b|"
+            r"\b(?:revenue|net\s+sales|sales)\s+(?:from|of|for)\s+services?\b|"
+            r"doanh\s+thu\s+(?:mảng\s+)?(?:services?|dịch\s+vụ)|"
+            r"(?:mảng|nhóm)\s+(?:services?|dịch\s+vụ)",
+            re.I,
+        ),
+    ),
+    (
+        "product_category",
+        "Products",
+        re.compile(
+            r"\bproducts?\s+(?:revenue|net\s+sales|sales|gross\s+margin|margin)\b|"
+            r"\b(?:revenue|net\s+sales|sales)\s+(?:from|of|for)\s+products?\b|"
+            r"doanh\s+thu\s+(?:mảng\s+)?(?:products?|sản\s+phẩm)",
+            re.I,
+        ),
+    ),
+    (
+        "product_category",
+        "iPhone",
+        re.compile(r"\biphone\s+(?:revenue|net\s+sales|sales)\b|doanh\s+thu\s+iphone", re.I),
+    ),
+    (
+        "segment",
+        "AWS",
+        re.compile(
+            r"\b(?:aws|amazon\s+web\s+services)\b",
+            re.I,
+        ),
+    ),
+    (
+        "geography",
+        "Greater China",
+        re.compile(r"\b(?:greater\s+china|china)\s+(?:revenue|net\s+sales|sales)\b|doanh\s+thu\s+(?:tại\s+)?trung\s+quốc", re.I),
+    ),
+    (
+        "geography",
+        "Americas",
+        re.compile(r"\bamericas\s+(?:revenue|net\s+sales|sales)\b|doanh\s+thu\s+(?:tại\s+)?châu\s+mỹ", re.I),
+    ),
+    (
+        "geography",
+        "Europe",
+        re.compile(r"\beurope\s+(?:revenue|net\s+sales|sales)\b|doanh\s+thu\s+(?:tại\s+)?châu\s+âu", re.I),
+    ),
+)
+
+_FOUR_QUARTER_WINDOW_RE = re.compile(
+    r"\b(?:ttm|trailing\s+(?:twelve|12)\s+months?|trailing\s+(?:four|4)\s+quarters?|"
+    r"(?:four|4)[- ]quarter|last\s+(?:four|4)\s+quarters?|rolling\s+(?:four|4)\s+quarters?)\b|"
+    r"(?:4\s+quý(?:\s+gần\s+nhất|\s+liên\s+tiếp)?|bốn\s+quý|12\s+tháng\s+gần\s+nhất)",
+    re.I,
+)
+
+_MEAN_AGG_RE = re.compile(
+    r"\b(?:mean|average|avg)\s+(?:annual|quarterly|operating|gross)?\s*(?:margin|revenue|fcf|free\s+cash\s+flow)\b|"
+    r"trung\s+bình\s+(?:biên|doanh\s+thu)",
+    re.I,
+)
+
+_COMPOUND_RATIO_RE = re.compile(
+    r"\b(?:what\s+(?:percentage|percent|%)\s+of|as\s+a\s+(?:percentage|percent|%)\s+of|ratio\s+of\s+.+?\s+to)\b|"
+    r"(?:chiếm\s+bao\s+nhiêu\s+(?:phần\s+trăm|%)|tỷ\s+lệ\s+.+?\s+(?:trên|so\s+với))",
+    re.I,
+)
+
+_NON_GAAP_BASIS_RE = re.compile(
+    r"\b(?:non[- ]?gaap|adjusted\s+ebitda|adjusted\s+operating|adjusted\s+eps|core\s+eps)\b",
+    re.I,
+)
+
+
+def extract_scope_from_question(question: str) -> tuple[str, str | None]:
+    """Return canonical (scope, scope_label); defaults to ('consolidated', None)."""
+    for scope, label, pat in _SCOPE_PATTERNS:
+        if pat.search(question):
+            return scope, label
+    return "consolidated", None
+
+
+def extract_narrative_topic(question: str) -> str | None:
+    """Return canonical narrative topic ID when the question asks for qualitative/disclosure commentary."""
+    if not _NARRATIVE_INTENT_RE.search(question):
+        return None
+    for topic_id, pat in _NARRATIVE_TOPICS:
+        if pat.search(question):
+            return topic_id
+    return "general_disclosure"
+
+
+def extract_window_quarters(question: str) -> int:
+    """Detect trailing four-quarter / TTM requests so 4Q requests never release 1Q values."""
+    if _FOUR_QUARTER_WINDOW_RE.search(question):
+        return 4
+    return 1
+
+
+def extract_accounting_basis(question: str) -> str:
+    """Detect explicit Non-GAAP requests separately from original-vs-revised filing policy."""
+    if _NON_GAAP_BASIS_RE.search(question):
+        return "Non-GAAP"
+    return "GAAP"
+
+
+def assess_question_accounting(
+    question: str,
+    *,
+    metrics: tuple[str, ...],
+    scope: str,
+    topic: str | None,
+    window_quarters: int,
+    accounting_basis: str,
+) -> tuple[bool, tuple[str, ...]]:
+    """Determine whether a bare deterministic lookup accounts for the WHOLE question."""
+    unaccounted: list[str] = []
+    if topic is not None:
+        unaccounted.append(f"narrative_topic:{topic}")
+    if scope != "consolidated":
+        unaccounted.append(f"non_consolidated_scope:{scope}")
+    if window_quarters > 1 and "ttm_free_cash_flow" not in metrics:
+        unaccounted.append(f"multi_quarter_window:{window_quarters}")
+    if accounting_basis != "GAAP":
+        unaccounted.append(f"accounting_basis:{accounting_basis}")
+    if _MEAN_AGG_RE.search(question):
+        unaccounted.append("mean_aggregation_requested")
+    if _COMPOUND_RATIO_RE.search(question) and not any(
+        m in {"rd_to_revenue", "operating_margin", "gross_margin", "quick_ratio", "current_ratio"}
+        for m in metrics
+    ):
+        unaccounted.append("unhandled_compound_ratio")
+    return (len(unaccounted) == 0, tuple(unaccounted))
 
 _COMPARE_RE = re.compile(
     r"\b(?:compare|comparison|versus|vs\.?|between|so\s+sánh|đối\s+chiếu)\b",
@@ -273,7 +469,7 @@ class LiveSecCellPlan:
 
 @dataclass(frozen=True)
 class LiveSecPlan:
-    operation: str  # "lookup" | "compare" | "disclosure_credit_facility" | "unsupported"
+    operation: str  # "lookup" | "compare" | "disclosure_credit_facility" | "narrative_qa" | "unsupported"
     entities: tuple[str, ...]
     metrics: tuple[str, ...]
     periods: tuple[LiveSecPeriodSpec, ...]
@@ -282,10 +478,17 @@ class LiveSecPlan:
     knowledge_as_of: str
     required_cells: tuple[LiveSecCellPlan, ...]
     unresolved_entities: tuple[str, ...] = ()
+    scope: str = "consolidated"  # "consolidated" | "product_category" | "segment" | "geography"
+    scope_label: str | None = None
+    topic: str | None = None
+    window_quarters: int = 1
+    accounting_basis: str = "GAAP"  # "GAAP" | "Non-GAAP"
+    question_fully_accounted: bool = True
+    unaccounted_clauses: tuple[str, ...] = ()
 
     def to_canonical_dict(self) -> dict[str, Any]:
         """Language-independent canonical plan dictionary (EN and VI paraphrases produce identical output)."""
-        return {
+        out: dict[str, Any] = {
             "schema": "filingscope-live-sec-plan-v1",
             "operation": self.operation,
             "entities": list(self.entities),
@@ -297,6 +500,21 @@ class LiveSecPlan:
             "required_cells": [c.to_dict() for c in self.required_cells],
             "unresolved_entities": list(self.unresolved_entities),
         }
+        # Include extended intent fields canonically whenever non-default (preserves existing simple-lookup hashes
+        # while guaranteeing distinct canonical plan_sha256 for scoped, narrative, compound, or windowed questions!)
+        if self.scope != "consolidated" or self.scope_label is not None:
+            out["scope"] = self.scope
+            out["scope_label"] = self.scope_label
+        if self.topic is not None:
+            out["topic"] = self.topic
+        if self.window_quarters != 1:
+            out["window_quarters"] = self.window_quarters
+        if self.accounting_basis != "GAAP":
+            out["accounting_basis"] = self.accounting_basis
+        if not self.question_fully_accounted or self.unaccounted_clauses:
+            out["question_fully_accounted"] = self.question_fully_accounted
+            out["unaccounted_clauses"] = list(self.unaccounted_clauses)
+        return out
 
     def plan_sha256(self) -> str:
         return f"sha256:{hashlib.sha256(canonical_json_bytes(self.to_canonical_dict())).hexdigest()}"

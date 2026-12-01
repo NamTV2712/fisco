@@ -122,6 +122,21 @@ class PilotWorker:
                 role=str(payload.get("role") or "analyst"),
                 issuer="pilot",
             )
+            result_to_store = {
+                **(comp.get("grid") or {}),
+                "comparison_request_meta": {
+                    "requested_period": comp.get("requested_period"),
+                    "language": comp.get("language") or "en",
+                    "display_quarters": comp.get("display_quarters", 8),
+                    "revision_policy": comp.get("revision_policy") or "latest_known_by_cutoff",
+                    "requested_currency": comp.get("requested_currency") or "USD",
+                    "kpis": list(kpis),
+                    "verified_cells": comp.get("verified_cells", 0),
+                    "requested_cells": comp.get("requested_cells", 0),
+                    "cell_fraction": comp.get("cell_fraction"),
+                    "status_label": comp.get("status_label"),
+                },
+            }
             saved = self.store.save_comparison_revision(
                 principal=principal_obj,
                 comparison_id=comp_id,
@@ -132,7 +147,7 @@ class PilotWorker:
                 status=comp["status"],
                 evidence_fingerprint=comp["evidence_fingerprint"],
                 issuer_statuses=comp["issuer_statuses"],
-                result_payload=comp.get("grid") or {},
+                result_payload=result_to_store,
                 chart_spec=comp.get("chart_spec") or {},
             )
             return {**comp, "comparison_id": comp_id, "revision_id": saved["revision_id"], "revision_number": saved["revision_number"]}, None
@@ -156,14 +171,24 @@ class PilotWorker:
                     updated_issuers.append(item)
             if not replaced:
                 updated_issuers.append(clean_cik)
-            kpis = tuple((prev.get("result") or {}).get("kpis") or PEER_GRID_KPIS)
+            prev_result = prev.get("result") or {}
+            req_meta = prev_result.get("comparison_request_meta") or {}
+            kpis = tuple(req_meta.get("kpis") or prev_result.get("kpis") or PEER_GRID_KPIS)
+            prev_period = req_meta.get("requested_period")
+            prev_lang = str(req_meta.get("language") or (prev.get("chart_spec") or {}).get("language") or "en")
+            prev_dq = int(req_meta.get("display_quarters") or prev_result.get("display_quarters") or 8)
+            prev_rev_pol = str(req_meta.get("revision_policy") or prev_result.get("revision_policy") or "latest_known_by_cutoff")
+            prev_ccy = req_meta.get("requested_currency") or "USD"
             comp = execute_on_demand_comparison(
                 self.service,
                 updated_issuers,
                 kpis=kpis,
                 knowledge_as_of=prev["knowledge_as_of"],
-                revision_policy=str((prev.get("result") or {}).get("revision_policy") or "latest_known_by_cutoff"),
-                requested_currency="USD",
+                display_quarters=prev_dq,
+                revision_policy=prev_rev_pol,
+                requested_currency=prev_ccy,
+                requested_period=prev_period,
+                language=prev_lang,
             )
             principal_obj = EnterprisePrincipal(
                 subject=str(payload.get("actor") or "worker"),
@@ -172,6 +197,21 @@ class PilotWorker:
                 role=str(payload.get("role") or "analyst"),
                 issuer="pilot",
             )
+            result_to_store = {
+                **(comp.get("grid") or {}),
+                "comparison_request_meta": {
+                    "requested_period": prev_period,
+                    "language": prev_lang,
+                    "display_quarters": prev_dq,
+                    "revision_policy": prev_rev_pol,
+                    "requested_currency": prev_ccy,
+                    "kpis": list(kpis),
+                    "verified_cells": comp.get("verified_cells", 0),
+                    "requested_cells": comp.get("requested_cells", 0),
+                    "cell_fraction": comp.get("cell_fraction"),
+                    "status_label": comp.get("status_label"),
+                },
+            }
             saved = self.store.save_comparison_revision(
                 principal=principal_obj,
                 comparison_id=comp_id,
@@ -182,7 +222,7 @@ class PilotWorker:
                 status=comp["status"],
                 evidence_fingerprint=comp["evidence_fingerprint"],
                 issuer_statuses=comp["issuer_statuses"],
-                result_payload=comp.get("grid") or {},
+                result_payload=result_to_store,
                 chart_spec=comp.get("chart_spec") or {},
             )
             return {**comp, "comparison_id": comp_id, "revision_id": saved["revision_id"], "revision_number": saved["revision_number"]}, None

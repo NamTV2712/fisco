@@ -109,6 +109,26 @@ FORMULA_REGISTRY: dict[str, tuple[FormulaDefinition, ...]] = {
             description_vi="(Doanh thu kỳ này - Doanh thu cùng kỳ năm trước) / |Doanh thu cùng kỳ năm trước|",
         ),
     ),
+    "rd_to_revenue": (
+        FormulaDefinition(
+            metric_id="rd_to_revenue",
+            formula_version="rd_to_revenue_v1",
+            formula_variant="rd_expense_over_revenue",
+            output_unit="percent",
+            description_en="Research & Development Expense / Revenue",
+            description_vi="Chi phí nghiên cứu & phát triển (R&D) / Doanh thu",
+        ),
+    ),
+    "current_ratio": (
+        FormulaDefinition(
+            metric_id="current_ratio",
+            formula_version="current_ratio_v1",
+            formula_variant="current_assets_over_current_liabilities",
+            output_unit="ratio",
+            description_en="Current Assets / Current Liabilities",
+            description_vi="Tài sản ngắn hạn / Nợ ngắn hạn",
+        ),
+    ),
 }
 
 REGISTERED_DERIVED_METRICS: frozenset[str] = frozenset(FORMULA_REGISTRY.keys())
@@ -396,7 +416,87 @@ def evaluate_derived_metric(
 
         return _missing_cell(**common, fiscal_period=cl_c.fiscal_period, status="missing", reason="missing_quick_ratio_operands")
 
-    # 4. YoY Revenue Growth (explicit branch — never a catch-all!)
+    # 4. R&D as a percentage of Revenue (Research & Development / Revenue)
+    if metric_id == "rd_to_revenue":
+        rd_c = resolve_operand("research_and_development_expense", False)
+        rev_c = resolve_operand("revenue", False)
+        if rd_c.status != "verified" or rd_c.value is None or rd_c.calc_tree is None:
+            return _missing_cell(**common, fiscal_period=rd_c.fiscal_period or requested_period, status=rd_c.status, reason=rd_c.reason or "missing_rd_expense")
+        if rev_c.status != "verified" or rev_c.value is None or rev_c.calc_tree is None:
+            return _missing_cell(**common, fiscal_period=rd_c.fiscal_period, status=rev_c.status, reason=rev_c.reason or "missing_revenue")
+        if rd_c.unit != rev_c.unit:
+            return _missing_cell(**common, fiscal_period=rd_c.fiscal_period, status="incomparable", reason="currency_mismatch")
+        if rd_c.period_end != rev_c.period_end or (rd_c.period_start and rev_c.period_start and rd_c.period_start != rev_c.period_start):
+            return _missing_cell(**common, fiscal_period=rd_c.fiscal_period, status="incomparable", reason="operand_period_mismatch")
+        if rev_c.value == Decimal(0):
+            return _missing_cell(**common, fiscal_period=rd_c.fiscal_period, status="incomparable", reason="zero_denominator")
+        tree = DivideNode(numerator=rd_c.calc_tree, denominator=rev_c.calc_tree, unit="percent")
+        val = evaluate_calc_tree(tree)
+        return ResolvedCell(
+            **common,
+            fiscal_period=rev_c.fiscal_period,
+            status="verified",
+            value=val,
+            display_value=format_kpi_value(metric_id, val, "percent"),
+            unit="percent",
+            period_start=rev_c.period_start,
+            period_end=rev_c.period_end,
+            duration_days=rev_c.duration_days,
+            derived=True,
+            derivation_method="rd_to_revenue",
+            formula_expression=f"{rd_c.value} / {rev_c.value}",
+            formula_version="rd_to_revenue_v1",
+            formula_variant="rd_expense_over_revenue",
+            snapshot_revision=snapshot_revision,
+            operands=(*rd_c.operands, *rev_c.operands),
+            comparability_flags=rev_c.comparability_flags,
+            revision_info=rev_c.revision_info,
+            calc_tree=tree,
+            accounting_basis=rev_c.accounting_basis,
+            reporting_scope=rev_c.reporting_scope,
+        )
+
+    # 5. Current Ratio (Current Assets / Current Liabilities)
+    if metric_id == "current_ratio":
+        ca_c = resolve_operand("current_assets", False)
+        cl_c = resolve_operand("current_liabilities", False)
+        if ca_c.status != "verified" or ca_c.value is None or ca_c.calc_tree is None:
+            return _missing_cell(**common, fiscal_period=ca_c.fiscal_period or requested_period, status=ca_c.status, reason=ca_c.reason or "missing_current_assets")
+        if cl_c.status != "verified" or cl_c.value is None or cl_c.calc_tree is None:
+            return _missing_cell(**common, fiscal_period=ca_c.fiscal_period, status=cl_c.status, reason=cl_c.reason or "missing_current_liabilities")
+        if ca_c.unit != cl_c.unit:
+            return _missing_cell(**common, fiscal_period=ca_c.fiscal_period, status="incomparable", reason="currency_mismatch")
+        if ca_c.period_end != cl_c.period_end:
+            return _missing_cell(**common, fiscal_period=ca_c.fiscal_period, status="incomparable", reason="operand_period_mismatch")
+        if cl_c.value == Decimal(0):
+            return _missing_cell(**common, fiscal_period=ca_c.fiscal_period, status="incomparable", reason="zero_denominator")
+        tree = DivideNode(numerator=ca_c.calc_tree, denominator=cl_c.calc_tree, unit="ratio")
+        val = evaluate_calc_tree(tree)
+        return ResolvedCell(
+            **common,
+            fiscal_period=cl_c.fiscal_period,
+            status="verified",
+            value=val,
+            display_value=format_kpi_value(metric_id, val, "ratio"),
+            unit="ratio",
+            period_start=cl_c.period_start,
+            period_end=cl_c.period_end,
+            duration_days=cl_c.duration_days,
+            derived=True,
+            derivation_method="current_ratio",
+            formula_expression=f"{ca_c.value} / {cl_c.value}",
+            formula_version="current_ratio_v1",
+            formula_variant="current_assets_over_current_liabilities",
+            snapshot_revision=snapshot_revision,
+            operands=(*ca_c.operands, *cl_c.operands),
+            comparability_flags=cl_c.comparability_flags,
+            revision_info=cl_c.revision_info,
+            calc_tree=tree,
+            accounting_basis=cl_c.accounting_basis,
+            reporting_scope=cl_c.reporting_scope,
+        )
+
+    # 6. YoY Revenue Growth (explicit branch — never a catch-all!)
     cur_r = resolve_operand("revenue", False)
     if cur_r.status != "verified" or cur_r.value is None or cur_r.calc_tree is None:
         return _missing_cell(**common, fiscal_period=cur_r.fiscal_period or requested_period, status=cur_r.status, reason=cur_r.reason or "yoy_operands_unavailable")

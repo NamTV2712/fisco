@@ -149,13 +149,34 @@ def propose_canonical_live_plan_fallback(
     PFGC seal, and re-verified through deterministic `extract_metrics_from_question` so downstream
     `plan_live_question` preserves canonical `plan_sha256` invariants.
     """
+    from src.runtime.live_sec_planner import (
+        assess_question_accounting,
+        extract_accounting_basis,
+        extract_narrative_topic,
+        extract_scope_from_question,
+        extract_window_quarters,
+    )
+
     base_metrics = extract_metrics_from_question(question)
-    if base_metrics or is_credit_facility_question(question):
+    scope, _scope_label = extract_scope_from_question(question)
+    topic = extract_narrative_topic(question)
+    window_q = extract_window_quarters(question)
+    acc_basis = extract_accounting_basis(question)
+    fully_accounted, unaccounted = assess_question_accounting(
+        question,
+        metrics=base_metrics,
+        scope=scope,
+        topic=topic,
+        window_quarters=window_q,
+        accounting_basis=acc_basis,
+    )
+    if (base_metrics and fully_accounted) or is_credit_facility_question(question):
         return {
             "used_llm_fallback": False,
             "metrics": base_metrics,
             "canonical_question": question,
             "fallback_reason": None,
+            "unaccounted_clauses": (),
         }
 
     try:
