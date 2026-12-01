@@ -147,6 +147,8 @@ def _build_why_this_number(
                 "cell_text": src.get("cell_text"),
                 "quoted_span": src.get("quoted_span"),
                 "xbrl_concept": src.get("xbrl_concept"),
+                "reporting_scope": src.get("reporting_scope") or "consolidated",
+                "dimensions": src.get("dimensions") or [],
                 "url": src.get("url"),
             }
         )
@@ -196,6 +198,9 @@ def _build_why_this_number(
         "is_revised": is_revised,
         "original_vs_revised_en": "Revised / amended filing" if is_revised else "As originally reported",
         "original_vs_revised_vi": "Báo cáo đã điều chỉnh / sửa đổi" if is_revised else "Số liệu công bố ban đầu",
+        "accounting_basis": cell.get("accounting_basis") or "US-GAAP",
+        "reporting_scope": cell.get("reporting_scope") or "consolidated",
+        "dimensions": cell.get("dimensions") or [],
         "source_ids": sids,
         "comparability_flags": list(cell.get("comparability_flags") or []),
     }

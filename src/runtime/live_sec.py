@@ -1179,26 +1179,20 @@ class LiveSecService:
                 emit=_emit,
             )
 
-        # 1c. Scoped dimensional / segment / geography / Non-GAAP / multi-quarter window release guards:
-        # A simple consolidated lookup must NEVER silently answer a scoped, Non-GAAP, or multi-quarter question!
+        # 1c. Scoped dimensional / segment / geography route: resolve directly from Inline XBRL dimensions!
         if plan.scope != "consolidated":
-            return self._abstain_result(
+            from src.runtime.dimensional_facts import resolve_dimensional_metric_question
+
+            first_issuer = next(iter(resolved_by_ticker.values()))
+            return resolve_dimensional_metric_question(
+                self,
                 question=question,
-                status="UNSUPPORTED",
+                plan=plan,
+                issuer=first_issuer,
                 cutoff=cutoff,
-                freshness_outcome="scoped_dimension_required",
-                reason_codes=("scoped_dimension_required", *(plan.unaccounted_clauses or ())),
-                message_en=(
-                    f"This question requests {plan.scope} scope ({plan.scope_label or plan.scope}) "
-                    "rather than consolidated entity-wide totals; consolidated figures were not substituted."
-                ),
-                message_vi=(
-                    f"Câu hỏi này yêu cầu số liệu theo phạm vi {plan.scope} ({plan.scope_label or plan.scope}) "
-                    "chứ không phải tổng hợp nhất toàn công ty; hệ thống không thay thế bằng số hợp nhất."
-                ),
-                elapsed_ms=int((time.perf_counter() - started) * 1000),
                 out_lang=out_lang,
-                plan=plan.to_canonical_dict(),
+                started_perf=started,
+                emit=_emit,
             )
 
         if plan.window_quarters > 1 and "ttm_free_cash_flow" not in plan.metrics:

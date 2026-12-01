@@ -665,4 +665,132 @@ def test_p2_forecast_backtest_skips_non_consecutive_fiscal_quarter_origins():
     assert report["skipped_non_consecutive_origins"] >= 1
 
 
+# ---------------------------------------------------------------------------
+# Milestone P3: Dimensional iXBRL (Apple Services $26,645M, Greater China
+#               $16,002M), Non-GAAP reconciliation, & full 4-question acceptance
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(not CACHE_M14.is_dir(), reason="Requires local M14 offline SEC cache")
+def test_p3_all_four_apple_q2_fy2025_questions_verified_end_to_end_en_vi_and_excel(tmp_path: Path):
+    """Sprint acceptance gate: all 4 Apple Q2 FY2025 questions (+ Greater China) VERIFIED end-to-end in EN & VI."""
+    from src.runtime.peer_grid_export import export_peer_grid_xlsx
+    from src.runtime.xlsx_recalc import verify_workbook_against_grid
+
+    with patch("socket.socket.connect", side_effect=OSError("offline")):
+        svc = _offline_m14_service(tmp_path)
+        cutoff = "2026-03-31"
+        pairs = [
+            (
+                "total_rev",
+                "What was Apple's total revenue in Q2 FY2025?",
+                "Doanh thu toàn công ty của Apple Q2 FY2025 là bao nhiêu?",
+            ),
+            (
+                "services_rev",
+                "What was Apple's Services revenue in Q2 FY2025?",
+                "Doanh thu Services của Apple Q2 FY2025 là bao nhiêu?",
+            ),
+            (
+                "rd_pct",
+                "What percentage of revenue was Apple's R&D expense in Q2 FY2025?",
+                "Chi phí R&D của Apple Q2 FY2025 chiếm bao nhiêu phần trăm doanh thu?",
+            ),
+            (
+                "tariff_risk",
+                "What did Apple say about tariff risks to revenue in Q2 FY2025?",
+                "Apple nói gì về rủi ro thuế quan đối với doanh thu Q2 FY2025?",
+            ),
+            (
+                "china_rev",
+                "What was Apple's Greater China revenue in Q2 FY2025?",
+                "Doanh thu tại Trung Quốc của Apple Q2 FY2025 là bao nhiêu?",
+            ),
+        ]
+
+        res_en: dict[str, dict] = {}
+        res_vi: dict[str, dict] = {}
+        hashes: set[str] = set()
+        for name, en_q, vi_q in pairs:
+            r_en = svc.answer_live_question(en_q, knowledge_as_of=cutoff, language="en")
+            r_vi = svc.answer_live_question(vi_q, knowledge_as_of=cutoff, language="vi")
+            assert r_en["status"] == "VERIFIED", f"{name} EN not VERIFIED: {r_en.get('verification')}"
+            assert r_vi["status"] == "VERIFIED", f"{name} VI not VERIFIED: {r_vi.get('verification')}"
+            assert r_en["plan_sha256"] == r_vi["plan_sha256"], f"{name} EN/VI plan mismatch"
+            hashes.add(r_en["plan_sha256"])
+            res_en[name] = r_en
+            res_vi[name] = r_vi
+
+        assert len(hashes) == 5
+
+        # 1. Consolidated revenue = $95,359M
+        assert Decimal(res_en["total_rev"]["cells"][0]["value"]) == Decimal("95359000000")
+
+        # 2. Apple Services = $26,645M (exact Inline XBRL dimension + Excel round-trip!)
+        svc_cell = res_en["services_rev"]["cells"][0]
+        assert Decimal(svc_cell["value"]) == Decimal("26645000000")
+        assert svc_cell["reporting_scope"] == "product_category:Services"
+        assert svc_cell["dimensions"] == [["srt:ProductOrServiceAxis", "us-gaap:ServiceMember"]]
+        assert svc_cell["operand_accessions"] == ["0000320193-25-000057"]
+
+        # Verify Excel export + recalculation on the dimensional Services cell!
+        dim_grid = {
+            "schema": "filingscope-peer-grid-v1",
+            "status": "VERIFIED",
+            "knowledge_as_of": cutoff,
+            "cells": res_en["services_rev"]["cells"],
+            "sources": res_en["services_rev"]["sources"],
+        }
+        xlsx_bytes = export_peer_grid_xlsx(dim_grid)
+        recalc = verify_workbook_against_grid(xlsx_bytes, dim_grid, use_libreoffice_if_available=False)
+        assert recalc["passed"] is True
+        assert recalc["mismatches"] == []
+
+        # 3. R&D % of revenue = 8.97% (8,550 / 95,359)
+        assert res_en["rd_pct"]["cells"][0]["display_value"] == "8.97%"
+
+        # 4. Tariff risk narrative disclosure from 0000320193-25-000057
+        assert len(res_en["tariff_risk"]["narrative_claims"]) >= 1
+        assert all(c["accession"] == "0000320193-25-000057" for c in res_en["tariff_risk"]["narrative_claims"])
+        assert res_en["tariff_risk"]["narrative_claims"][0]["quoted_span_en"] in res_vi["tariff_risk"]["answer"]
+
+        # 5. Geographic breakdown: Greater China = $16,002M
+        cn_cell = res_en["china_rev"]["cells"][0]
+        assert Decimal(cn_cell["value"]) == Decimal("16002000000")
+        assert cn_cell["dimensions"] == [["us-gaap:StatementBusinessSegmentsAxis", "aapl:GreaterChinaSegmentMember"]]
+
+
+def test_p3_nongaap_reconciliation_enforces_definition_comparable_gaap_and_sum():
+    from src.runtime.dimensional_facts import verify_nongaap_reconciliation
+
+    ok = verify_nongaap_reconciliation(
+        issuer_definition="Adjusted EBITDA is defined as GAAP net income plus interest, taxes, D&A, and stock-based compensation.",
+        gaap_metric_id="net_income",
+        gaap_value=Decimal("100000000"),
+        nongaap_metric_label="Adjusted EBITDA",
+        nongaap_value=Decimal("145000000"),
+        reconciliation_adjustments=[
+            ("Income tax expense", Decimal("20000000")),
+            ("Depreciation & amortization", Decimal("15000000")),
+            ("Stock-based compensation", Decimal("10000000")),
+        ],
+    )
+    assert ok["verified"] is True
+    assert ok["accounting_basis"] == "Non-GAAP"
+    assert ok["residual"] == "0"
+
+    bad = verify_nongaap_reconciliation(
+        issuer_definition=None,
+        gaap_metric_id="net_income",
+        gaap_value=Decimal("100000000"),
+        nongaap_metric_label="Adjusted EBITDA",
+        nongaap_value=Decimal("200000000"),
+        reconciliation_adjustments=[("D&A", Decimal("15000000"))],
+    )
+    assert bad["verified"] is False
+    assert "missing_issuer_nongaap_definition" in bad["reasons"]
+    assert "nongaap_reconciliation_mismatch" in bad["reasons"]
+
+
+
 
