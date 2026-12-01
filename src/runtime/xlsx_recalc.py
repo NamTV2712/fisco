@@ -158,10 +158,16 @@ def evaluate_excel_formula(
     return _eval_ast(tree)
 
 
+DIMENSIONLESS_EXCEL_UNITS = frozenset({"percent", "pp", "ratio", "bp", "shares"})
+
+
 def _display_precision_tolerance(unit: str) -> Decimal:
     if unit == "percent":
         # 0.01% display precision = 0.0001 decimal ratio
         return Decimal("0.00005")
+    if unit == "ratio":
+        # 0.01x display precision
+        return Decimal("0.0005")
     if unit == "pp":
         return Decimal("0.005")
     return Decimal("0.005")  # 0.01 USD millions display precision
@@ -234,7 +240,7 @@ def verify_workbook_against_grid(
         formula = row_vals[col_idx["Excel Formula"]]
         unit = str(api_cell.get("unit") or "")
         api_raw_val = Decimal(str(api_cell["value"]))
-        api_scaled = api_raw_val if unit in {"percent", "pp"} else (api_raw_val / Decimal("1000000"))
+        api_scaled = api_raw_val if unit in DIMENSIONLESS_EXCEL_UNITS else (api_raw_val / Decimal("1000000"))
         tol = _display_precision_tolerance(unit)
 
         if not isinstance(formula, str) or not formula.startswith("="):

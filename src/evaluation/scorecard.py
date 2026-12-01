@@ -7,15 +7,44 @@ hygiene). Missing receipts are reported explicitly as `not_measured` — never f
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from configs.commercial_acceptance_suite import validate_commercial_suite
 
-SCORECARD_SCHEMA = "fisco-eval-scorecard-v1"
+SCORECARD_SCHEMA = "fisco-eval-scorecard-v2"
+
+
+def _git_provenance() -> dict[str, Any]:
+    try:
+        sha = subprocess.check_output(
+            ["git", "rev-parse", "--short=12", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+        ).strip()
+        dirty = bool(
+            subprocess.check_output(
+                ["git", "status", "--porcelain"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=3,
+            ).strip()
+        )
+        return {"git_commit": sha, "git_dirty": dirty}
+    except Exception:
+        return {"git_commit": None, "git_dirty": None}
+
+
+def _file_sha256(path: Path | None) -> str | None:
+    if path is None or not path.is_file():
+        return None
+    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _pct(num: float | None, *, digits: int = 1) -> str:
@@ -391,9 +420,33 @@ def build_fisco_scorecard(
         audit_summary=audit_summary,
     )
 
+    from src.runtime.forecasting import FORECAST_MODEL_VERSION
+    from src.runtime.formula_registry import FORMULA_REGISTRY_VERSION
+    from src.runtime.xlsx_recalc import find_libreoffice_binary
+
+    git_meta = _git_provenance()
+    receipt_hashes = {
+        "m5_analysis": _file_sha256(m5_analysis_path),
+        "m14_task_score": _file_sha256(m14_task_score_path),
+        "m14_audit": _file_sha256(m14_audit_path),
+        "forecast_backtest": _file_sha256(forecast_backtest_path),
+        "ir_ranking_score": _file_sha256(ir_score_path),
+    }
+    fc_doc_model_ver = (forecast_summary or {}).get("model_version")
+    forecast_stale_vs_code = bool(fc_doc_model_ver and fc_doc_model_ver != FORECAST_MODEL_VERSION)
+
     return {
         "schema": SCORECARD_SCHEMA,
         "generated_at": datetime.now(UTC).isoformat(),
+        "provenance": {
+            **git_meta,
+            "formula_registry_version": FORMULA_REGISTRY_VERSION,
+            "current_forecast_model_version": FORECAST_MODEL_VERSION,
+            "forecast_receipt_model_version": fc_doc_model_ver,
+            "forecast_receipt_stale": forecast_stale_vs_code,
+            "libreoffice_available": find_libreoffice_binary() is not None,
+            "receipt_sha256": receipt_hashes,
+        },
         "data_hygiene": {
             "synthetic_numbers": False,
             "pfgc_sealed_excluded": True,

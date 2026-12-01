@@ -224,3 +224,209 @@ def test_p0a_comparison_select_issuer_preserves_period_language_cutoff_and_windo
     assert r2["display_quarters"] == 6
     assert r2["revision_policy"] == "as_originally_reported"
     assert seen_calls[-1]["fiscal_periods"] == ("Q2 FY2025",)
+
+
+# ---------------------------------------------------------------------------
+# Milestone P0-B: Excel ratio scaling, dimension-aware CalcNode keys,
+#                 independent benchmark grader, and scorecard provenance
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(not CACHE_M14.is_dir(), reason="Requires local M14 offline SEC cache")
+def test_p0b_excel_recalc_passes_dimensionless_quick_ratio_and_fcf(tmp_path: Path):
+    """Quick Ratio must be compared at original ratio scale (NOT divided by 1,000,000!)."""
+    from src.runtime.peer_grid_export import export_peer_grid_xlsx
+    from src.runtime.xlsx_recalc import verify_workbook_against_grid
+
+    with patch("socket.socket.connect", side_effect=OSError("offline")):
+        svc = _offline_m14_service(tmp_path)
+        grid = svc.build_peer_grid(
+            ["AAPL"],
+            kpis=("free_cash_flow", "quick_ratio", "rd_to_revenue"),
+            fiscal_periods=("Q2 FY2025",),
+            knowledge_as_of="2026-03-31",
+            revision_policy="AS_REPORTED",
+        )
+        xlsx_bytes = export_peer_grid_xlsx(grid)
+        recalc = verify_workbook_against_grid(xlsx_bytes, grid, use_libreoffice_if_available=False)
+        assert recalc["mismatches"] == [], f"Unexpected Excel recalc mismatches: {recalc['mismatches']}"
+        assert recalc["formulas_evaluated"] == 3
+        assert recalc["passed"] is True
+
+
+def test_p0b_dimension_aware_calc_tree_compiles_distinct_excel_operands():
+    """Two scoped facts from the SAME filing, metric, and period (9 - 3 = 6) must NOT collapse to F2-F2."""
+    import io
+    import openpyxl
+
+    from src.runtime.calc_tree import LeafNode, SubtractNode, evaluate_calc_tree, operand_key_for
+    from src.runtime.peer_grid_export import export_peer_grid_xlsx
+    from src.runtime.xlsx_recalc import verify_workbook_against_grid
+
+    dim_prod = (("srt:ProductOrServiceAxis", "aapl:ProductsMember"),)
+    dim_serv = (("srt:ProductOrServiceAxis", "aapl:ServicesMember"),)
+    k_prod = operand_key_for(
+        filing_id="0000320193-25-000057",
+        metric_id="revenue",
+        period_start="2024-12-29",
+        period_end="2025-03-29",
+        dimensions=dim_prod,
+    )
+    k_serv = operand_key_for(
+        filing_id="0000320193-25-000057",
+        metric_id="revenue",
+        period_start="2024-12-29",
+        period_end="2025-03-29",
+        dimensions=dim_serv,
+    )
+    assert k_prod != k_serv
+
+    leaf_prod = LeafNode(
+        operand_key=k_prod, metric_id="revenue", fiscal_period="Q2 FY2025",
+        period_start="2024-12-29", period_end="2025-03-29", reporting_basis="AS_REPORTED",
+        unit="USD", value=Decimal("9000000"), filing_id="0000320193-25-000057",
+        reporting_scope="product_category", dimensions=dim_prod,
+    )
+    leaf_serv = LeafNode(
+        operand_key=k_serv, metric_id="revenue", fiscal_period="Q2 FY2025",
+        period_start="2024-12-29", period_end="2025-03-29", reporting_basis="AS_REPORTED",
+        unit="USD", value=Decimal("3000000"), filing_id="0000320193-25-000057",
+        reporting_scope="product_category", dimensions=dim_serv,
+    )
+    diff_tree = SubtractNode(left=leaf_prod, right=leaf_serv, unit="USD")
+    assert evaluate_calc_tree(diff_tree) == Decimal("6000000")
+
+    grid = {
+        "schema": "filingscope-peer-grid-v1",
+        "status": "VERIFIED",
+        "knowledge_as_of": "2026-03-31",
+        "cells": [
+            {
+                "cell_id": "diff_1",
+                "ticker": "AAPL",
+                "cik": "0000320193",
+                "company": "Apple Inc.",
+                "metric_id": "revenue_spread",
+                "fiscal_period": "Q2 FY2025",
+                "status": "verified",
+                "value": "6000000",
+                "display_value": "USD 6 million",
+                "unit": "USD",
+                "derived": True,
+                "calc_tree": diff_tree.to_dict(),
+                "source_ids": ["s_prod", "s_serv"],
+                "operand_accessions": ["0000320193-25-000057"],
+            }
+        ],
+        "sources": [
+            {
+                "id": "s_prod",
+                "metric_id": "revenue",
+                "period": "Q2 FY2025",
+                "start": "2024-12-29",
+                "end": "2025-03-29",
+                "accession": "0000320193-25-000057",
+                "normalized_value": "9000000",
+                "unit": "USD",
+                "reporting_scope": "product_category",
+                "dimensions": [["srt:ProductOrServiceAxis", "aapl:ProductsMember"]],
+            },
+            {
+                "id": "s_serv",
+                "metric_id": "revenue",
+                "period": "Q2 FY2025",
+                "start": "2024-12-29",
+                "end": "2025-03-29",
+                "accession": "0000320193-25-000057",
+                "normalized_value": "3000000",
+                "unit": "USD",
+                "reporting_scope": "product_category",
+                "dimensions": [["srt:ProductOrServiceAxis", "aapl:ServicesMember"]],
+            },
+        ],
+    }
+    xlsx_bytes = export_peer_grid_xlsx(grid)
+    wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=False)
+    ws = wb["Peer Grid"]
+    headers = [c.value for c in ws[1]]
+    formula = ws.cell(row=2, column=headers.index("Excel Formula") + 1).value
+    assert formula == "=Operands!F2-Operands!F3"
+
+    recalc = verify_workbook_against_grid(xlsx_bytes, grid, use_libreoffice_if_available=False)
+    assert recalc["mismatches"] == []
+    assert recalc["formulas_evaluated"] == 1
+    assert recalc["passed"] is True
+
+
+def test_p0b_benchmark_grader_negative_controls_and_missing_task_accounting():
+    from scripts.run_llamaindex_benchmark import BenchmarkPrediction, evaluate_benchmark_suite, score_prediction
+
+    gold_tasks = [
+        {
+            "task_id": "t1",
+            "issuer": "AAPL",
+            "expected_metric_id": "quick_ratio",
+            "expected_unit": "ratio",
+            "expected_formula_variant": "current_assets_minus_inventory_over_current_liabilities",
+            "expected_period": "Q2 FY2025",
+            "expected_scope": "consolidated",
+            "expected_value": "0.7775",
+            "expected_accessions": ["0000320193-25-000057"],
+        },
+        {
+            "task_id": "t2",
+            "issuer": "MSFT",
+            "expected_metric_id": "free_cash_flow",
+            "expected_unit": "USD",
+            "expected_formula_variant": "ocf_minus_capex",
+            "expected_period": "Q2 FY2025",
+            "expected_scope": "consolidated",
+            "expected_value": "6487000000",
+            "expected_accessions": ["0000950170-25-010491"],
+        },
+    ]
+
+    # Negative control 1: right value, WRONG unit & WRONG formula variant -> MUST fail & flag incorrect release!
+    wrong_uv = BenchmarkPrediction(
+        task_id="t1", issuer="AAPL", system="bad", status="VERIFIED",
+        metric_id="quick_ratio", formula_variant="cash_sti_ar_over_current_liabilities",
+        numeric_value="0.7775", unit="percent",
+        claims_total=1, claims_supported=1, citations_total=1, citations_supporting=1, latency_ms=10.0,
+        fiscal_period="Q2 FY2025", scope="consolidated", cited_accessions=("0000320193-25-000057",),
+    )
+    res_uv = score_prediction(wrong_uv, gold_tasks[0])
+    assert res_uv["unit_match"] is False
+    assert res_uv["formula_variant_match"] is False
+    assert res_uv["fully_supported_correct"] is False
+    assert res_uv["incorrect_verified_release"] is True
+
+    # Negative control 2: self-reported citations_supporting=1 with NO independent gold verification -> MUST NOT pass!
+    gold_no_cits = {k: v for k, v in gold_tasks[0].items() if k != "expected_accessions"}
+    self_only = BenchmarkPrediction(
+        task_id="t1", issuer="AAPL", system="bad", status="VERIFIED",
+        metric_id="quick_ratio", formula_variant="current_assets_minus_inventory_over_current_liabilities",
+        numeric_value="0.7775", unit="ratio",
+        claims_total=1, claims_supported=1, citations_total=1, citations_supporting=1, latency_ms=10.0,
+        fiscal_period="Q2 FY2025", scope="consolidated",
+    )
+    res_self = score_prediction(self_only, gold_no_cits)
+    assert res_self["citation_independently_verified"] is False
+    assert res_self["fully_supported_correct"] is False
+
+    # Negative control 3: missing task t2 counted in missing_or_error_count and denominator = 2!
+    rows, summary = evaluate_benchmark_suite(gold_tasks, [wrong_uv], system_name="bad")
+    assert len(rows) == 2
+    assert summary["count"] == 2
+    assert summary["missing_or_error_count"] == 1
+
+
+def test_p0b_scorecard_includes_git_and_receipt_provenance():
+    from src.evaluation.scorecard import build_fisco_scorecard
+
+    sc = build_fisco_scorecard()
+    prov = sc["provenance"]
+    assert "git_commit" in prov
+    assert "formula_registry_version" in prov
+    assert "current_forecast_model_version" in prov
+    assert "receipt_sha256" in prov
+

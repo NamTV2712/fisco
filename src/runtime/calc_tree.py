@@ -2,10 +2,25 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
+
+OPERAND_KEY_VERSION = "operand-key-v2"
+
+
+def canonicalize_dimensions(
+    dimensions: Mapping[str, str] | Sequence[tuple[str, str]] | None,
+) -> tuple[tuple[str, str], ...]:
+    """Return canonically sorted (axis, member) pairs for dimension-aware fact identity."""
+    if not dimensions:
+        return ()
+    if isinstance(dimensions, Mapping):
+        items = [(str(k).strip(), str(v).strip()) for k, v in dimensions.items() if str(k).strip() and str(v).strip()]
+    else:
+        items = [(str(pair[0]).strip(), str(pair[1]).strip()) for pair in dimensions if len(pair) == 2 and str(pair[0]).strip() and str(pair[1]).strip()]
+    return tuple(sorted(set(items)))
 
 
 def operand_key_for(
@@ -15,9 +30,26 @@ def operand_key_for(
     metric_id: str,
     period_start: str | None,
     period_end: str,
+    dimensions: Mapping[str, str] | Sequence[tuple[str, str]] | None = None,
+    reporting_scope: str | None = None,
+    concept: str | None = None,
 ) -> str:
+    """Build a deterministic operand key; dimension-aware when scoped, backward-compatible for consolidated facts."""
     resolved_filing = filing_id or accession or ""
-    return f"{resolved_filing}:{metric_id}:{period_start}..{period_end}"
+    base = f"{resolved_filing}:{metric_id}:{period_start}..{period_end}"
+    canon_dims = canonicalize_dimensions(dimensions)
+    if canon_dims:
+        dim_str = ";".join(f"{ax}={mem}" for ax, mem in canon_dims)
+        suffix = f"|dim:{dim_str}"
+        if concept:
+            suffix += f"|concept:{concept}"
+        return base + suffix
+    if reporting_scope and str(reporting_scope).strip().casefold() != "consolidated":
+        suffix = f"|scope:{str(reporting_scope).strip()}"
+        if concept:
+            suffix += f"|concept:{concept}"
+        return base + suffix
+    return base
 
 
 @dataclass(frozen=True)
@@ -38,6 +70,8 @@ class LeafNode:
     provider: str = "sec_edgar"
     accounting_basis: str = "US-GAAP"
     reporting_scope: str = "consolidated"
+    dimensions: tuple[tuple[str, str], ...] = ()
+    concept: str | None = None
     scale: int = 1
     locator_type: str = "xbrl_fact"
     kind: str = "leaf"
@@ -53,9 +87,11 @@ class LeafNode:
             object.__setattr__(self, "filing_id", resolved_filing)
         if not self.accession and resolved_filing:
             object.__setattr__(self, "accession", resolved_filing)
+        if self.dimensions and not isinstance(self.dimensions, tuple):
+            object.__setattr__(self, "dimensions", canonicalize_dimensions(self.dimensions))
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "kind": self.kind,
             "operand_key": self.operand_key,
             "issuer_id": self.issuer_id,
@@ -76,6 +112,11 @@ class LeafNode:
             "value": str(self.value),
             "locator_type": self.locator_type,
         }
+        if self.dimensions:
+            out["dimensions"] = [[ax, mem] for ax, mem in self.dimensions]
+        if self.concept:
+            out["concept"] = self.concept
+        return out
 
 
 @dataclass(frozen=True)
@@ -177,6 +218,8 @@ def calc_tree_from_dict(data: Mapping[str, Any]) -> CalcNode:
             provider=str(data.get("provider") or "sec_edgar"),
             accounting_basis=str(data.get("accounting_basis") or "US-GAAP"),
             reporting_scope=str(data.get("reporting_scope") or "consolidated"),
+            dimensions=canonicalize_dimensions(data.get("dimensions")),
+            concept=data.get("concept"),
             scale=int(data.get("scale") or 1),
             metric_id=str(data["metric_id"]),
             fiscal_period=str(data["fiscal_period"]),

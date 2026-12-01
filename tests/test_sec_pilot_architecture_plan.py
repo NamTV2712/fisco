@@ -583,13 +583,23 @@ def test_forecast_backtest_reports_interval_80_width():
 
 
 def test_llamaindex_benchmark_scorer_enforces_finqa_and_alce_checks():
-    gold = {"expected_metric_id": "free_cash_flow", "expected_value": "20881000000", "expect_abstain": False}
-    # Right number + right formula + full citation support -> pass
+    gold = {
+        "task_id": "t1",
+        "issuer": "AAPL",
+        "expected_metric_id": "free_cash_flow",
+        "expected_unit": "USD",
+        "expected_formula_variant": "ocf_minus_capex",
+        "expected_value": "20881000000",
+        "expected_accessions": ["0000320193-25-000057", "0000320193-25-000008"],
+        "expect_abstain": False,
+    }
+    # Right number + right formula + independent gold citation match -> pass
     good = BenchmarkPrediction(
         task_id="t1", issuer="AAPL", system="fisco", status="VERIFIED",
         metric_id="free_cash_flow", formula_variant="ocf_minus_capex",
         numeric_value="20881000000", unit="USD",
         claims_total=1, claims_supported=1, citations_total=2, citations_supporting=2, latency_ms=42.0,
+        cited_accessions=("0000320193-25-000057", "0000320193-25-000008"),
     )
     # Wrong program (revenue growth) even if value happened to match -> FAIL FinQA & count incorrect release!
     wrong_prog = BenchmarkPrediction(
@@ -597,13 +607,15 @@ def test_llamaindex_benchmark_scorer_enforces_finqa_and_alce_checks():
         metric_id="yoy_revenue_growth", formula_variant=None,
         numeric_value="20881000000", unit="USD",
         claims_total=1, claims_supported=1, citations_total=1, citations_supporting=1, latency_ms=120.0,
+        cited_accessions=("0000320193-25-000057", "0000320193-25-000008"),
     )
-    # Unsupported citation -> FAIL ALCE & count incorrect release!
+    # Unsupported citation (wrong accession) -> FAIL ALCE & count incorrect release!
     bad_cit = BenchmarkPrediction(
         task_id="t2", issuer="MSFT", system="llamaindex", status="VERIFIED",
         metric_id="free_cash_flow", formula_variant="ocf_minus_capex",
         numeric_value="20881000000", unit="USD",
-        claims_total=1, claims_supported=0, citations_total=1, citations_supporting=0, latency_ms=110.0,
+        claims_total=1, claims_supported=1, citations_total=1, citations_supporting=1, latency_ms=110.0,
+        cited_accessions=("0000320193-24-999999",),
     )
     s_good = score_prediction(good, gold)
     s_wrong_prog = score_prediction(wrong_prog, gold)

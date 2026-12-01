@@ -73,12 +73,14 @@ def export_peer_grid_xlsx(
         "Concept Mapping Version",
         "Official URL",
         "Content SHA-256",
+        "Reporting Scope",
+        "Dimensions",
     ]
     ws_ops.append(op_headers)
     for cell in ws_ops[1]:
         cell.font = bold
 
-    # Map BOTH source_id and canonical operand_key -> Excel row number on Operands sheet (value in col F)
+    # Map BOTH source_id and canonical dimension-aware operand_key -> Excel row number on Operands sheet (value in col F)
     source_row_by_id: dict[str, int] = {}
     row_by_operand_key: dict[str, int] = {}
     source_by_id: dict[str, dict[str, Any]] = {}
@@ -86,13 +88,28 @@ def export_peer_grid_xlsx(
         sid = str(src.get("id") or f"src_{idx}")
         source_row_by_id[sid] = idx
         source_by_id[sid] = src
-        okey = operand_key_for(
+        explicit_okey = src.get("operand_key")
+        okey = str(explicit_okey) if explicit_okey else operand_key_for(
             filing_id=str(src.get("filing_id") or src.get("accession") or ""),
             metric_id=str(src.get("metric_id") or src.get("metric") or ""),
             period_start=src.get("start"),
             period_end=str(src.get("end") or ""),
+            dimensions=src.get("dimensions"),
+            reporting_scope=src.get("reporting_scope"),
+            concept=src.get("xbrl_concept") if (src.get("dimensions") or (src.get("reporting_scope") and src.get("reporting_scope") != "consolidated")) else None,
         )
         row_by_operand_key.setdefault(okey, idx)
+        # Also register base non-concept key for dimension-scoped sources if concept was present
+        if src.get("dimensions") or (src.get("reporting_scope") and src.get("reporting_scope") != "consolidated"):
+            okey_no_concept = operand_key_for(
+                filing_id=str(src.get("filing_id") or src.get("accession") or ""),
+                metric_id=str(src.get("metric_id") or src.get("metric") or ""),
+                period_start=src.get("start"),
+                period_end=str(src.get("end") or ""),
+                dimensions=src.get("dimensions"),
+                reporting_scope=src.get("reporting_scope"),
+            )
+            row_by_operand_key.setdefault(okey_no_concept, idx)
 
         norm_val = src.get("normalized_value") or src.get("raw_value") or "0"
         unit_raw = str(src.get("unit") or "USD")
@@ -102,6 +119,13 @@ def export_peer_grid_xlsx(
             if src.get("locator_type") == "html_table_cell"
             else str(src.get("section") or "")
         )
+        raw_dims = src.get("dimensions")
+        if isinstance(raw_dims, dict):
+            dims_str = "; ".join(f"{k}={v}" for k, v in sorted(raw_dims.items()))
+        elif isinstance(raw_dims, (list, tuple)):
+            dims_str = "; ".join(f"{p[0]}={p[1]}" for p in raw_dims if len(p) == 2)
+        else:
+            dims_str = ""
         ws_ops.append([
             sid,
             src.get("company"),
@@ -123,6 +147,8 @@ def export_peer_grid_xlsx(
             src.get("concept_mapping_version"),
             src.get("url"),
             src.get("content_sha256"),
+            src.get("reporting_scope") or "consolidated",
+            dims_str,
         ])
 
     grid_headers = [
