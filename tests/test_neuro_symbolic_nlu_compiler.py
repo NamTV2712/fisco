@@ -406,3 +406,74 @@ def test_advisory_question_returns_unsupported_with_verified_decision_support_ta
     assert "decision_support" not in res_pfgc
 
 
+def test_financebench_dev_sweep_regressions_ebitda_fyq_heres_amex_and_open_topic_anchors(
+    tmp_path: Path,
+) -> None:
+    """Regressions discovered from the unsealed FinanceBench development 60-question audit."""
+    from src.runtime.live_sec_planner import extract_entity_candidates, extract_periods_from_question
+
+    corpus = _build_extended_corpus()
+    svc = LiveSecService(root=tmp_path, client=FakeSecClient(corpus))
+
+    # 1. "Here's the question: ... Netflix" MUST NOT extract 'Here' as a ticker
+    ents = extract_entity_candidates(
+        "Here's the question: what is the FY2015 unadjusted EBITDA % margin for Netflix?"
+    )
+    assert "Here" not in ents and "HERE" not in ents
+
+    # 2. "FY2023Q1" MUST parse as Q1 FY2023 AND MUST NOT be extracted as a company ticker
+    periods = extract_periods_from_question("As of FY2023Q1, what did Apple disclose about guidance?")
+    assert any(p.fiscal_period == "Q1 FY2023" for p in periods)
+    ents_q1 = extract_entity_candidates("As of FY2023Q1, what did Apple disclose about guidance?")
+    assert "FY2023Q1" not in ents_q1
+
+    # 3. Unhandled composite formulas (EBITDA % margin, EBITDA less capex, Inventory turnover) MUST NOT
+    #    return bare operating_income or COGS stamped VERIFIED!
+    for q in [
+        "What is the FY2025 unadjusted EBITDA % margin for Apple? Calculate unadjusted EBITDA using unadjusted operating income and D&A.",
+        "What is the FY2025 unadjusted EBITDA less capex for Apple?",
+        "What is the FY2025 inventory turnover ratio for Apple? Defined as COGS / average inventory.",
+        "Does Apple have an improving gross margin profile as of FY2025?",
+        "What drove gross margin change as of FY2025 for Apple?",
+    ]:
+        res = svc.answer_live_question(q, knowledge_as_of="2025-11-15")
+        assert res["status"] != "VERIFIED", f"Unexpected VERIFIED for composite/trend question: {q}"
+
+    # 4. Multi-anchor open_topic guard: 1 stray word ("repurchased") in an unrelated query MUST NOT verify
+    def _llm_stray(_sys: str, _usr: str) -> str:
+        return json.dumps({
+            "intent_type": "narrative_qa",
+            "issuers": ["AAPL"],
+            "periods": [{"mode": "explicit", "quarter": "Q2", "year": 2025}],
+            "narrative_topic": "open_topic",
+            "narrative_query_en": "shareholder vote net-zero emissions congruency",
+        })
+
+    svc_llm = LiveSecService(root=tmp_path / "llm", client=FakeSecClient(corpus), intent_fallback_llm=_llm_stray)
+    res_stray = svc_llm.answer_live_question(
+        "At Apple's AGM, what was the shareholder vote on the net-zero emissions congruency report?",
+        knowledge_as_of="2025-06-01",
+    )
+    assert res_stray["status"] == "ABSTAIN"
+
+    # 5. Debt != Total Liabilities guard: even if LLM maps "debt" to "total_liabilities", deterministic guard rejects it!
+    def _llm_debt_as_liab(_sys: str, _usr: str) -> str:
+        return json.dumps({
+            "intent_type": "lookup",
+            "issuers": ["MSFT"],
+            "metrics": ["total_liabilities"],
+            "periods": [{"mode": "explicit", "year": 2024}],
+        })
+
+    svc_debt = LiveSecService(root=tmp_path / "debt", client=FakeSecClient(corpus), intent_fallback_llm=_llm_debt_as_liab)
+    res_debt = svc_debt.answer_live_question(
+        "Has Microsoft increased its debt on balance sheet in FY2024?",
+        knowledge_as_of="2025-11-15",
+    )
+    assert res_debt["status"] != "VERIFIED" or all(
+        c.get("metric_id") != "total_liabilities" for c in (res_debt.get("cells") or [])
+    )
+
+
+
+

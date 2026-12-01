@@ -357,7 +357,18 @@ class SECEdgarClient:
             return IssuerResolution("not_found", query, reason_code="cik_not_found")
 
         # 2. Exact ticker (case-insensitive, only when query looks like a ticker token)
-        upper = cleaned.upper()
+        _COMMON_ISSUER_ACRONYMS = {
+            "AMEX": "AXP",
+            "3M": "MMM",
+            "J&J": "JNJ",
+            "P&G": "PG",
+            "BOFA": "BAC",
+            "COKE": "KO",
+            "GOOGLE": "GOOGL",
+            "FACEBOOK": "META",
+            "FB": "META",
+        }
+        upper = _COMMON_ISSUER_ACRONYMS.get(cleaned.upper(), cleaned.upper())
         if re.fullmatch(r"[A-Z]{1,5}(?:[.-][A-Z])?", upper):
             ticker_matches = [item for item in directory if item.ticker == upper]
             if len(ticker_matches) == 1:

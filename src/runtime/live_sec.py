@@ -1043,6 +1043,7 @@ class LiveSecService:
         compiled: Any,
         *,
         cutoff: date,
+        question: str = "",
     ) -> tuple[LiveSecPlan, dict[str, IssuerMatch], list[IssuerResolution], dict[str, Any]]:
         """Convert a validated `CompiledLiveIntent` directly into a typed `LiveSecPlan`.
 
@@ -1089,6 +1090,15 @@ class LiveSecService:
         dimensions = tuple(compiled.dimensions)
         scope, scope_label = dimensions[0] if dimensions else ("consolidated", None)
         metrics = tuple(compiled.metrics)
+        concept_query = compiled.concept_query
+        if (
+            question
+            and "total_liabilities" in metrics
+            and re.search(r"\bdebt\b|nợ\s+vay", question, re.I)
+            and not re.search(r"\bliabilit(?:y|ies)\b|nợ\s+phải\s+trả", question, re.I)
+        ):
+            metrics = tuple(m for m in metrics if m != "total_liabilities")
+            concept_query = concept_query or "total debt"
         periods = tuple(compiled.periods) or (LiveSecPeriodSpec(mode="latest"),)
         rev_policy = (
             RevisionPolicy.AS_REPORTED
@@ -1149,6 +1159,11 @@ class LiveSecService:
             unaccounted.append(f"accounting_basis:{compiled.accounting_basis}")
         if compiled.window_quarters > 1 and "ttm_free_cash_flow" not in metrics:
             unaccounted.append(f"multi_quarter_window:{compiled.window_quarters}")
+        if question and compiled.narrative_topic is None and metrics:
+            from src.runtime.live_sec_planner import _UNHANDLED_COMPOSITE_METRIC_RE
+
+            if _UNHANDLED_COMPOSITE_METRIC_RE.search(question):
+                unaccounted.append("unhandled_composite_formula")
 
         plan = LiveSecPlan(
             operation=compiled.operation,
@@ -1171,7 +1186,7 @@ class LiveSecService:
             accounting_basis=compiled.accounting_basis,
             question_fully_accounted=len(unaccounted) == 0,
             unaccounted_clauses=tuple(unaccounted),
-            concept_query=compiled.concept_query,
+            concept_query=concept_query,
             narrative_query=compiled.narrative_query,
         )
         return plan, resolved_by_ticker, ambiguous_resolutions, {"cache_events": []}
@@ -1313,7 +1328,7 @@ class LiveSecService:
                     )
                 if compiled.status == "compiled":
                     plan, resolved_by_ticker, ambiguous_resolutions, plan_meta = (
-                        self._build_plan_from_compiled_intent(compiled, cutoff=cutoff)
+                        self._build_plan_from_compiled_intent(compiled, cutoff=cutoff, question=question)
                     )
         except SecUnavailableWithCacheError as exc:
             return self._unavailable_result(

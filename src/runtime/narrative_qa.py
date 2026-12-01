@@ -84,7 +84,21 @@ _STOPWORDS = frozenset({
     "have", "has", "had", "will", "would", "could", "should", "their", "its", "our", "company",
     "disclose", "disclosed", "disclosure", "mention", "mentioned", "report", "reported", "filing",
     "filings", "quarter", "fiscal", "year", "inc", "corp", "corporation", "management",
+    "outcome", "proposal", "held", "policy", "policies", "program", "general", "annual",
 })
+_OPEN_ANCHOR_GENERIC = frozenset({
+    "net", "cash", "total", "common", "income", "equity", "assets", "liabilities",
+    "shareholder", "shareholders", "stock", "shares", "billion", "million",
+})
+_BOILERPLATE_SENTENCE_RE = re.compile(
+    r"private\s+securities\s+litigation\s+reform\s+act|"
+    r"within\s+the\s+meaning\s+of\s+the\s+(?:private\s+securities\s+litigation\s+)?reform\s+act|"
+    r"forward[- ]looking\s+statements?\s+(?:are\s+generally\s+identified|within\s+the\s+meaning)|"
+    r"safe\s+harbor\s+provisions?|"
+    r"financial\s+accounting\s+standards\s+board\s+issued\s+guidance|"
+    r"accounting\s+standards\s+update\s+\(asu\)",
+    re.I,
+)
 
 
 def _normalize_ws(text: str) -> str:
@@ -131,7 +145,9 @@ def _open_topic_anchors(
         and w.casefold() not in excluded
         and not re.fullmatch(r"(?:q[1-4]|fy\d{4}|20\d{2}|19\d{2})", w, re.I)
     ]
-    return tuple(dict.fromkeys(tokens))
+    specific = [t for t in tokens if t not in _OPEN_ANCHOR_GENERIC]
+    chosen = specific if specific else tokens
+    return tuple(dict.fromkeys(chosen))
 
 
 def _classify_clause_kind(span: str, unit: FilingEvidenceUnit) -> str:
@@ -154,7 +170,10 @@ def _has_primary_topic_anchor(
     if anchors:
         return any(a in low for a in anchors)
     if open_anchors:
-        return any(a in low for a in open_anchors)
+        toks = set(_WORD_RE.findall(low))
+        hits = sum(1 for a in open_anchors if a in toks)
+        required = 2 if len(open_anchors) >= 3 else 1
+        return hits >= required
     return True
 
 
@@ -168,6 +187,10 @@ def _score_unit(
 ) -> float:
     text_low = unit.text.casefold()
     if len(text_low) < 40:
+        return 0.0
+    if unit.unit_type == "table_group" and (unit.text.count("|") >= 6 or len(unit.text) > 700):
+        return 0.0
+    if _BOILERPLATE_SENTENCE_RE.search(text_low):
         return 0.0
     if not _has_primary_topic_anchor(text_low, topic, open_anchors=open_anchors):
         return 0.0
@@ -227,7 +250,7 @@ def _extract_best_clauses(
     scored: list[tuple[float, int, str]] = []
     for idx, sent in enumerate(sentences):
         low = sent.casefold()
-        if "private securities litigation reform act" in low:
+        if _BOILERPLATE_SENTENCE_RE.search(low):
             continue
         if not _has_primary_topic_anchor(low, topic, open_anchors=open_anchors):
             continue
@@ -582,6 +605,21 @@ def answer_narrative_question(
             dedup_claims.append(cl)
         if len(dedup_claims) >= 4:
             break
+
+    # Guard quantitative guidance questions so generic "we expect..." prose is never stamped VERIFIED
+    if plan.topic == "management_outlook" and re.search(
+        r"\b(?:by\s+how\s+many|how\s+much|percentage\s+points?|bps|basis\s+points?|eps\s+growth|raise(?:d)?\s+(?:full[- ]year\s+)?guidance)\b",
+        question,
+        re.I,
+    ):
+        quant_guidance_re = re.compile(
+            r"(?:guidance|outlook|eps|earnings\s+per\s+share|constant\s+currency|organic\s+revenue)"
+            r".{0,120}(?:\d+(?:\.\d+)?\s*(?:%|percent|percentage\s+points?|bps|billion|million)|\$[\d,.]+)|"
+            r"(?:\d+(?:\.\d+)?\s*(?:%|percent|percentage\s+points?|bps|billion|million)|\$[\d,.]+)"
+            r".{0,120}(?:guidance|outlook|eps|earnings\s+per\s+share|constant\s+currency|organic\s+revenue)",
+            re.I,
+        )
+        dedup_claims = [c for c in dedup_claims if quant_guidance_re.search(c["quoted_span_en"])]
 
     topic_display = (
         plan.narrative_query

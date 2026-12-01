@@ -295,6 +295,20 @@ _EXPLICIT_SEGMENT_CUE_RE = re.compile(
     r"(?:mảng|phân\s+khúc|bộ\s+phận|khu\s+vực)",
     re.I,
 )
+_UNHANDLED_COMPOSITE_METRIC_RE = re.compile(
+    r"\b(?:ebitda|ebitdar|turnover\s+ratio|(?:inventory|asset|receivables?|payables?|fixed\s+asset)\s+turnover|"
+    r"days\s+(?:payable|sales|inventory)\s+outstanding|dpo|dso|dio|cash\s+conversion\s+cycle|"
+    r"return\s+on\s+(?:assets|equity|invested\s+capital)|roa|roe|roic|interest\s+coverage|"
+    r"debt[- ]to[- ]equity|net\s+debt|dividend\s+payout|retention\s+ratio|effective\s+tax\s+rate|"
+    r"working\s+capital|(?:less|minus)\s+capex|capex\s+as\s+a\s+(?:%|percent))\b",
+    re.I,
+)
+_DRIVER_OR_TREND_ANALYSIS_RE = re.compile(
+    r"\b(?:what\s+drove|drivers?\s+of|improving\s+[^?.]{0,45}(?:margin|profile|trend)|"
+    r"declining\s+[^?.]{0,45}(?:margin|profile|trend)|not\s+a\s+useful\s+metric)\b|"
+    r"(?:tại\s+sao\s+biên[^?.]{0,40}thay\s+đổi|nguyên\s+nhân\s+biên[^?.]{0,40}(?:tăng|giảm|biến\s+động))",
+    re.I,
+)
 
 
 def extract_scope_from_question(question: str) -> tuple[str, str | None]:
@@ -415,6 +429,10 @@ def assess_question_accounting(
         for m in metrics
     ):
         unaccounted.append("unhandled_compound_ratio")
+    if topic is None and _UNHANDLED_COMPOSITE_METRIC_RE.search(question):
+        unaccounted.append("unhandled_composite_formula")
+    if topic is None and _DRIVER_OR_TREND_ANALYSIS_RE.search(question):
+        unaccounted.append("driver_or_trend_analysis_required")
     return (len(unaccounted) == 0, tuple(unaccounted))
 
 _COMPARE_RE = re.compile(
@@ -449,7 +467,7 @@ _QUARTER_FY_EN_RE = re.compile(
     re.I,
 )
 _FY_QUARTER_EN_RE = re.compile(
-    r"\b(?:FY\s*|fiscal\s+(?:year\s+)?)((?:19|20)\d{2})\s+Q([1-4])(\s+YTD)?\b",
+    r"\b(?:FY\s*|fiscal\s+(?:year\s+)?)((?:19|20)\d{2})\s*Q([1-4])(\s+YTD)?\b",
     re.I,
 )
 _QUARTER_VI_RE = re.compile(
@@ -477,6 +495,7 @@ _KNOWN_ISSUER_ALIASES: tuple[tuple[re.Pattern[str], str], ...] = (
 
 _NON_ISSUER_WORDS = frozenset({
     "what", "how", "when", "where", "which", "who", "did", "does", "were", "was", "is", "are",
+    "here", "there", "that", "this", "it", "today", "company", "firm", "issuer",
     "compare", "comparison", "between", "versus", "vs", "and", "or", "for", "of", "in", "on", "to", "from",
     "the", "its", "their", "sec", "edgar", "form", "item", "fy", "q1", "q2", "q3", "q4", "ytd",
     "usd", "eur", "gbp", "jpy", "cad", "aud", "chf", "cny", "inr",
@@ -825,7 +844,8 @@ def extract_entity_candidates(question: str) -> tuple[str, ...]:
 
 _ALL_CAPS_NON_TICKERS = frozenset({
     "SEC", "EDGAR", "GAAP", "IFRS", "YTD", "FY", "Q1", "Q2", "Q3", "Q4",
-    "FCF", "EBITDA", "EPS", "ROE", "ROA", "ROIC", "COGS", "SG&A", "R&D", "SGA", "OCF", "CAPEX",
+    "FCF", "EBIT", "EBITDA", "EBITDAR", "EPS", "ROE", "ROA", "ROIC", "COGS", "SG&A", "R&D", "SGA", "OCF", "CAPEX",
+    "DPO", "DSO", "DIO", "CCC", "AGM", "DA", "PL",
     "USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "CNY", "INR", "VND",
     "VS", "AND", "OR", "OF", "IN", "ON", "TO", "FOR", "THE", "TTM", "YOY", "QOQ",
     "EN", "VI", "KPI", "API", "MCP", "LLM", "RAG", "PDF", "HTML", "XBRL", "XLSX", "SQL", "URL", "CIK",
@@ -837,6 +857,8 @@ _ALL_CAPS_NON_TICKERS = frozenset({
 def _trim_entity_phrase(raw: str) -> str | None:
     cleaned = raw.strip(" ,.;:?()[]'\"’")
     if not cleaned:
+        return None
+    if re.fullmatch(r"(?:FY)?(?:19|20)\d{2}Q[1-4]", cleaned, re.I):
         return None
     # Preserve explicit ALL-CAPS SEC ticker symbols (e.g. COST, ALL, LOW, KEY, FAST, LOVE)
     # even when their lowercase form appears in common English stopwords like "cost".
@@ -854,7 +876,7 @@ def _trim_entity_phrase(raw: str) -> str | None:
             continue
         if low in _NON_ISSUER_WORDS or _NON_ISSUER_TOKEN_RE.fullmatch(low):
             break
-        if re.fullmatch(r"(?:FY|Q[1-4])?\d{2,4}", tok, re.I):
+        if re.fullmatch(r"(?:FY|Q[1-4])?\d{2,4}(?:Q[1-4])?", tok, re.I):
             break
         kept.append(tok)
     if not kept:
