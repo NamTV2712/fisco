@@ -251,6 +251,8 @@ def test_p4_4_staging_cold_retrieval_ambiguous_issuer_chart_nav_reopen_revision_
             issuer="http://127.0.0.1:19080",
         )
         try:
+            payload1 = {**rev1, "cells": rev1["grid"]["cells"], "sources": rev1["grid"]["sources"]}
+            payload2 = {**rev2, "cells": rev2["grid"]["cells"], "sources": rev2["grid"]["sources"]}
             saved1 = pg_store.save_comparison_revision(
                 principal,
                 comparison_id=rev1["comparison_id"],
@@ -261,7 +263,7 @@ def test_p4_4_staging_cold_retrieval_ambiguous_issuer_chart_nav_reopen_revision_
                 status=rev1["status"],
                 evidence_fingerprint=rev1["evidence_fingerprint"],
                 issuer_statuses=rev1["issuer_statuses"],
-                result_payload=rev1,
+                result_payload=payload1,
                 chart_spec=rev1["grid"]["chart_spec"],
             )
             saved2 = pg_store.save_comparison_revision(
@@ -274,7 +276,7 @@ def test_p4_4_staging_cold_retrieval_ambiguous_issuer_chart_nav_reopen_revision_
                 status=rev2["status"],
                 evidence_fingerprint=rev2["evidence_fingerprint"],
                 issuer_statuses=rev2["issuer_statuses"],
-                result_payload=rev2,
+                result_payload=payload2,
                 chart_spec=rev2["grid"]["chart_spec"],
             )
             # Reopen BOTH Revision 1 and Revision 2 via Pilot HTTP API over PostgreSQL!
@@ -290,25 +292,36 @@ def test_p4_4_staging_cold_retrieval_ambiguous_issuer_chart_nav_reopen_revision_
                 workspace, "http://127.0.0.1:8765", "http://127.0.0.1:19080",
                 "staging-client", "staging-secret", "f" * 48, cache_root,
             )
-            client = TestClient(create_app(cfg, pg_store), base_url=cfg.public_origin, headers={"Origin": cfg.public_origin})
-            client.cookies.set("filingscope_session", token)
+            with TestClient(
+                create_app(cfg, pg_store),
+                base_url=cfg.public_origin,
+                headers={"Origin": cfg.public_origin},
+            ) as client:
+                client.cookies.set("filingscope_session", token)
 
-            r_ui = client.get("/")
-            assert r_ui.status_code == 200
-            r_js = client.get("/pilot/pilot.js")
-            assert r_js.status_code == 200
-            api_base = f"/api/v1/workspaces/{workspace}/comparisons/{rev1['comparison_id']}"
-            r_get1 = client.get(f"{api_base}/revisions/{saved1['revision_id']}")
-            assert r_get1.status_code == 200
-            assert r_get1.json()["status"] == "PARTIAL"
-            assert r_get1.json()["evidence_fingerprint"] == rev1["evidence_fingerprint"]
+                r_ui = client.get("/")
+                assert r_ui.status_code == 200
+                r_js = client.get("/pilot/pilot.js")
+                assert r_js.status_code == 200
+                api_base = f"/api/v1/workspaces/{workspace}/comparisons/{rev1['comparison_id']}"
+                r_get1 = client.get(f"{api_base}/revisions/{saved1['revision_id']}")
+                assert r_get1.status_code == 200
+                assert r_get1.json()["status"] == "PARTIAL"
+                assert r_get1.json()["evidence_fingerprint"] == rev1["evidence_fingerprint"]
 
-            r_get2 = client.get(f"{api_base}/revisions/{saved2['revision_id']}")
-            assert r_get2.status_code == 200
-            assert r_get2.json()["status"] == "VERIFIED"
-            assert r_get2.json()["evidence_fingerprint"] == rev2["evidence_fingerprint"]
+                r_get2 = client.get(f"{api_base}/revisions/{saved2['revision_id']}")
+                assert r_get2.status_code == 200
+                assert r_get2.json()["status"] == "VERIFIED"
+                assert r_get2.json()["evidence_fingerprint"] == rev2["evidence_fingerprint"]
+
+                r_xlsx = client.get(f"{api_base}/revisions/{saved2['revision_id']}/export.xlsx")
+                assert r_xlsx.status_code == 200
+                assert r_xlsx.content.startswith(b"PK")
         finally:
             with pg_store.connection() as db:
+                db.execute("DELETE FROM comparison_revisions WHERE workspace_id=%s", (workspace,))
+                db.execute("DELETE FROM comparisons WHERE workspace_id=%s", (workspace,))
+                db.execute("DELETE FROM evidence_ledgers WHERE workspace_id=%s", (workspace,))
                 db.execute("DELETE FROM audit_log WHERE workspace_id=%s", (workspace,))
                 db.execute("DELETE FROM workspaces WHERE workspace_id=%s", (workspace,))
 

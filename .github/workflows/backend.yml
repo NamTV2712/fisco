@@ -93,4 +93,4 @@ jobs:
           sudo apt-get install -y --no-install-recommends libreoffice-calc
       - name: Run PostgreSQL pilot integration, 60-intent EN/VI qualification, and LibreOffice staging suite
         run: |
-          uv run --offline --locked --extra enterprise python -m pytest -q tests/test_m13_enterprise_pilot.py tests/test_p4_staging_pilot_qualification.py tests/test_p4_whole_question_release.py tests/test_p4_definitions_and_grader.py tests/test_p4_wired_calculations.py
+          uv run --offline --locked --extra enterprise python -m pytest -v --tb=short tests/test_m13_enterprise_pilot.py tests/test_p4_staging_pilot_qualification.py tests/test_p4_whole_question_release.py tests/test_p4_definitions_and_grader.py tests/test_p4_wired_calculations.py

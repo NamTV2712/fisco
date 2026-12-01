@@ -2,7 +2,7 @@
 
 CREATE TABLE IF NOT EXISTS comparisons (
     comparison_id TEXT PRIMARY KEY,
-    workspace_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
     market TEXT NOT NULL DEFAULT 'US_SEC',
     title TEXT NOT NULL,
     knowledge_as_of TEXT NOT NULL,
@@ -20,12 +20,12 @@ CREATE INDEX IF NOT EXISTS idx_comparisons_workspace
 CREATE TABLE IF NOT EXISTS comparison_revisions (
     revision_id TEXT PRIMARY KEY,
     comparison_id TEXT NOT NULL REFERENCES comparisons(comparison_id) ON DELETE CASCADE,
-    workspace_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
     revision_number INTEGER NOT NULL,
     status TEXT NOT NULL,
     knowledge_as_of TEXT NOT NULL,
     evidence_fingerprint TEXT NOT NULL,
-    ledger_id TEXT NOT NULL REFERENCES evidence_ledgers(ledger_id),
+    ledger_id TEXT NOT NULL REFERENCES evidence_ledgers(ledger_id) ON DELETE CASCADE,
     resolved_count INTEGER NOT NULL DEFAULT 0,
     total_requested INTEGER NOT NULL DEFAULT 0,
     issuer_statuses_json JSONB NOT NULL,
