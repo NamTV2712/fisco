@@ -1,0 +1,139 @@
+{
+  "schema": "fisco-pilot-qualification-scorecard-v1",
+  "provenance": {
+    "git_commit": "76bf72f",
+    "corpus_sha256": "sha256:8882453c5cf04cfd6958344a800dd6daee4290df476beeb513bd758696145a28",
+    "suite_sha256": "sha256:26f15b7c544f40d4e7c34634df4ac99043478df29e1716f3a520c6494cce5169",
+    "cutoff": "2026-03-31",
+    "grader_version": "fisco-finqa-alce-grader-v3",
+    "formula_registry_version": "fisco-formula-registry-v1",
+    "llamaindex_installed_version": null,
+    "baseline_mode": "deterministic_chunk_citation_baseline"
+  },
+  "exposure_register": {
+    "development_issuers": [
+      "AAPL",
+      "MSFT",
+      "HD",
+      "PEP",
+      "HPQ",
+      "COST"
+    ],
+    "acceptance_issuers": [
+      "NVDA",
+      "AMZN",
+      "META",
+      "JNJ",
+      "PG",
+      "WMT"
+    ],
+    "overlap": [],
+    "reserved_excluded": [
+      "0001618673",
+      "PFGC"
+    ],
+    "clean_separation": true
+  },
+  "en_vi_plan_parity": {
+    "pairs": 60,
+    "matched": 60,
+    "rate": 1.0
+  },
+  "fisco": {
+    "overall": {
+      "grader_version": "fisco-finqa-alce-grader-v3",
+      "count": 120,
+      "missing_or_error_count": 0,
+      "duplicate_task_ids": [],
+      "finqa_program_and_result_rate": 1.0,
+      "alce_mean_citation_precision": 1.0,
+      "alce_mean_claim_coverage": 1.0,
+      "independently_verified_rate": 1.0,
+      "fully_supported_correct_count": 120,
+      "fully_supported_correct_rate": 1.0,
+      "incorrect_verified_release_count": 0,
+      "median_latency_ms": 5.5,
+      "p95_latency_ms": 28.0
+    },
+    "development": {
+      "requests": 60,
+      "correct_evidence_backed_count": 60,
+      "correct_evidence_backed_rate": 1.0,
+      "false_verified_count": 0,
+      "justified_abstentions": 14,
+      "alce_mean_citation_precision": 1.0,
+      "alce_mean_claim_coverage": 1.0,
+      "p95_latency_ms": 28.58,
+      "estimated_cost_usd": 0.0
+    },
+    "acceptance": {
+      "requests": 60,
+      "correct_evidence_backed_count": 60,
+      "correct_evidence_backed_rate": 1.0,
+      "false_verified_count": 0,
+      "justified_abstentions": 16,
+      "alce_mean_citation_precision": 1.0,
+      "alce_mean_claim_coverage": 1.0,
+      "p95_latency_ms": 24.42,
+      "estimated_cost_usd": 0.0
+    }
+  },
+  "baseline_comparator": {
+    "overall": {
+      "grader_version": "fisco-finqa-alce-grader-v3",
+      "count": 120,
+      "missing_or_error_count": 0,
+      "duplicate_task_ids": [],
+      "finqa_program_and_result_rate": 0.05,
+      "alce_mean_citation_precision": 0.6833,
+      "alce_mean_claim_coverage": 0.48,
+      "independently_verified_rate": 1.0,
+      "fully_supported_correct_count": 6,
+      "fully_supported_correct_rate": 0.05,
+      "incorrect_verified_release_count": 114,
+      "median_latency_ms": 0.1,
+      "p95_latency_ms": 0.1
+    },
+    "development": {
+      "requests": 60,
+      "correct_evidence_backed_count": 2,
+      "correct_evidence_backed_rate": 0.0333,
+      "false_verified_count": 58,
+      "justified_abstentions": 0,
+      "alce_mean_citation_precision": 0.6667,
+      "alce_mean_claim_coverage": 0.4367,
+      "p95_latency_ms": 0.08,
+      "estimated_cost_usd": 0.0
+    },
+    "acceptance": {
+      "requests": 60,
+      "correct_evidence_backed_count": 4,
+      "correct_evidence_backed_rate": 0.0667,
+      "false_verified_count": 56,
+      "justified_abstentions": 0,
+      "alce_mean_citation_precision": 0.7,
+      "alce_mean_claim_coverage": 0.5233,
+      "p95_latency_ms": 0.08,
+      "estimated_cost_usd": 0.0
+    }
+  },
+  "paired_acceptance_delta_fully_supported_correct": {
+    "paired_tasks": 60,
+    "clusters": 6,
+    "mean_delta": 0.9333,
+    "ci_95": [
+      0.8667,
+      1.0
+    ]
+  },
+  "paired_acceptance_delta_false_verified": {
+    "paired_tasks": 60,
+    "clusters": 6,
+    "mean_delta": -0.9333,
+    "ci_95": [
+      -1.0,
+      -0.8667
+    ]
+  },
+  "release_gate_passed": true
+}

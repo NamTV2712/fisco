@@ -54,3 +54,43 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libreoffice-calc
           FILINGSCOPE_REQUIRE_LIBREOFFICE=1 uv run --offline --locked python -m pytest -q tests/test_m11_reproducibility_and_gates.py
+
+  staging-pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: fisco
+          POSTGRES_PASSWORD: fisco_staging_password
+          POSTGRES_DB: fisco_staging
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
+      PYTHONUTF8: '1'
+      FILINGSCOPE_TEST_DATABASE_URL: postgresql://fisco:fisco_staging_password@127.0.0.1:5432/fisco_staging
+      FILINGSCOPE_REQUIRE_LIBREOFFICE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Install locked enterprise dependencies and headless LibreOffice
+        run: |
+          python -m pip install uv==0.11.28
+          uv sync --locked --python 3.12 --extra enterprise
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-calc
+      - name: Run PostgreSQL pilot integration, 60-intent EN/VI qualification, and LibreOffice staging suite
+        run: |
+          uv run --offline --locked --extra enterprise python -m pytest -q tests/test_m13_enterprise_pilot.py tests/test_p4_staging_pilot_qualification.py tests/test_p4_whole_question_release.py tests/test_p4_definitions_and_grader.py tests/test_p4_wired_calculations.py

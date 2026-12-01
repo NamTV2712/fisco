@@ -767,6 +767,15 @@ def extract_entity_candidates(question: str) -> tuple[str, ...]:
             candidates.append(raw)
             matched_spans.append((m.start(1), m.end(1)))
 
+    # 7. Standalone ALL-CAPS SEC ticker tokens (e.g. "Doanh thu HD tại Châu Mỹ", "WMT nói gì...")
+    for m in re.finditer(r"(?<![A-Za-z0-9-])([A-Z]{2,5})(?![A-Za-z0-9-])", question):
+        if _overlaps(m.start(1), m.end(1)):
+            continue
+        tok = m.group(1)
+        if tok not in _ALL_CAPS_NON_TICKERS and normalize_currency(tok) is None:
+            candidates.append(tok)
+            matched_spans.append((m.start(1), m.end(1)))
+
     # Deduplicate preserving order
     deduped: list[str] = []
     seen_cf: set[str] = set()
@@ -780,10 +789,12 @@ def extract_entity_candidates(question: str) -> tuple[str, ...]:
 
 _ALL_CAPS_NON_TICKERS = frozenset({
     "SEC", "EDGAR", "GAAP", "IFRS", "YTD", "FY", "Q1", "Q2", "Q3", "Q4",
-    "FCF", "EBITDA", "EPS", "ROE", "ROA", "ROIC", "COGS", "SG&A", "R&D",
+    "FCF", "EBITDA", "EPS", "ROE", "ROA", "ROIC", "COGS", "SG&A", "R&D", "SGA", "OCF", "CAPEX",
     "USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "CNY", "INR", "VND",
-    "VS", "AND", "OR", "OF", "IN", "ON", "TO", "FOR", "THE", "TTM", "YOY",
-    "EN", "VI", "KPI", "API", "MCP", "LLM", "RAG", "PDF", "HTML", "XBRL",
+    "VS", "AND", "OR", "OF", "IN", "ON", "TO", "FOR", "THE", "TTM", "YOY", "QOQ",
+    "EN", "VI", "KPI", "API", "MCP", "LLM", "RAG", "PDF", "HTML", "XBRL", "XLSX", "SQL", "URL", "CIK",
+    "AWS", "AI", "US", "UK", "EU", "CEO", "CFO", "IPO", "FX", "IR", "PR", "MD", "NA",
+    "AS", "AT", "BE", "BY", "DO", "IF", "IS", "IT", "NO", "OK", "SO", "UP", "WE", "YES", "NOT", "ALL",
 })
 
 

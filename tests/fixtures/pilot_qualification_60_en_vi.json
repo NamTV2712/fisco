@@ -1,0 +1,1455 @@
+{
+  "schema": "fisco-pilot-qualification-suite-v1",
+  "grader_version": "fisco-finqa-alce-grader-v3",
+  "exposure_register": {
+    "development_issuers": [
+      "AAPL",
+      "MSFT",
+      "HD",
+      "PEP",
+      "HPQ",
+      "COST"
+    ],
+    "acceptance_issuers": [
+      "NVDA",
+      "AMZN",
+      "META",
+      "JNJ",
+      "PG",
+      "WMT"
+    ],
+    "overlap": [],
+    "reserved_excluded": [
+      "0001618673",
+      "PFGC"
+    ],
+    "clean_separation": true
+  },
+  "intent_count": 60,
+  "bilingual_request_count": 120,
+  "intents": [
+    {
+      "intent_id": "dev_aapl_01_q4_dim",
+      "split": "development",
+      "issuer": "AAPL",
+      "cik": "0000320193",
+      "category": "q4_dimensional_derivation",
+      "cutoff": "2026-03-31",
+      "question_en": "What was AAPL's Services revenue in Q4 FY2025?",
+      "question_vi": "Doanh thu Services của AAPL Q4 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_aapl_01_q4_dim",
+        "issuer": "AAPL",
+        "expected_cik": "0000320193",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q4 FY2025",
+        "expected_value": "28750000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000320193-25-000079",
+          "0000320193-25-000073"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_aapl_02_geo",
+      "split": "development",
+      "issuer": "AAPL",
+      "cik": "0000320193",
+      "category": "geography_scope",
+      "cutoff": "2026-03-31",
+      "question_en": "What was AAPL's revenue in Japan in Q2 FY2025?",
+      "question_vi": "Doanh thu AAPL tại Nhật Bản Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_aapl_02_geo",
+        "issuer": "AAPL",
+        "expected_cik": "0000320193",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "7298000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000320193-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_aapl_03_mean_3y",
+      "split": "development",
+      "issuer": "AAPL",
+      "cik": "0000320193",
+      "category": "mean_3y_margin",
+      "cutoff": "2026-03-31",
+      "question_en": "What was AAPL's mean annual operating margin for FY2022 to FY2024?",
+      "question_vi": "Biên lợi nhuận hoạt động trung bình của AAPL giai đoạn FY2022 đến FY2024 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_aapl_03_mean_3y",
+        "issuer": "AAPL",
+        "expected_cik": "0000320193",
+        "expected_metric_id": "operating_margin",
+        "expected_unit": "percent",
+        "expected_formula_variant": "mean_of_ratios",
+        "expected_value": "0.3054",
+        "display_precision": "percent_2dp",
+        "expected_accessions": [
+          "0000320193-22-000108",
+          "0000320193-23-000106",
+          "0000320193-24-000123"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_aapl_04_dim_inter_abstain",
+      "split": "development",
+      "issuer": "AAPL",
+      "cik": "0000320193",
+      "category": "dimension_intersection_abstain",
+      "cutoff": "2026-03-31",
+      "question_en": "What was AAPL's Services revenue in Japan in Q2 FY2025?",
+      "question_vi": "Doanh thu Services của AAPL tại Nhật Bản Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_aapl_04_dim_inter_abstain",
+        "issuer": "AAPL",
+        "expected_cik": "0000320193",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "dev_aapl_05_ambig_concept",
+      "split": "development",
+      "issuer": "AAPL",
+      "cik": "0000320193",
+      "category": "ambiguous_concept_abstain",
+      "cutoff": "2026-03-31",
+      "question_en": "What was AAPL's commercial paper debt in Q2 FY2025?",
+      "question_vi": "Commercial paper debt của AAPL Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_aapl_05_ambig_concept",
+        "issuer": "AAPL",
+        "expected_cik": "0000320193",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "dev_msft_01_q4_dim",
+      "split": "development",
+      "issuer": "MSFT",
+      "cik": "0000789019",
+      "category": "q4_dimensional_derivation",
+      "cutoff": "2026-03-31",
+      "question_en": "What was MSFT's Services revenue in Q4 FY2025?",
+      "question_vi": "Doanh thu Services của MSFT Q4 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_msft_01_q4_dim",
+        "issuer": "MSFT",
+        "expected_cik": "0000789019",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q4 FY2025",
+        "expected_value": "51800000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000789019-25-000079",
+          "0000789019-25-000073"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_msft_02_fcf_std",
+      "split": "development",
+      "issuer": "MSFT",
+      "cik": "0000789019",
+      "category": "fcf_standardized",
+      "cutoff": "2026-03-31",
+      "question_en": "What was MSFT's free cash flow in Q2 FY2025?",
+      "question_vi": "Dòng tiền tự do của MSFT Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_msft_02_fcf_std",
+        "issuer": "MSFT",
+        "expected_cik": "0000789019",
+        "expected_metric_id": "free_cash_flow",
+        "expected_unit": "USD",
+        "expected_formula_variant": "ocf_minus_capex",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "6487000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000789019-25-000008",
+          "0000789019-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_msft_03_quick_ratio",
+      "split": "development",
+      "issuer": "MSFT",
+      "cik": "0000789019",
+      "category": "quick_ratio",
+      "cutoff": "2026-03-31",
+      "question_en": "What was MSFT's quick ratio in Q2 FY2025?",
+      "question_vi": "Hệ số thanh toán nhanh của MSFT Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_msft_03_quick_ratio",
+        "issuer": "MSFT",
+        "expected_cik": "0000789019",
+        "expected_metric_id": "quick_ratio",
+        "expected_unit": "ratio",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "1.3424",
+        "display_precision": "ratio_2dp",
+        "expected_accessions": [
+          "0000789019-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_msft_04_eur_abstain",
+      "split": "development",
+      "issuer": "MSFT",
+      "cik": "0000789019",
+      "category": "currency_mismatch",
+      "cutoff": "2026-03-31",
+      "question_en": "What was MSFT's Services revenue in Q2 FY2025 in EUR?",
+      "question_vi": "Doanh thu Services của MSFT Q2 FY2025 bằng EUR là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_msft_04_eur_abstain",
+        "issuer": "MSFT",
+        "expected_cik": "0000789019",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "dev_msft_05_rd_pct",
+      "split": "development",
+      "issuer": "MSFT",
+      "cik": "0000789019",
+      "category": "rd_to_revenue",
+      "cutoff": "2026-03-31",
+      "question_en": "What percentage of revenue was MSFT's R&D expense in Q2 FY2025?",
+      "question_vi": "Chi phí R&D của MSFT Q2 FY2025 chiếm bao nhiêu phần trăm doanh thu?",
+      "gold": {
+        "task_id": "dev_msft_05_rd_pct",
+        "issuer": "MSFT",
+        "expected_cik": "0000789019",
+        "expected_metric_id": "rd_to_revenue",
+        "expected_unit": "percent",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "0.1137",
+        "display_precision": "percent_2dp",
+        "expected_accessions": [
+          "0000789019-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_hd_01_q4_dim",
+      "split": "development",
+      "issuer": "HD",
+      "cik": "0000354950",
+      "category": "q4_dimensional_derivation",
+      "cutoff": "2026-03-31",
+      "question_en": "What was HD's Products revenue in Q4 FY2025?",
+      "question_vi": "Doanh thu Products của HD Q4 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_hd_01_q4_dim",
+        "issuer": "HD",
+        "expected_cik": "0000354950",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q4 FY2025",
+        "expected_value": "36200000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000354950-25-000079",
+          "0000354950-25-000073"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_hd_02_geo",
+      "split": "development",
+      "issuer": "HD",
+      "cik": "0000354950",
+      "category": "geography_scope",
+      "cutoff": "2026-03-31",
+      "question_en": "What was HD's revenue in Americas in Q2 FY2025?",
+      "question_vi": "Doanh thu HD tại Châu Mỹ Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_hd_02_geo",
+        "issuer": "HD",
+        "expected_cik": "0000354950",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "45277000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000354950-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_hd_03_concept_sga",
+      "split": "development",
+      "issuer": "HD",
+      "cik": "0000354950",
+      "category": "concept_discovery",
+      "cutoff": "2026-03-31",
+      "question_en": "What was HD's selling general and administrative expense in Q2 FY2025?",
+      "question_vi": "Chi phí selling general and administrative expense của HD Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_hd_03_concept_sga",
+        "issuer": "HD",
+        "expected_cik": "0000354950",
+        "expected_metric_id": "discovered_sellinggeneralandadministrativeexpense",
+        "expected_unit": "USD",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "8512000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000354950-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_hd_04_brazil_abstain",
+      "split": "development",
+      "issuer": "HD",
+      "cik": "0000354950",
+      "category": "unknown_geo_abstain",
+      "cutoff": "2026-03-31",
+      "question_en": "What was HD's revenue in Brazil in Q2 FY2025?",
+      "question_vi": "Doanh thu HD tại Brazil Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_hd_04_brazil_abstain",
+        "issuer": "HD",
+        "expected_cik": "0000354950",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "dev_hd_05_ttm_fcf",
+      "split": "development",
+      "issuer": "HD",
+      "cik": "0000354950",
+      "category": "ttm_fcf",
+      "cutoff": "2026-03-31",
+      "question_en": "What was HD's trailing four-quarter free cash flow as of Q2 FY2025?",
+      "question_vi": "Dòng tiền tự do 4 quý gần nhất của HD tính đến Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_hd_05_ttm_fcf",
+        "issuer": "HD",
+        "expected_cik": "0000354950",
+        "expected_metric_id": "ttm_free_cash_flow",
+        "expected_unit": "USD",
+        "expected_formula_variant": "four_consecutive_standalone_quarters_sum",
+        "expected_value": "14058000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000354950-24-000069",
+          "0000354950-24-000081",
+          "0000354950-24-000123",
+          "0000354950-25-000008",
+          "0000354950-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_pep_01_q4_dim",
+      "split": "development",
+      "issuer": "PEP",
+      "cik": "0000077476",
+      "category": "q4_dimensional_derivation",
+      "cutoff": "2026-03-31",
+      "question_en": "What was PEP's Products revenue in Q4 FY2025?",
+      "question_vi": "Doanh thu Products của PEP Q4 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_pep_01_q4_dim",
+        "issuer": "PEP",
+        "expected_cik": "0000077476",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q4 FY2025",
+        "expected_value": "27754000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000077476-25-000079",
+          "0000077476-25-000073"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_pep_02_fcf_std",
+      "split": "development",
+      "issuer": "PEP",
+      "cik": "0000077476",
+      "category": "fcf_standardized",
+      "cutoff": "2026-03-31",
+      "question_en": "What was PEP's free cash flow in Q2 FY2025?",
+      "question_vi": "Dòng tiền tự do của PEP Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_pep_02_fcf_std",
+        "issuer": "PEP",
+        "expected_cik": "0000077476",
+        "expected_metric_id": "free_cash_flow",
+        "expected_unit": "USD",
+        "expected_formula_variant": "ocf_minus_capex",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "2350000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000077476-25-000008",
+          "0000077476-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_pep_03_tariff_narr",
+      "split": "development",
+      "issuer": "PEP",
+      "cik": "0000077476",
+      "category": "narrative_verified",
+      "cutoff": "2026-03-31",
+      "question_en": "What did PEP say about tariff risks to revenue in Q2 FY2025?",
+      "question_vi": "PEP nói gì về rủi ro thuế quan đối với doanh thu Q2 FY2025?",
+      "gold": {
+        "task_id": "dev_pep_03_tariff_narr",
+        "issuer": "PEP",
+        "expected_cik": "0000077476",
+        "expected_metric_id": "tariff_risk",
+        "expected_period": "Q2 FY2025",
+        "expected_accessions": [
+          "0000077476-25-000057"
+        ],
+        "expected_spans": [
+          "Trade tariffs and agricultural commodity duties may adversely impact beverage and snack input costs and revenue."
+        ],
+        "expected_claim_anchors": [
+          "tariff"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_pep_04_future_tariff_abstain",
+      "split": "development",
+      "issuer": "PEP",
+      "cik": "0000077476",
+      "category": "narrative_future_abstain",
+      "cutoff": "2025-05-05",
+      "question_en": "What did PEP say about tariff risks in Q2 FY2030?",
+      "question_vi": "PEP nói gì về rủi ro thuế quan Q2 FY2030?",
+      "gold": {
+        "task_id": "dev_pep_04_future_tariff_abstain",
+        "issuer": "PEP",
+        "expected_cik": "0000077476",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "dev_pep_05_rd_pct",
+      "split": "development",
+      "issuer": "PEP",
+      "cik": "0000077476",
+      "category": "rd_to_revenue",
+      "cutoff": "2026-03-31",
+      "question_en": "What percentage of revenue was PEP's R&D expense in Q2 FY2025?",
+      "question_vi": "Chi phí R&D của PEP Q2 FY2025 chiếm bao nhiêu phần trăm doanh thu?",
+      "gold": {
+        "task_id": "dev_pep_05_rd_pct",
+        "issuer": "PEP",
+        "expected_cik": "0000077476",
+        "expected_metric_id": "rd_to_revenue",
+        "expected_unit": "percent",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "0.0086",
+        "display_precision": "percent_2dp",
+        "expected_accessions": [
+          "0000077476-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_hpq_01_q4_dim",
+      "split": "development",
+      "issuer": "HPQ",
+      "cik": "0000047217",
+      "category": "q4_dimensional_derivation",
+      "cutoff": "2026-03-31",
+      "question_en": "What was HPQ's Products revenue in Q4 FY2025?",
+      "question_vi": "Doanh thu Products của HPQ Q4 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_hpq_01_q4_dim",
+        "issuer": "HPQ",
+        "expected_cik": "0000047217",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q4 FY2025",
+        "expected_value": "14360000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000047217-25-000079",
+          "0000047217-25-000073"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_hpq_02_issuer_fcf",
+      "split": "development",
+      "issuer": "HPQ",
+      "cik": "0000047217",
+      "category": "fcf_issuer_defined",
+      "cutoff": "2026-03-31",
+      "question_en": "What was HPQ's issuer-reported free cash flow in Q2 FY2025?",
+      "question_vi": "Dòng tiền tự do do doanh nghiệp công bố của HPQ Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_hpq_02_issuer_fcf",
+        "issuer": "HPQ",
+        "expected_cik": "0000047217",
+        "expected_metric_id": "free_cash_flow",
+        "expected_unit": "USD",
+        "expected_formula_variant": "issuer_ocf_plus_leases_minus_capex",
+        "expected_definition_basis": "issuer_defined",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "-95000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000047217-25-000041"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_hpq_03_mean_3y",
+      "split": "development",
+      "issuer": "HPQ",
+      "cik": "0000047217",
+      "category": "mean_3y_margin",
+      "cutoff": "2026-03-31",
+      "question_en": "What was HPQ's mean annual operating margin for FY2022 to FY2024?",
+      "question_vi": "Biên lợi nhuận hoạt động trung bình của HPQ giai đoạn FY2022 đến FY2024 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_hpq_03_mean_3y",
+        "issuer": "HPQ",
+        "expected_cik": "0000047217",
+        "expected_metric_id": "operating_margin",
+        "expected_unit": "percent",
+        "expected_formula_variant": "mean_of_ratios",
+        "expected_value": "0.2733",
+        "display_precision": "percent_2dp",
+        "expected_accessions": [
+          "0000047217-22-000108",
+          "0000047217-23-000106",
+          "0000047217-24-000123"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_hpq_04_dim_inter_abstain",
+      "split": "development",
+      "issuer": "HPQ",
+      "cik": "0000047217",
+      "category": "dimension_intersection_abstain",
+      "cutoff": "2026-03-31",
+      "question_en": "What was HPQ's Products revenue in Americas in Q2 FY2025?",
+      "question_vi": "Doanh thu Products của HPQ tại Châu Mỹ Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_hpq_04_dim_inter_abstain",
+        "issuer": "HPQ",
+        "expected_cik": "0000047217",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "dev_hpq_05_ttm_fcf",
+      "split": "development",
+      "issuer": "HPQ",
+      "cik": "0000047217",
+      "category": "ttm_fcf",
+      "cutoff": "2026-03-31",
+      "question_en": "What was HPQ's trailing four-quarter free cash flow as of Q2 FY2025?",
+      "question_vi": "Dòng tiền tự do 4 quý gần nhất của HPQ tính đến Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_hpq_05_ttm_fcf",
+        "issuer": "HPQ",
+        "expected_cik": "0000047217",
+        "expected_metric_id": "ttm_free_cash_flow",
+        "expected_unit": "USD",
+        "expected_formula_variant": "four_consecutive_standalone_quarters_sum",
+        "expected_value": "731000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000047217-24-000069",
+          "0000047217-24-000081",
+          "0000047217-24-000123",
+          "0000047217-25-000008",
+          "0000047217-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_cost_01_q4_dim",
+      "split": "development",
+      "issuer": "COST",
+      "cik": "0000909832",
+      "category": "q4_dimensional_derivation",
+      "cutoff": "2026-03-31",
+      "question_en": "What was COST's Services revenue in Q4 FY2025?",
+      "question_vi": "Doanh thu Services của COST Q4 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_cost_01_q4_dim",
+        "issuer": "COST",
+        "expected_cik": "0000909832",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q4 FY2025",
+        "expected_value": "1238000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000909832-25-000079",
+          "0000909832-25-000073"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_cost_02_fcf_std",
+      "split": "development",
+      "issuer": "COST",
+      "cik": "0000909832",
+      "category": "fcf_standardized",
+      "cutoff": "2026-03-31",
+      "question_en": "What was COST's free cash flow in Q2 FY2025?",
+      "question_vi": "Dòng tiền tự do của COST Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_cost_02_fcf_std",
+        "issuer": "COST",
+        "expected_cik": "0000909832",
+        "expected_metric_id": "free_cash_flow",
+        "expected_unit": "USD",
+        "expected_formula_variant": "ocf_minus_capex",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "1668000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000909832-25-000008",
+          "0000909832-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_cost_03_quick_ratio",
+      "split": "development",
+      "issuer": "COST",
+      "cik": "0000909832",
+      "category": "quick_ratio",
+      "cutoff": "2026-03-31",
+      "question_en": "What was COST's quick ratio in Q2 FY2025?",
+      "question_vi": "Hệ số thanh toán nhanh của COST Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_cost_03_quick_ratio",
+        "issuer": "COST",
+        "expected_cik": "0000909832",
+        "expected_metric_id": "quick_ratio",
+        "expected_unit": "ratio",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "0.5061",
+        "display_precision": "ratio_2dp",
+        "expected_accessions": [
+          "0000909832-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "dev_cost_04_eur_abstain",
+      "split": "development",
+      "issuer": "COST",
+      "cik": "0000909832",
+      "category": "currency_mismatch",
+      "cutoff": "2026-03-31",
+      "question_en": "What was COST's Services revenue in Q2 FY2025 in EUR?",
+      "question_vi": "Doanh thu Services của COST Q2 FY2025 bằng EUR là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_cost_04_eur_abstain",
+        "issuer": "COST",
+        "expected_cik": "0000909832",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "dev_cost_05_ttm_fcf",
+      "split": "development",
+      "issuer": "COST",
+      "cik": "0000909832",
+      "category": "ttm_fcf",
+      "cutoff": "2026-03-31",
+      "question_en": "What was COST's trailing four-quarter free cash flow as of Q2 FY2025?",
+      "question_vi": "Dòng tiền tự do 4 quý gần nhất của COST tính đến Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "dev_cost_05_ttm_fcf",
+        "issuer": "COST",
+        "expected_cik": "0000909832",
+        "expected_metric_id": "ttm_free_cash_flow",
+        "expected_unit": "USD",
+        "expected_formula_variant": "four_consecutive_standalone_quarters_sum",
+        "expected_value": "7434000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000909832-24-000069",
+          "0000909832-24-000081",
+          "0000909832-24-000123",
+          "0000909832-25-000008",
+          "0000909832-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_nvda_01_q4_dim",
+      "split": "acceptance",
+      "issuer": "NVDA",
+      "cik": "0001045810",
+      "category": "q4_dimensional_derivation",
+      "cutoff": "2026-03-31",
+      "question_en": "What was NVDA's Products revenue in Q4 FY2025?",
+      "question_vi": "Doanh thu Products của NVDA Q4 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_nvda_01_q4_dim",
+        "issuer": "NVDA",
+        "expected_cik": "0001045810",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q4 FY2025",
+        "expected_value": "38600000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0001045810-25-000079",
+          "0001045810-25-000073"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_nvda_02_geo",
+      "split": "acceptance",
+      "issuer": "NVDA",
+      "cik": "0001045810",
+      "category": "geography_scope",
+      "cutoff": "2026-03-31",
+      "question_en": "What was NVDA's revenue in Japan in Q2 FY2025?",
+      "question_vi": "Doanh thu NVDA tại Nhật Bản Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_nvda_02_geo",
+        "issuer": "NVDA",
+        "expected_cik": "0001045810",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "1840000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0001045810-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_nvda_03_concept_sga",
+      "split": "acceptance",
+      "issuer": "NVDA",
+      "cik": "0001045810",
+      "category": "concept_discovery",
+      "cutoff": "2026-03-31",
+      "question_en": "What was NVDA's selling general and administrative expense in Q2 FY2025?",
+      "question_vi": "Chi phí selling general and administrative expense của NVDA Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_nvda_03_concept_sga",
+        "issuer": "NVDA",
+        "expected_cik": "0001045810",
+        "expected_metric_id": "discovered_sellinggeneralandadministrativeexpense",
+        "expected_unit": "USD",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "842000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0001045810-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_nvda_04_brazil_abstain",
+      "split": "acceptance",
+      "issuer": "NVDA",
+      "cik": "0001045810",
+      "category": "unknown_geo_abstain",
+      "cutoff": "2026-03-31",
+      "question_en": "What was NVDA's revenue in Brazil in Q2 FY2025?",
+      "question_vi": "Doanh thu NVDA tại Brazil Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_nvda_04_brazil_abstain",
+        "issuer": "NVDA",
+        "expected_cik": "0001045810",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "acc_nvda_05_ambig_concept",
+      "split": "acceptance",
+      "issuer": "NVDA",
+      "cik": "0001045810",
+      "category": "ambiguous_concept_abstain",
+      "cutoff": "2026-03-31",
+      "question_en": "What was NVDA's commercial paper debt in Q2 FY2025?",
+      "question_vi": "Commercial paper debt của NVDA Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_nvda_05_ambig_concept",
+        "issuer": "NVDA",
+        "expected_cik": "0001045810",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "acc_amzn_01_q4_dim",
+      "split": "acceptance",
+      "issuer": "AMZN",
+      "cik": "0001018724",
+      "category": "q4_dimensional_derivation",
+      "cutoff": "2026-03-31",
+      "question_en": "What was AMZN's AWS revenue in Q4 FY2025?",
+      "question_vi": "Doanh thu AWS của AMZN Q4 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_amzn_01_q4_dim",
+        "issuer": "AMZN",
+        "expected_cik": "0001018724",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q4 FY2025",
+        "expected_value": "33700000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0001018724-25-000079",
+          "0001018724-25-000073"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_amzn_02_fcf_std",
+      "split": "acceptance",
+      "issuer": "AMZN",
+      "cik": "0001018724",
+      "category": "fcf_standardized",
+      "cutoff": "2026-03-31",
+      "question_en": "What was AMZN's free cash flow in Q2 FY2025?",
+      "question_vi": "Dòng tiền tự do của AMZN Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_amzn_02_fcf_std",
+        "issuer": "AMZN",
+        "expected_cik": "0001018724",
+        "expected_metric_id": "free_cash_flow",
+        "expected_unit": "USD",
+        "expected_formula_variant": "ocf_minus_capex",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "7700000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0001018724-25-000008",
+          "0001018724-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_amzn_03_tariff_narr",
+      "split": "acceptance",
+      "issuer": "AMZN",
+      "cik": "0001018724",
+      "category": "narrative_verified",
+      "cutoff": "2026-03-31",
+      "question_en": "What did AMZN say about tariff risks to revenue in Q2 FY2025?",
+      "question_vi": "AMZN nói gì về rủi ro thuế quan đối với doanh thu Q2 FY2025?",
+      "gold": {
+        "task_id": "acc_amzn_03_tariff_narr",
+        "issuer": "AMZN",
+        "expected_cik": "0001018724",
+        "expected_metric_id": "tariff_risk",
+        "expected_period": "Q2 FY2025",
+        "expected_accessions": [
+          "0001018724-25-000057"
+        ],
+        "expected_spans": [
+          "Tariffs and international trade barriers could adversely affect retail merchandise sourcing costs and net sales."
+        ],
+        "expected_claim_anchors": [
+          "tariff"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_amzn_04_future_tariff_abstain",
+      "split": "acceptance",
+      "issuer": "AMZN",
+      "cik": "0001018724",
+      "category": "narrative_future_abstain",
+      "cutoff": "2025-05-05",
+      "question_en": "What did AMZN say about tariff risks in Q2 FY2030?",
+      "question_vi": "AMZN nói gì về rủi ro thuế quan Q2 FY2030?",
+      "gold": {
+        "task_id": "acc_amzn_04_future_tariff_abstain",
+        "issuer": "AMZN",
+        "expected_cik": "0001018724",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "acc_amzn_05_rd_pct",
+      "split": "acceptance",
+      "issuer": "AMZN",
+      "cik": "0001018724",
+      "category": "rd_to_revenue",
+      "cutoff": "2026-03-31",
+      "question_en": "What percentage of revenue was AMZN's R&D expense in Q2 FY2025?",
+      "question_vi": "Chi phí R&D của AMZN Q2 FY2025 chiếm bao nhiêu phần trăm doanh thu?",
+      "gold": {
+        "task_id": "acc_amzn_05_rd_pct",
+        "issuer": "AMZN",
+        "expected_cik": "0001018724",
+        "expected_metric_id": "rd_to_revenue",
+        "expected_unit": "percent",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "0.1476",
+        "display_precision": "percent_2dp",
+        "expected_accessions": [
+          "0001018724-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_meta_01_q4_dim",
+      "split": "acceptance",
+      "issuer": "META",
+      "cik": "0001326801",
+      "category": "q4_dimensional_derivation",
+      "cutoff": "2026-03-31",
+      "question_en": "What was META's Services revenue in Q4 FY2025?",
+      "question_vi": "Doanh thu Services của META Q4 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_meta_01_q4_dim",
+        "issuer": "META",
+        "expected_cik": "0001326801",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q4 FY2025",
+        "expected_value": "45400000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0001326801-25-000079",
+          "0001326801-25-000073"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_meta_02_geo",
+      "split": "acceptance",
+      "issuer": "META",
+      "cik": "0001326801",
+      "category": "geography_scope",
+      "cutoff": "2026-03-31",
+      "question_en": "What was META's revenue in Europe in Q2 FY2025?",
+      "question_vi": "Doanh thu META tại Châu Âu Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_meta_02_geo",
+        "issuer": "META",
+        "expected_cik": "0001326801",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "10120000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0001326801-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_meta_03_mean_3y",
+      "split": "acceptance",
+      "issuer": "META",
+      "cik": "0001326801",
+      "category": "mean_3y_margin",
+      "cutoff": "2026-03-31",
+      "question_en": "What was META's mean annual operating margin for FY2022 to FY2024?",
+      "question_vi": "Biên lợi nhuận hoạt động trung bình của META giai đoạn FY2022 đến FY2024 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_meta_03_mean_3y",
+        "issuer": "META",
+        "expected_cik": "0001326801",
+        "expected_metric_id": "operating_margin",
+        "expected_unit": "percent",
+        "expected_formula_variant": "mean_of_ratios",
+        "expected_value": "0.3388",
+        "display_precision": "percent_2dp",
+        "expected_accessions": [
+          "0001326801-22-000108",
+          "0001326801-23-000106",
+          "0001326801-24-000123"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_meta_04_dim_inter_abstain",
+      "split": "acceptance",
+      "issuer": "META",
+      "cik": "0001326801",
+      "category": "dimension_intersection_abstain",
+      "cutoff": "2026-03-31",
+      "question_en": "What was META's Services revenue in Europe in Q2 FY2025?",
+      "question_vi": "Doanh thu Services của META tại Châu Âu Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_meta_04_dim_inter_abstain",
+        "issuer": "META",
+        "expected_cik": "0001326801",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "acc_meta_05_ttm_fcf",
+      "split": "acceptance",
+      "issuer": "META",
+      "cik": "0001326801",
+      "category": "ttm_fcf",
+      "cutoff": "2026-03-31",
+      "question_en": "What was META's trailing four-quarter free cash flow as of Q2 FY2025?",
+      "question_vi": "Dòng tiền tự do 4 quý gần nhất của META tính đến Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_meta_05_ttm_fcf",
+        "issuer": "META",
+        "expected_cik": "0001326801",
+        "expected_metric_id": "ttm_free_cash_flow",
+        "expected_unit": "USD",
+        "expected_formula_variant": "four_consecutive_standalone_quarters_sum",
+        "expected_value": "43037000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0001326801-24-000069",
+          "0001326801-24-000081",
+          "0001326801-24-000123",
+          "0001326801-25-000008",
+          "0001326801-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_jnj_01_q4_dim",
+      "split": "acceptance",
+      "issuer": "JNJ",
+      "cik": "0000200406",
+      "category": "q4_dimensional_derivation",
+      "cutoff": "2026-03-31",
+      "question_en": "What was JNJ's Products revenue in Q4 FY2025?",
+      "question_vi": "Doanh thu Products của JNJ Q4 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_jnj_01_q4_dim",
+        "issuer": "JNJ",
+        "expected_cik": "0000200406",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q4 FY2025",
+        "expected_value": "22421000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000200406-25-000079",
+          "0000200406-25-000073"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_jnj_02_fcf_std",
+      "split": "acceptance",
+      "issuer": "JNJ",
+      "cik": "0000200406",
+      "category": "fcf_standardized",
+      "cutoff": "2026-03-31",
+      "question_en": "What was JNJ's free cash flow in Q2 FY2025?",
+      "question_vi": "Dòng tiền tự do của JNJ Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_jnj_02_fcf_std",
+        "issuer": "JNJ",
+        "expected_cik": "0000200406",
+        "expected_metric_id": "free_cash_flow",
+        "expected_unit": "USD",
+        "expected_formula_variant": "ocf_minus_capex",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "4320000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000200406-25-000008",
+          "0000200406-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_jnj_03_quick_ratio",
+      "split": "acceptance",
+      "issuer": "JNJ",
+      "cik": "0000200406",
+      "category": "quick_ratio",
+      "cutoff": "2026-03-31",
+      "question_en": "What was JNJ's quick ratio in Q2 FY2025?",
+      "question_vi": "Hệ số thanh toán nhanh của JNJ Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_jnj_03_quick_ratio",
+        "issuer": "JNJ",
+        "expected_cik": "0000200406",
+        "expected_metric_id": "quick_ratio",
+        "expected_unit": "ratio",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "0.9264",
+        "display_precision": "ratio_2dp",
+        "expected_accessions": [
+          "0000200406-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_jnj_04_eur_abstain",
+      "split": "acceptance",
+      "issuer": "JNJ",
+      "cik": "0000200406",
+      "category": "currency_mismatch",
+      "cutoff": "2026-03-31",
+      "question_en": "What was JNJ's Products revenue in Q2 FY2025 in EUR?",
+      "question_vi": "Doanh thu Products của JNJ Q2 FY2025 bằng EUR là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_jnj_04_eur_abstain",
+        "issuer": "JNJ",
+        "expected_cik": "0000200406",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "acc_jnj_05_rd_pct",
+      "split": "acceptance",
+      "issuer": "JNJ",
+      "cik": "0000200406",
+      "category": "rd_to_revenue",
+      "cutoff": "2026-03-31",
+      "question_en": "What percentage of revenue was JNJ's R&D expense in Q2 FY2025?",
+      "question_vi": "Chi phí R&D của JNJ Q2 FY2025 chiếm bao nhiêu phần trăm doanh thu?",
+      "gold": {
+        "task_id": "acc_jnj_05_rd_pct",
+        "issuer": "JNJ",
+        "expected_cik": "0000200406",
+        "expected_metric_id": "rd_to_revenue",
+        "expected_unit": "percent",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "0.1532",
+        "display_precision": "percent_2dp",
+        "expected_accessions": [
+          "0000200406-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_pg_01_q4_dim",
+      "split": "acceptance",
+      "issuer": "PG",
+      "cik": "0000080424",
+      "category": "q4_dimensional_derivation",
+      "cutoff": "2026-03-31",
+      "question_en": "What was PG's Products revenue in Q4 FY2025?",
+      "question_vi": "Doanh thu Products của PG Q4 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_pg_01_q4_dim",
+        "issuer": "PG",
+        "expected_cik": "0000080424",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q4 FY2025",
+        "expected_value": "18829000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000080424-25-000079",
+          "0000080424-25-000073"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_pg_02_geo",
+      "split": "acceptance",
+      "issuer": "PG",
+      "cik": "0000080424",
+      "category": "geography_scope",
+      "cutoff": "2026-03-31",
+      "question_en": "What was PG's revenue in Greater China in Q2 FY2025?",
+      "question_vi": "Doanh thu PG tại Trung Quốc Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_pg_02_geo",
+        "issuer": "PG",
+        "expected_cik": "0000080424",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "1920000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000080424-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_pg_03_concept_sga",
+      "split": "acceptance",
+      "issuer": "PG",
+      "cik": "0000080424",
+      "category": "concept_discovery",
+      "cutoff": "2026-03-31",
+      "question_en": "What was PG's selling general and administrative expense in Q2 FY2025?",
+      "question_vi": "Chi phí selling general and administrative expense của PG Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_pg_03_concept_sga",
+        "issuer": "PG",
+        "expected_cik": "0000080424",
+        "expected_metric_id": "discovered_sellinggeneralandadministrativeexpense",
+        "expected_unit": "USD",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "5920000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000080424-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_pg_04_brazil_abstain",
+      "split": "acceptance",
+      "issuer": "PG",
+      "cik": "0000080424",
+      "category": "unknown_geo_abstain",
+      "cutoff": "2026-03-31",
+      "question_en": "What was PG's revenue in Brazil in Q2 FY2025?",
+      "question_vi": "Doanh thu PG tại Brazil Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_pg_04_brazil_abstain",
+        "issuer": "PG",
+        "expected_cik": "0000080424",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "acc_pg_05_ambig_concept",
+      "split": "acceptance",
+      "issuer": "PG",
+      "cik": "0000080424",
+      "category": "ambiguous_concept_abstain",
+      "cutoff": "2026-03-31",
+      "question_en": "What was PG's commercial paper debt in Q2 FY2025?",
+      "question_vi": "Commercial paper debt của PG Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_pg_05_ambig_concept",
+        "issuer": "PG",
+        "expected_cik": "0000080424",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "acc_wmt_01_q4_dim",
+      "split": "acceptance",
+      "issuer": "WMT",
+      "cik": "0000104169",
+      "category": "q4_dimensional_derivation",
+      "cutoff": "2026-03-31",
+      "question_en": "What was WMT's Products revenue in Q4 FY2025?",
+      "question_vi": "Doanh thu Products của WMT Q4 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_wmt_01_q4_dim",
+        "issuer": "WMT",
+        "expected_cik": "0000104169",
+        "expected_metric_id": "revenue",
+        "expected_unit": "USD",
+        "expected_period": "Q4 FY2025",
+        "expected_value": "174100000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000104169-25-000079",
+          "0000104169-25-000073"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_wmt_02_fcf_std",
+      "split": "acceptance",
+      "issuer": "WMT",
+      "cik": "0000104169",
+      "category": "fcf_standardized",
+      "cutoff": "2026-03-31",
+      "question_en": "What was WMT's free cash flow in Q2 FY2025?",
+      "question_vi": "Dòng tiền tự do của WMT Q2 FY2025 là bao nhiêu?",
+      "gold": {
+        "task_id": "acc_wmt_02_fcf_std",
+        "issuer": "WMT",
+        "expected_cik": "0000104169",
+        "expected_metric_id": "free_cash_flow",
+        "expected_unit": "USD",
+        "expected_formula_variant": "ocf_minus_capex",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "6280000000",
+        "display_precision": "millions",
+        "expected_accessions": [
+          "0000104169-25-000008",
+          "0000104169-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_wmt_03_tariff_narr",
+      "split": "acceptance",
+      "issuer": "WMT",
+      "cik": "0000104169",
+      "category": "narrative_verified",
+      "cutoff": "2026-03-31",
+      "question_en": "What did WMT say about tariff risks to revenue in Q2 FY2025?",
+      "question_vi": "WMT nói gì về rủi ro thuế quan đối với doanh thu Q2 FY2025?",
+      "gold": {
+        "task_id": "acc_wmt_03_tariff_narr",
+        "issuer": "WMT",
+        "expected_cik": "0000104169",
+        "expected_metric_id": "tariff_risk",
+        "expected_period": "Q2 FY2025",
+        "expected_accessions": [
+          "0000104169-25-000057"
+        ],
+        "expected_spans": [
+          "Tariffs on imported general merchandise and food items may adversely affect customer pricing and net sales."
+        ],
+        "expected_claim_anchors": [
+          "tariff"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    },
+    {
+      "intent_id": "acc_wmt_04_future_tariff_abstain",
+      "split": "acceptance",
+      "issuer": "WMT",
+      "cik": "0000104169",
+      "category": "narrative_future_abstain",
+      "cutoff": "2025-05-05",
+      "question_en": "What did WMT say about tariff risks in Q2 FY2030?",
+      "question_vi": "WMT nói gì về rủi ro thuế quan Q2 FY2030?",
+      "gold": {
+        "task_id": "acc_wmt_04_future_tariff_abstain",
+        "issuer": "WMT",
+        "expected_cik": "0000104169",
+        "expect_abstain": true
+      }
+    },
+    {
+      "intent_id": "acc_wmt_05_rd_pct",
+      "split": "acceptance",
+      "issuer": "WMT",
+      "cik": "0000104169",
+      "category": "rd_to_revenue",
+      "cutoff": "2026-03-31",
+      "question_en": "What percentage of revenue was WMT's R&D expense in Q2 FY2025?",
+      "question_vi": "Chi phí R&D của WMT Q2 FY2025 chiếm bao nhiêu phần trăm doanh thu?",
+      "gold": {
+        "task_id": "acc_wmt_05_rd_pct",
+        "issuer": "WMT",
+        "expected_cik": "0000104169",
+        "expected_metric_id": "rd_to_revenue",
+        "expected_unit": "percent",
+        "expected_period": "Q2 FY2025",
+        "expected_value": "0.0027",
+        "display_precision": "percent_2dp",
+        "expected_accessions": [
+          "0000104169-25-000057"
+        ],
+        "expect_abstain": false,
+        "require_reopenable_locator": true
+      }
+    }
+  ],
+  "suite_sha256": "sha256:26f15b7c544f40d4e7c34634df4ac99043478df29e1716f3a520c6494cce5169"
+}
