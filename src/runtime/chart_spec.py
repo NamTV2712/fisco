@@ -168,6 +168,11 @@ def _build_why_this_number(
         def_en, def_vi = "Arithmetic mean of the period ratios", "Trung bình cộng tỷ suất từng kỳ"
     elif cell.get("derivation_method") == "rolling_4q_sum":
         def_en, def_vi = "Sum of four consecutive fiscal quarters", "Tổng bốn quý tài chính liên tiếp"
+    elif cell.get("derivation_method") == "dynamic_concept_discovery":
+        cname = cell.get("xbrl_concept") or cell.get("formula_variant") or metric_id
+        clabel = cell.get("discovered_concept_label") or cname
+        def_en = f"Dynamically discovered SEC XBRL concept: {clabel} ({cname})"
+        def_vi = f"Chỉ tiêu SEC XBRL nhận diện tự động: {clabel} ({cname})"
     rec = cell.get("reconciliation") if isinstance(cell.get("reconciliation"), dict) else None
     rec_summary_en: str | None = None
     rec_summary_vi: str | None = None

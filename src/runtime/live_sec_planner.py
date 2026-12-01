@@ -629,6 +629,7 @@ def extract_periods_from_question(question: str) -> tuple[LiveSecPeriodSpec, ...
         if 0 <= int(m[2]) - int(m[1]) < 20:
             for year in range(int(m[1]), int(m[2]) + 1):
                 _add(None, year, False)
+    masked = annual_range.sub(" ", masked)
     for m in _QUARTER_FY_EN_RE.finditer(masked):
         _add(f"Q{m.group(1)}", int(m.group(3)), bool(m.group(2)))
     masked = _QUARTER_FY_EN_RE.sub(" ", masked)
@@ -649,6 +650,20 @@ def extract_periods_from_question(question: str) -> tuple[LiveSecPeriodSpec, ...
         _add(None, int(m.group(1)), False)
 
     if found:
+        if len(found) == 1 and found[0].mode == "explicit" and found[0].quarter is None and found[0].year is not None:
+            m_ny = re.search(
+                r"\b(?:(2|3|4|5)[- ]year|(two|three|four|five)[- ]year|(2|3|4|5)\s+năm)\b",
+                question,
+                re.I,
+            )
+            if m_ny and (_MEAN_AGG_RE.search(question) or re.search(r"trung\s+bình", question, re.I)):
+                word_map = {"two": 2, "three": 3, "four": 4, "five": 5}
+                n_years = int(m_ny.group(1) or m_ny.group(3) or word_map[(m_ny.group(2) or "").casefold()])
+                end_yr = found[0].year
+                found = [
+                    LiveSecPeriodSpec(mode="explicit", quarter=None, year=yr, fiscal_period=f"FY{yr}")
+                    for yr in range(end_yr - n_years + 1, end_yr + 1)
+                ]
         # Canonical order by (year, quarter, ytd) so EN/VI paraphrases produce identical plans.
         found.sort(key=lambda p: (p.year or 0, p.quarter or "FY", p.year_to_date))
         return tuple(found)

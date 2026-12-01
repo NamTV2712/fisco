@@ -1276,6 +1276,41 @@ class LiveSecService:
 
             return self._attach_chart(result, out_lang)
 
+        # 3. Dynamic XBRL concept discovery for valid SEC line items not in static alias tables
+        if (
+            not plan.metrics
+            and plan.topic is None
+            and plan.scope == "consolidated"
+            and plan.accounting_basis == "GAAP"
+            and plan.aggregation is None
+            and plan.periods
+            and any(p.mode in {"explicit", "latest"} for p in plan.periods)
+        ):
+            from src.runtime.concept_discovery import resolve_discovered_concept_question
+            from src.runtime.question_coverage import combine_question_parts
+
+            disc_parts: list[tuple[str, dict[str, Any]]] = []
+            for entity in plan.entities:
+                issuer = resolved_by_ticker.get(entity)
+                if issuer is None:
+                    continue
+                for period in plan.periods:
+                    sub = replace(plan, entities=(entity,), periods=(period,), required_cells=(), unresolved_entities=())
+                    disc_res = resolve_discovered_concept_question(
+                        self,
+                        question=question,
+                        plan=sub,
+                        issuer=issuer,
+                        cutoff=cutoff,
+                        out_lang=out_lang,
+                        started_perf=started,
+                        emit=_emit,
+                    )
+                    if disc_res is not None:
+                        disc_parts.append((f"{entity} · {period.fiscal_period or period.mode}", disc_res))
+            if disc_parts:
+                return self._attach_chart(combine_question_parts(plan, disc_parts, language=out_lang), out_lang)
+
         return self._abstain_result(
             question=question,
             status="UNSUPPORTED",
