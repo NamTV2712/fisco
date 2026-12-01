@@ -7,11 +7,21 @@ import secrets
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
-from psycopg import Connection, connect
-from psycopg.rows import dict_row
-from psycopg.types.json import Jsonb
+if TYPE_CHECKING:
+    from psycopg import Connection
+else:
+    Connection = Any
+
+try:
+    from psycopg import connect
+    from psycopg.rows import dict_row
+    from psycopg.types.json import Jsonb
+except ModuleNotFoundError:  # Optional `enterprise` extra not installed in base offline CI.
+    connect = None  # type: ignore[assignment]
+    dict_row = None  # type: ignore[assignment]
+    Jsonb = None  # type: ignore[assignment]
 
 from src.enterprise.auth_rbac import EnterprisePrincipal, VALID_ROLES
 from src.ingestion.sec_client import assert_issuer_not_reserved
@@ -57,6 +67,8 @@ class PilotStore:
         self.dsn = dsn
 
     def connection(self, *, autocommit: bool = False) -> Connection:
+        if connect is None:
+            raise ModuleNotFoundError("psycopg is required for PilotStore; install with `uv sync --extra enterprise`.")
         return connect(self.dsn, autocommit=autocommit, connect_timeout=5, row_factory=dict_row)
 
     def migrate(self, workspace: str) -> None:
