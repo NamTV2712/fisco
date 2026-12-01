@@ -41,6 +41,10 @@ jobs:
         env:
           TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/filingscope-tokenizer
         run: uv run --offline --locked python -m scripts.run_offline_checks
+      - name: Run optional official MCP SDK parity checks
+        run: |
+          uv sync --locked --extra mcp
+          uv run --offline --locked --extra mcp python -m pytest -q tests/test_live_sec_api_and_mcp.py
       - name: Run optional Inline XBRL parser fixtures
         run: |
           uv sync --locked --extra ixbrl

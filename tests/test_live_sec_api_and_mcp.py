@@ -8,6 +8,8 @@ from http.client import HTTPConnection
 from pathlib import Path
 from threading import Thread
 
+import pytest
+
 from scripts.run_local_research import LocalResearchServer
 from scripts.verify_live_sec_parity import verify_parity
 from src.agent.specialist_graph import SpecialistResearchGraph
@@ -114,7 +116,8 @@ def test_mcp_stdio_tools_and_exact_app_cli_mcp_parity(tmp_path: Path) -> None:
     assert pfgc_res["status"] == "reserved"
     assert pfgc_res["reason_code"] == "pfgc_reserved_for_independent_acceptance"
 
-    # Full App == Real CLI subprocess == Official MCP SDK parity with zero Groq API key!
+    # Full App == Real CLI subprocess == Official MCP SDK parity requires the optional `mcp` extra.
+    pytest.importorskip("mcp")
     parity = verify_parity(service=svc, knowledge_as_of="2026-11-24", mcp_offline=True)
     assert parity["parity_verified"] is True
     assert parity["sdk_used"] is True
