@@ -221,12 +221,14 @@ class LiveSecService:
         client: SECEdgarClient | None = None,
         metadata_ttl_seconds: int = DEFAULT_METADATA_TTL_SECONDS,
         efts_adapter: SecEftsAdapter | None = None,
+        intent_fallback_llm: Callable[[str, str], str] | None = None,
     ):
         self.root = root
         self.client = client
         self.cache = SourceCache(root / "cache", client)
         self.metadata_ttl_seconds = metadata_ttl_seconds
         self.efts = efts_adapter if efts_adapter is not None else SecEftsAdapter(client)
+        self.intent_fallback_llm = intent_fallback_llm
         self._publish_lock = threading.Lock()
         self.generations_dir = root / "generations"
         self.pointer_path = root / "active_live.json"
@@ -1034,6 +1036,144 @@ class LiveSecService:
         )
         return plan, resolved_by_ticker, ambiguous_resolutions, {"cache_events": cache_events}
 
+    def _build_plan_from_compiled_intent(
+        self,
+        compiled: Any,
+        *,
+        cutoff: date,
+    ) -> tuple[LiveSecPlan, dict[str, IssuerMatch], list[IssuerResolution], dict[str, Any]]:
+        """Convert a validated `CompiledLiveIntent` directly into a typed `LiveSecPlan`.
+
+        Re-resolves every issuer through official SEC directories, preserves ambiguous and missing
+        issuers without silently dropping them, and preserves strict fail-closed verification guards.
+        """
+        resolved_by_cik: dict[str, IssuerMatch] = {}
+        ambiguous_resolutions: list[IssuerResolution] = []
+        reserved_resolution: IssuerResolution | None = None
+        unresolved_entities: list[str] = []
+
+        for cand in compiled.issuers:
+            res = self.resolve_issuer(cand, force_revalidate=False)
+            if res.status == "reserved":
+                reserved_resolution = res
+                break
+            if res.status == "ambiguous":
+                ambiguous_resolutions.append(res)
+            elif res.status == "resolved" and res.match is not None:
+                norm_cik = normalize_cik(res.match.cik)
+                resolved_by_cik.setdefault(norm_cik, res.match)
+            else:
+                if cand not in unresolved_entities:
+                    unresolved_entities.append(cand)
+
+        if reserved_resolution is not None:
+            plan = LiveSecPlan(
+                operation="unsupported",
+                entities=(),
+                metrics=(),
+                periods=(),
+                requested_currency=None,
+                reporting_basis="latest_known_by_cutoff",
+                knowledge_as_of=cutoff.isoformat(),
+                required_cells=(),
+                unresolved_entities=(),
+            )
+            return plan, {}, [], {"reserved": reserved_resolution, "cache_events": []}
+
+        ordered_issuers = sorted(resolved_by_cik.values(), key=lambda m: (m.ticker, normalize_cik(m.cik)))
+        resolved_by_ticker = {m.ticker: m for m in ordered_issuers}
+        canonical_entities = tuple([m.ticker for m in ordered_issuers] + sorted(unresolved_entities))
+
+        dimensions = tuple(compiled.dimensions)
+        scope, scope_label = dimensions[0] if dimensions else ("consolidated", None)
+        metrics = tuple(compiled.metrics)
+        periods = tuple(compiled.periods) or (LiveSecPeriodSpec(mode="latest"),)
+        rev_policy = (
+            RevisionPolicy.AS_REPORTED
+            if compiled.reporting_basis == "as_originally_reported"
+            else RevisionPolicy.LATEST
+        )
+
+        cells: list[LiveSecCellPlan] = []
+        cell_idx = 0
+        for ticker in [m.ticker for m in ordered_issuers]:
+            issuer = resolved_by_ticker[ticker]
+            norm_cik = normalize_cik(issuer.cik)
+            for metric_id in metrics:
+                label_en, label_vi = METRIC_LABELS.get(metric_id, (metric_id, metric_id))
+                for pspec in periods:
+                    cell_idx += 1
+                    cells.append(
+                        LiveSecCellPlan(
+                            cell_id=f"cell_{cell_idx}",
+                            issuer_query=ticker,
+                            cik=norm_cik,
+                            ticker=ticker,
+                            company=issuer.title,
+                            metric_id=metric_id,
+                            metric_label_en=label_en,
+                            metric_label_vi=label_vi,
+                            period=pspec,
+                            requested_currency=compiled.requested_currency,
+                            revision_policy=str(rev_policy),
+                            entity_status="resolved",
+                        )
+                    )
+        for missing_ent in sorted(unresolved_entities):
+            for metric_id in metrics:
+                label_en, label_vi = METRIC_LABELS.get(metric_id, (metric_id, metric_id))
+                for pspec in periods:
+                    cell_idx += 1
+                    cells.append(
+                        LiveSecCellPlan(
+                            cell_id=f"cell_{cell_idx}",
+                            issuer_query=missing_ent,
+                            cik=None,
+                            ticker=None,
+                            company=None,
+                            metric_id=metric_id,
+                            metric_label_en=label_en,
+                            metric_label_vi=label_vi,
+                            period=pspec,
+                            requested_currency=compiled.requested_currency,
+                            revision_policy=str(rev_policy),
+                            entity_status="missing",
+                            entity_reason="missing_peer" if compiled.operation == "compare" else "issuer_not_resolved",
+                        )
+                    )
+
+        unaccounted: list[str] = []
+        if compiled.accounting_basis != "GAAP":
+            unaccounted.append(f"accounting_basis:{compiled.accounting_basis}")
+        if compiled.window_quarters > 1 and "ttm_free_cash_flow" not in metrics:
+            unaccounted.append(f"multi_quarter_window:{compiled.window_quarters}")
+
+        plan = LiveSecPlan(
+            operation=compiled.operation,
+            entities=canonical_entities,
+            metrics=metrics,
+            periods=periods,
+            requested_currency=compiled.requested_currency,
+            reporting_basis=compiled.reporting_basis,
+            knowledge_as_of=cutoff.isoformat(),
+            required_cells=tuple(cells),
+            unresolved_entities=tuple(sorted(unresolved_entities)),
+            scope=scope,
+            scope_label=scope_label,
+            dimensions=dimensions,
+            aggregation=compiled.aggregation,
+            definition_basis=compiled.definition_basis,
+            requested_form=compiled.requested_form,
+            topic=compiled.narrative_topic,
+            window_quarters=compiled.window_quarters,
+            accounting_basis=compiled.accounting_basis,
+            question_fully_accounted=len(unaccounted) == 0,
+            unaccounted_clauses=tuple(unaccounted),
+            concept_query=compiled.concept_query,
+            narrative_query=compiled.narrative_query,
+        )
+        return plan, resolved_by_ticker, ambiguous_resolutions, {"cache_events": []}
+
     # --- End-to-End Live SEC Question Answering (M3 + M6 Multi-Issuer/Explicit-Period) ---
 
     def answer_live_question(
@@ -1057,6 +1197,13 @@ class LiveSecService:
         cutoff = parse_cutoff_date(knowledge_as_of)
         input_vi = is_vietnamese(question)
         out_lang = ("vi" if input_vi else "en") if language == "auto" else language
+        active_llm = intent_fallback_llm if intent_fallback_llm is not None else self.intent_fallback_llm
+        nlu_meta: dict[str, Any] | None = None
+
+        def _finish(payload: dict[str, Any]) -> dict[str, Any]:
+            if nlu_meta is not None:
+                payload["nlu_compiler"] = nlu_meta
+            return payload
 
         def _emit(stage: ResearchProgress) -> None:
             if on_progress is not None:
@@ -1069,24 +1216,71 @@ class LiveSecService:
                 question,
                 knowledge_as_of=cutoff,
             )
-            if (
-                intent_fallback_llm is not None
+            needs_llm_compile = (
+                active_llm is not None
                 and "reserved" not in plan_meta
-                and (not plan.metrics or not plan.question_fully_accounted)
-                and plan.operation not in {"disclosure_credit_facility", "narrative_qa", "advisory_unsupported"}
-            ):
-                from src.runtime.neuro_symbolic import propose_canonical_live_plan_fallback
+                and not ambiguous_resolutions
+                and (
+                    not resolved_by_ticker
+                    or (not plan.metrics and plan.topic is None and plan.operation != "disclosure_credit_facility")
+                    or (
+                        not plan.question_fully_accounted
+                        and plan.topic is None
+                        and not plan.dimensions
+                        and plan.operation != "disclosure_credit_facility"
+                    )
+                    or plan.operation == "unsupported"
+                    or (plan.topic == "general_disclosure" and input_vi and not plan.narrative_query)
+                )
+            )
+            if needs_llm_compile and active_llm is not None:
+                from src.runtime.neuro_symbolic import compile_structured_live_intent
 
-                fb = propose_canonical_live_plan_fallback(
+                compiled = compile_structured_live_intent(
                     question,
-                    llm_fn=intent_fallback_llm,
+                    llm_fn=active_llm,
                     knowledge_as_of=cutoff.isoformat(),
                     language=out_lang,
                 )
-                if fb.get("fallback_reason") == "llm_structured_intent_verified":
-                    plan, resolved_by_ticker, ambiguous_resolutions, plan_meta = self.plan_live_question(
-                        str(fb["canonical_question"]),
-                        knowledge_as_of=cutoff,
+                nlu_meta = {
+                    "used_llm": True,
+                    "status": compiled.status,
+                    "reason": compiled.reason,
+                    "model": compiled.model_id,
+                }
+                if compiled.status == "blocked_reserved":
+                    return _finish(
+                        self._abstain_result(
+                            question=question,
+                            status="UNSUPPORTED",
+                            cutoff=cutoff,
+                            freshness_outcome="reserved_issuer_excluded",
+                            reason_codes=("pfgc_reserved_for_independent_acceptance",),
+                            message_en="Performance Food Group (PFGC) is reserved for independent acceptance evaluation and excluded from live SEC discovery.",
+                            message_vi="Performance Food Group (PFGC) được giữ riêng cho kiểm định độc lập và không thuộc phạm vi truy xuất SEC trực tiếp.",
+                            elapsed_ms=int((time.perf_counter() - started) * 1000),
+                            out_lang=out_lang,
+                            plan=plan.to_canonical_dict(),
+                        )
+                    )
+                if compiled.status == "unsupported":
+                    return _finish(
+                        self._abstain_result(
+                            question=question,
+                            status="UNSUPPORTED",
+                            cutoff=cutoff,
+                            freshness_outcome="unsupported_live_question_route",
+                            reason_codes=("llm_classified_unsupported",),
+                            message_en="This question falls outside verified SEC EDGAR filing research (for example, investment advice or price forecasts).",
+                            message_vi="Câu hỏi này nằm ngoài phạm vi tra cứu hồ sơ SEC EDGAR được xác minh (ví dụ: khuyến nghị đầu tư hoặc dự báo giá cổ phiếu).",
+                            elapsed_ms=int((time.perf_counter() - started) * 1000),
+                            out_lang=out_lang,
+                            plan=plan.to_canonical_dict(),
+                        )
+                    )
+                if compiled.status == "compiled":
+                    plan, resolved_by_ticker, ambiguous_resolutions, plan_meta = (
+                        self._build_plan_from_compiled_intent(compiled, cutoff=cutoff)
                     )
         except SecUnavailableWithCacheError as exc:
             return self._unavailable_result(
@@ -1107,16 +1301,18 @@ class LiveSecService:
                 out_lang=out_lang,
             )
         except Exception as exc:
-            return self._abstain_result(
+            return _finish(self._abstain_result(
                 question=question,
                 status="ABSTAIN",
                 cutoff=cutoff,
                 freshness_outcome="internal_planning_error",
                 reason_codes=("internal_planning_error",),
+                message_en=f"Internal planning error while parsing the question ({type(exc).__name__}).",
+                message_vi=f"Lỗi nội bộ khi phân tích câu hỏi ({type(exc).__name__}).",
                 elapsed_ms=int((time.perf_counter() - started) * 1000),
                 out_lang=out_lang,
                 extra={"internal_error_type": type(exc).__name__},
-            )
+            ))
 
         if "reserved" in plan_meta:
             res_reserved: IssuerResolution = plan_meta["reserved"]
@@ -1151,7 +1347,7 @@ class LiveSecService:
             )
 
         if not resolved_by_ticker:
-            return self._abstain_result(
+            return _finish(self._abstain_result(
                 question=question,
                 status="UNSUPPORTED",
                 cutoff=cutoff,
@@ -1162,7 +1358,7 @@ class LiveSecService:
                 elapsed_ms=int((time.perf_counter() - started) * 1000),
                 out_lang=out_lang,
                 plan=plan.to_canonical_dict(),
-            )
+            ))
 
         def withheld(reason: str, en: str, vi: str) -> dict[str, Any]:
             return self._abstain_result(
@@ -1210,20 +1406,20 @@ class LiveSecService:
                                                                cutoff=cutoff, out_lang=out_lang, started=started, emit=_emit)
                         parts.append((label, result))
             if parts:
-                return self._attach_chart(combine_question_parts(plan, parts, language=out_lang), out_lang)
-            return withheld("metric_not_recognized", "Requested measure unavailable.", "Chưa xác định được chỉ tiêu.")
+                return _finish(self._attach_chart(combine_question_parts(plan, parts, language=out_lang), out_lang))
+            return _finish(withheld("metric_not_recognized", "Requested measure unavailable.", "Chưa xác định được chỉ tiêu."))
 
         if plan.definition_basis == "issuer_defined":
-            return self._answer_issuer_fcf(question, plan, resolved_by_ticker, cutoff, out_lang, started)
+            return _finish(self._answer_issuer_fcf(question, plan, resolved_by_ticker, cutoff, out_lang, started))
 
         if plan.aggregation == "mean_of_ratios" and (len(plan.periods) < 2 or
                 any(p.mode != "explicit" or p.year_to_date for p in plan.periods)
                 or len({bool(p.quarter) for p in plan.periods}) > 1):
-            return withheld("mean_periods_required", "Specify the fiscal years or quarters to average.",
-                            "Cần xác định các năm hoặc quý tài chính để tính trung bình.")
+            return _finish(withheld("mean_periods_required", "Specify the fiscal years or quarters to average.",
+                                    "Cần xác định các năm hoặc quý tài chính để tính trung bình."))
 
         if plan.window_quarters > 1 and "ttm_free_cash_flow" not in plan.metrics:
-            return self._abstain_result(
+            return _finish(self._abstain_result(
                 question=question,
                 status="UNSUPPORTED",
                 cutoff=cutoff,
@@ -1240,10 +1436,10 @@ class LiveSecService:
                 elapsed_ms=int((time.perf_counter() - started) * 1000),
                 out_lang=out_lang,
                 plan=plan.to_canonical_dict(),
-            )
+            ))
 
         if not plan.question_fully_accounted:
-            return self._abstain_result(
+            return _finish(self._abstain_result(
                 question=question,
                 status="UNSUPPORTED",
                 cutoff=cutoff,
@@ -1260,7 +1456,7 @@ class LiveSecService:
                 elapsed_ms=int((time.perf_counter() - started) * 1000),
                 out_lang=out_lang,
                 plan=plan.to_canonical_dict(),
-            )
+            ))
 
         # 2. Periodic financial metrics (single or multi-issuer, explicit period or latest)
         if plan.required_cells:
@@ -1274,7 +1470,7 @@ class LiveSecService:
                 emit=_emit,
             )
 
-            return self._attach_chart(result, out_lang)
+            return _finish(self._attach_chart(result, out_lang))
 
         # 3. Dynamic XBRL concept discovery for valid SEC line items not in static alias tables
         if (
@@ -1309,9 +1505,9 @@ class LiveSecService:
                     if disc_res is not None:
                         disc_parts.append((f"{entity} · {period.fiscal_period or period.mode}", disc_res))
             if disc_parts:
-                return self._attach_chart(combine_question_parts(plan, disc_parts, language=out_lang), out_lang)
+                return _finish(self._attach_chart(combine_question_parts(plan, disc_parts, language=out_lang), out_lang))
 
-        return self._abstain_result(
+        return _finish(self._abstain_result(
             question=question,
             status="UNSUPPORTED",
             cutoff=cutoff,
@@ -1322,7 +1518,7 @@ class LiveSecService:
             elapsed_ms=int((time.perf_counter() - started) * 1000),
             out_lang=out_lang,
             plan=plan.to_canonical_dict(),
-        )
+        ))
 
     def _answer_issuer_fcf(self, question, plan, issuers, cutoff, language, started):
         from src.runtime.issuer_fcf import find_issuer_fcf

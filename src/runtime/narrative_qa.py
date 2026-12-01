@@ -82,6 +82,8 @@ _STOPWORDS = frozenset({
     "what", "did", "does", "say", "about", "the", "and", "for", "with", "from", "that", "this",
     "into", "over", "were", "was", "are", "how", "why", "who", "when", "where", "which",
     "have", "has", "had", "will", "would", "could", "should", "their", "its", "our", "company",
+    "disclose", "disclosed", "disclosure", "mention", "mentioned", "report", "reported", "filing",
+    "filings", "quarter", "fiscal", "year", "inc", "corp", "corporation", "management",
 })
 
 
@@ -89,11 +91,47 @@ def _normalize_ws(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
 
-def _query_terms(question: str, topic: str | None) -> list[str]:
-    base = [w.casefold() for w in _WORD_RE.findall(question) if w.casefold() not in _STOPWORDS]
+def _query_terms(
+    question: str,
+    topic: str | None,
+    *,
+    narrative_query: str | None = None,
+    exclude_tokens: Sequence[str] = (),
+) -> list[str]:
+    excluded = {t.casefold() for t in exclude_tokens if t}
+    source_text = f"{narrative_query} {question}" if narrative_query else question
+    base = [
+        w.casefold()
+        for w in _WORD_RE.findall(source_text)
+        if w.casefold() not in _STOPWORDS
+        and w.casefold() not in excluded
+        and not re.fullmatch(r"(?:q[1-4]|fy\d{4}|20\d{2}|19\d{2})", w, re.I)
+    ]
     topic_kw = list(_TOPIC_KEYWORDS.get(topic or "", ()))
     merged = list(dict.fromkeys([*topic_kw, *base]))
     return merged
+
+
+def _open_topic_anchors(
+    question: str,
+    topic: str | None,
+    *,
+    narrative_query: str | None = None,
+    exclude_tokens: Sequence[str] = (),
+) -> tuple[str, ...]:
+    if topic not in {"open_topic", "general_disclosure"}:
+        return ()
+    excluded = {t.casefold() for t in exclude_tokens if t}
+    src = narrative_query or question
+    tokens = [
+        w.casefold()
+        for w in _WORD_RE.findall(src)
+        if len(w) >= 3
+        and w.casefold() not in _STOPWORDS
+        and w.casefold() not in excluded
+        and not re.fullmatch(r"(?:q[1-4]|fy\d{4}|20\d{2}|19\d{2})", w, re.I)
+    ]
+    return tuple(dict.fromkeys(tokens))
 
 
 def _classify_clause_kind(span: str, unit: FilingEvidenceUnit) -> str:
@@ -105,12 +143,19 @@ def _classify_clause_kind(span: str, unit: FilingEvidenceUnit) -> str:
     return "observed_event"
 
 
-def _has_primary_topic_anchor(text: str, topic: str | None) -> bool:
+def _has_primary_topic_anchor(
+    text: str,
+    topic: str | None,
+    *,
+    open_anchors: Sequence[str] = (),
+) -> bool:
     anchors = _TOPIC_PRIMARY_ANCHORS.get(topic or "")
-    if not anchors:
-        return True
     low = text.casefold()
-    return any(a in low for a in anchors)
+    if anchors:
+        return any(a in low for a in anchors)
+    if open_anchors:
+        return any(a in low for a in open_anchors)
+    return True
 
 
 def _score_unit(
@@ -119,11 +164,12 @@ def _score_unit(
     idf: dict[str, float],
     *,
     topic: str | None,
+    open_anchors: Sequence[str] = (),
 ) -> float:
     text_low = unit.text.casefold()
     if len(text_low) < 40:
         return 0.0
-    if not _has_primary_topic_anchor(text_low, topic):
+    if not _has_primary_topic_anchor(text_low, topic, open_anchors=open_anchors):
         return 0.0
     toks = _WORD_RE.findall(text_low)
     if not toks:
@@ -147,6 +193,12 @@ def _score_unit(
             score *= 0.25
         if "private securities litigation reform act" in text_low:
             score *= 0.15
+    elif topic in {"open_topic", "general_disclosure"}:
+        if "private securities litigation reform act" in text_low:
+            score *= 0.15
+        if open_anchors:
+            anchor_hits = sum(1 for a in open_anchors if a in text_low)
+            score *= 1.0 + 0.5 * min(anchor_hits, 4)
     if topic in {"tariff_risk", "risk_factors", "supply_chain_risk"} and (unit.is_risk_factor or unit.is_mda):
         score *= 1.35
     if topic == "legal_proceedings" and ("legal" in unit.section_path.casefold() or "item 1" in unit.item.casefold() or "item 3" in unit.item.casefold()):
@@ -161,6 +213,7 @@ def _extract_best_clauses(
     terms: Sequence[str],
     *,
     topic: str | None,
+    open_anchors: Sequence[str] = (),
     max_clauses: int = 2,
 ) -> list[str]:
     """Select verbatim sentence-level spans from `unit.text` that directly answer the topic."""
@@ -169,20 +222,22 @@ def _extract_best_clauses(
         return []
     sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(clean) if len(s.strip()) >= 35]
     if not sentences:
-        return [clean[:450]] if _has_primary_topic_anchor(clean, topic) else []
+        return [clean[:450]] if _has_primary_topic_anchor(clean, topic, open_anchors=open_anchors) else []
 
     scored: list[tuple[float, int, str]] = []
     for idx, sent in enumerate(sentences):
         low = sent.casefold()
         if "private securities litigation reform act" in low:
             continue
-        if not _has_primary_topic_anchor(low, topic):
+        if not _has_primary_topic_anchor(low, topic, open_anchors=open_anchors):
             continue
         hits = sum(1.0 for t in terms if t in low)
         if topic == "tariff_risk" and "tariff" in low:
             hits += 4.0
         if topic == "tariff_risk" and any(k in low for k in ("revenue", "net sales", "sales", "gross margin", "cost", "adversely", "impact", "material")):
             hits += 2.0
+        if open_anchors:
+            hits += 2.0 * sum(1.0 for a in open_anchors if a in low)
         if hits > 0:
             scored.append((hits, -idx, sent))
     scored.sort(reverse=True)
@@ -431,7 +486,19 @@ def answer_narrative_question(
             plan=plan.to_canonical_dict(),
         )
 
-    terms = _query_terms(question, plan.topic)
+    issuer_exclude = [issuer.ticker, *re.findall(r"[A-Za-z0-9]{2,}", issuer.title)]
+    terms = _query_terms(
+        question,
+        plan.topic,
+        narrative_query=plan.narrative_query,
+        exclude_tokens=issuer_exclude,
+    )
+    open_anchors = _open_topic_anchors(
+        question,
+        plan.topic,
+        narrative_query=plan.narrative_query,
+        exclude_tokens=issuer_exclude,
+    )
     n_docs = len(all_units)
     df: Counter[str] = Counter()
     for u in all_units:
@@ -442,7 +509,7 @@ def answer_narrative_question(
     idf = {t: math.log((n_docs + 1.0) / (df[t] + 1.0)) + 1.0 for t in terms}
 
     scored = sorted(
-        ((_score_unit(u, terms, idf, topic=plan.topic), u) for u in all_units),
+        ((_score_unit(u, terms, idf, topic=plan.topic, open_anchors=open_anchors), u) for u in all_units),
         key=lambda item: item[0],
         reverse=True,
     )
@@ -464,7 +531,7 @@ def answer_narrative_question(
                 continue
             sp_low = u.section_path.casefold()
             if any(rl in sp_low for rl in ref_lows):
-                if _score_unit(u, terms, idf, topic=plan.topic) > 0:
+                if _score_unit(u, terms, idf, topic=plan.topic, open_anchors=open_anchors) > 0:
                     hop2_units.append(u)
                     seen_ids.add(u.unit_id)
             if len(hop2_units) >= 2:
@@ -479,7 +546,13 @@ def answer_narrative_question(
     else:
         proposals = []
         for u in selected_units[:3]:
-            for clause in _extract_best_clauses(u, terms, topic=plan.topic, max_clauses=2):
+            for clause in _extract_best_clauses(
+                u,
+                terms,
+                topic=plan.topic,
+                open_anchors=open_anchors,
+                max_clauses=2,
+            ):
                 kind = _classify_clause_kind(clause, u)
                 proposals.append(
                     {
@@ -510,6 +583,11 @@ def answer_narrative_question(
         if len(dedup_claims) >= 4:
             break
 
+    topic_display = (
+        plan.narrative_query
+        if plan.topic in {"open_topic", "general_disclosure"} and plan.narrative_query
+        else plan.topic
+    )
     if not dedup_claims:
         return service._abstain_result(
             question=question,
@@ -519,11 +597,11 @@ def answer_narrative_question(
             reason_codes=("narrative_evidence_not_found",),
             message_en=(
                 f"Searched {len(searched_filings)} filing(s) for {issuer.ticker} on or before {cutoff.isoformat()}, "
-                f"but found no verbatim disclosure supporting topic '{plan.topic}'."
+                f"but found no verbatim disclosure supporting topic '{topic_display}'."
             ),
             message_vi=(
                 f"Đã rà soát {len(searched_filings)} hồ sơ của {issuer.ticker} tính đến ngày {cutoff.isoformat()}, "
-                f"nhưng không tìm thấy đoạn công bố nguyên văn cho chủ đề '{plan.topic}'."
+                f"nhưng không tìm thấy đoạn công bố nguyên văn cho chủ đề '{topic_display}'."
             ),
             elapsed_ms=int((time.perf_counter() - started_perf) * 1000),
             out_lang=out_lang,
@@ -566,7 +644,7 @@ def answer_narrative_question(
 
     if out_lang == "vi":
         lines = [
-            f"Công bố từ hồ sơ SEC của {issuer.title} ({issuer.ticker}) về chủ đề {plan.topic}:"
+            f"Công bố từ hồ sơ SEC của {issuer.title} ({issuer.ticker}) về chủ đề {topic_display}:"
         ]
         for idx, cl in enumerate(dedup_claims, start=1):
             lines.append(f"[{idx}] {cl['summary_vi']}")
@@ -575,7 +653,7 @@ def answer_narrative_question(
         answer_text = "\n".join(lines)
     else:
         lines = [
-            f"SEC filing disclosure for {issuer.title} ({issuer.ticker}) on {plan.topic}:"
+            f"SEC filing disclosure for {issuer.title} ({issuer.ticker}) on {topic_display}:"
         ]
         for idx, cl in enumerate(dedup_claims, start=1):
             lines.append(

@@ -290,6 +290,11 @@ _NON_GAAP_BASIS_RE = re.compile(
     r"\b(?:non[- ]?gaap|adjusted\s+ebitda|adjusted\s+operating|adjusted\s+eps|core\s+eps)\b",
     re.I,
 )
+_EXPLICIT_SEGMENT_CUE_RE = re.compile(
+    r"\b(?:segment|division|business\s+unit|product\s+line|geography|region)\b|"
+    r"(?:mảng|phân\s+khúc|bộ\s+phận|khu\s+vực)",
+    re.I,
+)
 
 
 def extract_scope_from_question(question: str) -> tuple[str, str | None]:
@@ -387,6 +392,8 @@ def assess_question_accounting(
         unaccounted.append(f"narrative_topic:{topic}")
     if scope != "consolidated":
         unaccounted.append(f"non_consolidated_scope:{scope}")
+    elif topic is None and metrics and _EXPLICIT_SEGMENT_CUE_RE.search(question):
+        unaccounted.append("unrecognized_segment_scope")
     if window_quarters > 1 and "ttm_free_cash_flow" not in metrics:
         unaccounted.append(f"multi_quarter_window:{window_quarters}")
     if accounting_basis != "GAAP":
@@ -537,6 +544,8 @@ class LiveSecPlan:
     dimensions: tuple[tuple[str, str], ...] = ()
     aggregation: str | None = None
     definition_basis: str = "standardized"
+    concept_query: str | None = None
+    narrative_query: str | None = None
 
     def to_canonical_dict(self) -> dict[str, Any]:
         """Language-independent canonical plan dictionary (EN and VI paraphrases produce identical output)."""
@@ -571,6 +580,10 @@ class LiveSecPlan:
             out["definition_basis"] = self.definition_basis
         if self.accounting_basis != "GAAP":
             out["accounting_basis"] = self.accounting_basis
+        if self.concept_query:
+            out["concept_query"] = self.concept_query
+        if self.narrative_query:
+            out["narrative_query"] = self.narrative_query
         if not self.question_fully_accounted or self.unaccounted_clauses:
             out["question_fully_accounted"] = self.question_fully_accounted
             out["unaccounted_clauses"] = list(self.unaccounted_clauses)

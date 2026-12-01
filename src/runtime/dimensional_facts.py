@@ -206,16 +206,56 @@ def extract_dimensional_ixbrl_facts(
     return out
 
 
+_MEMBER_CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_MEMBER_SUFFIX_RE = re.compile(
+    r"(?:operatingsegment|businesssegment|reportablesegment|geographic|geographical|segment|product|country|division|region)?member$",
+    re.I,
+)
+
+
+def _normalize_dimension_tokens(text: str) -> tuple[str, ...]:
+    spaced = _MEMBER_CAMEL_RE.sub(" ", text or "")
+    cleaned = re.sub(r"[^a-z0-9]+", " ", spaced.casefold()).strip()
+    return tuple(tok for tok in cleaned.split() if tok and tok not in {"and", "the", "of"})
+
+
+def _member_matches_label(member_qname: str, label: str) -> bool:
+    local = member_qname.split(":")[-1]
+    local_low = local.casefold()
+    stem = re.sub(r"[^a-z0-9]", "", label.casefold())
+    hints = _SCOPE_MEMBER_HINTS.get(
+        label.casefold(),
+        (
+            stem + "member",
+            stem + "segmentmember",
+            stem + "productmember",
+            stem + "geographicmember",
+            stem + "countrymember",
+            stem + "regionmember",
+        ),
+    )
+    if local_low in hints:
+        return True
+    stripped_local = _MEMBER_SUFFIX_RE.sub("", local)
+    member_tokens = _normalize_dimension_tokens(stripped_local)
+    label_tokens = _normalize_dimension_tokens(label)
+    if member_tokens and label_tokens and member_tokens == label_tokens:
+        return True
+    return False
+
+
 def _matches_dimensions(fact: DimensionalFact, requested: tuple[tuple[str, str], ...]) -> bool:
     if not requested or len(fact.dimensions) != len(requested):
         return False
     unmatched = set(fact.dimensions)
     for scope, label in requested:
-        stem = re.sub(r"[^a-z0-9]", "", label.casefold())
-        members = _SCOPE_MEMBER_HINTS.get(label.casefold(), (stem + "member", stem + "segmentmember"))
-        matches = {(axis, member) for axis, member in unmatched
-                   if axis.split(":")[-1].casefold() in _SCOPE_AXIS_PREFERENCE.get(scope, ())
-                   and member.split(":")[-1].casefold() in members}
+        allowed_axes = _SCOPE_AXIS_PREFERENCE.get(scope, ())
+        matches = {
+            (axis, member)
+            for axis, member in unmatched
+            if axis.split(":")[-1].casefold() in allowed_axes
+            and _member_matches_label(member, label)
+        }
         if len(matches) != 1:
             return False
         unmatched -= matches

@@ -256,6 +256,40 @@ def build_mean_ratio_cell(
     )
 
 
+def _stem_token(tok: str) -> str:
+    w = tok.casefold()
+    if len(w) > 4 and w.endswith("ies"):
+        return w[:-3] + "y"
+    if len(w) > 4 and w.endswith("es") and not w.endswith(("ses", "xes", "zes")):
+        return w[:-1]
+    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+        return w[:-1]
+    return w
+
+
+def _char_trigrams(text: str) -> dict[str, int]:
+    cleaned = re.sub(r"[^a-z0-9]+", " ", (text or "").casefold()).strip()
+    if len(cleaned) < 3:
+        return {}
+    padded = f" {cleaned} "
+    counts: dict[str, int] = {}
+    for i in range(len(padded) - 2):
+        tri = padded[i : i + 3]
+        counts[tri] = counts.get(tri, 0) + 1
+    return counts
+
+
+def _trigram_cosine(a: dict[str, int], b: dict[str, int]) -> float:
+    if not a or not b:
+        return 0.0
+    dot = sum(v * b.get(k, 0) for k, v in a.items())
+    if dot <= 0:
+        return 0.0
+    na = sum(v * v for v in a.values()) ** 0.5
+    nb = sum(v * v for v in b.values()) ** 0.5
+    return dot / (na * nb) if na > 0 and nb > 0 else 0.0
+
+
 def discover_issuer_concepts(
     facts_payload: dict[str, Any],
     query: str,
@@ -265,12 +299,16 @@ def discover_issuer_concepts(
 ) -> dict[str, Any]:
     """Search the issuer's actual reported Company Facts concepts, labels, and descriptions.
 
+    Combines exact/stemmed token matching with pure-Python character-trigram similarity so natural
+    financial line-item phrasing resolves dynamically without hardcoded concept synonym tables.
     Returns ranked candidate concepts with instant/duration classification and flags ambiguity
     when the top two candidates have close match scores and differing latest values.
     """
     q_tokens = [w.casefold() for w in _WORD_RE.findall(query) if len(w) >= 2]
     if not q_tokens:
         return {"query": query, "candidates": [], "ambiguity_detected": False}
+    q_stems = [_stem_token(t) for t in q_tokens]
+    q_trigrams = _char_trigrams(" ".join(q_tokens))
 
     facts_root = facts_payload.get("facts") or {}
     scored: list[tuple[float, dict[str, Any]]] = []
@@ -289,25 +327,30 @@ def discover_issuer_concepts(
             desc_low = desc.casefold()
 
             tag_words = split_tag.split()
-            label_words = label_low.split()
+            tag_stems = {_stem_token(w) for w in tag_words}
+            label_words = [w.casefold() for w in _WORD_RE.findall(label_low)]
+            label_stems = {_stem_token(w) for w in label_words}
             score = 0.0
             matched_tag_words = 0
-            for tok in q_tokens:
-                if tok in tag_words:
+            for tok, stem in zip(q_tokens, q_stems):
+                if tok in tag_words or stem in tag_stems:
                     score += 3.0
                     matched_tag_words += 1
-                elif tok in split_tag:
+                elif tok in split_tag or stem in split_tag:
                     score += 1.5
-                if tok in label_words:
+                if tok in label_words or stem in label_stems:
                     score += 2.5
-                elif tok in label_low:
+                elif tok in label_low or stem in label_low:
                     score += 1.2
-                if tok in desc_low:
+                if tok in desc_low or stem in desc_low:
                     score += 0.4
             if score <= 0.0:
                 continue
             if tag_words:
                 score += 4.0 * (matched_tag_words / len(tag_words))
+            sim = _trigram_cosine(q_trigrams, _char_trigrams(f"{split_tag} {label_low}"))
+            if sim >= 0.35:
+                score += 2.5 * sim
 
             units_map = body.get("units") or {}
             if not isinstance(units_map, dict) or not units_map:
@@ -411,7 +454,7 @@ def resolve_discovered_concept_question(
     from src.runtime.live_sec import PERIODIC_FORMS
     from src.runtime.peer_grid import _discover_quarter_slots
 
-    phrase = extract_concept_query_phrase(
+    phrase = plan.concept_query or extract_concept_query_phrase(
         question,
         entity_names=(issuer.ticker, issuer.title, *plan.entities),
     )

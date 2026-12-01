@@ -29,6 +29,11 @@ def main() -> None:
         action="store_true",
         help="Use the built-in stdio JSON-RPC 2.0 transport directly",
     )
+    parser.add_argument(
+        "--no-llm-nlu",
+        action="store_true",
+        help="Disable Groq structured NLU fallback for Live SEC",
+    )
     args = parser.parse_args()
 
     client = None
@@ -38,7 +43,10 @@ def main() -> None:
             parser.error("SEC_USER_AGENT with a real contact email is required unless --offline is set")
         client = SECEdgarClient(ua)
 
-    service = LiveSecService(root=args.live_sec_dir, client=client)
+    from src.runtime.neuro_symbolic import build_env_intent_llm
+
+    intent_llm = None if args.no_llm_nlu else build_env_intent_llm(offline=args.offline)
+    service = LiveSecService(root=args.live_sec_dir, client=client, intent_fallback_llm=intent_llm)
     run_mcp_stdio(service, prefer_official_sdk=not args.no_sdk)
 
 

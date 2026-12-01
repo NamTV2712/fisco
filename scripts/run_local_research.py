@@ -1244,6 +1244,7 @@ def main() -> None:
     parser.add_argument("--max-provider-cost-usd", type=Decimal)
     parser.add_argument("--max-provider-evidence-tokens", type=int)
     parser.add_argument("--max-correction-passes", type=int, choices=(0, 1), default=1)
+    parser.add_argument("--no-llm-nlu", action="store_true", help="Disable Groq structured NLU fallback for Live SEC")
     parser.add_argument("--stage-traces", action="store_true", help="Log typed research-stage metadata to stderr")
     args = parser.parse_args()
     if not 1 <= args.threads <= 16 or not 0 <= args.port <= 65535:
@@ -1392,13 +1393,16 @@ def main() -> None:
     if args.live_sec:
         from configs.settings import settings
         from src.ingestion.sec_client import SECEdgarClient
+        from src.runtime.neuro_symbolic import build_env_intent_llm
 
         ua = settings.sec_user_agent.strip()
         if "@" not in ua:
             parser.error("--live-sec requires SEC_USER_AGENT with a real contact email in the environment or .env")
+        intent_llm = None if args.no_llm_nlu else build_env_intent_llm(offline=False)
         live_sec_service = LiveSecService(
             root=args.live_sec_dir,
             client=SECEdgarClient(ua),
+            intent_fallback_llm=intent_llm,
         )
     with LocalResearchServer(
         args.port,

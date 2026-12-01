@@ -19,6 +19,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--knowledge-as-of", default=None, help="ISO date cutoff YYYY-MM-DD.")
     parser.add_argument("--language", default="auto", choices=["auto", "en", "vi"])
     parser.add_argument("--offline", action="store_true", help="Replay strictly from local SourceCache.")
+    parser.add_argument("--no-llm-nlu", action="store_true", help="Disable Groq structured NLU fallback.")
     args = parser.parse_args(argv)
 
     client = None
@@ -28,7 +29,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("SEC_USER_AGENT with a real contact email is required unless --offline is set")
         client = SECEdgarClient(ua)
 
-    service = LiveSecService(root=args.live_sec_dir, client=client)
+    from src.runtime.neuro_symbolic import build_env_intent_llm
+
+    intent_llm = None if args.no_llm_nlu else build_env_intent_llm(offline=args.offline)
+    service = LiveSecService(root=args.live_sec_dir, client=client, intent_fallback_llm=intent_llm)
     result = service.answer_live_question(
         args.question,
         knowledge_as_of=args.knowledge_as_of,

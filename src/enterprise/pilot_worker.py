@@ -324,7 +324,14 @@ def run_worker(*, store: PilotStore, workspace: str, cache_root: Path, user_agen
         if not row["owned"]:
             raise RuntimeError("A pilot acquisition worker already owns this database.")
         client = _EdgarWorkerClient(user_agent, owner) if user_agent is not None else None
-        worker = PilotWorker(store, LiveSecService(root=cache_root, client=client), workspace)
+        from src.runtime.neuro_symbolic import build_env_intent_llm
+
+        intent_llm = build_env_intent_llm(offline=client is None)
+        worker = PilotWorker(
+            store,
+            LiveSecService(root=cache_root, client=client, intent_fallback_llm=intent_llm),
+            workspace,
+        )
         last_slot = None
         while True:
             slot = int(time.time()) // POLL_SECONDS
