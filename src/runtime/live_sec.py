@@ -919,7 +919,9 @@ class LiveSecService:
             assess_question_accounting,
             extract_accounting_basis,
             extract_narrative_topic,
-            extract_scope_from_question,
+            extract_requested_scopes,
+            independent_narrative_metrics,
+            requested_aggregation,
             extract_window_quarters,
         )
 
@@ -927,7 +929,17 @@ class LiveSecService:
         periods = extract_periods_from_question(question)
         requested_ccy = extract_requested_currency(question)
         reporting_basis, rev_policy = detect_reporting_basis(question)
-        scope, scope_label = extract_scope_from_question(question)
+        dimensions = extract_requested_scopes(question)
+        scope, scope_label = dimensions[0] if dimensions else ("consolidated", None)
+        aggregation = requested_aggregation(question, metrics)
+        if aggregation == "rolling_4q_sum":
+            metrics = ("ttm_free_cash_flow",)
+        form_match = re.search(r"\b(10-[KQ]|8-K)(?:/A)?\b", question, re.I)
+        requested_form = form_match[0].upper() if form_match else None
+        issuer_defined = "free_cash_flow" in metrics and re.search(
+            r"issuer[- ](?:defined|reported)|company[- ](?:defined|reported)|as defined by|theo định nghĩa|do (?:công ty|doanh nghiệp) công bố",
+            question, re.I,
+        )
         topic = extract_narrative_topic(question)
         window_quarters = extract_window_quarters(question)
         accounting_basis = extract_accounting_basis(question)
@@ -942,8 +954,7 @@ class LiveSecService:
         total_entity_count = len(ordered_issuers) + len(unresolved_entities)
         if topic is not None:
             operation = "narrative_qa"
-            # Narrative questions must NEVER masquerade as bare consolidated metric lookups!
-            metrics = ()
+            metrics = independent_narrative_metrics(question)
         elif is_comparison_question(question, total_entity_count):
             operation = "compare"
         elif metrics and total_entity_count > 0:
@@ -1011,6 +1022,10 @@ class LiveSecService:
             unresolved_entities=tuple(sorted(unresolved_entities)),
             scope=scope,
             scope_label=scope_label,
+            dimensions=dimensions,
+            aggregation=aggregation,
+            definition_basis="issuer_defined" if issuer_defined else "standardized",
+            requested_form=requested_form,
             topic=topic,
             window_quarters=window_quarters,
             accounting_basis=accounting_basis,
@@ -1149,51 +1164,63 @@ class LiveSecService:
                 plan=plan.to_canonical_dict(),
             )
 
-        # 1. Topical 8-K credit-facility route
-        if plan.operation == "disclosure_credit_facility":
-            first_issuer = next(iter(resolved_by_ticker.values()))
-            return self._answer_credit_facility_question(
-                question=question,
-                issuer=first_issuer,
-                cutoff=cutoff,
-                event_date=_extract_event_date(question),
-                out_lang=out_lang,
-                started=started,
-                emit=_emit,
-                plan_dict=plan.to_canonical_dict(),
+        def withheld(reason: str, en: str, vi: str) -> dict[str, Any]:
+            return self._abstain_result(
+                question=question, status="ABSTAIN", cutoff=cutoff, freshness_outcome=reason,
+                reason_codes=(reason,), message_en=en, message_vi=vi,
+                elapsed_ms=int((time.perf_counter() - started) * 1000), out_lang=out_lang, plan=plan.to_canonical_dict(),
             )
 
-        # 1b. Open narrative / disclosure QA route (ALCE-verified verbatim spans from 10-K/10-Q/8-K!)
-        if plan.operation == "narrative_qa":
-            from src.runtime.narrative_qa import answer_narrative_question
-
-            first_issuer = next(iter(resolved_by_ticker.values()))
-            return answer_narrative_question(
-                self,
-                question=question,
-                plan=plan,
-                issuer=first_issuer,
-                cutoff=cutoff,
-                out_lang=out_lang,
-                started_perf=started,
-                emit=_emit,
-            )
-
-        # 1c. Scoped dimensional / segment / geography route: resolve directly from Inline XBRL dimensions!
-        if plan.scope != "consolidated":
+        specialized = plan.topic or plan.dimensions or plan.operation == "disclosure_credit_facility"
+        if specialized:
             from src.runtime.dimensional_facts import resolve_dimensional_metric_question
+            from src.runtime.narrative_qa import answer_narrative_question
+            from src.runtime.question_coverage import combine_question_parts
 
-            first_issuer = next(iter(resolved_by_ticker.values()))
-            return resolve_dimensional_metric_question(
-                self,
-                question=question,
-                plan=plan,
-                issuer=first_issuer,
-                cutoff=cutoff,
-                out_lang=out_lang,
-                started_perf=started,
-                emit=_emit,
-            )
+            parts = []
+            for entity in plan.entities:
+                issuer = resolved_by_ticker.get(entity)
+                for period in plan.periods or (LiveSecPeriodSpec(mode="latest"),):
+                    for intent in (*((plan.topic,) if plan.topic else ()), *plan.metrics):
+                        label = f"{entity} · {period.fiscal_period or period.mode} · {intent}"
+                        selected = tuple(c for c in plan.required_cells if c.issuer_query == entity and c.period == period and c.metric_id == intent)
+                        sub = replace(plan, entities=(entity,), periods=(period,), required_cells=selected,
+                                      unresolved_entities=(), metrics=() if intent == plan.topic else (intent,),
+                                      topic=plan.topic if intent == plan.topic else None)
+                        args = dict(question=question, issuer=issuer, cutoff=cutoff, out_lang=out_lang,
+                                    started_perf=started, emit=_emit)
+                        if issuer is None:
+                            result = withheld("issuer_not_resolved", f"Unresolved issuer {entity}.", f"Chưa xác định doanh nghiệp {entity}.")
+                        elif plan.operation == "disclosure_credit_facility":
+                            result = self._answer_credit_facility_question(
+                                question=question, issuer=issuer, cutoff=cutoff, event_date=_extract_event_date(question),
+                                out_lang=out_lang, started=started, emit=_emit, plan_dict=sub.to_canonical_dict(),
+                            )
+                        elif plan.aggregation or plan.accounting_basis != "GAAP" or plan.definition_basis != "standardized":
+                            result = withheld("unsupported_scoped_definition", "Requested definition unavailable.", "Chưa xác minh được định nghĩa yêu cầu.")
+                        elif intent == plan.topic:
+                            if plan.dimensions:
+                                result = withheld("narrative_dimension_unverified", "Unverified disclosure scope.", "Chưa xác minh được phạm vi thuyết minh.")
+                            else:
+                                result = answer_narrative_question(self, plan=sub, **args)
+                        elif plan.dimensions:
+                            result = resolve_dimensional_metric_question(self, plan=sub, **args)
+                        else:
+                            result = self._execute_metric_plan(question=question, plan=sub, resolved_by_ticker={entity: issuer},
+                                                               cutoff=cutoff, out_lang=out_lang, started=started, emit=_emit)
+                        parts.append((label, result))
+            if parts:
+                return self._attach_chart(combine_question_parts(plan, parts, language=out_lang), out_lang)
+            return withheld("metric_not_recognized", "Requested measure unavailable.", "Chưa xác định được chỉ tiêu.")
+
+        if plan.definition_basis == "issuer_defined":
+            return self._answer_issuer_fcf(question, plan, resolved_by_ticker, cutoff, out_lang, started)
+
+        if plan.aggregation == "mean_of_ratios" and (len(plan.periods) < 2 or
+                any(p.mode != "explicit" or p.year_to_date for p in plan.periods)
+                or len({bool(p.quarter) for p in plan.periods}) > 1):
+            return withheld("mean_periods_required", "Specify the fiscal years or quarters to average.",
+                            "Cần xác định các năm hoặc quý tài chính để tính trung bình.")
 
         if plan.window_quarters > 1 and "ttm_free_cash_flow" not in plan.metrics:
             return self._abstain_result(
@@ -1237,7 +1264,7 @@ class LiveSecService:
 
         # 2. Periodic financial metrics (single or multi-issuer, explicit period or latest)
         if plan.required_cells:
-            return self._execute_metric_plan(
+            result = self._execute_metric_plan(
                 question=question,
                 plan=plan,
                 resolved_by_ticker=resolved_by_ticker,
@@ -1246,6 +1273,8 @@ class LiveSecService:
                 started=started,
                 emit=_emit,
             )
+
+            return self._attach_chart(result, out_lang)
 
         return self._abstain_result(
             question=question,
@@ -1259,6 +1288,54 @@ class LiveSecService:
             out_lang=out_lang,
             plan=plan.to_canonical_dict(),
         )
+
+    def _answer_issuer_fcf(self, question, plan, issuers, cutoff, language, started):
+        from src.runtime.issuer_fcf import find_issuer_fcf
+        from src.runtime.question_coverage import combine_question_parts
+
+        parts = []
+        for cp in plan.required_cells:
+            issuer = issuers.get(cp.ticker)
+            match = None
+            if issuer and cp.metric_id == "free_cash_flow" and plan.aggregation is None:
+                one = replace(plan, required_cells=(cp,), entities=(cp.issuer_query,), periods=(cp.period,))
+                standard = self._execute_metric_plan(question=question, plan=one, resolved_by_ticker={issuer.ticker: issuer},
+                                                     cutoff=cutoff, out_lang=language, started=started, emit=lambda _: None)
+                if standard["status"] == "VERIFIED":
+                    match = find_issuer_fcf(self, issuer, cp.period, standard["cells"][0], cutoff, plan.reporting_basis)
+            if match:
+                cell, sources = match
+                label = "Dòng tiền tự do theo định nghĩa của doanh nghiệp" if language == "vi" else "Issuer-defined free cash flow"
+                answer = f"{issuer.ticker} · {cp.period.fiscal_period} · {label} = {cell['display_value']} [1][2][3]"
+                part = {"status": "VERIFIED", "cells": [cell], "sources": sources, "answer": answer,
+                        "knowledge_as_of": plan.knowledge_as_of, "route": "issuer_fcf", "source_mode": "live_sec",
+                        "verification": {"disposition": "VERIFIED", "reason_codes": ["issuer_reconciliation_verified"]}}
+            else:
+                part = self._abstain_result(
+                    question=question, status="ABSTAIN", cutoff=cutoff, freshness_outcome="issuer_reconciliation_required",
+                    reason_codes=("issuer_reconciliation_required",), message_en="No verified issuer reconciliation for this period.",
+                    message_vi="Chưa xác minh được bảng đối soát của doanh nghiệp cho kỳ này.",
+                    elapsed_ms=int((time.perf_counter() - started) * 1000), out_lang=language, plan=plan.to_canonical_dict())
+            parts.append((f"{cp.issuer_query} · {cp.period.fiscal_period}", part))
+        return self._attach_chart(combine_question_parts(plan, parts, language=language), language)
+
+    @staticmethod
+    def _attach_chart(result: dict[str, Any], language: str) -> dict[str, Any]:
+        cells = result.get("cells") or []
+        if cells:
+            from src.runtime.chart_spec import build_declarative_chart_spec
+
+            v_count = sum(c.get("status") == "verified" for c in cells)
+            req_count = len(cells)
+            cov = result.setdefault("request_coverage", {"verified": v_count, "requested": req_count})
+            result.setdefault("verified_cells", int(cov["verified"]))
+            result.setdefault("requested_cells", int(cov["requested"]))
+            result.setdefault(
+                "status_label",
+                f"{result.get('status', 'ABSTAIN')} · {cov['verified']}/{cov['requested']} cells",
+            )
+            result["chart_spec"] = build_declarative_chart_spec(result, language=language)
+        return result
 
     def _resolve_single_metric_operand(
         self,
@@ -1516,6 +1593,29 @@ class LiveSecService:
                 calc_tree=node,
             )
 
+        if metric_id == "ttm_free_cash_flow":
+            from src.runtime.concept_discovery import build_four_quarter_rolling_sum_cell, trailing_quarters
+            from src.runtime.peer_grid import _discover_quarter_slots
+
+            quarter, year = pspec.quarter, pspec.year
+            if pspec.mode == "latest":
+                slots = _discover_quarter_slots(periodic_filings, resolver, cutoff=cutoff, history_quarters=4)
+                if slots:
+                    quarter, year, _ = slots[-1]
+            if not quarter or not year or pspec.year_to_date:
+                return ResolvedCell(cell_id=cell_plan.cell_id, issuer_query=issuer.ticker, cik=cell_plan.cik,
+                                    ticker=issuer.ticker, company=issuer.title, metric_id=metric_id,
+                                    fiscal_period=pspec.fiscal_period, status="missing", reason="multi_quarter_window_required")
+            terms = []
+            for q, fy in trailing_quarters(quarter, year):
+                spec = LiveSecPeriodSpec(mode="explicit", quarter=q, year=fy, fiscal_period=f"{q} FY{fy}")
+                term = evaluate_derived_metric(metric_id="free_cash_flow", cell_id=f"{cell_plan.cell_id}_{q}",
+                    issuer_query=issuer.ticker, cik=cell_plan.cik, ticker=issuer.ticker, company=issuer.title,
+                    requested_period=spec.fiscal_period,
+                    resolve_operand=lambda metric, prior, spec=spec: _build_base_cell(metric, spec, f"{q}_{metric}"))
+                terms.append(term)
+            return build_four_quarter_rolling_sum_cell(terms, metric_id=metric_id, cell_id=cell_plan.cell_id)
+
         if metric_id not in DERIVED_METRICS:
             return _build_base_cell(metric_id, pspec, cell_plan.cell_id)
 
@@ -1710,6 +1810,15 @@ class LiveSecService:
                     plan=plan.to_canonical_dict(),
                 )
             resolved_cells.append(cell)
+
+        if plan.aggregation == "mean_of_ratios":
+            from src.runtime.concept_discovery import build_mean_ratio_cell
+
+            resolved_cells = [
+                build_mean_ratio_cell([c for c in resolved_cells if c.issuer_query == entity],
+                                      metric_id=plan.metrics[0], cell_id=f"mean_{idx}")
+                for idx, entity in enumerate(plan.entities, 1)
+            ]
 
         checked_at = max(checked_at_values) if checked_at_values else datetime.now(UTC).isoformat()
 

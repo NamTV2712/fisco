@@ -275,7 +275,7 @@ _FOUR_QUARTER_WINDOW_RE = re.compile(
 )
 
 _MEAN_AGG_RE = re.compile(
-    r"\b(?:mean|average|avg)\s+(?:annual|quarterly|operating|gross)?\s*(?:margin|revenue|fcf|free\s+cash\s+flow)\b|"
+    r"\b(?:mean|average|avg)\s+(?:(?:annual|quarterly|operating|gross|profit)\s+)*(?:margin|revenue|fcf|free\s+cash\s+flow)\b|"
     r"trung\s+bình\s+(?:biên|doanh\s+thu)",
     re.I,
 )
@@ -293,11 +293,59 @@ _NON_GAAP_BASIS_RE = re.compile(
 
 
 def extract_scope_from_question(question: str) -> tuple[str, str | None]:
-    """Return canonical (scope, scope_label); defaults to ('consolidated', None)."""
-    for scope, label, pat in _SCOPE_PATTERNS:
-        if pat.search(question):
-            return scope, label
-    return "consolidated", None
+    scopes = extract_requested_scopes(question)
+    return scopes[0] if scopes else ("consolidated", None)
+
+
+_SCOPE_LABELS = {
+    "geography": {
+        "Greater China": ("greater china", "trung quốc"), "Japan": ("japan", "nhật bản"),
+        "Europe": ("europe", "châu âu"), "Americas": ("americas", "châu mỹ"),
+        "Rest of Asia Pacific": ("rest of asia pacific", "phần còn lại của châu á thái bình dương"),
+    },
+    "product_category": {
+        "Services": ("services", "dịch vụ"), "Products": ("products", "sản phẩm"),
+        "iPhone": ("iphone",), "Mac": ("mac",), "iPad": ("ipad",),
+    },
+    "segment": {"AWS": ("aws", "amazon web services")},
+}
+
+
+def extract_requested_scopes(question: str) -> tuple[tuple[str, str], ...]:
+    """Retain every requested member. Unknown named regions must still bind a filing dimension."""
+    found = {(kind, label) for kind, label, pat in _SCOPE_PATTERNS if pat.search(question)}
+    for kind, labels in _SCOPE_LABELS.items():
+        for label, aliases in labels.items():
+            if any(re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", question, re.I) for alias in aliases):
+                if label != "Services" or not re.search(r"amazon web services", question, re.I):
+                    found.add((kind, label))
+    for m in re.finditer(
+        r"\b(?i:in|tại|ở|region of|region named|segment named)\s+([A-ZÀ-Ỹ][\w'-]*(?:\s+[A-ZÀ-Ỹ][\w'-]*){0,3})", question,
+    ):
+        label = re.split(r"\s+(?:Q[1-4]|FY\d|USD|EUR)", m[1])[0].strip()
+        if (not label or re.match(r"^(?:Q[1-4]|FY\s*\d|CIK|SEC|GAAP|USD|EUR|GBP|JPY)\b", label, re.I)
+                or re.match(r"^(?:Q[1-4]|FY)\d*", label)
+                or normalize_currency(label) or label.casefold() in {"english", "vietnamese"}):
+            continue
+        if not any(label.casefold() in {a.casefold() for a in aliases}
+                   for labels in _SCOPE_LABELS.values() for aliases in labels.values()):
+            found.add(("geography", label))
+    return tuple(sorted(found))
+
+
+def requested_aggregation(question: str, metrics: tuple[str, ...]) -> str | None:
+    if _MEAN_AGG_RE.search(question) or re.search(r"biên.{0,30}trung bình", question, re.I):
+        return "mean_of_ratios" if len(metrics) == 1 and metrics[0] in {"operating_margin", "gross_margin"} else "unsupported_mean"
+    if extract_window_quarters(question) == 4 and metrics == ("free_cash_flow",):
+        return "rolling_4q_sum"
+    return None
+
+
+def independent_narrative_metrics(question: str) -> tuple[str, ...]:
+    """A topic can mention revenue without requesting a number. Preserve separately requested clauses."""
+    clauses = re.split(r"\s+(?:and|và)\s+(?=(?:what|how|give|report|compare|doanh thu|cho biết|nêu|.*?nói gì))|[;?]", question, flags=re.I)
+    return tuple(sorted({m for clause in clauses if not extract_narrative_topic(clause)
+                         for m in extract_metrics_from_question(clause)}))
 
 
 def extract_narrative_topic(question: str) -> str | None:
@@ -343,7 +391,7 @@ def assess_question_accounting(
         unaccounted.append(f"multi_quarter_window:{window_quarters}")
     if accounting_basis != "GAAP":
         unaccounted.append(f"accounting_basis:{accounting_basis}")
-    if _MEAN_AGG_RE.search(question):
+    if requested_aggregation(question, metrics) == "unsupported_mean":
         unaccounted.append("mean_aggregation_requested")
     if _COMPOUND_RATIO_RE.search(question) and not any(
         m in {"rd_to_revenue", "operating_margin", "gross_margin", "quick_ratio", "current_ratio"}
@@ -480,11 +528,15 @@ class LiveSecPlan:
     unresolved_entities: tuple[str, ...] = ()
     scope: str = "consolidated"  # "consolidated" | "product_category" | "segment" | "geography"
     scope_label: str | None = None
+    requested_form: str | None = None
     topic: str | None = None
     window_quarters: int = 1
     accounting_basis: str = "GAAP"  # "GAAP" | "Non-GAAP"
     question_fully_accounted: bool = True
     unaccounted_clauses: tuple[str, ...] = ()
+    dimensions: tuple[tuple[str, str], ...] = ()
+    aggregation: str | None = None
+    definition_basis: str = "standardized"
 
     def to_canonical_dict(self) -> dict[str, Any]:
         """Language-independent canonical plan dictionary (EN and VI paraphrases produce identical output)."""
@@ -505,10 +557,18 @@ class LiveSecPlan:
         if self.scope != "consolidated" or self.scope_label is not None:
             out["scope"] = self.scope
             out["scope_label"] = self.scope_label
+        if self.requested_form:
+            out["requested_form"] = self.requested_form
         if self.topic is not None:
             out["topic"] = self.topic
         if self.window_quarters != 1:
             out["window_quarters"] = self.window_quarters
+        if self.dimensions:
+            out["dimensions"] = [list(pair) for pair in self.dimensions]
+        if self.aggregation:
+            out["aggregation"] = self.aggregation
+        if self.definition_basis != "standardized":
+            out["definition_basis"] = self.definition_basis
         if self.accounting_basis != "GAAP":
             out["accounting_basis"] = self.accounting_basis
         if not self.question_fully_accounted or self.unaccounted_clauses:
@@ -559,6 +619,16 @@ def extract_periods_from_question(question: str) -> tuple[LiveSecPeriodSpec, ...
                 )
             )
 
+    shared_year = re.compile(r"\b(?:Q|quý\s*)([1-4])\s*(?:and|và|&)\s*(?:Q|quý\s*)([1-4])\s*(?:FY\s*|năm\s*)?((?:19|20)\d{2})\b", re.I)
+    for m in shared_year.finditer(masked):
+        for quarter in m.group(1, 2):
+            _add(f"Q{quarter}", int(m[3]), False)
+    masked = shared_year.sub(" ", masked)
+    annual_range = re.compile(r"\bFY\s*(\d{4})\s*(?:[-–—]|to|through|đến)\s*(?:FY\s*)?(\d{4})\b", re.I)
+    for m in annual_range.finditer(masked):
+        if 0 <= int(m[2]) - int(m[1]) < 20:
+            for year in range(int(m[1]), int(m[2]) + 1):
+                _add(None, year, False)
     for m in _QUARTER_FY_EN_RE.finditer(masked):
         _add(f"Q{m.group(1)}", int(m.group(3)), bool(m.group(2)))
     masked = _QUARTER_FY_EN_RE.sub(" ", masked)

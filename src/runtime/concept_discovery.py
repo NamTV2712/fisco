@@ -24,6 +24,11 @@ _CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _FQ_RE = re.compile(r"^\s*Q([1-4])\s+FY(\d{4})\s*$", re.I)
 
 
+def trailing_quarters(quarter: str, year: int) -> list[tuple[str, int]]:
+    end = year * 4 + int(quarter[1]) - 1
+    return [(f"Q{slot % 4 + 1}", slot // 4) for slot in range(end - 3, end + 1)]
+
+
 def _next_fq(label: str | None) -> str | None:
     if not label:
         return None
@@ -68,6 +73,8 @@ def build_four_quarter_rolling_sum_cell(
         fiscal_period=f"TTM {last.fiscal_period}" if last.fiscal_period else None,
     )
 
+    if len({(c.cik, c.metric_id, c.accounting_basis, c.formula_variant) for c in quarter_cells_oldest_to_newest}) != 1:
+        return ResolvedCell(**base_meta, status="incomparable", reason="incompatible_quarter_operands")
     if len(quarter_cells_oldest_to_newest) != 4:
         return ResolvedCell(**base_meta, status="missing", reason="four_consecutive_quarters_required")
 
@@ -76,7 +83,7 @@ def build_four_quarter_rolling_sum_cell(
             return ResolvedCell(**base_meta, status="incomparable", reason="cannot_sum_instant_balance_sheet_metric")
         if c.status != "verified" or c.value is None or c.calc_tree is None:
             return ResolvedCell(**base_meta, status="missing", reason=c.reason or "missing_quarter_operand")
-        if c.duration_days is not None and not (70 <= c.duration_days <= 110):
+        if c.duration_days is None or not (70 <= c.duration_days <= 110):
             return ResolvedCell(**base_meta, status="incomparable", reason="non_standalone_quarter_operand")
 
     units = {c.unit for c in quarter_cells_oldest_to_newest}
@@ -95,7 +102,8 @@ def build_four_quarter_rolling_sum_cell(
             return ResolvedCell(**base_meta, status="incomparable", reason="non_consecutive_quarters")
         d_prev = _parse_iso(prev_c.period_end)
         d_cur = _parse_iso(cur_c.period_end)
-        if d_prev and d_cur and not (60 <= (d_cur - d_prev).days <= 120):
+        start = _parse_iso(cur_c.period_start)
+        if not d_prev or not d_cur or (start and (start - d_prev).days != 1) or not (70 <= (d_cur - d_prev).days <= 110) or (not start and (d_cur - d_prev).days != cur_c.duration_days):
             return ResolvedCell(**base_meta, status="incomparable", reason="non_consecutive_quarter_dates")
 
     unit = last.unit or "USD"
@@ -201,6 +209,7 @@ def discover_issuer_concepts(
     query: str,
     *,
     top_k: int = 5,
+    cutoff: date | None = None,
 ) -> dict[str, Any]:
     """Search the issuer's actual reported Company Facts concepts, labels, and descriptions.
 
@@ -252,6 +261,8 @@ def discover_issuer_concepts(
                 if not isinstance(obs_list, list):
                     continue
                 for o in obs_list:
+                    if cutoff and (not o.get("filed") or o["filed"] > cutoff.isoformat()):
+                        continue
                     total_obs += 1
                     if o.get("start"):
                         has_start += 1

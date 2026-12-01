@@ -77,8 +77,8 @@ FORMULA_REGISTRY: dict[str, tuple[FormulaDefinition, ...]] = {
             formula_version="fcf_ocf_minus_capex_v1",
             formula_variant="ocf_minus_capex",
             output_unit="base_currency",
-            description_en="Operating Cash Flow - Capital Expenditures",
-            description_vi="Dòng tiền hoạt động - Chi tiêu vốn (CapEx)",
+            description_en="Standardized free cash flow = operating cash flow minus capital expenditures",
+            description_vi="Dòng tiền tự do chuẩn hóa = dòng tiền hoạt động trừ chi tiêu vốn (CapEx)",
         ),
     ),
     "quick_ratio": (

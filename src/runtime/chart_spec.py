@@ -157,10 +157,17 @@ def _build_why_this_number(
     defs = FORMULA_REGISTRY.get(metric_id) or ()
     matched_def = next(
         (d for d in defs if variant_used and d.formula_variant == variant_used),
-        defs[0] if defs else None,
+        None if variant_used else (defs[0] if defs else None),
     )
     def_en = describe_formula(metric_id, formula_variant=variant_used, language="en")
     def_vi = describe_formula(metric_id, formula_variant=variant_used, language="vi")
+    if cell.get("definition_basis") == "issuer_defined":
+        def_en = "Issuer-defined free cash flow: operating cash flow plus lease adjustment minus capital investment"
+        def_vi = "Dòng tiền tự do theo doanh nghiệp: dòng tiền hoạt động cộng điều chỉnh thuê và trừ đầu tư vốn"
+    elif cell.get("derivation_method") == "mean_of_ratios":
+        def_en, def_vi = "Arithmetic mean of the period ratios", "Trung bình cộng tỷ suất từng kỳ"
+    elif cell.get("derivation_method") == "rolling_4q_sum":
+        def_en, def_vi = "Sum of four consecutive fiscal quarters", "Tổng bốn quý tài chính liên tiếp"
     rev_info = cell.get("revision_info") or {}
     rev_kind = str(rev_info.get("revision_kind") or "ORIGINAL")
     is_revised = rev_kind.upper() not in {"ORIGINAL", ""}
@@ -186,7 +193,8 @@ def _build_why_this_number(
         "derivation_method": cell.get("derivation_method"),
         "formula_version": cell.get("formula_version") or (matched_def.formula_version if matched_def else None),
         "formula_variant": variant_used or (matched_def.formula_variant if matched_def else None),
-        "formula_expression": matched_def.description_en if matched_def else None,
+        "formula_expression": cell.get("formula_expression") or (matched_def.description_en if matched_def else None),
+        "definition_basis": cell.get("definition_basis") or ("standardized" if defs else None),
         "definition_en": def_en,
         "definition_vi": def_vi,
         "calc_tree": cell.get("calc_tree"),

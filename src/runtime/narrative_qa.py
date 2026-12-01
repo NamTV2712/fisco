@@ -205,7 +205,6 @@ def verify_narrative_claims(
         uid = str(raw.get("unit_id") or "").strip()
         span = str(raw.get("quoted_span_en") or raw.get("quoted_span") or "").strip()
         summary_en = str(raw.get("summary_en") or span).strip()
-        summary_vi = str(raw.get("summary_vi") or "").strip()
         claimed_kind = str(raw.get("clause_kind") or "").strip()
 
         unit = units_by_id.get(uid)
@@ -221,14 +220,14 @@ def verify_narrative_claims(
 
         norm_span = _normalize_ws(span)
         norm_unit = _normalize_ws(unit.text)
-        if not norm_span or norm_span.casefold() not in norm_unit.casefold():
+        if not norm_span or norm_span not in norm_unit:
             rejected.append({"unit_id": uid, "reason": "span_not_verbatim_in_unit"})
             continue
 
         # Verify every numeric figure mentioned in summary_en appears verbatim in the English span!
         span_nums = {m.group(0).casefold().strip() for m in _NUMBER_RE.finditer(norm_span)}
         sum_nums = {m.group(0).casefold().strip() for m in _NUMBER_RE.finditer(summary_en)}
-        ungrounded_nums = [n for n in sum_nums if n and n not in span_nums and not any(n in sn for sn in span_nums)]
+        ungrounded_nums = [n for n in sum_nums if n and n not in span_nums]
         if ungrounded_nums:
             rejected.append({"unit_id": uid, "reason": "ungrounded_figure_in_narrative_claim", "figures": ungrounded_nums})
             continue
@@ -236,7 +235,7 @@ def verify_narrative_claims(
         # Verify negation consistency when summary is distinct from raw span
         span_neg = bool(_NEGATION_RE.search(norm_span))
         sum_neg = bool(_NEGATION_RE.search(summary_en))
-        if summary_en != norm_span and span_neg != sum_neg and raw.get("enforce_negation_parity"):
+        if summary_en != norm_span and span_neg != sum_neg:
             rejected.append({"unit_id": uid, "reason": "negation_polarity_mismatch"})
             continue
 
@@ -256,8 +255,8 @@ def verify_narrative_claims(
                 "locator": unit.locator_label(),
                 "clause_kind": actual_kind,
                 "quoted_span_en": norm_span,
-                "summary_en": summary_en,
-                "summary_vi": summary_vi or None,
+                "summary_en": norm_span,
+                "summary_vi": None,
                 "official_url": unit.official_url,
                 "content_sha256": unit.content_sha256,
             }
@@ -275,6 +274,12 @@ def _select_target_filings_for_narrative(
 ) -> list[FilingMetadata]:
     """Select the exact target filing(s) matching the requested fiscal period using Company Facts slots."""
     ordered = sorted(periodic_filings, key=lambda f: (f.filing_date, f.report_date), reverse=True)
+    if cutoff:
+        ordered = [f for f in ordered if f.filing_date <= cutoff.isoformat()]
+    if plan.requested_form:
+        ordered = [f for f in ordered if f.form_type == plan.requested_form or f.form_type.removesuffix("/A") == plan.requested_form]
+    if plan.reporting_basis == "as_originally_reported":
+        ordered = [f for f in ordered if not f.form_type.endswith("/A")]
     if not ordered:
         return []
     explicit_specs = [p for p in plan.periods if p.mode == "explicit" and p.year]
@@ -304,27 +309,12 @@ def _select_target_filings_for_narrative(
                         if f.report_date == matched_end and f.form_type.removesuffix("/A") == want_form
                     ]
                     if exact:
-                        exact.sort(key=lambda f: (0 if not f.form_type.endswith("/A") else 1, f.filing_date), reverse=False)
                         return exact[:1]
             except Exception:
                 pass
 
-        matching = [
-            f for f in ordered
-            if f.form_type.removesuffix("/A") == want_form
-            and f.report_date
-            and int(f.report_date[:4]) == int(target.year)
-        ]
-        if not matching:
-            matching = [
-                f for f in ordered
-                if f.form_type.removesuffix("/A") == want_form
-                and f.report_date
-                and abs(int(f.report_date[:4]) - int(target.year)) <= 1
-            ]
-        if matching:
-            return matching[:2]
-    return ordered[:2]
+        return []
+    return ordered[:1]
 
 
 def _render_vietnamese_clause_note(claim: dict[str, Any], topic: str | None) -> str:
@@ -542,7 +532,7 @@ def answer_narrative_question(
         )
 
     # Check if the question asked about revenue/financial impact and whether any dollar/percent impact was quantified
-    any_quantified = any(bool(_NUMBER_RE.search(c["quoted_span_en"])) for c in dedup_claims)
+    any_quantified = any(re.search(r"(?:USD\s*|\$)\s*[\d,]+", c["quoted_span_en"], re.I) for c in dedup_claims)
     unanswered_note_en: str | None = None
     unanswered_note_vi: str | None = None
     if plan.topic == "tariff_risk" and not any_quantified:

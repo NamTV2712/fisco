@@ -15,16 +15,16 @@ import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from lxml import etree
 
 from src.ingestion.company_facts import CompanyFactsResolver, METRIC_CONCEPTS, normalize_cik
-from src.ingestion.sec_client import FilingMetadata, IssuerMatch
+from src.ingestion.sec_client import EdgarClientError, FilingMetadata, IssuerMatch
 from src.ingestion.sec_corpus import discover_filings
-from src.runtime.calc_tree import LeafNode, canonicalize_dimensions, operand_key_for
+from src.runtime.calc_tree import LeafNode, SubtractNode, evaluate_calc_tree, canonicalize_dimensions, operand_key_for
 from src.runtime.live_sec_planner import LiveSecPlan, compute_evidence_fingerprint
 from src.runtime.sec_fact_engine import compute_duration_days, format_kpi_value
 
@@ -34,10 +34,14 @@ _SCOPE_MEMBER_HINTS: dict[str, tuple[str, ...]] = {
     "services": ("servicemember", "servicesmember", "servicessegmentmember"),
     "products": ("productmember", "productsmember", "productssegmentmember"),
     "iphone": ("iphonemember",),
+    "mac": ("macmember",),
+    "ipad": ("ipadmember",),
     "aws": ("awsmember", "amazonwebservicesmember", "awssegmentmember"),
-    "greater china": ("greaterchinasegmentmember", "greaterchinamember", "chinamember"),
+    "greater china": ("greaterchinasegmentmember", "greaterchinamember"),
+    "japan": ("japansegmentmember", "japanmember"),
     "americas": ("americassegmentmember", "americasmember"),
     "europe": ("europesegmentmember", "europemember"),
+    "rest of asia pacific": ("restofasiapacificsegmentmember", "restofasiapacificmember"),
 }
 
 _SCOPE_AXIS_PREFERENCE: dict[str, tuple[str, ...]] = {
@@ -141,18 +145,15 @@ def extract_dimensional_ixbrl_facts(
                     mem = (sub.text or "").strip()
                     if ax and mem:
                         dims.append((ax, mem))
-            contexts[cid] = (start, end, canonicalize_dimensions(dims))
+            if not any(str(sub.tag).lower().endswith("typedmember") for sub in el.iter()):
+                contexts[cid] = (start, end, canonicalize_dimensions(dims))
         elif low.endswith(":unit") or low == "unit":
             uid = el.get("id")
             if not uid:
                 continue
-            for sub in el.iter():
-                st = sub.tag.lower() if isinstance(sub.tag, str) else ""
-                if st.endswith(":measure") or st == "measure":
-                    txt = (sub.text or "").strip()
-                    if txt:
-                        units[uid] = txt.split(":")[-1].upper()
-                        break
+            measures = [(sub.text or "").strip() for sub in el.iter() if str(sub.tag).lower().split(":")[-1] == "measure"]
+            if len(measures) == 1 and measures[0]:
+                units[uid] = measures[0].split(":")[-1].upper()
         elif low.endswith(":nonfraction") or low == "nonfraction":
             non_fractions.append(el)
 
@@ -171,12 +172,16 @@ def extract_dimensional_ixbrl_facts(
         try:
             scale_int = int(nf.get("scale") or "0")
         except ValueError:
-            scale_int = 0
+            continue
+        if not -30 <= scale_int <= 30:
+            continue
         val = _parse_scaled_number(raw_txt, scale=scale_int, sign=nf.get("sign"))
         if val is None:
             continue
         uid = nf.get("unitref") or nf.get("unitRef") or ""
-        unit = units.get(uid, "USD")
+        unit = units.get(uid)
+        if not unit:
+            continue
         dur = compute_duration_days(start, end)
         out.append(
             DimensionalFact(
@@ -194,28 +199,27 @@ def extract_dimensional_ixbrl_facts(
                 form=form,
                 filing_date=filing_date,
                 report_date=report_date,
-                official_url=official_url,
+                official_url=(official_url + "#" + nf.get("id")) if nf.get("id") else official_url,
                 content_sha256=content_sha256,
             )
         )
     return out
 
 
-def _matches_scope_label(fact: DimensionalFact, *, scope: str, scope_label: str | None) -> bool:
-    if not scope_label:
+def _matches_dimensions(fact: DimensionalFact, requested: tuple[tuple[str, str], ...]) -> bool:
+    if not requested or len(fact.dimensions) != len(requested):
         return False
-    low_label = scope_label.strip().casefold()
-    hints = _SCOPE_MEMBER_HINTS.get(low_label, (re.sub(r"[^a-z0-9]", "", low_label),))
-    # Require a single-axis match (avoid multi-dimensional intersections like Services x Greater China!)
-    if len(fact.dimensions) != 1:
-        return False
-    axis, member = fact.dimensions[0]
-    member_local = member.split(":")[-1].casefold()
-    axis_local = axis.split(":")[-1].casefold()
-    preferred_axes = _SCOPE_AXIS_PREFERENCE.get(scope, ())
-    if preferred_axes and not any(pa in axis_local for pa in preferred_axes):
-        return False
-    return any(h == member_local or h in member_local for h in hints)
+    unmatched = set(fact.dimensions)
+    for scope, label in requested:
+        stem = re.sub(r"[^a-z0-9]", "", label.casefold())
+        members = _SCOPE_MEMBER_HINTS.get(label.casefold(), (stem + "member", stem + "segmentmember"))
+        matches = {(axis, member) for axis, member in unmatched
+                   if axis.split(":")[-1].casefold() in _SCOPE_AXIS_PREFERENCE.get(scope, ())
+                   and member.split(":")[-1].casefold() in members}
+        if len(matches) != 1:
+            return False
+        unmatched -= matches
+    return not unmatched
 
 
 def verify_nongaap_reconciliation(
@@ -226,7 +230,7 @@ def verify_nongaap_reconciliation(
     nongaap_metric_label: str,
     nongaap_value: Decimal | None,
     reconciliation_adjustments: Sequence[tuple[str, Decimal]],
-    tolerance: Decimal = Decimal("1000000"),
+    tolerance: Decimal = Decimal(0),
 ) -> dict[str, Any]:
     """Enforce SEC Non-GAAP disclosure rules: issuer definition + comparable GAAP measure + exact reconciliation."""
     reasons: list[str] = []
@@ -241,7 +245,11 @@ def verify_nongaap_reconciliation(
 
     reconciled_total: Decimal | None = None
     residual: Decimal | None = None
-    if gaap_value is not None and nongaap_value is not None and reconciliation_adjustments:
+    amounts = [v for v in (gaap_value, nongaap_value, tolerance) if v is not None]
+    amounts.extend(amt for _, amt in reconciliation_adjustments)
+    if not all(v.is_finite() for v in amounts) or tolerance < 0:
+        reasons.append("invalid_reconciliation_amount")
+    elif gaap_value is not None and nongaap_value is not None and reconciliation_adjustments:
         adj_sum = sum((amt for _, amt in reconciliation_adjustments), Decimal(0))
         reconciled_total = gaap_value + adj_sum
         residual = nongaap_value - reconciled_total
@@ -324,22 +332,22 @@ def resolve_dimensional_metric_question(
     if target_year is not None:
         want_q = target_quarter or "Q4"
         target_end = next((end_iso for q, fy, end_iso in slots if q == want_q and fy == int(target_year)), None)
-    elif slots:
+    elif slots and any(p.mode == "latest" for p in plan.periods):
         q_last, fy_last, target_end = slots[-1]
         target_quarter = q_last
         target_year = fy_last
         target_period_label = f"{q_last} FY{fy_last}"
 
-    target_filing: FilingMetadata | None = None
-    if target_end is not None:
-        want_form = "10-K" if target_quarter in {None, "Q4"} else "10-Q"
-        cands = [
-            f for f in periodic_filings
-            if f.report_date == target_end and f.form_type.removesuffix("/A") == want_form
-        ]
-        if cands:
-            cands.sort(key=lambda f: (0 if not f.form_type.endswith("/A") else 1, f.filing_date))
-            target_filing = cands[0]
+    def filing_for(end: str | None, form: str) -> FilingMetadata | None:
+        matches = [f for f in periodic_filings if end and f.report_date == end and f.form_type.removesuffix("/A") == form]
+        if plan.reporting_basis == "as_originally_reported":
+            matches = [f for f in matches if not f.form_type.endswith("/A")]
+        return max(matches, key=lambda f: (f.filing_date, f.accession_number), default=None)
+
+    want_form = "10-K" if target_quarter in {None, "Q4"} else "10-Q"
+    target_filing = filing_for(target_end, want_form)
+    if plan.requested_form and target_filing and plan.requested_form not in {want_form, target_filing.form_type}:
+        target_filing = None
 
     if target_filing is None or target_end is None:
         return service._abstain_result(
@@ -355,62 +363,98 @@ def resolve_dimensional_metric_question(
             plan=plan.to_canonical_dict(),
         )
 
+    requested = plan.dimensions or ((plan.scope, plan.scope_label or ""),)
+    scope_name = " × ".join(f"{kind}:{label}" for kind, label in requested)
+    scope_label = " × ".join(label for _, label in requested)
+
+    def read_candidates(filing: FilingMetadata, *, ignore_currency: bool = False) -> list[DimensionalFact]:
+        html, record, url = service._acquire_filing_document(filing)
+        facts = extract_dimensional_ixbrl_facts(
+            html, accession=filing.accession_number, form=filing.form_type, filing_date=filing.filing_date,
+            report_date=filing.report_date, official_url=url, content_sha256=record["sha256"],
+        )
+        return [f for f in facts if f.concept.casefold() in allowed_concepts and f.period_end == filing.report_date
+                and _matches_dimensions(f, requested)
+                and (ignore_currency or not plan.requested_currency or f.unit == plan.requested_currency)]
+
+    def unique(candidates: list[DimensionalFact]) -> DimensionalFact | None:
+        identities = {(f.value, f.unit, f.concept, f.period_start, f.dimensions) for f in candidates}
+        return candidates[0] if len(identities) == 1 else None
+
+    def duration(fact: DimensionalFact, lower: int, upper: int) -> bool:
+        return fact.duration_days is not None and lower <= fact.duration_days <= upper
+
+    operands: list[DimensionalFact] = []
+    available_currencies: set[str] = set()
+    matched: list[DimensionalFact] = []
     try:
-        html_bytes, doc_rec, official_url = service._acquire_filing_document(target_filing)
-    except Exception:
+        all_dim_candidates = read_candidates(target_filing, ignore_currency=True)
+        available_currencies = {f.unit for f in all_dim_candidates if f.unit}
+        candidates = (
+            [f for f in all_dim_candidates if f.unit == plan.requested_currency]
+            if plan.requested_currency
+            else all_dim_candidates
+        )
+        lo, hi = (70, 110)
+        if target_quarter is None or (target_quarter == "Q4" and want_ytd):
+            lo, hi = 340, 385
+        elif want_ytd:
+            lo, hi = {"Q1": (70, 110), "Q2": (155, 210), "Q3": (240, 295)}[target_quarter]
+        matched = [f for f in candidates if duration(f, lo, hi)]
+        direct = unique(matched)
+        if direct:
+            operands = [direct]
+        if not matched and target_quarter == "Q4" and not want_ytd:
+            annual = unique([f for f in candidates if duration(f, 340, 385)])
+            prior_end = next((end for q, fy, end in slots if q == "Q3" and fy == target_year), None)
+            prior_filing = filing_for(prior_end, "10-Q")
+            if annual and prior_filing:
+                ytd = unique([f for f in read_candidates(prior_filing) if duration(f, 240, 295)
+                              and f.period_start == annual.period_start and f.concept == annual.concept
+                              and f.unit == annual.unit and f.dimensions == annual.dimensions])
+                if ytd and 70 <= (date.fromisoformat(target_end) - date.fromisoformat(ytd.period_end)).days <= 110:
+                    operands = [annual, ytd]
+    except (EdgarClientError, OSError, ValueError, RuntimeError) as exc:
         return service._abstain_result(
-            question=question,
-            status="ABSTAIN",
-            cutoff=cutoff,
-            freshness_outcome="dimensional_html_unavailable",
-            reason_codes=("filing_document_unavailable",),
-            message_en=f"The official filing HTML for {issuer.ticker} ({target_filing.accession_number}) is unavailable.",
-            message_vi=f"Không thể đọc tệp HTML hồ sơ gốc của {issuer.ticker} ({target_filing.accession_number}).",
-            elapsed_ms=int((time.perf_counter() - started_perf) * 1000),
-            out_lang=out_lang,
-            plan=plan.to_canonical_dict(),
+            question=question, status="UNAVAILABLE", cutoff=cutoff, freshness_outcome="dimensional_html_unavailable",
+            reason_codes=("filing_document_unavailable",), message_en=f"Filing unavailable ({type(exc).__name__}).",
+            message_vi="Chưa đọc được hồ sơ cần thiết.", elapsed_ms=int((time.perf_counter() - started_perf) * 1000),
+            out_lang=out_lang, plan=plan.to_canonical_dict(),
         )
 
-    all_dim_facts = extract_dimensional_ixbrl_facts(
-        html_bytes,
-        accession=target_filing.accession_number,
-        form=target_filing.form_type,
-        filing_date=target_filing.filing_date,
-        report_date=target_filing.report_date or target_end,
-        official_url=official_url,
-        content_sha256=str(doc_rec.get("sha256") or ""),
-    )
-
-    matched: list[DimensionalFact] = []
-    for df in all_dim_facts:
-        if df.concept.casefold() not in allowed_concepts:
-            continue
-        if df.period_end != target_end:
-            continue
-        if not _matches_scope_label(df, scope=plan.scope, scope_label=plan.scope_label):
-            continue
-        # Match standalone quarter vs YTD vs full-year duration strictly!
-        if target_quarter in {"Q1", "Q2", "Q3"} and not want_ytd:
-            if df.duration_days is None or not (70 <= df.duration_days <= 110):
-                continue
-        elif target_quarter is None:
-            if df.duration_days is None or not (340 <= df.duration_days <= 385):
-                continue
-        matched.append(df)
-
-    if not matched:
+    if not operands:
+        if plan.requested_currency and available_currencies and plan.requested_currency not in available_currencies:
+            reported_ccy = ", ".join(sorted(available_currencies))
+            return service._abstain_result(
+                question=question,
+                status="ABSTAIN",
+                cutoff=cutoff,
+                freshness_outcome="currency_mismatch",
+                reason_codes=("currency_mismatch", "requested_currency_unavailable"),
+                message_en=(
+                    f"Requested currency {plan.requested_currency} is unavailable for {issuer.ticker} {scope_label} "
+                    f"{metric_id}; filing {target_filing.accession_number} reports in {reported_ccy}."
+                ),
+                message_vi=(
+                    f"Không có dữ liệu theo đồng tiền {plan.requested_currency} cho {scope_label} ({metric_id}) của "
+                    f"{issuer.ticker}; hồ sơ {target_filing.accession_number} công bố bằng {reported_ccy}."
+                ),
+                elapsed_ms=int((time.perf_counter() - started_perf) * 1000),
+                out_lang=out_lang,
+                plan=plan.to_canonical_dict(),
+            )
         return service._abstain_result(
             question=question,
             status="ABSTAIN",
             cutoff=cutoff,
             freshness_outcome="dimensional_fact_not_disclosed",
-            reason_codes=("scoped_dimension_fact_unavailable",),
+            reason_codes=(("conflicting_dimensional_facts" if matched else "scoped_dimension_fact_unavailable"),),
             message_en=(
-                f"No Inline XBRL fact matching {plan.scope} '{plan.scope_label}' for {metric_id} "
+                f"No Inline XBRL fact matching {scope_name} for {metric_id} "
                 f"was found in {issuer.ticker}'s {target_filing.form_type} ({target_filing.accession_number})."
             ),
             message_vi=(
-                f"Không tìm thấy dữ liệu Inline XBRL cho phạm vi {plan.scope} '{plan.scope_label}' ({metric_id}) "
+                f"Không tìm thấy dữ liệu Inline XBRL cho phạm vi {scope_name} ({metric_id}) "
                 f"trong báo cáo {target_filing.form_type} ({target_filing.accession_number}) của {issuer.ticker}."
             ),
             elapsed_ms=int((time.perf_counter() - started_perf) * 1000),
@@ -418,83 +462,78 @@ def resolve_dimensional_metric_question(
             plan=plan.to_canonical_dict(),
         )
 
-    distinct_vals = {m.value for m in matched}
-    if len(distinct_vals) > 1:
-        return service._abstain_result(
-            question=question,
-            status="ABSTAIN",
-            cutoff=cutoff,
-            freshness_outcome="conflicting_dimensional_facts",
-            reason_codes=("conflicting_dimensional_facts",),
-            message_en=f"Conflicting Inline XBRL values found for {plan.scope_label} {metric_id} in {target_filing.accession_number}.",
-            message_vi=f"Phát hiện giá trị Inline XBRL mâu thuẫn cho {plan.scope_label} ({metric_id}) trong hồ sơ {target_filing.accession_number}.",
-            elapsed_ms=int((time.perf_counter() - started_perf) * 1000),
-            out_lang=out_lang,
-            plan=plan.to_canonical_dict(),
+    leaves = []
+    sources = []
+    for idx, chosen in enumerate(operands, 1):
+        okey = operand_key_for(
+            filing_id=chosen.accession,
+            metric_id=metric_id,
+            period_start=chosen.period_start,
+            period_end=chosen.period_end,
+            dimensions=chosen.dimensions,
+            reporting_scope=scope_name,
+            concept=chosen.concept,
         )
+        leaf = LeafNode(
+            operand_key=okey,
+            metric_id=metric_id,
+            fiscal_period=f"{chosen.period_start}..{chosen.period_end}",
+            period_start=chosen.period_start,
+            period_end=chosen.period_end,
+            reporting_basis=plan.reporting_basis,
+            unit=chosen.unit,
+            value=chosen.value,
+            issuer_id=norm_cik,
+            filing_id=chosen.accession,
+            cik=norm_cik,
+            accession=chosen.accession,
+            accounting_basis=plan.accounting_basis,
+            reporting_scope=scope_name,
+            dimensions=chosen.dimensions,
+            concept=chosen.concept,
+            scale=chosen.scale,
+            locator_type="inline_xbrl_dimensional_fact",
+        )
+        sid = f"dim_src_{idx}"
+        dim_pairs_json = [[ax, mem] for ax, mem in chosen.dimensions]
+        source_dict = {
+            "id": sid,
+            "citation": idx,
+            "company": issuer.title,
+            "ticker": issuer.ticker,
+            "cik": norm_cik,
+            "metric_id": metric_id,
+            "period": f"{chosen.period_start}..{chosen.period_end}",
+            "start": chosen.period_start,
+            "end": chosen.period_end,
+            "normalized_value": str(chosen.value),
+            "raw_value": chosen.raw_text,
+            "unit": chosen.unit,
+            "original_scale": chosen.scale,
+            "accession": chosen.accession,
+            "original_accession": chosen.accession,
+            "form": chosen.form,
+            "filed": chosen.filing_date,
+            "locator_type": "inline_xbrl_dimensional_fact",
+            "section": f"{plan.scope}: {plan.scope_label}",
+            "row_label": chosen.row_label or str(plan.scope_label or ""),
+            "cell_text": chosen.raw_text,
+            "xbrl_concept": chosen.concept,
+            "reporting_scope": scope_name,
+            "dimensions": dim_pairs_json,
+            "operand_key": okey,
+            "url": chosen.official_url,
+            "content_sha256": chosen.content_sha256,
+        }
+        leaves.append(leaf)
+        sources.append(source_dict)
 
-    chosen = matched[0]
-    okey = operand_key_for(
-        filing_id=chosen.accession,
-        metric_id=metric_id,
-        period_start=chosen.period_start,
-        period_end=chosen.period_end,
-        dimensions=chosen.dimensions,
-        reporting_scope=f"{plan.scope}:{plan.scope_label}",
-        concept=chosen.concept,
-    )
-    leaf = LeafNode(
-        operand_key=okey,
-        metric_id=metric_id,
-        fiscal_period=target_period_label or target_end,
-        period_start=chosen.period_start,
-        period_end=chosen.period_end,
-        reporting_basis=plan.reporting_basis,
-        unit=chosen.unit,
-        value=chosen.value,
-        issuer_id=norm_cik,
-        filing_id=chosen.accession,
-        cik=norm_cik,
-        accession=chosen.accession,
-        accounting_basis=plan.accounting_basis,
-        reporting_scope=f"{plan.scope}:{plan.scope_label}",
-        dimensions=chosen.dimensions,
-        concept=chosen.concept,
-        scale=chosen.scale,
-        locator_type="inline_xbrl_dimensional_fact",
-    )
-    disp = format_kpi_value(metric_id, chosen.value, chosen.unit)
-    sid = "dim_src_1"
-    dim_pairs_json = [[ax, mem] for ax, mem in chosen.dimensions]
-    source_dict = {
-        "id": sid,
-        "citation": 1,
-        "company": issuer.title,
-        "ticker": issuer.ticker,
-        "cik": norm_cik,
-        "metric_id": metric_id,
-        "period": target_period_label or target_end,
-        "start": chosen.period_start,
-        "end": chosen.period_end,
-        "normalized_value": str(chosen.value),
-        "raw_value": chosen.raw_text,
-        "unit": chosen.unit,
-        "original_scale": chosen.scale,
-        "accession": chosen.accession,
-        "original_accession": chosen.accession,
-        "form": chosen.form,
-        "filed": chosen.filing_date,
-        "locator_type": "inline_xbrl_dimensional_fact",
-        "section": f"{plan.scope}: {plan.scope_label}",
-        "row_label": chosen.row_label or str(plan.scope_label or ""),
-        "cell_text": chosen.raw_text,
-        "xbrl_concept": chosen.concept,
-        "reporting_scope": f"{plan.scope}:{plan.scope_label}",
-        "dimensions": dim_pairs_json,
-        "operand_key": okey,
-        "url": chosen.official_url,
-        "content_sha256": chosen.content_sha256,
-    }
+    chosen = operands[0]
+    derived = len(leaves) == 2
+    tree = SubtractNode(left=leaves[0], right=leaves[1], unit=chosen.unit) if derived else leaves[0]
+    value = evaluate_calc_tree(tree)
+    start = (date.fromisoformat(operands[1].period_end) + timedelta(days=1)).isoformat() if derived else chosen.period_start
+    disp = format_kpi_value(metric_id, value, chosen.unit)
     cell_dict = {
         "cell_id": "dim_cell_1",
         "issuer_query": issuer.ticker,
@@ -505,23 +544,23 @@ def resolve_dimensional_metric_question(
         "fiscal_period": target_period_label or target_end,
         "status": "verified",
         "reason": None,
-        "value": str(chosen.value),
+        "value": str(value),
         "display_value": disp,
         "unit": chosen.unit,
-        "period_start": chosen.period_start,
+        "period_start": start,
         "period_end": chosen.period_end,
-        "duration_days": chosen.duration_days,
-        "derived": False,
-        "derivation_method": "inline_xbrl_dimensional_fact",
+        "duration_days": compute_duration_days(start, chosen.period_end),
+        "derived": derived,
+        "derivation_method": "annual_minus_nine_months" if derived else "inline_xbrl_dimensional_fact",
         "formula_version": None,
         "formula_variant": None,
         "accounting_basis": plan.accounting_basis,
-        "reporting_scope": f"{plan.scope}:{plan.scope_label}",
+        "reporting_scope": scope_name,
         "dimensions": dim_pairs_json,
         "xbrl_concept": chosen.concept,
-        "calc_tree": leaf.to_dict(),
-        "source_ids": [sid],
-        "operand_accessions": [chosen.accession],
+        "calc_tree": tree.to_dict(),
+        "source_ids": [src["id"] for src in sources],
+        "operand_accessions": [op.accession for op in operands],
         "comparability_flags": [],
         "revision_info": {
             "revision_kind": "AMENDED" if chosen.form.endswith("/A") else "ORIGINAL",
@@ -530,17 +569,18 @@ def resolve_dimensional_metric_question(
         },
     }
 
+    citations = "[1] − [2]" if derived else "[1]"
     if out_lang == "vi":
         answer_text = (
-            f"Doanh thu mảng/nhóm {plan.scope_label} của {issuer.title} ({issuer.ticker}) "
-            f"trong {target_period_label or target_end} ({chosen.period_start} → {chosen.period_end}) là {disp} [1] "
+            f"Doanh thu mảng/nhóm {scope_label} của {issuer.title} ({issuer.ticker}) "
+            f"trong {target_period_label or target_end} ({start} → {chosen.period_end}) là {disp} {citations} "
             f"(nguồn Inline XBRL: {chosen.concept}, chiều {chosen.dimensions[0][0]}={chosen.dimensions[0][1]}, "
             f"báo cáo {chosen.form} nộp ngày {chosen.filing_date})."
         )
     else:
         answer_text = (
-            f"{issuer.title} ({issuer.ticker}) {plan.scope_label} {metric_id} "
-            f"for {target_period_label or target_end} ({chosen.period_start} to {chosen.period_end}) was {disp} [1] "
+            f"{issuer.title} ({issuer.ticker}) {scope_label} {metric_id} "
+            f"for {target_period_label or target_end} ({start} to {chosen.period_end}) was {disp} {citations} "
             f"(Inline XBRL {chosen.concept}, dimension {chosen.dimensions[0][0]}={chosen.dimensions[0][1]}, "
             f"{chosen.form} filed {chosen.filing_date})."
         )
@@ -551,7 +591,7 @@ def resolve_dimensional_metric_question(
         plan=plan_dict,
         answer=answer_text,
         cells=[cell_dict],
-        sources=[source_dict],
+        sources=sources,
         knowledge_as_of=cutoff.isoformat(),
         policy="live_sec_dimensional_ixbrl",
         revision_policy=plan.reporting_basis,
@@ -566,7 +606,7 @@ def resolve_dimensional_metric_question(
         "plan": plan_dict,
         "plan_sha256": plan.plan_sha256(),
         "cells": [cell_dict],
-        "sources": [source_dict],
+        "sources": sources,
         "evidence_fingerprint": fp,
         "verification": {
             "status": "VERIFIED",

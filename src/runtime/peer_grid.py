@@ -457,6 +457,12 @@ def build_peer_grid(
         from src.runtime.formula_registry import evaluate_derived_metric
 
         def _compute_derived(metric_id: str, quarter: str, fy: int, cid: str) -> ResolvedCell:
+            if metric_id == "ttm_free_cash_flow":
+                from src.runtime.concept_discovery import build_four_quarter_rolling_sum_cell, trailing_quarters
+
+                quarters = [_compute_derived("free_cash_flow", q, year, f"{cid}_{q}")
+                            for q, year in trailing_quarters(quarter, fy)]
+                return build_four_quarter_rolling_sum_cell(quarters, metric_id=metric_id, cell_id=cid)
             return evaluate_derived_metric(
                 metric_id=metric_id,
                 cell_id=cid,
