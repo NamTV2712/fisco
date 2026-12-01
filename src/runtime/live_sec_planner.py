@@ -429,6 +429,19 @@ _CREDIT_FACILITY_RE = re.compile(
     r"\b(?:credit\s+facilit(?:y|ies)|credit\s+agreement|revolving\s+credit|hạn\s+mức\s+tín\s+dụng)\b",
     re.I,
 )
+_ADVISORY_INTENT_RE = re.compile(
+    r"\b(?:should\s+i\s+(?:buy|sell|hold|invest)|worth\s+(?:buying|investing)|good\s+(?:buy|investment|stock\s+to\s+buy)|"
+    r"buy\s+or\s+sell|price\s+(?:target|prediction|forecast)|will\s+\w+\s+stock\s+(?:go\s+up|rise|fall)|"
+    r"recommend\s+(?:buying|selling))\b|"
+    r"(?:có\s+nên\s+(?:mua|bán|đầu\s+tư|nắm\s+giữ)|nên\s+(?:mua|bán)\s+cổ\s+phiếu|"
+    r"khuyến\s+nghị\s+(?:mua|bán|đầu\s+tư)|dự\s+(?:báo|đoán)\s+giá\s+cổ\s+phiếu|có\s+đáng\s+(?:mua|đầu\s+tư))",
+    re.I,
+)
+
+
+def is_advisory_question(question: str) -> bool:
+    """Detect buy/sell investment advice or stock-price prediction requests."""
+    return bool(_ADVISORY_INTENT_RE.search(question or ""))
 
 # Explicit period patterns (EN + VI)
 _QUARTER_FY_EN_RE = re.compile(

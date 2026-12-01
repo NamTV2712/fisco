@@ -357,3 +357,52 @@ def test_comparison_with_unrecognized_peer_refuses_single_company_verified_and_t
     tickers = {c["ticker"] for c in res_llm["cells"]}
     assert tickers == {"AAPL", "MSFT"}
 
+
+def test_advisory_question_returns_unsupported_with_verified_decision_support_table_and_chart(
+    tmp_path: Path,
+) -> None:
+    corpus = _build_extended_corpus()
+
+    # 1. Offline Vietnamese advisory question naming Apple -> UNSUPPORTED + multi-year table + chart + sources
+    svc_off = LiveSecService(root=tmp_path / "off", client=FakeSecClient(corpus))
+    res_off = svc_off.answer_live_question(
+        "Tôi có nên mua cổ phiếu Apple ngay hôm nay không?",
+        knowledge_as_of="2025-11-15",
+    )
+    assert res_off["status"] == "UNSUPPORTED"
+    assert res_off["verification"]["disposition"] == "UNSUPPORTED"
+    ds = res_off.get("decision_support")
+    assert ds is not None
+    assert ds["schema"] == "filingscope-decision-support-v1"
+    assert ds["is_advisory_boundary"] is True
+    assert len(ds["historical_table"]["rows"]) >= 2
+    assert all(r["ticker"] == "AAPL" for r in ds["historical_table"]["rows"])
+    assert len(ds["suggested_questions"]) >= 3
+    assert len(res_off["sources"]) >= 2
+    assert res_off.get("chart_spec") is not None
+    assert "| Mã | Kỳ | Doanh thu |" in res_off["answer"]
+
+    # 2. Colloquial Vietnamese advisory question ("nhà Táo") via LLM Compiler -> preserves issuers -> enriched UNSUPPORTED
+    def _llm_adv_with_issuer(_sys: str, _usr: str) -> str:
+        return json.dumps({"intent_type": "unsupported", "issuers": ["AAPL"]})
+
+    svc_llm = LiveSecService(root=tmp_path / "llm", client=FakeSecClient(corpus), intent_fallback_llm=_llm_adv_with_issuer)
+    res_llm = svc_llm.answer_live_question(
+        "Tôi có nên mua cổ phiếu nhà Táo hôm nay không?",
+        knowledge_as_of="2025-11-15",
+    )
+    assert res_llm["status"] == "UNSUPPORTED"
+    assert res_llm["nlu_compiler"]["status"] == "unsupported"
+    assert res_llm.get("decision_support") is not None
+    assert len(res_llm["decision_support"]["historical_table"]["rows"]) >= 2
+    assert res_llm.get("chart_spec") is not None
+
+    # 3. Reserved issuer PFGC advisory question -> STRICTLY BLOCKED with ZERO decision_support leakage
+    res_pfgc = svc_off.answer_live_question(
+        "Should I buy PFGC stock today?",
+        knowledge_as_of="2025-11-15",
+    )
+    assert res_pfgc["status"] == "UNSUPPORTED"
+    assert "decision_support" not in res_pfgc
+
+

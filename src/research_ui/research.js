@@ -576,6 +576,65 @@ function renderAnswer(result, sources) {
   }
   panel.append(answer);
 
+  // Verified Decision-Support Brief for Advisory / Open-Ended UNSUPPORTED questions
+  if (result.decision_support && result.decision_support.historical_table && (result.decision_support.historical_table.rows || []).length) {
+    const ds = result.decision_support;
+    const box = node("div", null, "decision-support-panel");
+    const isViUi = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(result.answer || "");
+    const disclaimer = node("p", isViUi ? ds.disclaimer_vi : ds.disclaimer_en, "decision-support-disclaimer");
+    box.append(disclaimer);
+
+    const tbl = node("table", null, "decision-support-table");
+    const thead = node("thead");
+    const hrow = node("tr");
+    for (const col of ds.historical_table.columns || []) {
+      hrow.append(node("th", col));
+    }
+    thead.append(hrow);
+    tbl.append(thead);
+
+    const tbody = node("tbody");
+    for (const r of ds.historical_table.rows || []) {
+      const tr = node("tr");
+      tr.append(node("td", r.ticker || ""));
+      tr.append(node("td", r.fiscal_period || ""));
+      tr.append(node("td", r.revenue_display || "—"));
+      tr.append(node("td", r.operating_margin_display || "—"));
+      tr.append(node("td", r.net_income_display || "—"));
+      tr.append(node("td", r.free_cash_flow_display || "—"));
+      const filingTd = node("td");
+      if (r.url) {
+        const a = node("a", `${r.form || "10-K"} (${r.filing_date || ""})`);
+        a.href = r.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        filingTd.append(a);
+      } else {
+        filingTd.textContent = `${r.form || "10-K"} (${r.filing_date || ""})`;
+      }
+      tr.append(filingTd);
+      tbody.append(tr);
+    }
+    tbl.append(tbody);
+    box.append(tbl);
+
+    if ((ds.suggested_questions || []).length) {
+      const srow = node("div", null, "followup-row");
+      srow.append(node("span", isViUi ? "Gợi ý hỏi tiếp:" : "Suggested next questions:", "followup-label"));
+      for (const s of ds.suggested_questions) {
+        const chip = node("button", s.label || s.question, "chip-btn");
+        chip.type = "button";
+        chip.addEventListener("click", () => {
+          question.value = s.question;
+          form.requestSubmit();
+        });
+        srow.append(chip);
+      }
+      box.append(srow);
+    }
+    panel.append(box);
+  }
+
   // Group 1 Answer Toolbar: Copy Markdown, Download CSV, Executive One-Pager
   const toolbar = node("div", null, "answer-toolbar");
   const copyBtn = node("button", "Copy Markdown", "chip-btn");

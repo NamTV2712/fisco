@@ -1266,18 +1266,49 @@ class LiveSecService:
                         )
                     )
                 if compiled.status == "unsupported":
+                    support_issuers: list[IssuerMatch] = list(resolved_by_ticker.values())
+                    seen_ciks = {normalize_cik(m.cik) for m in support_issuers}
+                    for raw_iss in compiled.issuers:
+                        ires = self.resolve_issuer(raw_iss, force_revalidate=False)
+                        if ires.status == "reserved":
+                            return _finish(
+                                self._abstain_result(
+                                    question=question,
+                                    status="UNSUPPORTED",
+                                    cutoff=cutoff,
+                                    freshness_outcome="reserved_issuer_excluded",
+                                    reason_codes=("pfgc_reserved_for_independent_acceptance",),
+                                    message_en="Performance Food Group (PFGC) is reserved for independent acceptance evaluation and excluded from live SEC discovery.",
+                                    message_vi="Performance Food Group (PFGC) được giữ riêng cho kiểm định độc lập và không thuộc phạm vi truy xuất SEC trực tiếp.",
+                                    elapsed_ms=int((time.perf_counter() - started) * 1000),
+                                    out_lang=out_lang,
+                                    plan=plan.to_canonical_dict(),
+                                )
+                            )
+                        if ires.status == "resolved" and ires.match is not None:
+                            nc = normalize_cik(ires.match.cik)
+                            if nc not in seen_ciks:
+                                seen_ciks.add(nc)
+                                support_issuers.append(ires.match)
+                    payload = self._abstain_result(
+                        question=question,
+                        status="UNSUPPORTED",
+                        cutoff=cutoff,
+                        freshness_outcome="unsupported_live_question_route",
+                        reason_codes=("llm_classified_unsupported",),
+                        message_en="This question falls outside verified SEC EDGAR filing research (for example, investment advice or price forecasts).",
+                        message_vi="Câu hỏi này nằm ngoài phạm vi tra cứu hồ sơ SEC EDGAR được xác minh (ví dụ: khuyến nghị đầu tư hoặc dự báo giá cổ phiếu).",
+                        elapsed_ms=int((time.perf_counter() - started) * 1000),
+                        out_lang=out_lang,
+                        plan=plan.to_canonical_dict(),
+                    )
                     return _finish(
-                        self._abstain_result(
-                            question=question,
-                            status="UNSUPPORTED",
+                        self._enrich_unsupported_with_decision_support(
+                            payload,
+                            issuers=support_issuers,
                             cutoff=cutoff,
-                            freshness_outcome="unsupported_live_question_route",
-                            reason_codes=("llm_classified_unsupported",),
-                            message_en="This question falls outside verified SEC EDGAR filing research (for example, investment advice or price forecasts).",
-                            message_vi="Câu hỏi này nằm ngoài phạm vi tra cứu hồ sơ SEC EDGAR được xác minh (ví dụ: khuyến nghị đầu tư hoặc dự báo giá cổ phiếu).",
-                            elapsed_ms=int((time.perf_counter() - started) * 1000),
                             out_lang=out_lang,
-                            plan=plan.to_canonical_dict(),
+                            is_advisory=True,
                         )
                     )
                 if compiled.status == "compiled":
@@ -1475,8 +1506,12 @@ class LiveSecService:
             return _finish(self._attach_chart(result, out_lang))
 
         # 3. Dynamic XBRL concept discovery for valid SEC line items not in static alias tables
+        from src.runtime.live_sec_planner import is_advisory_question
+
+        advisory_q = is_advisory_question(question)
         if (
-            not plan.metrics
+            not advisory_q
+            and not plan.metrics
             and plan.topic is None
             and plan.scope == "consolidated"
             and plan.accounting_basis == "GAAP"
@@ -1509,18 +1544,71 @@ class LiveSecService:
             if disc_parts:
                 return _finish(self._attach_chart(combine_question_parts(plan, disc_parts, language=out_lang), out_lang))
 
-        return _finish(self._abstain_result(
+        unsupported_payload = self._abstain_result(
             question=question,
             status="UNSUPPORTED",
             cutoff=cutoff,
             freshness_outcome="unsupported_live_question_route",
-            reason_codes=("metric_not_recognized",),
-            message_en="Live SEC mode currently verifies periodic financial statement metrics, peer comparisons, and bounded credit-facility filing disclosures.",
-            message_vi="Chế độ Live SEC hiện hỗ trợ các chỉ tiêu báo cáo tài chính định kỳ, so sánh doanh nghiệp cùng ngành và công bố hạn mức tín dụng có giới hạn.",
+            reason_codes=("advisory_request_unsupported",) if advisory_q else ("metric_not_recognized",),
+            message_en=(
+                "FiSco does not provide buy/sell investment advice or price forecasts."
+                if advisory_q
+                else "Live SEC mode currently verifies periodic financial statement metrics, peer comparisons, and bounded credit-facility filing disclosures."
+            ),
+            message_vi=(
+                "FiSco không đưa ra khuyến nghị mua/bán cổ phiếu hay dự báo giá."
+                if advisory_q
+                else "Chế độ Live SEC hiện hỗ trợ các chỉ tiêu báo cáo tài chính định kỳ, so sánh doanh nghiệp cùng ngành và công bố hạn mức tín dụng có giới hạn."
+            ),
             elapsed_ms=int((time.perf_counter() - started) * 1000),
             out_lang=out_lang,
             plan=plan.to_canonical_dict(),
-        ))
+        )
+        return _finish(
+            self._enrich_unsupported_with_decision_support(
+                unsupported_payload,
+                issuers=list(resolved_by_ticker.values()),
+                cutoff=cutoff,
+                out_lang=out_lang,
+                is_advisory=advisory_q,
+            )
+        )
+
+    def _enrich_unsupported_with_decision_support(
+        self,
+        payload: dict[str, Any],
+        *,
+        issuers: list[IssuerMatch],
+        cutoff: date,
+        out_lang: str,
+        is_advisory: bool,
+    ) -> dict[str, Any]:
+        """Attach verified multi-year SEC fundamentals, chart, and follow-ups to an UNSUPPORTED response.
+
+        Never alters `status` (remains `UNSUPPORTED`) or verification disposition (0 false VERIFIED).
+        """
+        if not issuers:
+            return payload
+        try:
+            from src.runtime.advisory_brief import build_decision_support_brief
+
+            brief = build_decision_support_brief(
+                self,
+                issuers=issuers,
+                cutoff=cutoff,
+                out_lang=out_lang,
+                is_advisory=is_advisory,
+            )
+        except Exception:
+            brief = None
+        if not brief:
+            return payload
+        payload["answer"] = brief["answer_markdown"]
+        payload["sources"] = brief["sources"]
+        payload["decision_support"] = brief["decision_support"]
+        if brief.get("chart_spec"):
+            payload["chart_spec"] = brief["chart_spec"]
+        return payload
 
     def _answer_issuer_fcf(self, question, plan, issuers, cutoff, language, started):
         from src.runtime.issuer_fcf import find_issuer_fcf

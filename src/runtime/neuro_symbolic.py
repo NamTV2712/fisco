@@ -420,7 +420,8 @@ _STRUCTURED_INTENT_COMPILER_PROMPT = (
     "set intent_type='narrative_qa', narrative_topic to the closest canonical topic or 'open_topic', and narrative_query_en to 3-8 focused English search terms.\n"
     "5. For trailing four-quarter / TTM free cash flow, set metrics=['ttm_free_cash_flow'], aggregation='rolling_4q_sum', window_quarters=4.\n"
     "6. For multi-year average margin/ratio (e.g. '3-year average operating margin ending FY2024'), expand ALL explicit years in periods and set aggregation='mean_of_ratios'.\n"
-    "7. If the user asks for stock price predictions, buy/sell investment advice, or non-SEC opinions, return {\"intent_type\": \"unsupported\"}."
+    "7. If the user asks for stock price predictions, buy/sell investment advice, or non-SEC opinions, return "
+    "{\"intent_type\": \"unsupported\", \"issuers\": [\"<any mentioned tickers or company names so FiSco can show verified historical SEC filings for self-evaluation>\"]}."
 )
 
 
@@ -593,15 +594,6 @@ def compile_structured_live_intent(
             model_id=model_id,
         )
 
-    intent_type = str(parsed.get("intent_type") or "").strip().lower()
-    if intent_type == "unsupported":
-        return CompiledLiveIntent(
-            status="unsupported",
-            reason="llm_classified_unsupported",
-            operation="unsupported",
-            model_id=model_id,
-        )
-
     raw_issuers = [
         re.sub(r"\s+", " ", str(x)).strip()
         for x in (parsed.get("issuers") or [])
@@ -615,6 +607,16 @@ def compile_structured_live_intent(
                 operation="unsupported",
                 model_id=model_id,
             )
+
+    intent_type = str(parsed.get("intent_type") or "").strip().lower()
+    if intent_type == "unsupported":
+        return CompiledLiveIntent(
+            status="unsupported",
+            reason="llm_classified_unsupported",
+            operation="unsupported",
+            issuers=tuple(raw_issuers),
+            model_id=model_id,
+        )
 
     valid_metrics: list[str] = []
     for m in (parsed.get("metrics") or []):
