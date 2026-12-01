@@ -327,3 +327,33 @@ def test_groq_adapter_and_env_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     assert seen_kwargs[0]["temperature"] == 0
     assert seen_kwargs[0]["response_format"] == {"type": "json_object"}
     assert "response_format" not in seen_kwargs[1]
+
+
+def test_comparison_with_unrecognized_peer_refuses_single_company_verified_and_triggers_compiler(
+    tmp_path: Path,
+) -> None:
+    corpus = _build_extended_corpus()
+    q = "So sánh biên lợi nhuận hoạt động giữa nhà Táo và Microsoft trong Q2 FY2025"
+
+    # Offline (no LLM): MUST NOT release only MSFT stamped VERIFIED for a comparison question
+    svc_off = LiveSecService(root=tmp_path / "off", client=FakeSecClient(corpus))
+    res_off = svc_off.answer_live_question(q, knowledge_as_of="2025-06-01")
+    assert res_off["status"] != "VERIFIED"
+    assert "comparison_missing_peer" in (res_off.get("verification") or {}).get("reason_codes", [])
+
+    # With LLM Compiler: compiles BOTH AAPL and MSFT -> VERIFIED with 2/2 cells
+    def _llm(_sys: str, _usr: str) -> str:
+        return json.dumps({
+            "intent_type": "compare",
+            "issuers": ["AAPL", "MSFT"],
+            "metrics": ["operating_margin"],
+            "periods": [{"mode": "explicit", "quarter": "Q2", "year": 2025}],
+        })
+
+    svc_llm = LiveSecService(root=tmp_path / "llm", client=FakeSecClient(corpus), intent_fallback_llm=_llm)
+    res_llm = svc_llm.answer_live_question(q, knowledge_as_of="2025-06-01")
+    assert res_llm["status"] == "VERIFIED"
+    assert res_llm["nlu_compiler"]["used_llm"] is True
+    tickers = {c["ticker"] for c in res_llm["cells"]}
+    assert tickers == {"AAPL", "MSFT"}
+

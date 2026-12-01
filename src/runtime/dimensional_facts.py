@@ -214,7 +214,8 @@ _MEMBER_SUFFIX_RE = re.compile(
 
 
 def _normalize_dimension_tokens(text: str) -> tuple[str, ...]:
-    spaced = _MEMBER_CAMEL_RE.sub(" ", text or "")
+    compact_abbrev = re.sub(r"\b([A-Za-z])\.([A-Za-z])\.", r"\1\2", text or "")
+    spaced = _MEMBER_CAMEL_RE.sub(" ", compact_abbrev)
     cleaned = re.sub(r"[^a-z0-9]+", " ", spaced.casefold()).strip()
     return tuple(tok for tok in cleaned.split() if tok and tok not in {"and", "the", "of"})
 

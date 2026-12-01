@@ -385,6 +385,8 @@ def assess_question_accounting(
     topic: str | None,
     window_quarters: int,
     accounting_basis: str,
+    entity_count: int | None = None,
+    period_count: int | None = None,
 ) -> tuple[bool, tuple[str, ...]]:
     """Determine whether a bare deterministic lookup accounts for the WHOLE question."""
     unaccounted: list[str] = []
@@ -394,6 +396,14 @@ def assess_question_accounting(
         unaccounted.append(f"non_consolidated_scope:{scope}")
     elif topic is None and metrics and _EXPLICIT_SEGMENT_CUE_RE.search(question):
         unaccounted.append("unrecognized_segment_scope")
+    if (
+        entity_count is not None
+        and _COMPARE_RE.search(question)
+        and entity_count < 2
+        and (period_count is None or period_count < 2)
+        and len(metrics) < 2
+    ):
+        unaccounted.append("comparison_missing_peer")
     if window_quarters > 1 and "ttm_free_cash_flow" not in metrics:
         unaccounted.append(f"multi_quarter_window:{window_quarters}")
     if accounting_basis != "GAAP":

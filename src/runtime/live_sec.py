@@ -945,6 +945,7 @@ class LiveSecService:
         topic = extract_narrative_topic(question)
         window_quarters = extract_window_quarters(question)
         accounting_basis = extract_accounting_basis(question)
+        total_entity_count = len(ordered_issuers) + len(unresolved_entities)
         question_fully_accounted, unaccounted_clauses = assess_question_accounting(
             question,
             metrics=metrics,
@@ -952,8 +953,9 @@ class LiveSecService:
             topic=topic,
             window_quarters=window_quarters,
             accounting_basis=accounting_basis,
+            entity_count=total_entity_count,
+            period_count=len(periods),
         )
-        total_entity_count = len(ordered_issuers) + len(unresolved_entities)
         if topic is not None:
             operation = "narrative_qa"
             metrics = independent_narrative_metrics(question)
