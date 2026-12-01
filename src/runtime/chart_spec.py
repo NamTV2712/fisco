@@ -168,6 +168,20 @@ def _build_why_this_number(
         def_en, def_vi = "Arithmetic mean of the period ratios", "Trung bình cộng tỷ suất từng kỳ"
     elif cell.get("derivation_method") == "rolling_4q_sum":
         def_en, def_vi = "Sum of four consecutive fiscal quarters", "Tổng bốn quý tài chính liên tiếp"
+    rec = cell.get("reconciliation") if isinstance(cell.get("reconciliation"), dict) else None
+    rec_summary_en: str | None = None
+    rec_summary_vi: str | None = None
+    if rec:
+        adj_parts = [f"{a.get('item')} ({a.get('amount')})" for a in (rec.get("reconciliation_adjustments") or [])]
+        adj_str = ", ".join(adj_parts) if adj_parts else "none"
+        rec_summary_en = (
+            f"Reconciled from GAAP {rec.get('comparable_gaap_metric_id')}={rec.get('comparable_gaap_value')} "
+            f"with adjustments [{adj_str}] -> {rec.get('nongaap_value')} (residual={rec.get('residual')})."
+        )
+        rec_summary_vi = (
+            f"Đối soát từ GAAP {rec.get('comparable_gaap_metric_id')}={rec.get('comparable_gaap_value')} "
+            f"với các khoản điều chỉnh [{adj_str}] -> {rec.get('nongaap_value')} (chênh lệch={rec.get('residual')})."
+        )
     rev_info = cell.get("revision_info") or {}
     rev_kind = str(rev_info.get("revision_kind") or "ORIGINAL")
     is_revised = rev_kind.upper() not in {"ORIGINAL", ""}
@@ -194,9 +208,12 @@ def _build_why_this_number(
         "formula_version": cell.get("formula_version") or (matched_def.formula_version if matched_def else None),
         "formula_variant": variant_used or (matched_def.formula_variant if matched_def else None),
         "formula_expression": cell.get("formula_expression") or (matched_def.description_en if matched_def else None),
-        "definition_basis": cell.get("definition_basis") or ("standardized" if defs else None),
+        "definition_basis": cell.get("definition_basis") or ("fisco_standardized" if defs else None),
         "definition_en": def_en,
         "definition_vi": def_vi,
+        "reconciliation": rec,
+        "reconciliation_summary_en": rec_summary_en,
+        "reconciliation_summary_vi": rec_summary_vi,
         "calc_tree": cell.get("calc_tree"),
         "operands": operands,
         "filing_date": max(filing_dates) if filing_dates else None,

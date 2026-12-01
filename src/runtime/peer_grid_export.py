@@ -177,6 +177,8 @@ def export_peer_grid_xlsx(
         "Formula Version",
         "Formula Variant",
         "Snapshot Revision",
+        "Definition Basis",
+        "Reconciliation",
     ]
     ws_grid.append(grid_headers)
     for cell in ws_grid[1]:
@@ -220,6 +222,16 @@ def export_peer_grid_xlsx(
                 value_col="F",
             )
 
+        rec_obj = c.get("reconciliation") if isinstance(c.get("reconciliation"), dict) else None
+        rec_text = ""
+        if rec_obj:
+            adj_desc = "; ".join(f"{a.get('item')}={a.get('amount')}" for a in (rec_obj.get("reconciliation_adjustments") or []))
+            rec_text = (
+                f"GAAP {rec_obj.get('comparable_gaap_metric_id')}={rec_obj.get('comparable_gaap_value')} "
+                f"+ [{adj_desc}] = {rec_obj.get('nongaap_value')} (residual={rec_obj.get('residual')})"
+            )
+        def_basis = c.get("definition_basis") or ("fisco_standardized" if c.get("derived") else "reported_gaap")
+
         ws_grid.append([
             c.get("cell_id"),
             c.get("company") or c.get("issuer_query"),
@@ -246,6 +258,8 @@ def export_peer_grid_xlsx(
             c.get("formula_version"),
             c.get("formula_variant"),
             c.get("snapshot_revision") or grid.get("snapshot_revision"),
+            def_basis,
+            rec_text or None,
         ])
 
     # Optional Sheet 4: Margin Bridge (M12 — exact signed basis-point contributions + live SUM reconciliation formula!)
