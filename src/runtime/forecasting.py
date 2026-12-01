@@ -351,6 +351,27 @@ def forecast_next_quarter_revenue_growth(
     return result
 
 
+MIN_CONSECUTIVE_Q_DAYS = 60
+MAX_CONSECUTIVE_Q_DAYS = 120
+
+
+def _are_consecutive_fiscal_quarters(
+    origin_pt: QuarterRevenuePoint,
+    target_pt: QuarterRevenuePoint,
+) -> bool:
+    """Verify origin and target are strictly consecutive fiscal quarters (no skipped quarter gap)."""
+    expected_next = _next_quarter_label(origin_pt.fiscal_period)
+    if expected_next != target_pt.fiscal_period:
+        return False
+    d0 = _parse_iso_date(origin_pt.period_end)
+    d1 = _parse_iso_date(target_pt.period_end)
+    if d0 is not None and d1 is not None:
+        gap = (d1 - d0).days
+        if not (MIN_CONSECUTIVE_Q_DAYS <= gap <= MAX_CONSECUTIVE_Q_DAYS):
+            return False
+    return True
+
+
 def evaluate_rolling_forecasts(
     issuers_history: Mapping[str, Sequence[QuarterRevenuePoint]],
     *,
@@ -361,6 +382,7 @@ def evaluate_rolling_forecasts(
     """Run strict rolling-origin backtesting across issuers reserving the latest `reserved_origins`."""
     total_issuers = len(issuers_history)
     eligible_issuers = 0
+    skipped_non_consecutive_origins = 0
     per_issuer_metrics: list[dict[str, Any]] = []
 
     for issuer, raw_pts in sorted(issuers_history.items()):
@@ -387,6 +409,9 @@ def evaluate_rolling_forecasts(
                 continue
             target_pt = pts[target_idx]
             origin_pt = pts[target_idx - 1]
+            if not _are_consecutive_fiscal_quarters(origin_pt, target_pt):
+                skipped_non_consecutive_origins += 1
+                continue
             fc = forecast_next_quarter_revenue_growth(
                 issuer=issuer,
                 history=pts[:target_idx],
@@ -482,6 +507,7 @@ def evaluate_rolling_forecasts(
         "eligible_issuers": eligible_issuers,
         "eligible_issuer_fraction": round(eligible_issuers / max(1, total_issuers), 4),
         "reserved_origins": reserved_origins,
+        "skipped_non_consecutive_origins": skipped_non_consecutive_origins,
         "issuer_weighted_mae": {
             "model": round(model_mae, 6),
             "seasonal_yoy_baseline": round(seasonal_mae, 6),

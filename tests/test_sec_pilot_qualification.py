@@ -554,3 +554,115 @@ def test_p1_apple_tariff_risk_open_narrative_qa_en_vi_and_negative_controls(tmp_
     assert "span_not_verbatim_in_unit" in reasons
 
 
+# ---------------------------------------------------------------------------
+# Milestone P2: Composable RollingSumNode/MeanNode, concept discovery &
+#               consecutive-quarter forecast alignment
+# ---------------------------------------------------------------------------
+
+
+def test_p2_rolling_sum_and_mean_calc_nodes_enforce_accounting_invariants():
+    from src.runtime.calc_tree import LeafNode, compile_calc_tree_to_excel, evaluate_calc_tree, operand_key_for
+    from src.runtime.concept_discovery import build_four_quarter_rolling_sum_cell, build_mean_ratio_cell
+    from src.runtime.sec_fact_engine import ResolvedCell
+
+    def _q_cell(q_idx: int, fy: int, end_iso: str, val: str, metric: str = "free_cash_flow", unit: str = "USD") -> ResolvedCell:
+        fp = f"Q{q_idx} FY{fy}"
+        ok = operand_key_for(filing_id=f"acc_{fy}_{q_idx}", metric_id=metric, period_start=None, period_end=end_iso)
+        leaf = LeafNode(
+            operand_key=ok, metric_id=metric, fiscal_period=fp, period_start=None,
+            period_end=end_iso, reporting_basis="AS_REPORTED", unit=unit, value=Decimal(val),
+            filing_id=f"acc_{fy}_{q_idx}",
+        )
+        return ResolvedCell(
+            cell_id=f"c_{fy}_{q_idx}", issuer_query="AAPL", cik="0000320193", ticker="AAPL",
+            company="Apple Inc.", metric_id=metric, fiscal_period=fp, status="verified",
+            value=Decimal(val), display_value=val, unit=unit, period_start=None,
+            period_end=end_iso, duration_days=91, calc_tree=leaf,
+        )
+
+    q_cells = [
+        _q_cell(3, 2024, "2024-06-29", "100"),
+        _q_cell(4, 2024, "2024-09-28", "200"),
+        _q_cell(1, 2025, "2024-12-28", "300"),
+        _q_cell(2, 2025, "2025-03-29", "400"),
+    ]
+    ttm = build_four_quarter_rolling_sum_cell(q_cells, metric_id="ttm_free_cash_flow", cell_id="ttm_1")
+    assert ttm.status == "verified"
+    assert ttm.value == Decimal("1000")
+    assert ttm.calc_tree is not None
+    assert evaluate_calc_tree(ttm.calc_tree) == Decimal("1000")
+
+    row_map = {c.calc_tree.operand_key: idx + 2 for idx, c in enumerate(q_cells)}
+    excel_f = compile_calc_tree_to_excel(ttm.calc_tree, row_map)
+    assert excel_f == "=Operands!F2+Operands!F3+Operands!F4+Operands!F5"
+
+    # Negative 1: cannot sum instant balance-sheet metric (total_assets)
+    instant_cells = [
+        _q_cell(3, 2024, "2024-06-29", "100", metric="total_assets"),
+        _q_cell(4, 2024, "2024-09-28", "105", metric="total_assets"),
+        _q_cell(1, 2025, "2024-12-28", "110", metric="total_assets"),
+        _q_cell(2, 2025, "2025-03-29", "115", metric="total_assets"),
+    ]
+    bad_inst = build_four_quarter_rolling_sum_cell(instant_cells, metric_id="ttm_assets", cell_id="ttm_bad1")
+    assert bad_inst.status == "incomparable"
+    assert bad_inst.reason == "cannot_sum_instant_balance_sheet_metric"
+
+    # Negative 2: non-consecutive quarters (Q4 skipped!) -> REJECT!
+    gapped = [
+        _q_cell(2, 2024, "2024-03-30", "100"),
+        _q_cell(3, 2024, "2024-06-29", "200"),
+        _q_cell(1, 2025, "2024-12-28", "300"),
+        _q_cell(2, 2025, "2025-03-29", "400"),
+    ]
+    bad_gap = build_four_quarter_rolling_sum_cell(gapped, metric_id="ttm_fcf", cell_id="ttm_bad2")
+    assert bad_gap.status == "incomparable"
+    assert bad_gap.reason == "non_consecutive_quarters"
+
+    # Mean-of-ratios explicitly distinguished from ratio-of-totals & compiles to Excel!
+    m1 = _q_cell(1, 2025, "2024-12-28", "0.20", metric="operating_margin", unit="percent")
+    m2 = _q_cell(2, 2025, "2025-03-29", "0.30", metric="operating_margin", unit="percent")
+    mean_c = build_mean_ratio_cell([m1, m2], metric_id="mean_operating_margin", cell_id="mean_1")
+    assert mean_c.status == "verified"
+    assert mean_c.value == Decimal("0.25")
+    assert mean_c.formula_variant == "mean_of_ratios"
+    assert mean_c.calc_tree is not None
+    assert compile_calc_tree_to_excel(
+        mean_c.calc_tree,
+        {m1.calc_tree.operand_key: 2, m2.calc_tree.operand_key: 3},
+    ) == "=(Operands!F2+Operands!F3)/2"
+
+
+@pytest.mark.skipif(not CACHE_M14.is_dir(), reason="Requires local M14 offline SEC cache")
+def test_p2_dynamic_concept_discovery_on_real_apple_companyfacts(tmp_path: Path):
+    from src.runtime.concept_discovery import discover_issuer_concepts
+
+    with patch("socket.socket.connect", side_effect=OSError("offline")):
+        svc = _offline_m14_service(tmp_path)
+        facts, _ = svc._load_company_facts(320193, force_revalidate=False)
+        rd = discover_issuer_concepts(facts, "Research and Development Expense")
+        assert rd["candidates"]
+        assert rd["candidates"][0]["concept"] == "us-gaap:ResearchAndDevelopmentExpense"
+        assert rd["candidates"][0]["period_kind"] == "duration"
+
+
+def test_p2_forecast_backtest_skips_non_consecutive_fiscal_quarter_origins():
+    from src.runtime.forecasting import QuarterRevenuePoint, evaluate_rolling_forecasts
+
+    pts: list[QuarterRevenuePoint] = []
+    q_ends = [(3, 31), (6, 30), (9, 30), (12, 31)]
+    rev = Decimal("1000")
+    for yr in range(2018, 2026):
+        for q_idx, (mo, dy) in enumerate(q_ends, start=1):
+            # Intentionally drop Q2 FY2025 to create a non-consecutive Q1 -> Q3 jump in reserved window!
+            if yr == 2025 and q_idx == 2:
+                continue
+            rev = (rev * Decimal("1.02")).quantize(Decimal("0.01"))
+            end_s = f"{yr}-{mo:02d}-{dy:02d}"
+            pub_s = f"{yr if mo < 12 else yr + 1}-{(mo % 12) + 1:02d}-15"
+            pts.append(QuarterRevenuePoint(f"Q{q_idx} FY{yr}", end_s, pub_s, rev, f"f_{yr}_{q_idx}"))
+
+    report = evaluate_rolling_forecasts({"TEST": pts}, reserved_origins=6, min_quarters=20)
+    assert report["skipped_non_consecutive_origins"] >= 1
+
+
+

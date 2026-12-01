@@ -199,7 +199,60 @@ class MarginChangePpNode:
         }
 
 
-CalcNode = LeafNode | AddNode | SubtractNode | DivideNode | GrowthNode | MarginChangePpNode
+@dataclass(frozen=True)
+class RollingSumNode:
+    """Typed rolling sum over consecutive standalone flow periods (e.g. 4-quarter TTM FCF)."""
+
+    terms: tuple[CalcNode, ...]
+    unit: str
+    window_size: int = 4
+    kind: str = "rolling_sum"
+
+    def __post_init__(self) -> None:
+        if len(self.terms) != self.window_size or self.window_size < 1:
+            raise ValueError(f"RollingSumNode requires exactly {self.window_size} terms, got {len(self.terms)}")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "terms": [t.to_dict() for t in self.terms],
+            "unit": self.unit,
+            "window_size": self.window_size,
+        }
+
+
+@dataclass(frozen=True)
+class MeanNode:
+    """Typed arithmetic mean explicitly recording aggregation_kind ('mean_of_ratios' vs 'mean_of_levels')."""
+
+    terms: tuple[CalcNode, ...]
+    unit: str
+    aggregation_kind: str = "mean_of_ratios"
+    kind: str = "mean"
+
+    def __post_init__(self) -> None:
+        if not self.terms:
+            raise ValueError("MeanNode requires at least 1 term")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "terms": [t.to_dict() for t in self.terms],
+            "unit": self.unit,
+            "aggregation_kind": self.aggregation_kind,
+        }
+
+
+CalcNode = (
+    LeafNode
+    | AddNode
+    | SubtractNode
+    | DivideNode
+    | GrowthNode
+    | MarginChangePpNode
+    | RollingSumNode
+    | MeanNode
+)
 
 
 def calc_tree_from_dict(data: Mapping[str, Any]) -> CalcNode:
@@ -260,6 +313,20 @@ def calc_tree_from_dict(data: Mapping[str, Any]) -> CalcNode:
             prior_margin=calc_tree_from_dict(data["prior_margin"]),
             unit=str(data.get("unit") or "pp"),
         )
+    if kind == "rolling_sum":
+        terms = tuple(calc_tree_from_dict(t) for t in (data.get("terms") or ()))
+        return RollingSumNode(
+            terms=terms,
+            unit=str(data["unit"]),
+            window_size=int(data.get("window_size") or len(terms)),
+        )
+    if kind == "mean":
+        terms = tuple(calc_tree_from_dict(t) for t in (data.get("terms") or ()))
+        return MeanNode(
+            terms=terms,
+            unit=str(data["unit"]),
+            aggregation_kind=str(data.get("aggregation_kind") or "mean_of_ratios"),
+        )
     raise ValueError(f"Unknown CalcNode kind: {kind!r}")
 
 
@@ -284,6 +351,11 @@ def evaluate_calc_tree(node: CalcNode) -> Decimal:
         return (cur - prior) / prior
     if isinstance(node, MarginChangePpNode):
         return (evaluate_calc_tree(node.current_margin) - evaluate_calc_tree(node.prior_margin)) * Decimal("100")
+    if isinstance(node, RollingSumNode):
+        return sum((evaluate_calc_tree(t) for t in node.terms), Decimal(0))
+    if isinstance(node, MeanNode):
+        total = sum((evaluate_calc_tree(t) for t in node.terms), Decimal(0))
+        return total / Decimal(len(node.terms))
     raise TypeError(f"Unsupported CalcNode: {type(node).__name__}")
 
 
@@ -319,6 +391,12 @@ def _compile_expr(
         cur = _compile_expr(node.current_margin, row_by_operand_key, sheet=sheet, value_col=value_col)
         pri = _compile_expr(node.prior_margin, row_by_operand_key, sheet=sheet, value_col=value_col)
         return f"(({cur}-{pri})*100)"
+    if isinstance(node, RollingSumNode):
+        parts = [_compile_expr(t, row_by_operand_key, sheet=sheet, value_col=value_col) for t in node.terms]
+        return f"({'+'.join(parts)})"
+    if isinstance(node, MeanNode):
+        parts = [_compile_expr(t, row_by_operand_key, sheet=sheet, value_col=value_col) for t in node.terms]
+        return f"(({'+'.join(parts)})/{len(parts)})"
     raise TypeError(f"Unsupported CalcNode: {type(node).__name__}")
 
 
@@ -367,6 +445,9 @@ def collect_leaf_nodes(node: CalcNode) -> tuple[LeafNode, ...]:
         elif isinstance(cur, MarginChangePpNode):
             _walk(cur.current_margin)
             _walk(cur.prior_margin)
+        elif isinstance(cur, (RollingSumNode, MeanNode)):
+            for term in cur.terms:
+                _walk(term)
 
     _walk(node)
     return tuple(seen.values())
