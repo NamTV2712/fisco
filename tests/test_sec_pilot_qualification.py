@@ -430,3 +430,127 @@ def test_p0b_scorecard_includes_git_and_receipt_provenance():
     assert "current_forecast_model_version" in prov
     assert "receipt_sha256" in prov
 
+
+# ---------------------------------------------------------------------------
+# Milestone P1: COST ticker recovery, Home Depot Q2 FY2025 FCF YTD-subtraction,
+#               and ALCE-verified Open Narrative QA (Apple tariff risk)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(not CACHE_M14.is_dir(), reason="Requires local M14 offline SEC cache")
+def test_p1_cost_ticker_and_home_depot_q2_fy2025_fcf_recovered(tmp_path: Path):
+    """COST ticker is no longer dropped as stopword 'cost'; HD Q2 FY2025 FCF = $3,726M citing Q1+Q2 filings."""
+    with patch("socket.socket.connect", side_effect=OSError("offline")):
+        svc = _offline_m14_service(tmp_path)
+        cutoff = "2026-03-31"
+
+        # 1. COST FCF and Quick Ratio both VERIFIED in Chat!
+        r_cost_fcf = svc.answer_live_question(
+            "What was the free cash flow of COST in Q2 FY2025 as originally reported?",
+            knowledge_as_of=cutoff,
+        )
+        r_cost_qr = svc.answer_live_question(
+            "What was the quick ratio of COST in Q2 FY2025 as originally reported?",
+            knowledge_as_of=cutoff,
+        )
+        assert r_cost_fcf["status"] == "VERIFIED"
+        assert r_cost_qr["status"] == "VERIFIED"
+        assert r_cost_fcf["cells"][0]["ticker"] == "COST"
+        assert r_cost_qr["cells"][0]["ticker"] == "COST"
+
+        # 2. Home Depot Q2 FY2025 FCF = (8,968 - 4,325) - (1,723 - 806) = USD 3,726 million, citing Q1 + Q2!
+        r_hd = svc.answer_live_question(
+            "What was the free cash flow of HD in Q2 FY2025 as originally reported?",
+            knowledge_as_of=cutoff,
+        )
+        assert r_hd["status"] == "VERIFIED"
+        assert Decimal(r_hd["cells"][0]["value"]) == Decimal("3726000000")
+        assert r_hd["cells"][0]["unit"] == "USD"
+        cited_accs = {s["accession"] for s in r_hd["sources"]}
+        assert "0000354950-25-000165" in cited_accs
+        assert "0000354950-25-000217" in cited_accs
+
+
+@pytest.mark.skipif(not CACHE_M14.is_dir(), reason="Requires local M14 offline SEC cache")
+def test_p1_apple_tariff_risk_open_narrative_qa_en_vi_and_negative_controls(tmp_path: Path):
+    from datetime import date
+    from src.ingestion.sec_mda_indexer import FilingEvidenceUnit
+    from src.runtime.narrative_qa import verify_narrative_claims
+
+    with patch("socket.socket.connect", side_effect=OSError("offline")):
+        svc = _offline_m14_service(tmp_path)
+        cutoff = "2026-03-31"
+        r_en = svc.answer_live_question(
+            "What did Apple say about tariff risks to revenue in Q2 FY2025?",
+            knowledge_as_of=cutoff,
+            language="en",
+        )
+        r_vi = svc.answer_live_question(
+            "Apple nói gì về rủi ro thuế quan đối với doanh thu Q2 FY2025?",
+            knowledge_as_of=cutoff,
+            language="vi",
+        )
+        assert r_en["status"] == "VERIFIED"
+        assert r_vi["status"] == "VERIFIED"
+        assert r_en["plan_sha256"] == r_vi["plan_sha256"]
+        assert r_en["cells"] == []  # Never returns $95,359M consolidated revenue!
+        claims = r_en["narrative_claims"]
+        assert len(claims) >= 1
+        assert all(c["accession"] == "0000320193-25-000057" for c in claims)
+        assert all(c["clause_kind"] == "risk_disclosure" for c in claims)
+        assert any("tariff" in c["quoted_span_en"].lower() for c in claims)
+        # Vietnamese response preserves original English span alongside Vietnamese explanation!
+        assert claims[0]["quoted_span_en"] in r_vi["answer"]
+
+    # Negative controls on ALCE narrative verifier:
+    unit = FilingEvidenceUnit(
+        unit_id="u_risk",
+        unit_type="narrative",
+        accession="0000320193-25-000057",
+        form="10-Q",
+        filing_date="2025-05-02",
+        report_date="2025-03-29",
+        official_url="https://www.sec.gov/Archives/edgar/data/320193/000032019325000057/aapl-20250329.htm",
+        content_sha256="sha256:" + "a" * 64,
+        part="Part II",
+        item="Item 1A",
+        section_path="Part II > Item 1A > Risk Factors",
+        heading_hierarchy=("Part II", "Item 1A", "Risk Factors"),
+        period_scope="unspecified",
+        is_mda=False,
+        is_risk_factor=True,
+        text="Tariffs may materially adversely affect the Company's business and supply chain.",
+    )
+    ok, rej = verify_narrative_claims(
+        [
+            # 1. Risk mislabeled as observed_event -> REJECT!
+            {
+                "unit_id": "u_risk",
+                "clause_kind": "observed_event",
+                "quoted_span_en": "Tariffs may materially adversely affect the Company's business and supply chain.",
+            },
+            # 2. Ungrounded dollar figure fabricated in summary -> REJECT!
+            {
+                "unit_id": "u_risk",
+                "clause_kind": "risk_disclosure",
+                "quoted_span_en": "Tariffs may materially adversely affect the Company's business and supply chain.",
+                "summary_en": "Tariffs reduced revenue by $500 million.",
+            },
+            # 3. Non-verbatim span -> REJECT!
+            {
+                "unit_id": "u_risk",
+                "clause_kind": "risk_disclosure",
+                "quoted_span_en": "Apple recorded a $1 billion tariff loss.",
+            },
+        ],
+        units_by_id={"u_risk": unit},
+        expected_accessions={"0000320193-25-000057"},
+        cutoff=date(2026, 3, 31),
+    )
+    assert ok == []
+    reasons = {r["reason"] for r in rej}
+    assert "risk_or_guidance_mislabeled_as_observed_event" in reasons
+    assert "ungrounded_figure_in_narrative_claim" in reasons
+    assert "span_not_verbatim_in_unit" in reasons
+
+

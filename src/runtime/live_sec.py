@@ -1163,25 +1163,20 @@ class LiveSecService:
                 plan_dict=plan.to_canonical_dict(),
             )
 
-        # 1b. Open narrative / disclosure QA route (never release bare consolidated revenue for a narrative question!)
+        # 1b. Open narrative / disclosure QA route (ALCE-verified verbatim spans from 10-K/10-Q/8-K!)
         if plan.operation == "narrative_qa":
-            return self._abstain_result(
+            from src.runtime.narrative_qa import answer_narrative_question
+
+            first_issuer = next(iter(resolved_by_ticker.values()))
+            return answer_narrative_question(
+                self,
                 question=question,
-                status="UNSUPPORTED",
+                plan=plan,
+                issuer=first_issuer,
                 cutoff=cutoff,
-                freshness_outcome="narrative_qa_required",
-                reason_codes=("narrative_disclosure_question", *(plan.unaccounted_clauses or ())),
-                message_en=(
-                    f"This question asks for management disclosure/commentary ({plan.topic or 'narrative'}) "
-                    "rather than a bare consolidated financial figure; consolidated revenue was not substituted."
-                ),
-                message_vi=(
-                    f"Câu hỏi này yêu cầu nội dung thuyết minh/công bố ({plan.topic or 'văn bản'}) "
-                    "chứ không phải con số doanh thu hợp nhất đơn lẻ; hệ thống không thay thế bằng số hợp nhất."
-                ),
-                elapsed_ms=int((time.perf_counter() - started) * 1000),
                 out_lang=out_lang,
-                plan=plan.to_canonical_dict(),
+                started_perf=started,
+                emit=_emit,
             )
 
         # 1c. Scoped dimensional / segment / geography / Non-GAAP / multi-quarter window release guards:

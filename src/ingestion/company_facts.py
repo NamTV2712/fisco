@@ -79,6 +79,7 @@ METRIC_CONCEPTS: dict[str, tuple[str, ...]] = {
     ),
     "capital_expenditures": (
         "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment",
+        "us-gaap:PaymentsToAcquireProductiveAssets",
         "ifrs-full:PurchaseOfPropertyPlantAndEquipment",
     ),
 }

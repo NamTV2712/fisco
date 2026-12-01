@@ -693,15 +693,33 @@ def extract_entity_candidates(question: str) -> tuple[str, ...]:
     return tuple(deduped)
 
 
+_ALL_CAPS_NON_TICKERS = frozenset({
+    "SEC", "EDGAR", "GAAP", "IFRS", "YTD", "FY", "Q1", "Q2", "Q3", "Q4",
+    "FCF", "EBITDA", "EPS", "ROE", "ROA", "ROIC", "COGS", "SG&A", "R&D",
+    "USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "CNY", "INR", "VND",
+    "VS", "AND", "OR", "OF", "IN", "ON", "TO", "FOR", "THE", "TTM", "YOY",
+    "EN", "VI", "KPI", "API", "MCP", "LLM", "RAG", "PDF", "HTML", "XBRL",
+})
+
+
 def _trim_entity_phrase(raw: str) -> str | None:
     cleaned = raw.strip(" ,.;:?()[]'\"’")
     if not cleaned:
+        return None
+    # Preserve explicit ALL-CAPS SEC ticker symbols (e.g. COST, ALL, LOW, KEY, FAST, LOVE)
+    # even when their lowercase form appears in common English stopwords like "cost".
+    if re.fullmatch(r"[A-Z]{2,5}(?:[.-][A-Z])?", cleaned):
+        if cleaned not in _ALL_CAPS_NON_TICKERS and normalize_currency(cleaned) is None:
+            return cleaned
         return None
     # Strip trailing metric/period words accidentally captured after company name.
     tokens = cleaned.split()
     kept: list[str] = []
     for tok in tokens:
         low = tok.casefold().strip(".,;:")
+        if re.fullmatch(r"[A-Z]{2,5}", tok) and tok not in _ALL_CAPS_NON_TICKERS and normalize_currency(tok) is None:
+            kept.append(tok)
+            continue
         if low in _NON_ISSUER_WORDS or _NON_ISSUER_TOKEN_RE.fullmatch(low):
             break
         if re.fullmatch(r"(?:FY|Q[1-4])?\d{2,4}", tok, re.I):
@@ -710,6 +728,8 @@ def _trim_entity_phrase(raw: str) -> str | None:
     if not kept:
         return None
     out = " ".join(kept)
+    if re.fullmatch(r"[A-Z]{2,5}", out) and out not in _ALL_CAPS_NON_TICKERS and normalize_currency(out) is None:
+        return out
     if out.casefold() in _NON_ISSUER_WORDS or normalize_currency(out) is not None:
         return None
     return out
