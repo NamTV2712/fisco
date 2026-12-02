@@ -247,6 +247,32 @@ VN_AND_CROSS_MARKET_TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
             "additionalProperties": False,
         },
     },
+    {
+        "name": "explain_metric_change",
+        "description": (
+            "Compute exact verified change between two periods (pp/bps for ratios or amount + % YoY for monetary metrics) "
+            "and attach ONLY management disclosure passages verified to match metric, direction, period, and driver "
+            "(returns PARTIAL with both verified numbers when explanation is unmatched)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ticker": {"type": "string", "description": "Issuer ticker (e.g. FPT, VCB, CSCO, AAPL)."},
+                "metric_id": {
+                    "type": "string",
+                    "enum": ["revenue", "gross_margin", "operating_margin", "net_margin", "net_income", "pretax_income", "nii", "toi", "cir"],
+                },
+                "prior_period": {"type": "string", "default": "FY2023"},
+                "current_period": {"type": "string", "default": "FY2024"},
+                "market": {"type": "string", "enum": ["VN_HOSE", "US_SEC"], "default": "VN_HOSE"},
+                "knowledge_as_of": {"type": "string", "description": "ISO date cutoff YYYY-MM-DD (defaults to UTC today)."},
+                "language": {"type": "string", "enum": ["vi", "en"], "default": "vi"},
+                "use_reranker": {"type": "boolean", "default": False},
+            },
+            "required": ["ticker", "metric_id"],
+            "additionalProperties": False,
+        },
+    },
 )
 
 
@@ -380,6 +406,23 @@ class FilingScopeSecMcpServer:
                     scope=str(args.get("scope") or "consolidated"),
                     knowledge_as_of=args.get("knowledge_as_of"),
                     language=str(args.get("language") or "vi"),
+                )
+            if name == "explain_metric_change":
+                from src.runtime.variance_explainer import explain_metric_change as _explain_metric_change
+
+                mkt = str(args.get("market") or "VN_HOSE")
+                vn_prov = self._get_vn_provider() if mkt.upper() in {"VN", "VN_HOSE", "HOSE"} else self.vn_provider
+                return _explain_metric_change(
+                    ticker=str(args["ticker"]),
+                    metric_id=str(args["metric_id"]),
+                    prior_period=str(args.get("prior_period") or "FY2023"),
+                    current_period=str(args.get("current_period") or "FY2024"),
+                    market=mkt,
+                    vn_provider=vn_prov,
+                    sec_service=self.service,
+                    knowledge_as_of=args.get("knowledge_as_of"),
+                    language=str(args.get("language") or "vi"),
+                    use_reranker=bool(args.get("use_reranker", False)),
                 )
         except UnsupportedMarketError as exc:
             return exc.to_error_payload()
@@ -658,6 +701,32 @@ def run_mcp_stdio(
                         scope=scope,
                         knowledge_as_of=knowledge_as_of,
                         language=language,
+                    )
+
+                @mcp.tool()
+                def explain_metric_change(
+                    ticker: str,
+                    metric_id: str,
+                    prior_period: str = "FY2023",
+                    current_period: str = "FY2024",
+                    market: str = "VN_HOSE",
+                    knowledge_as_of: str | None = None,
+                    language: str = "vi",
+                    use_reranker: bool = False,
+                ) -> dict[str, Any]:
+                    from src.runtime.variance_explainer import explain_metric_change as _explain_metric_change
+
+                    return _explain_metric_change(
+                        ticker=ticker,
+                        metric_id=metric_id,
+                        prior_period=prior_period,
+                        current_period=current_period,
+                        market=market,
+                        vn_provider=vn_provider,
+                        sec_service=service,
+                        knowledge_as_of=knowledge_as_of,
+                        language=language,
+                        use_reranker=use_reranker,
                     )
 
             mcp.run(transport="stdio")

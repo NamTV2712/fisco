@@ -55,7 +55,7 @@ _VI_DATE_RE = re.compile(
     r"(?:ng[aà]y|t[aạ]?i\s+ng[aà]y)\s*(\d{1,2})\s*th[aá]ng\s*(\d{1,2})\s*n[aă]m\s*(20\d{2})",
     re.I,
 )
-_SLASH_DATE_RE = re.compile(r"\b(\d{1,2})/(\d{1,2})/(20\d{2})\b")
+_SLASH_DATE_RE = re.compile(r"\b(\d{1,2})[/.\-](\d{1,2})[/.\-](20\d{2})\b")
 
 
 @dataclass(frozen=True)
@@ -538,13 +538,17 @@ def _infer_scanned_column_headers(
             return hdr, f"AS_OF_{as_of}", as_of
         folded = _fold_upper(hdr)
         if is_closing or "CUOI" in folded or "CUI" in folded:
-            end_d = statement_as_of or "2024-06-30"
+            if not statement_as_of:
+                return (hdr or "Số cuối kỳ"), "UNRESOLVED_PERIOD", ""
+            end_d = statement_as_of
             yr = end_d[:4]
             mo = int(end_d[5:7])
             pl = f"H1 FY{yr}" if mo == 6 else (f"FY{yr}" if mo == 12 else f"AS_OF_{end_d}")
             return (hdr or "Số cuối kỳ"), pl, end_d
         # Opening / prior year balance
-        base_yr = int((statement_as_of or "2024-06-30")[:4])
+        if not statement_as_of:
+            return (hdr or "Số đầu năm"), "UNRESOLVED_PERIOD", ""
+        base_yr = int(statement_as_of[:4])
         if "DAU NAM" in folded or "DU NAM" in folded or "DAU" in folded:
             return (hdr or "Số đầu năm"), f"OPENING FY{base_yr}", f"{base_yr}-01-01"
         return (hdr or f"31/12/{base_yr - 1}"), f"FY{base_yr - 1}", f"{base_yr - 1}-12-31"
@@ -1253,6 +1257,7 @@ def extract_and_verify_pdf_tables(
     content_sha256: str | None = None,
     save_debug_overlays: bool = True,
     max_scanned_probe_pages: int = 24,
+    official_scope: str | None = None,
 ) -> ExtractedTableDocument:
     """Auto-discover financial statement tables in a Vietnam PDF, extract & verify cells, and persist to cache.
 
@@ -1355,11 +1360,24 @@ def extract_and_verify_pdf_tables(
                 all_records.extend(bank_recs)
                 all_equations.extend(bank_eqs)
 
-        # Pass 2: run OCR discovery ONLY on hybrid statement pages OR predominantly scanned PDFs
-        # (never waste OCR probing cover/divider photo pages of a digital annual report like VCB!).
+        # Pass 2: run OCR discovery on hybrid statement pages, predominantly scanned PDFs, OR
+        # scanned PDFs carrying a garbled embedded OCR layer (e.g. Acrobat OCR artifacts like `ThU'O'ng m~i`).
         ocr_candidate_pages: list[int] = list(hybrid_statement_pages)
         if not ocr_candidate_pages and n_pages > 0 and (len(scanned_pages) / n_pages) >= 0.5:
             ocr_candidate_pages = list(scanned_pages)
+        elif not all_records and not ocr_candidate_pages and n_pages > 0:
+            # Check whether first 20 pages contain garbled embedded OCR artifacts (`~` or `'` inside words)
+            garbled_pages: list[int] = []
+            pdf_chk = pdfium.PdfDocument(str(pdf_path))
+            try:
+                for i0 in range(min(n_pages, max_scanned_probe_pages)):
+                    tchk = pdf_chk[i0].get_textpage().get_text_bounded() or ""
+                    if re.search(r"[A-Za-z][~'][A-Za-z]|[A-Za-z]~[a-z]", tchk):
+                        garbled_pages.append(i0 + 1)
+            finally:
+                pdf_chk.close()
+            if len(garbled_pages) >= 3:
+                ocr_candidate_pages = list(range(1, min(n_pages, max_scanned_probe_pages) + 1))
 
         if not all_records and ocr_candidate_pages and ocr_engine is not None:
             tel_before_pages = getattr(getattr(ocr_engine, "telemetry", None), "pages_ocred", 0)
@@ -1431,7 +1449,7 @@ def extract_and_verify_pdf_tables(
                         full_pil_img=full_pil,
                         ocr_engine=ocr_engine,
                         content_sha256=pdf_sha,
-                        official_scope=ver.reporting_scope if ver.reporting_scope in {"consolidated", "parent"} else None,
+                        official_scope=official_scope if official_scope in {"consolidated", "parent"} else None,
                     )
                     if recs:
                         all_records.extend(recs)
@@ -1560,7 +1578,7 @@ def extract_and_verify_pdf_tables(
                     ctck_b02_pages,
                     ocr_engine=ocr_engine,
                     content_sha256=pdf_sha,
-                    official_scope=ver.reporting_scope if ver.reporting_scope in {"consolidated", "parent"} else None,
+                    official_scope=official_scope if official_scope in {"consolidated", "parent"} else None,
                 )
                 if sec_recs:
                     all_records.extend(sec_recs)

@@ -279,8 +279,9 @@ def test_mcp_server_exposes_vn_and_cross_market_tools_via_jsonrpc(tmp_path: Path
         "vn_find_filings",
         "vn_answer_question",
         "compare_cross_market",
+        "explain_metric_change",
     } <= tool_names
-    assert len(tool_names) == 9
+    assert len(tool_names) == 10
 
     vn_find = resps[1]["result"]["structuredContent"]
     assert vn_find["ticker"] == "FPT"

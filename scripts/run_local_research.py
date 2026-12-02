@@ -478,6 +478,9 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if self.path == "/api/cross-market/compare.xlsx":
             self._handle_cross_market_compare(as_xlsx=True)
             return
+        if self.path == "/api/variance/explain":
+            self._handle_variance_explain()
+            return
         if self.path != "/api/research":
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
             return
@@ -1552,6 +1555,35 @@ class ResearchHandler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.BAD_REQUEST, f"Cross-market comparison failed: {exc}")
             return
         self._send_json(result)
+
+    def _handle_variance_explain(self) -> None:
+        from src.runtime.variance_explainer import explain_metric_change
+
+        data = self._read_json_body()
+        if data is None:
+            return
+        ticker = str(data.get("ticker") or "").strip().upper()
+        metric_id = str(data.get("metric_id") or "").strip().lower()
+        if not ticker or not metric_id:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide 'ticker' and 'metric_id'.")
+            return
+        try:
+            res = explain_metric_change(
+                ticker=ticker,
+                metric_id=metric_id,
+                prior_period=str(data.get("prior_period") or "FY2023"),
+                current_period=str(data.get("current_period") or "FY2024"),
+                market=str(data.get("market") or "VN_HOSE"),
+                vn_provider=self.server.vn_provider,
+                sec_service=self.server.live_sec_service,
+                knowledge_as_of=str(data["knowledge_as_of"]) if data.get("knowledge_as_of") else None,
+                language=str(data.get("language") or "vi"),
+                use_reranker=bool(data.get("use_reranker", False)),
+            )
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, f"Variance explanation failed: {exc}")
+            return
+        self._send_json(res)
 
     def _event(self, record: dict[str, Any]) -> None:
         body = json.dumps(record, ensure_ascii=False, allow_nan=False).encode("utf-8")

@@ -482,6 +482,7 @@ class VietnamVasProvider:
         enable_pdf_extraction: bool = True,
         intent_fallback_llm: Any | None = None,
         narrative_embedder: Any | None = None,
+        use_narrative_reranker: bool = False,
     ) -> None:
         self.cache = cache if cache is not None else VnPilotCache(root=root, manifest_path=manifest_path)
         self.top50_catalog_path = Path(top50_catalog_path)
@@ -492,6 +493,7 @@ class VietnamVasProvider:
         self.enable_pdf_extraction = enable_pdf_extraction
         self.intent_fallback_llm = intent_fallback_llm
         self.narrative_embedder = narrative_embedder
+        self.use_narrative_reranker = use_narrative_reranker
         self._facts: list[NormalizedFact] = []
         self._notes: list[dict[str, Any]] = []
         self._custom_issuers: dict[str, dict[str, Any]] = {}
@@ -734,13 +736,14 @@ class VietnamVasProvider:
 
         from src.ingestion.vn_table_extractor import extract_and_verify_pdf_tables
 
+        ev = self.cache.get_event(ver.event_id)
         doc = extract_and_verify_pdf_tables(
             pdf_path,
             cache=self.cache,
             ocr_engine=self._get_ocr_engine(),
             content_sha256=ver.content_sha256,
+            official_scope=(getattr(ev, "scope", None) if ev else None),
         )
-        ev = self.cache.get_event(ver.event_id)
         issuer = self.resolve_issuer(ver.issuer)
         filing_date = (ev.published_on_vn if ev else None) or ""
         form_type = ev.document_kind if ev else "financial_statements"
@@ -957,8 +960,11 @@ class VietnamVasProvider:
                 if re.search(r"\bvndirect\b|chung\s+khoan\s+vnd\b|ctck\s+vnd\b|(?:ma|co\s+phieu)\s+vnd\b", folded):
                     matched = True
             elif ticker == "HCM":
-                # Guard against city mentions ("TP. HCM", "TP HCM", "tại HCM")
-                if re.search(r"\bhsc\b|chung\s+khoan\s+(?:tp\.?\s*)?hcm\b|(?:ma|co\s+phieu)\s+hcm\b", folded):
+                # Guard against city mentions ("TP. HCM", "TP HCM", "tại HCM") while matching company/ticker references
+                if re.search(
+                    r"\bhsc\b|chung\s+khoan\s+(?:tp\.?\s*)?hcm\b|(?:ma|co\s+phieu|cua)\s+hcm\b|\bhcm\s+(?:nam|quy|fy20)",
+                    folded,
+                ) and not re.search(r"(?:tp\.?|thanh\s+pho|tai|o)\s+hcm\b", folded):
                     matched = True
             elif ticker in {"BID", "GAS", "POW", "REE"}:
                 # Avoid English common words ("bid", "gas", "pow") unless explicit uppercase ticker or company alias
@@ -1526,6 +1532,7 @@ class VietnamVasProvider:
                 top_k=2,
                 mode="hybrid",
                 embedder=self.narrative_embedder,
+                use_reranker=self.use_narrative_reranker,
             )
             if not hits:
                 continue

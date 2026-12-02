@@ -289,13 +289,13 @@ def detect_vn_table_unit(header_text: str) -> tuple[str, Decimal, str]:
     Returns `(currency_or_unit, multiplier, display_unit_label)`.
     """
     folded = strip_vietnamese_diacritics(header_text or "").casefold()
-    if re.search(r"ty\s+dong|ty\s+vnd|vnd\s+billion|billions?\s+of\s+vnd", folded):
+    if re.search(r"ty\s+d.?ng|ty\s+vnd|vnd\s+billion|billions?\s+of\s+vnd", folded):
         return ("VND", Decimal("1000000000"), "tỷ đồng")
-    if re.search(r"trieu\s+dong\s*/\s*thang|trieu\s+vnd\s*/\s*thang", folded):
+    if re.search(r"tri.?u\s+d.?ng\s*/\s*th.?ng|tri.?u\s+vnd\s*/\s*th.?ng", folded):
         return ("VND/month", Decimal("1000000"), "triệu đồng/tháng")
-    if re.search(r"trieu\s+dong|trieu\s+vnd|vnd\s+million|millions?\s+of\s+vnd", folded):
+    if re.search(r"tri.?u\s+d.?ng|tri.?u\s+vnd|vnd\s+million|millions?\s+of\s+vnd", folded):
         return ("VND", Decimal("1000000"), "triệu đồng")
-    if re.search(r"nghin\s+dong|ngan\s+dong|nghin\s+vnd|vnd\s+thousand|thousands?\s+of\s+vnd", folded):
+    if re.search(r"ngh.?n\s+d.?ng|ng.?n\s+d.?ng|ngh.?n\s+vnd|vnd\s+thousand|thousands?\s+of\s+vnd", folded):
         return ("VND", Decimal("1000"), "nghìn đồng")
     if re.search(r"don\s+vi\s+tinh\s*:?\s*(?:dong|vnd)\b|\(\s*(?:dong|vnd)\s*\)", folded):
         return ("VND", Decimal("1"), "đồng")

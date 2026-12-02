@@ -201,6 +201,7 @@ class VnNarrativeHit:
     dense_rank: int | None = None
     dense_score: float | None = None
     rrf_score: float | None = None
+    rerank_score: float | None = None
 
 
 @runtime_checkable
@@ -568,6 +569,8 @@ def search_and_verify_vn_narrative(
     top_k: int = 2,
     mode: str = "hybrid",  # "hybrid" | "fts5" | "dense"
     embedder: VnDenseEmbedder | None = None,
+    use_reranker: bool = False,
+    reranker: VnCrossEncoderReranker | None = None,
 ) -> list[VnNarrativeHit]:
     """Run Chunk-Level Hybrid (FTS5 BM25 + Multilingual-E5 Dense Cosine -> RRF) + ALCE Verbatim Verification."""
     tokens, phrases = _extract_query_anchors(question)
@@ -581,10 +584,10 @@ def search_and_verify_vn_narrative(
 
     # Hard financial-instrument presence gate (prevents dense similarity hallucinating absent items like "trái phiếu"!)
     q_folded = strip_vietnamese_diacritics(normalize_ws(question)).casefold()
-    for hard_term in _HARD_PRESENCE_TERMS:
-        if hard_term in q_folded:
-            if not any(hard_term in c.text_folded for c in chunks):
-                return []
+    required_hard_terms = [ht for ht in _HARD_PRESENCE_TERMS if ht in q_folded]
+    for hard_term in required_hard_terms:
+        if not any(hard_term in c.text_folded for c in chunks):
+            return []
 
     # 1. Sparse FTS5 BM25 retrieval over overlapping chunks (with targeted Vietnamese domain synonyms)
     fts_ranks: dict[str, int] = {}
@@ -671,6 +674,8 @@ def search_and_verify_vn_narrative(
 
         # Lexical anchor check on chunk
         c_folded = chunk.text_folded
+        if any(ht not in c_folded for ht in required_hard_terms):
+            continue
         matched_phrases = [p for p in phrases if p in c_folded]
         matched_toks = tuple(t for t in tokens if re.search(rf"\b{re.escape(t)}\b", c_folded))
         audit_syn = any("kiem toan" in p for p in phrases) and (
@@ -697,6 +702,9 @@ def search_and_verify_vn_narrative(
         )
         check_core = span[:-3] if span.endswith("...") else span
         if check_core not in chunk.text_orig:
+            continue
+        span_folded = strip_vietnamese_diacritics(normalize_ws(span)).casefold()
+        if any(ht not in span_folded for ht in required_hard_terms):
             continue
 
         # Combine RRF with explicit phrase/audit precision boost so exact legal disclosures always rank #1
@@ -730,6 +738,40 @@ def search_and_verify_vn_narrative(
 
     if asks_audit_opinion and audit_opinion_hits:
         scored_hits = audit_opinion_hits
+
+    # Optional Multilingual Cross-Encoder reranking (`mmarco-mMiniLMv2-L12-H384-v1`) on verified candidates
+    active_reranker = reranker if reranker is not None else (get_default_vn_reranker(local_files_only=True) if use_reranker else None)
+    if active_reranker is not None and len(scored_hits) > 1:
+        scored_hits.sort(key=lambda h: (h.score, -h.page_1based), reverse=True)
+        pool = scored_hits[:24]
+        try:
+            rr_scores = active_reranker.score_pairs(question, [h.quoted_span for h in pool])
+            reranked: list[VnNarrativeHit] = []
+            for h, rs in zip(pool, rr_scores):
+                # Keep reranked logit normalized into positive precision-friendly score alongside RRF
+                sig = 1.0 / (1.0 + float(np.exp(-max(-10.0, min(10.0, rs)))))
+                blended = round(0.55 * sig + 0.45 * min(1.0, h.score * 10.0), 5)
+                reranked.append(
+                    VnNarrativeHit(
+                        page_1based=h.page_1based,
+                        quoted_span=h.quoted_span,
+                        score=blended,
+                        matched_tokens=h.matched_tokens,
+                        verbatim_verified=h.verbatim_verified,
+                        page_width=h.page_width,
+                        page_height=h.page_height,
+                        chunk_id=h.chunk_id,
+                        retrieval_mode=f"{h.retrieval_mode}_rerank",
+                        fts_rank=h.fts_rank,
+                        dense_rank=h.dense_rank,
+                        dense_score=h.dense_score,
+                        rrf_score=h.rrf_score,
+                        rerank_score=round(float(rs), 4),
+                    )
+                )
+            scored_hits = reranked
+        except Exception:
+            pass
 
     scored_hits.sort(key=lambda h: (h.score, -h.page_1based), reverse=True)
     top_score = scored_hits[0].score if scored_hits else 0.0
