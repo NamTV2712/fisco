@@ -59,6 +59,7 @@ class LocalResearchServer(ThreadingHTTPServer):
         lab_reranker=None,
         research_lab: bool = False,
         live_sec_service: LiveSecService | None = None,
+        vn_provider: Any | None = None,
     ):
         super().__init__(("127.0.0.1", port), ResearchHandler)
         self.graph = graph
@@ -70,6 +71,7 @@ class LocalResearchServer(ThreadingHTTPServer):
         self.lab_reranker = lab_reranker
         self.research_lab = research_lab
         self.live_sec_service = live_sec_service
+        self.vn_provider = vn_provider
         from src.runtime.comparison_service import InMemoryComparisonStore
 
         self.comparison_store = InMemoryComparisonStore()
@@ -144,6 +146,12 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/filings/"):
             self._filing_pdf()
             return
+        if self.path == "/api/vn/sources":
+            self._handle_vn_sources()
+            return
+        if self.path.startswith("/api/vn/pdf/"):
+            self._handle_vn_pdf()
+            return
         if self.path not in ASSETS:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
             return
@@ -182,6 +190,7 @@ class ResearchHandler(BaseHTTPRequestHandler):
             "bundle": runtime is not None,
             "research_lab": self.server.research_lab,
             "live_sec_enabled": self.server.live_sec_service is not None,
+            "vn_enabled": self.server.vn_provider is not None,
             "available_policies": available_policies,
             "unavailable_policies": unavailable_policies,
         }
@@ -307,20 +316,30 @@ class ResearchHandler(BaseHTTPRequestHandler):
             if not 0 < size <= MAX_REQUEST_BYTES:
                 raise ValueError
             data = json.loads(self.rfile.read(size))
-            if not isinstance(data, dict) or data.keys() - {"question", "mode", "language", "source_mode", "knowledge_as_of"}:
+            if not isinstance(data, dict) or data.keys() - {
+                "question",
+                "mode",
+                "language",
+                "source_mode",
+                "knowledge_as_of",
+                "selected_source_id",
+            }:
                 raise ValueError
             question = data.get("question")
             mode = data.get("mode", "auto")
             language = data.get("language", "auto")
             source_mode = data.get("source_mode", "frozen")
             knowledge_as_of = data.get("knowledge_as_of")
+            selected_source_id = data.get("selected_source_id")
             if not isinstance(question, str) or not 0 < len(question.strip()) <= MAX_QUESTION_LENGTH:
                 raise ValueError
             if mode not in ("auto", "research"):
                 raise ValueError
             if language not in ("auto", "vi", "en"):
                 raise ValueError
-            if source_mode not in ("frozen", "live_sec"):
+            if source_mode not in ("frozen", "live_sec", "vn_filings"):
+                raise ValueError
+            if selected_source_id is not None and not isinstance(selected_source_id, str):
                 raise ValueError
             if knowledge_as_of is not None:
                 if not isinstance(knowledge_as_of, str):
@@ -335,7 +354,9 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 "Enter a question of 1–1,000 characters, a valid search mode, and an optional ISO cutoff date (YYYY-MM-DD).",
             )
             return None
-        return question.strip(), mode, language, source_mode, knowledge_as_of
+        return question.strip(), mode, language, source_mode, knowledge_as_of, (
+            selected_source_id.strip() if isinstance(selected_source_id, str) and selected_source_id.strip() else None
+        )
 
     def _compare_input(self) -> tuple[str, str, str, str] | None:
         if self.headers.get_content_type() != "application/json":
@@ -430,6 +451,15 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if self.path == "/api/shock-radar/analyze":
             self._handle_shock_radar()
             return
+        if self.path == "/api/vn/upload":
+            self._handle_vn_upload()
+            return
+        if self.path == "/api/vn/compare-versions":
+            self._handle_vn_compare_versions()
+            return
+        if self.path == "/api/vn/export-xlsx":
+            self._handle_vn_export_xlsx()
+            return
         if self.path != "/api/research":
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
             return
@@ -441,9 +471,26 @@ class ResearchHandler(BaseHTTPRequestHandler):
             return
         try:
             self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
-            question, mode, language, source_mode, knowledge_as_of = inputs
+            question, mode, language, source_mode, knowledge_as_of, selected_source_id = inputs
             try:
-                if source_mode == "live_sec":
+                if source_mode == "vn_filings":
+                    vn_prov = self.server.vn_provider
+                    if vn_prov is None:
+                        self._event({
+                            "type": "error",
+                            "message": "Vietnam filings mode is not enabled in this session.",
+                        })
+                        return
+                    vn_payload = vn_prov.answer_question(
+                        question,
+                        knowledge_as_of=knowledge_as_of,
+                        language=language,
+                        selected_source_id=selected_source_id,
+                    )
+                    vn_payload.setdefault("source_mode", "vn_filings")
+                    vn_payload.setdefault("route", "vn_vas_provider")
+                    result = {"type": "result", "result": vn_payload}
+                elif source_mode == "live_sec":
                     live_svc = self.server.live_sec_service
                     if live_svc is None:
                         self._event({
@@ -1195,6 +1242,156 @@ class ResearchHandler(BaseHTTPRequestHandler):
         result = evaluate_external_shock_events(items, min_corroborating_sources=max(1, min_sources))
         self._send_json(result)
 
+    def _handle_vn_sources(self) -> None:
+        vn_prov = self.server.vn_provider
+        if vn_prov is None:
+            self._send_json({"enabled": False, "sources": []})
+            return
+        items = []
+        for ver in vn_prov.cache.versions:
+            ev = vn_prov.cache.get_event(ver.event_id)
+            local_path = vn_prov.cache.cached_pdf_path(ver)
+            items.append({
+                "source_id": ver.source_id,
+                "version_id": ver.version_id,
+                "issuer": ver.issuer,
+                "venue": ev.venue_at_period_end if ev else None,
+                "document_kind": ev.document_kind if ev else "",
+                "scope": ev.scope if ev else "",
+                "period_end": ev.period_end if ev else "",
+                "published_on_vn": ev.published_on_vn if ev else None,
+                "assurance_status": ver.assurance_status,
+                "accounting_regime": ver.accounting_regime,
+                "source_type": ev.source_type if ev else "official_ir",
+                "content_sha256": ver.content_sha256,
+                "pdf_pages": ver.pdf_pages,
+                "cached_locally": local_path is not None,
+                "local_pdf_url": f"/api/vn/pdf/{ver.source_id}.pdf" if local_path is not None else None,
+                "official_url": ver.pdf_url,
+            })
+        self._send_json({"enabled": True, "sources": items})
+
+    def _handle_vn_pdf(self) -> None:
+        vn_prov = self.server.vn_provider
+        if vn_prov is None:
+            self._error(HTTPStatus.NOT_FOUND, "Vietnam filings mode is not enabled.")
+            return
+        parsed = urlsplit(self.path)
+        source_id = unquote(parsed.path.removeprefix("/api/vn/pdf/").removesuffix(".pdf"))
+        ver = vn_prov.cache.get_version_by_source_id(source_id) or vn_prov.cache.get_version(source_id)
+        if ver is None:
+            self._error(HTTPStatus.NOT_FOUND, f"Vietnam PDF not found: {source_id}")
+            return
+        local_path = vn_prov.cache.cached_pdf_path(ver)
+        if local_path is None or not local_path.is_file():
+            self._error(HTTPStatus.NOT_FOUND, f"PDF not cached locally yet for {source_id}.")
+            return
+        content = local_path.read_bytes()
+        if ver.content_sha256 and hashlib.sha256(content).hexdigest() != ver.content_sha256:
+            self._error(HTTPStatus.CONFLICT, "Cached Vietnam PDF hash mismatch.")
+            return
+        self._headers(
+            HTTPStatus.OK,
+            "application/pdf",
+            len(content),
+            disposition=f'inline; filename="{source_id}.pdf"',
+        )
+        self.wfile.write(content)
+
+    def _handle_vn_upload(self) -> None:
+        import base64
+
+        vn_prov = self.server.vn_provider
+        if vn_prov is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
+            return
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 40 * 1024 * 1024:
+                raise ValueError("Upload payload too large or empty")
+            data = json.loads(self.rfile.read(size))
+            pdf_b64 = str(data.get("pdf_base64") or "").strip()
+            pdf_bytes = base64.b64decode(pdf_b64, validate=True)
+            issuer = str(data.get("issuer") or "UPLOAD").strip()
+            period_end = str(data.get("period_end") or "2024-12-31").strip()
+            filename = str(data.get("filename") or f"{issuer}.pdf").strip()
+            scope = str(data.get("scope") or "consolidated").strip()
+            doc_kind = str(data.get("document_kind") or "financial_statements").strip()
+            published_on_vn = data.get("published_on_vn")
+            ev, ver, _ = vn_prov.cache.register_user_upload(
+                pdf_bytes,
+                filename=filename,
+                issuer=issuer,
+                period_end=period_end,
+                scope=scope,
+                document_kind=doc_kind,
+                published_on_vn=str(published_on_vn).strip() if published_on_vn else None,
+            )
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, f"Invalid Vietnam PDF upload: {exc}")
+            return
+        self._send_json(
+            {
+                "event": ev.to_dict(),
+                "version": ver.to_dict(),
+                "local_pdf_url": f"/api/vn/pdf/{ver.source_id}.pdf",
+            },
+            status=HTTPStatus.CREATED,
+        )
+
+    def _handle_vn_compare_versions(self) -> None:
+        vn_prov = self.server.vn_provider
+        if vn_prov is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        try:
+            diff = vn_prov.compare_versions(
+                str(data["issuer"]),
+                period=str(data["period"]),
+                cutoff_early=str(data["cutoff_early"]),
+                cutoff_late=str(data["cutoff_late"]),
+                metrics=data.get("metrics"),
+                scope=str(data.get("scope") or "consolidated"),
+            )
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return
+        self._send_json(diff)
+
+    def _handle_vn_export_xlsx(self) -> None:
+        vn_prov = self.server.vn_provider
+        if vn_prov is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        issuers = data.get("issuers")
+        if not isinstance(issuers, list) or not issuers:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide a non-empty 'issuers' list.")
+            return
+        try:
+            kpis = tuple(data.get("kpis") or ("revenue", "operating_income", "operating_margin", "net_income"))
+            xlsx_bytes = vn_prov.export_xlsx(
+                [str(x) for x in issuers],
+                kpis=kpis,
+                knowledge_as_of=data.get("knowledge_as_of"),
+                revision_policy=str(data.get("revision_policy") or "latest_known_by_cutoff"),
+            )
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return
+        self._headers(
+            HTTPStatus.OK,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            len(xlsx_bytes),
+            disposition='attachment; filename="fisco-vn-filings.xlsx"',
+        )
+        self.wfile.write(xlsx_bytes)
+
     def _event(self, record: dict[str, Any]) -> None:
         body = json.dumps(record, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self.wfile.write(body + b"\n")
@@ -1389,6 +1586,9 @@ def main() -> None:
         lab_reranker = getattr(graph.retriever, "reranker", None) or CrossEncoder(
             CROSS_ENCODER_MODEL, revision=CROSS_ENCODER_REVISION, device="cpu",
         )
+    from src.runtime.vietnam_provider import VietnamVasProvider
+
+    vn_provider = VietnamVasProvider()
     live_sec_service = None
     if args.live_sec:
         from configs.settings import settings
@@ -1403,6 +1603,7 @@ def main() -> None:
             root=args.live_sec_dir,
             client=SECEdgarClient(ua),
             intent_fallback_llm=intent_llm,
+            vn_provider=vn_provider,
         )
     with LocalResearchServer(
         args.port,
@@ -1414,6 +1615,7 @@ def main() -> None:
         lab_reranker=lab_reranker,
         research_lab=args.research_lab,
         live_sec_service=live_sec_service,
+        vn_provider=vn_provider,
     ) as server:
         print(f"FiSco is ready at {server.url}", flush=True)
         try:

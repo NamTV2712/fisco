@@ -46,6 +46,10 @@ const question = byId("question");
 const mode = byId("mode");
 const language = byId("language");
 const sourceMode = byId("source-mode");
+const vnReportWrap = byId("vn-report-wrap");
+const vnReportSelect = byId("vn-report");
+const vnUploadWrap = byId("vn-upload-wrap");
+const vnPdfUpload = byId("vn-pdf-upload");
 const cutoffWrap = byId("cutoff-wrap");
 const knowledgeAsOf = byId("knowledge-as-of");
 const marginPolicy = byId("margin-policy");
@@ -78,12 +82,51 @@ let alertRules = [
 ];
 
 function showLiveControls() {
-  const show = liveSecEnabled && sourceMode.value === "live_sec";
-  cutoffWrap.hidden = !show;
-  byId("margin-policy-wrap").hidden = !show;
-  explainMarginBtn.hidden = !show;
-  if (peerWorkbench) peerWorkbench.hidden = !show;
+  const isSec = liveSecEnabled && sourceMode.value === "live_sec";
+  const isVn = sourceMode.value === "vn_filings";
+  cutoffWrap.hidden = !(isSec || isVn);
+  byId("margin-policy-wrap").hidden = !isSec;
+  explainMarginBtn.hidden = !isSec;
+  if (peerWorkbench) peerWorkbench.hidden = !isSec;
+  if (vnReportWrap) vnReportWrap.hidden = !isVn;
+  if (vnUploadWrap) vnUploadWrap.hidden = !isVn;
 }
+
+vnPdfUpload?.addEventListener("change", async () => {
+  const file = vnPdfUpload.files?.[0];
+  if (!file) return;
+  try {
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    }
+    const stem = file.name.replace(/\.pdf$/i, "").replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toUpperCase() || "UPLOAD";
+    const resp = await fetch("/api/vn/upload", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filename: file.name,
+        pdf_base64: btoa(binary),
+        issuer: stem,
+        period_end: "2024-12-31",
+        scope: "consolidated",
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.message || "PDF upload failed");
+    if (vnReportSelect && data.version?.source_id) {
+      const opt = node("option", `${data.version.issuer} · ${file.name} (Uploaded)`);
+      opt.value = data.version.source_id;
+      vnReportSelect.append(opt);
+      vnReportSelect.value = data.version.source_id;
+    }
+  } catch (err) {
+    byId("error").textContent = err instanceof Error ? err.message : "Upload failed.";
+    byId("error").hidden = false;
+  }
+});
 
 sourceMode?.addEventListener("change", showLiveControls);
 
@@ -2843,6 +2886,10 @@ form.addEventListener("submit", async (event) => {
   if (sourceMode && sourceMode.value === "live_sec") {
     payload.source_mode = "live_sec";
     if (knowledgeAsOf && knowledgeAsOf.value) payload.knowledge_as_of = knowledgeAsOf.value;
+  } else if (sourceMode && sourceMode.value === "vn_filings") {
+    payload.source_mode = "vn_filings";
+    if (knowledgeAsOf && knowledgeAsOf.value) payload.knowledge_as_of = knowledgeAsOf.value;
+    if (vnReportSelect && vnReportSelect.value) payload.selected_source_id = vnReportSelect.value;
   }
   question.readOnly = true;
   mode.disabled = true;

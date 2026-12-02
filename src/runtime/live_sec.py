@@ -222,6 +222,7 @@ class LiveSecService:
         metadata_ttl_seconds: int = DEFAULT_METADATA_TTL_SECONDS,
         efts_adapter: SecEftsAdapter | None = None,
         intent_fallback_llm: Callable[[str, str], str] | None = None,
+        vn_provider: Any | None = None,
     ):
         self.root = root
         self.client = client
@@ -235,10 +236,19 @@ class LiveSecService:
         from src.runtime.market_provider import DEFAULT_MARKET, MarketProviderRegistry, SecEdgarProvider
 
         self.sec_provider = SecEdgarProvider(self)
+        self.vn_provider = vn_provider
         self.provider_registry = MarketProviderRegistry(
             {DEFAULT_MARKET: self.sec_provider},
             default_market=DEFAULT_MARKET,
         )
+        if vn_provider is not None:
+            self.register_vn_provider(vn_provider)
+
+    def register_vn_provider(self, vn_provider: Any) -> None:
+        """Register one shared Vietnam MarketProvider across HOSE, HNX, UPCoM, and unlisted PDFs."""
+        self.vn_provider = vn_provider
+        for code in ("VN", "VN_HOSE", "VN_HNX", "VN_UPCOM", "VN_PRIVATE"):
+            self.provider_registry.register(vn_provider, market=code)
 
     def require_market(self, market: str | None = None) -> str:
         """Validate requested market through the MarketProviderRegistry (defaults to US_SEC)."""
@@ -1202,14 +1212,24 @@ class LiveSecService:
         on_progress: Callable[[ResearchProgress], None] | None = None,
         market: str | None = None,
         intent_fallback_llm: Callable[[str, str], str] | None = None,
+        selected_source_id: str | None = None,
     ) -> dict[str, Any]:
-        """Run one financial question through typed Live SEC planning, strict fact binding, and cell+question verification."""
-        from src.runtime.market_provider import UnsupportedMarketError
+        """Run one financial question through market-first routing, typed planning, and strict verification."""
+        from src.runtime.market_provider import DEFAULT_MARKET, UnsupportedMarketError
 
         try:
-            self.require_market(market)
+            resolved_market = self.require_market(market)
         except UnsupportedMarketError as exc:
             return exc.to_error_payload()
+        if resolved_market != DEFAULT_MARKET:
+            provider = self.provider_registry.get(resolved_market)
+            if provider is not None and hasattr(provider, "answer_question"):
+                return provider.answer_question(
+                    question,
+                    knowledge_as_of=knowledge_as_of,
+                    language=language,
+                    selected_source_id=selected_source_id,
+                )
         started = time.perf_counter()
         cutoff = parse_cutoff_date(knowledge_as_of)
         input_vi = is_vietnamese(question)

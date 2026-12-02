@@ -49,8 +49,23 @@
               <select id="source-mode" aria-describedby="source-mode-help">
                 <option value="frozen">Frozen bundle</option>
                 <option value="live_sec">Live SEC EDGAR</option>
+                <option value="vn_filings">Hồ sơ Việt Nam (VN)</option>
               </select>
-              <span id="source-mode-help" class="visually-hidden">Frozen bundle answers from local filings. Live SEC EDGAR checks EDGAR on demand within the selected knowledge cutoff.</span>
+              <span id="source-mode-help" class="visually-hidden">Frozen bundle answers from local filings. Live SEC EDGAR checks EDGAR on demand. Hồ sơ Việt Nam queries official Vietnamese PDF filings or uploaded reports.</span>
+            </div>
+            <div class="mode-control" id="vn-report-wrap" hidden>
+              <label for="vn-report">Báo cáo Việt Nam</label>
+              <select id="vn-report">
+                <option value="">Tự động theo mã trong câu hỏi</option>
+                <option value="FPT_FY2024_ANNUAL">FPT · BCTN 2024</option>
+                <option value="VCB_FY2024_ANNUAL">Vietcombank · BCTN 2024</option>
+                <option value="SSI_2024Q2_CONSOLIDATED">SSI · BCTC HN Q2/2024</option>
+                <option value="SSI_2024H1_REVIEWED">SSI · BCTC HN Soát xét 6T/2024</option>
+              </select>
+            </div>
+            <div class="mode-control" id="vn-upload-wrap" hidden>
+              <label for="vn-pdf-upload">Tải PDF BCTC</label>
+              <input id="vn-pdf-upload" type="file" accept="application/pdf" aria-label="Tải PDF BCTC Việt Nam">
             </div>
             <div class="mode-control" id="cutoff-wrap" hidden>
               <label for="knowledge-as-of">Knowledge cutoff</label>

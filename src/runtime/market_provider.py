@@ -135,9 +135,16 @@ class SourceLocator:
     quoted_span: str | None = None
     concept_id: str | None = None
     binding_method: str | None = None
+    page_index0: int | None = None
+    page_label: str | None = None
+    bbox: tuple[float, float, float, float] | None = None
+    page_width: float | None = None
+    page_height: float | None = None
+    rotation: int | None = None
+    extraction_method: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "locator_type": self.locator_type,
             "filing_id": self.filing_id,
             "official_url": self.official_url,
@@ -154,6 +161,21 @@ class SourceLocator:
             "concept_id": self.concept_id,
             "binding_method": self.binding_method,
         }
+        if self.page_index0 is not None:
+            out["page_index0"] = self.page_index0
+        if self.page_label is not None:
+            out["page_label"] = self.page_label
+        if self.bbox is not None:
+            out["bbox"] = [float(v) for v in self.bbox]
+        if self.page_width is not None:
+            out["page_width"] = float(self.page_width)
+        if self.page_height is not None:
+            out["page_height"] = float(self.page_height)
+        if self.rotation is not None:
+            out["rotation"] = int(self.rotation)
+        if self.extraction_method is not None:
+            out["extraction_method"] = self.extraction_method
+        return out
 
 
 @dataclass(frozen=True)

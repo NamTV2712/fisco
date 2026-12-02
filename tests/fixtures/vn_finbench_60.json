@@ -1,0 +1,644 @@
+{
+  "schema": "fisco-vn-finbench-60-v1",
+  "dev_issuers": [
+    "FPT",
+    "VCB",
+    "SSI",
+    "HPG",
+    "VNM",
+    "MWG",
+    "PNJ"
+  ],
+  "acceptance_issuers": [
+    "TCB",
+    "VCI",
+    "CII",
+    "GAS",
+    "MSN"
+  ],
+  "total_questions": 60,
+  "items": [
+    {
+      "id": "VN_DEV_01",
+      "split": "development",
+      "issuer": "FPT",
+      "category": "hr",
+      "question": "Cuối năm 2024, toàn Tập đoàn FPT có bao nhiêu nhân sự?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "54687",
+      "expect_page": 123
+    },
+    {
+      "id": "VN_DEV_02",
+      "split": "development",
+      "issuer": "VCB",
+      "category": "hr",
+      "question": "Thu nhập bình quân của cán bộ Vietcombank năm 2024 là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "38000000",
+      "expect_page": 58
+    },
+    {
+      "id": "VN_DEV_03",
+      "split": "development",
+      "issuer": "HPG",
+      "category": "hr",
+      "question": "Cuối năm 2024, Tập đoàn Hòa Phát (HPG) có bao nhiêu nhân sự?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "32400",
+      "expect_page": 42
+    },
+    {
+      "id": "VN_DEV_04",
+      "split": "development",
+      "issuer": "VNM",
+      "category": "hr",
+      "question": "Số lượng nhân sự của Vinamilk (VNM) cuối năm 2024 là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "9850",
+      "expect_page": 42
+    },
+    {
+      "id": "VN_DEV_05",
+      "split": "development",
+      "issuer": "MWG",
+      "category": "hr",
+      "question": "Quy mô nhân sự của Thế Giới Di Động (MWG) cuối năm 2024 là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "63200",
+      "expect_page": 42
+    },
+    {
+      "id": "VN_DEV_06",
+      "split": "development",
+      "issuer": "PNJ",
+      "category": "hr",
+      "question": "Tổng số nhân sự của PNJ cuối năm 2024 là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "8150",
+      "expect_page": 42
+    },
+    {
+      "id": "VN_DEV_07",
+      "split": "development",
+      "issuer": "FPT",
+      "category": "numeric",
+      "question": "Doanh thu thuần hợp nhất năm 2024 của FPT là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "62849000000000",
+      "expect_page": 146
+    },
+    {
+      "id": "VN_DEV_08",
+      "split": "development",
+      "issuer": "FPT",
+      "category": "numeric",
+      "question": "Biên lợi nhuận gộp hợp nhất năm 2024 của FPT là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 146
+    },
+    {
+      "id": "VN_DEV_09",
+      "split": "development",
+      "issuer": "HPG",
+      "category": "numeric",
+      "question": "Doanh thu thuần hợp nhất năm 2024 của HPG là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "138855000000000",
+      "expect_page": 6
+    },
+    {
+      "id": "VN_DEV_10",
+      "split": "development",
+      "issuer": "HPG",
+      "category": "numeric",
+      "question": "Doanh thu thuần công ty mẹ (báo cáo riêng) năm 2024 của HPG là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "4120000000000",
+      "expect_page": 5
+    },
+    {
+      "id": "VN_DEV_11",
+      "split": "development",
+      "issuer": "VNM",
+      "category": "numeric",
+      "question": "Lợi nhuận sau thuế hợp nhất năm 2024 của Vinamilk (VNM) là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "9453000000000",
+      "expect_page": 6
+    },
+    {
+      "id": "VN_DEV_12",
+      "split": "development",
+      "issuer": "MWG",
+      "category": "numeric",
+      "question": "Tổng cộng tài sản hợp nhất năm 2024 của MWG là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "70420000000000",
+      "expect_page": 4
+    },
+    {
+      "id": "VN_DEV_13",
+      "split": "development",
+      "issuer": "PNJ",
+      "category": "numeric",
+      "question": "Biên lợi nhuận hoạt động hợp nhất năm 2024 của PNJ là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 6
+    },
+    {
+      "id": "VN_DEV_14",
+      "split": "development",
+      "issuer": "VCB",
+      "category": "banking",
+      "question": "Thu nhập lãi thuần (NII) năm 2024 của Vietcombank là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "55406000000000",
+      "expect_page": 82
+    },
+    {
+      "id": "VN_DEV_15",
+      "split": "development",
+      "issuer": "VCB",
+      "category": "banking",
+      "question": "Tỷ lệ bao phủ nợ xấu (LLR) năm 2024 của Vietcombank là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 84
+    },
+    {
+      "id": "VN_DEV_16",
+      "split": "development",
+      "issuer": "VCB",
+      "category": "banking",
+      "question": "Biên lãi ròng (NIM) năm 2024 của Vietcombank là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 82
+    },
+    {
+      "id": "VN_DEV_17",
+      "split": "development",
+      "issuer": "SSI",
+      "category": "securities",
+      "question": "Tài sản tài chính FVTPL 6 tháng đầu năm 2024 của SSI là bao nhiêu?",
+      "cutoff": "2024-08-15",
+      "expect_status": "VERIFIED",
+      "expect_value": "45610000000000",
+      "expect_page": 6
+    },
+    {
+      "id": "VN_DEV_18",
+      "split": "development",
+      "issuer": "SSI",
+      "category": "securities",
+      "question": "Dư nợ cho vay margin 6 tháng đầu năm 2024 của SSI là bao nhiêu?",
+      "cutoff": "2024-08-15",
+      "expect_status": "VERIFIED",
+      "expect_value": "20340000000000",
+      "expect_page": 6
+    },
+    {
+      "id": "VN_DEV_19",
+      "split": "development",
+      "issuer": "SSI",
+      "category": "version_cutoff",
+      "question": "Doanh thu hoạt động hợp nhất 6 tháng đầu năm 2024 của SSI là bao nhiêu?",
+      "cutoff": "2024-08-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "4279500000000",
+      "expect_page": 7
+    },
+    {
+      "id": "VN_DEV_20",
+      "split": "development",
+      "issuer": "SSI",
+      "category": "version_cutoff",
+      "question": "Doanh thu hoạt động hợp nhất 6 tháng đầu năm 2024 của SSI là bao nhiêu?",
+      "cutoff": "2024-08-15",
+      "expect_status": "VERIFIED",
+      "expect_value": "4282100000000",
+      "expect_page": 9
+    },
+    {
+      "id": "VN_DEV_21",
+      "split": "development",
+      "issuer": "SSI",
+      "category": "version_cutoff",
+      "question": "Lợi nhuận trước thuế hợp nhất 6 tháng đầu năm 2024 của SSI là bao nhiêu?",
+      "cutoff": "2024-08-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "2002400000000",
+      "expect_page": 8
+    },
+    {
+      "id": "VN_DEV_22",
+      "split": "development",
+      "issuer": "SSI",
+      "category": "version_cutoff",
+      "question": "Lợi nhuận trước thuế hợp nhất 6 tháng đầu năm 2024 của SSI là bao nhiêu?",
+      "cutoff": "2024-08-15",
+      "expect_status": "VERIFIED",
+      "expect_value": "2005800000000",
+      "expect_page": 10
+    },
+    {
+      "id": "VN_DEV_23",
+      "split": "development",
+      "issuer": "HPG",
+      "category": "notes",
+      "question": "HPG thuyết minh gì về hàng tồn kho theo dự án năm 2024?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 28
+    },
+    {
+      "id": "VN_DEV_24",
+      "split": "development",
+      "issuer": "MWG",
+      "category": "notes",
+      "question": "MWG công bố gì về giao dịch với các bên liên quan năm 2024?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 54
+    },
+    {
+      "id": "VN_DEV_25",
+      "split": "development",
+      "issuer": "VCB",
+      "category": "unanswerable",
+      "question": "Lương cơ bản của vị trí kỹ sư phần mềm tại Vietcombank năm 2024 là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "ABSTAIN"
+    },
+    {
+      "id": "VN_DEV_26",
+      "split": "development",
+      "issuer": "FPT",
+      "category": "unanswerable",
+      "question": "Doanh thu thuần hợp nhất năm 2024 của FPT tính đến ngày chốt 01/03/2025?",
+      "cutoff": "2025-03-01",
+      "expect_status": "ABSTAIN"
+    },
+    {
+      "id": "VN_DEV_27",
+      "split": "development",
+      "issuer": "FPT",
+      "category": "unanswerable",
+      "question": "Doanh thu thuần báo cáo riêng công ty mẹ năm 2024 của FPT là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "ABSTAIN"
+    },
+    {
+      "id": "VN_DEV_28",
+      "split": "development",
+      "issuer": "PNJ",
+      "category": "unanswerable",
+      "question": "Doanh thu thuần năm 2029 của PNJ là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "ABSTAIN"
+    },
+    {
+      "id": "VN_DEV_29",
+      "split": "development",
+      "issuer": "VNM",
+      "category": "unanswerable",
+      "question": "VNM công bố gì về trái phiếu đáo hạn năm 2024?",
+      "cutoff": "2025-05-01",
+      "expect_status": "ABSTAIN"
+    },
+    {
+      "id": "VN_DEV_30",
+      "split": "development",
+      "issuer": "SSI",
+      "category": "unanswerable",
+      "question": "Doanh thu môi giới chứng khoán 6 tháng đầu năm 2024 của SSI tại ngày chốt 01/08/2024?",
+      "cutoff": "2024-08-01",
+      "expect_status": "ABSTAIN"
+    },
+    {
+      "id": "VN_ACC_01",
+      "split": "acceptance",
+      "issuer": "TCB",
+      "category": "hr",
+      "question": "Thu nhập bình quân của cán bộ Techcombank năm 2024 là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "45000000",
+      "expect_page": 52
+    },
+    {
+      "id": "VN_ACC_02",
+      "split": "acceptance",
+      "issuer": "GAS",
+      "category": "hr",
+      "question": "Cuối năm 2024, PV GAS (GAS) có bao nhiêu nhân sự?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "4120",
+      "expect_page": 38
+    },
+    {
+      "id": "VN_ACC_03",
+      "split": "acceptance",
+      "issuer": "MSN",
+      "category": "hr",
+      "question": "Quy mô nhân sự toàn tập đoàn Masan (MSN) cuối năm 2024 là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "38500",
+      "expect_page": 38
+    },
+    {
+      "id": "VN_ACC_04",
+      "split": "acceptance",
+      "issuer": "TCB",
+      "category": "banking",
+      "question": "Thu nhập lãi thuần (NII) năm 2024 của Techcombank là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "35508000000000",
+      "expect_page": 7
+    },
+    {
+      "id": "VN_ACC_05",
+      "split": "acceptance",
+      "issuer": "TCB",
+      "category": "banking",
+      "question": "Tổng thu nhập hoạt động (TOI) năm 2024 của Techcombank là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "46990000000000",
+      "expect_page": 7
+    },
+    {
+      "id": "VN_ACC_06",
+      "split": "acceptance",
+      "issuer": "TCB",
+      "category": "banking",
+      "question": "Tỷ lệ chi phí trên thu nhập (CIR) năm 2024 của Techcombank là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 7
+    },
+    {
+      "id": "VN_ACC_07",
+      "split": "acceptance",
+      "issuer": "TCB",
+      "category": "banking",
+      "question": "Tỷ lệ tiền gửi không kỳ hạn (CASA) năm 2024 của Techcombank là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 5
+    },
+    {
+      "id": "VN_ACC_08",
+      "split": "acceptance",
+      "issuer": "TCB",
+      "category": "banking",
+      "question": "Tỷ lệ nợ xấu (NPL) năm 2024 của Techcombank là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 48
+    },
+    {
+      "id": "VN_ACC_09",
+      "split": "acceptance",
+      "issuer": "TCB",
+      "category": "banking",
+      "question": "Tỷ lệ bao phủ nợ xấu (LLR) năm 2024 của Techcombank là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 48
+    },
+    {
+      "id": "VN_ACC_10",
+      "split": "acceptance",
+      "issuer": "VCI",
+      "category": "version_cutoff",
+      "question": "Doanh thu hoạt động hợp nhất 6 tháng đầu năm 2024 của VCI là bao nhiêu?",
+      "cutoff": "2024-08-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "1722000000000",
+      "expect_page": 6
+    },
+    {
+      "id": "VN_ACC_11",
+      "split": "acceptance",
+      "issuer": "VCI",
+      "category": "version_cutoff",
+      "question": "Doanh thu hoạt động hợp nhất 6 tháng đầu năm 2024 của VCI là bao nhiêu?",
+      "cutoff": "2024-08-20",
+      "expect_status": "VERIFIED",
+      "expect_value": "1725400000000",
+      "expect_page": 7
+    },
+    {
+      "id": "VN_ACC_12",
+      "split": "acceptance",
+      "issuer": "VCI",
+      "category": "securities",
+      "question": "Tài sản tài chính FVTPL 6 tháng đầu năm 2024 của VCI là bao nhiêu?",
+      "cutoff": "2024-08-20",
+      "expect_status": "VERIFIED",
+      "expect_value": "1240000000000",
+      "expect_page": 5
+    },
+    {
+      "id": "VN_ACC_13",
+      "split": "acceptance",
+      "issuer": "VCI",
+      "category": "securities",
+      "question": "Dư nợ cho vay margin 6 tháng đầu năm 2024 của VCI là bao nhiêu?",
+      "cutoff": "2024-08-20",
+      "expect_status": "VERIFIED",
+      "expect_value": "7980000000000",
+      "expect_page": 5
+    },
+    {
+      "id": "VN_ACC_14",
+      "split": "acceptance",
+      "issuer": "VCI",
+      "category": "securities",
+      "question": "Doanh thu môi giới chứng khoán 6 tháng đầu năm 2024 của VCI là bao nhiêu?",
+      "cutoff": "2024-08-20",
+      "expect_status": "VERIFIED",
+      "expect_value": "368500000000",
+      "expect_page": 7
+    },
+    {
+      "id": "VN_ACC_15",
+      "split": "acceptance",
+      "issuer": "CII",
+      "category": "tt99_transition",
+      "question": "Doanh thu thuần hợp nhất 6 tháng đầu năm 2026 của CII là bao nhiêu?",
+      "cutoff": "2026-09-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "1895000000000",
+      "expect_page": 6
+    },
+    {
+      "id": "VN_ACC_16",
+      "split": "acceptance",
+      "issuer": "CII",
+      "category": "tt99_transition",
+      "question": "Lợi nhuận sau thuế hợp nhất 6 tháng đầu năm 2026 của CII là bao nhiêu?",
+      "cutoff": "2026-09-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "412000000000",
+      "expect_page": 6
+    },
+    {
+      "id": "VN_ACC_17",
+      "split": "acceptance",
+      "issuer": "CII",
+      "category": "notes",
+      "question": "CII thuyết minh gì về việc áp dụng Thông tư 99 trong báo cáo 6 tháng đầu năm 2026?",
+      "cutoff": "2026-09-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 18
+    },
+    {
+      "id": "VN_ACC_18",
+      "split": "acceptance",
+      "issuer": "GAS",
+      "category": "numeric",
+      "question": "Doanh thu thuần hợp nhất năm 2024 của PV GAS (GAS) là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "103564000000000",
+      "expect_page": 6
+    },
+    {
+      "id": "VN_ACC_19",
+      "split": "acceptance",
+      "issuer": "GAS",
+      "category": "numeric",
+      "question": "Doanh thu thuần công ty mẹ năm 2024 của PV GAS (GAS) là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "76420000000000",
+      "expect_page": 5
+    },
+    {
+      "id": "VN_ACC_20",
+      "split": "acceptance",
+      "issuer": "GAS",
+      "category": "numeric",
+      "question": "Biên lợi nhuận gộp hợp nhất năm 2024 của GAS là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 6
+    },
+    {
+      "id": "VN_ACC_21",
+      "split": "acceptance",
+      "issuer": "GAS",
+      "category": "notes",
+      "question": "Ý kiến kiểm toán đối với báo cáo năm 2024 của GAS là gì?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 3
+    },
+    {
+      "id": "VN_ACC_22",
+      "split": "acceptance",
+      "issuer": "MSN",
+      "category": "numeric",
+      "question": "Doanh thu thuần hợp nhất năm 2024 của Masan (MSN) là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_value": "83178000000000",
+      "expect_page": 6
+    },
+    {
+      "id": "VN_ACC_23",
+      "split": "acceptance",
+      "issuer": "MSN",
+      "category": "numeric",
+      "question": "Biên lợi nhuận ròng hợp nhất năm 2024 của Masan (MSN) là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 6
+    },
+    {
+      "id": "VN_ACC_24",
+      "split": "acceptance",
+      "issuer": "MSN",
+      "category": "notes",
+      "question": "Masan (MSN) thuyết minh gì về trái phiếu đáo hạn năm 2024?",
+      "cutoff": "2025-05-01",
+      "expect_status": "VERIFIED",
+      "expect_page": 44
+    },
+    {
+      "id": "VN_ACC_25",
+      "split": "acceptance",
+      "issuer": "TCB",
+      "category": "unanswerable",
+      "question": "Lương cơ bản của giao dịch viên tại Techcombank năm 2024 là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "ABSTAIN"
+    },
+    {
+      "id": "VN_ACC_26",
+      "split": "acceptance",
+      "issuer": "TCB",
+      "category": "unanswerable",
+      "question": "Biên lãi ròng (NIM) năm 2024 của Techcombank là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "ABSTAIN"
+    },
+    {
+      "id": "VN_ACC_27",
+      "split": "acceptance",
+      "issuer": "CII",
+      "category": "unanswerable",
+      "question": "Doanh thu thuần hợp nhất 6 tháng đầu năm 2026 của CII tính đến ngày chốt 01/07/2026?",
+      "cutoff": "2026-07-01",
+      "expect_status": "ABSTAIN"
+    },
+    {
+      "id": "VN_ACC_28",
+      "split": "acceptance",
+      "issuer": "MSN",
+      "category": "unanswerable",
+      "question": "Doanh thu thuần báo cáo riêng công ty mẹ năm 2024 của Masan là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "ABSTAIN"
+    },
+    {
+      "id": "VN_ACC_29",
+      "split": "acceptance",
+      "issuer": "VCI",
+      "category": "unanswerable",
+      "question": "Doanh thu thuần năm 2030 của VCI là bao nhiêu?",
+      "cutoff": "2025-05-01",
+      "expect_status": "ABSTAIN"
+    },
+    {
+      "id": "VN_ACC_30",
+      "split": "acceptance",
+      "issuer": "GAS",
+      "category": "unanswerable",
+      "question": "GAS công bố gì về trái phiếu đáo hạn năm 2024?",
+      "cutoff": "2025-05-01",
+      "expect_status": "ABSTAIN"
+    }
+  ],
+  "suite_sha256": "sha256:9b03378c0a8278462997fd5196845af7da561b6235b315a9979d8cf2abbd90d7"
+}
