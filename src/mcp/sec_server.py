@@ -165,12 +165,108 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
     },
 )
 
+VN_AND_CROSS_MARKET_TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "vn_find_filings",
+        "description": (
+            "Discover official Vietnam HOSE financial statement PDFs (Q1-Q4, 6M, 9M, FY audited/reviewed) "
+            "for any of 412+ HOSE-listed tickers without bulk-downloading files."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ticker": {"type": "string", "description": "Vietnam HOSE ticker (e.g. FPT, VCB, HPG, VNM, TCB, VCI)."},
+                "allow_network": {"type": "boolean", "default": True},
+                "force_refresh": {"type": "boolean", "default": False},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
+            },
+            "required": ["ticker"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "vn_answer_question",
+        "description": (
+            "Answer a Vietnam financial question (VAS corporate B02-DN/HN, banking B03/TCTD, securities B02-CTCK, "
+            "quarterly Q1-Q4/6M/9M, audit opinions, debt/notes) with on-demand official HOSE PDF acquisition, "
+            "exact PDF page/bbox locators, and strict ABSTAIN on missing data."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "description": "Vietnamese or English financial question."},
+                "knowledge_as_of": {"type": "string", "description": "ISO date cutoff YYYY-MM-DD (inclusive)."},
+                "language": {"type": "string", "enum": ["auto", "vi", "en"], "default": "auto"},
+            },
+            "required": ["question"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "compare_cross_market",
+        "description": (
+            "Compare verified financial metrics across Vietnam (HOSE/VAS) and U.S. (SEC EDGAR/US-GAAP) companies. "
+            "Returns a structured comparison table, Markdown table, declarative chart_spec for directly comparable "
+            "% ratios, native currency preservation (VND vs USD), and verified citations from both markets."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "vn_issuers": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Vietnam HOSE tickers (e.g. ['FPT', 'HPG']).",
+                },
+                "us_issuers": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "U.S. SEC tickers (e.g. ['MSFT', 'CSCO', 'AAPL']).",
+                },
+                "metrics": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "gross_margin",
+                            "operating_margin",
+                            "net_margin",
+                            "revenue",
+                            "net_income",
+                            "pretax_income",
+                            "total_assets",
+                        ],
+                    },
+                    "default": ["gross_margin", "revenue", "net_income"],
+                },
+                "period": {"type": "string", "default": "FY2024", "description": "Fiscal period (e.g. FY2024, Q3 FY2026)."},
+                "knowledge_as_of": {"type": "string", "description": "ISO date cutoff YYYY-MM-DD."},
+                "language": {"type": "string", "enum": ["vi", "en"], "default": "vi"},
+            },
+            "required": ["vn_issuers", "us_issuers"],
+            "additionalProperties": False,
+        },
+    },
+)
+
 
 class FilingScopeSecMcpServer:
-    """Typed MCP dispatcher backed directly by LiveSecService."""
+    """Typed MCP dispatcher backed directly by LiveSecService and optional VietnamVasProvider."""
 
-    def __init__(self, service: LiveSecService):
+    def __init__(self, service: LiveSecService, *, vn_provider: Any | None = None):
         self.service = service
+        self.vn_provider = vn_provider
+
+    def _get_vn_provider(self) -> Any:
+        if self.vn_provider is None:
+            from src.runtime.vietnam_provider import VietnamVasProvider
+
+            self.vn_provider = VietnamVasProvider(auto_fetch_top50=True, auto_fetch_hose=True)
+        return self.vn_provider
+
+    def active_tool_definitions(self) -> list[dict[str, Any]]:
+        if self.vn_provider is not None:
+            return list(TOOL_DEFINITIONS) + list(VN_AND_CROSS_MARKET_TOOL_DEFINITIONS)
+        return list(TOOL_DEFINITIONS)
 
     def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         from src.runtime.market_provider import UnsupportedMarketError
@@ -247,6 +343,42 @@ class FilingScopeSecMcpServer:
                     language=str(args.get("language", "auto")),
                     policy=str(args.get("policy", "lexical")),
                 )
+            if name == "vn_find_filings":
+                vn_prov = self._get_vn_provider()
+                ticker = str(args["ticker"]).strip().upper()
+                limit = int(args.get("limit", 20))
+                filings = vn_prov.list_hose_filings(
+                    ticker,
+                    allow_network=bool(args.get("allow_network", True)),
+                    force_refresh=bool(args.get("force_refresh", False)),
+                )
+                return {
+                    "ticker": ticker,
+                    "market": "VN_HOSE",
+                    "count": len(filings),
+                    "filings": filings[:limit],
+                }
+            if name == "vn_answer_question":
+                vn_prov = self._get_vn_provider()
+                return vn_prov.answer_question(
+                    str(args["question"]),
+                    knowledge_as_of=args.get("knowledge_as_of"),
+                    language=str(args.get("language", "auto")),
+                )
+            if name == "compare_cross_market":
+                from src.runtime.cross_market import compare_cross_market as _compare_cross_market
+
+                vn_prov = self._get_vn_provider()
+                return _compare_cross_market(
+                    vn_issuers=[str(x) for x in args.get("vn_issuers") or []],
+                    us_issuers=[str(x) for x in args.get("us_issuers") or []],
+                    vn_provider=vn_prov,
+                    sec_service=self.service,
+                    metrics=tuple(str(x) for x in (args.get("metrics") or ("gross_margin", "revenue", "net_income"))),
+                    period=str(args.get("period") or "FY2024"),
+                    knowledge_as_of=args.get("knowledge_as_of"),
+                    language=str(args.get("language") or "vi"),
+                )
         except UnsupportedMarketError as exc:
             return exc.to_error_payload()
         raise KeyError(f"Unknown MCP tool: {name}")
@@ -275,7 +407,7 @@ class FilingScopeSecMcpServer:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "result": {"tools": list(TOOL_DEFINITIONS)},
+                "result": {"tools": self.active_tool_definitions()},
             }
         if method == "tools/call":
             tool_name = params.get("name")
@@ -331,7 +463,12 @@ class FilingScopeSecMcpServer:
                 out.flush()
 
 
-def run_mcp_stdio(service: LiveSecService, *, prefer_official_sdk: bool = True) -> None:
+def run_mcp_stdio(
+    service: LiveSecService,
+    *,
+    vn_provider: Any | None = None,
+    prefer_official_sdk: bool = True,
+) -> None:
     """Run the local MCP server over stdio, using the official `mcp` SDK if installed."""
     if prefer_official_sdk:
         try:
@@ -464,9 +601,64 @@ def run_mcp_stdio(service: LiveSecService, *, prefer_official_sdk: bool = True) 
                     policy=policy,
                 )
 
+            if vn_provider is not None:
+                @mcp.tool()
+                def vn_find_filings(
+                    ticker: str,
+                    allow_network: bool = True,
+                    force_refresh: bool = False,
+                    limit: int = 20,
+                ) -> dict[str, Any]:
+                    tk = ticker.strip().upper()
+                    filings = vn_provider.list_hose_filings(
+                        tk,
+                        allow_network=allow_network,
+                        force_refresh=force_refresh,
+                    )
+                    return {
+                        "ticker": tk,
+                        "market": "VN_HOSE",
+                        "count": len(filings),
+                        "filings": filings[:limit],
+                    }
+
+                @mcp.tool()
+                def vn_answer_question(
+                    question: str,
+                    knowledge_as_of: str | None = None,
+                    language: str = "auto",
+                ) -> dict[str, Any]:
+                    return vn_provider.answer_question(
+                        question,
+                        knowledge_as_of=knowledge_as_of,
+                        language=language,
+                    )
+
+                @mcp.tool()
+                def compare_cross_market(
+                    vn_issuers: list[str],
+                    us_issuers: list[str],
+                    metrics: list[str] | None = None,
+                    period: str = "FY2024",
+                    knowledge_as_of: str | None = None,
+                    language: str = "vi",
+                ) -> dict[str, Any]:
+                    from src.runtime.cross_market import compare_cross_market as _compare_cross_market
+
+                    return _compare_cross_market(
+                        vn_issuers=vn_issuers,
+                        us_issuers=us_issuers,
+                        vn_provider=vn_provider,
+                        sec_service=service,
+                        metrics=tuple(metrics or ("gross_margin", "revenue", "net_income")),
+                        period=period,
+                        knowledge_as_of=knowledge_as_of,
+                        language=language,
+                    )
+
             mcp.run(transport="stdio")
             return
         except ImportError:
             pass
 
-    FilingScopeSecMcpServer(service).serve_stdio()
+    FilingScopeSecMcpServer(service, vn_provider=vn_provider).serve_stdio()

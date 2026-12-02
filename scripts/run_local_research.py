@@ -472,6 +472,9 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if self.path == "/api/vn/export-xlsx":
             self._handle_vn_export_xlsx()
             return
+        if self.path == "/api/cross-market/compare":
+            self._handle_cross_market_compare()
+            return
         if self.path != "/api/research":
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
             return
@@ -1499,6 +1502,41 @@ class ResearchHandler(BaseHTTPRequestHandler):
             disposition='attachment; filename="fisco-vn-filings.xlsx"',
         )
         self.wfile.write(xlsx_bytes)
+
+    def _handle_cross_market_compare(self) -> None:
+        from src.runtime.cross_market import compare_cross_market
+
+        vn_prov = self.server.vn_provider
+        if vn_prov is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        vn_issuers = data.get("vn_issuers") or []
+        us_issuers = data.get("us_issuers") or []
+        if not isinstance(vn_issuers, list) or not isinstance(us_issuers, list) or (not vn_issuers and not us_issuers):
+            self._error(HTTPStatus.BAD_REQUEST, "Provide non-empty 'vn_issuers' and/or 'us_issuers' lists.")
+            return
+        metrics = tuple(str(m) for m in (data.get("metrics") or ("gross_margin", "revenue", "net_income")))
+        period = str(data.get("period") or "FY2024")
+        knowledge_as_of = data.get("knowledge_as_of")
+        language = str(data.get("language") or "vi")
+        try:
+            result = compare_cross_market(
+                vn_issuers=[str(x) for x in vn_issuers],
+                us_issuers=[str(x) for x in us_issuers],
+                vn_provider=vn_prov,
+                sec_service=self.server.live_sec_service,
+                metrics=metrics,
+                period=period,
+                knowledge_as_of=str(knowledge_as_of) if knowledge_as_of else None,
+                language=language,
+            )
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, f"Cross-market comparison failed: {exc}")
+            return
+        self._send_json(result)
 
     def _event(self, record: dict[str, Any]) -> None:
         body = json.dumps(record, ensure_ascii=False, allow_nan=False).encode("utf-8")

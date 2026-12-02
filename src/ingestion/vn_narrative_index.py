@@ -41,8 +41,58 @@ from src.ingestion.vn_pdf_store import VnPilotCache
 
 VN_CHUNKER_VERSION = "vn-chunker-v2"
 VN_EMBED_MODEL_ID = "intfloat/multilingual-e5-small"
+VN_RERANKER_MODEL_ID = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
 VN_RRF_K = 60
 PURE_DENSE_MIN_COSINE = 0.82
+
+
+class VnCrossEncoderReranker:
+    """Lazy multilingual Vietnamese Cross-Encoder reranker (`mmarco-mMiniLMv2-L12-H384-v1`)."""
+
+    def __init__(self, model_id: str = VN_RERANKER_MODEL_ID, *, local_files_only: bool = True) -> None:
+        self.model_id = model_id
+        self.local_files_only = local_files_only
+        self._model: Any | None = None
+
+    def _ensure_loaded(self) -> Any:
+        if self._model is None:
+            from sentence_transformers import CrossEncoder
+
+            self._model = CrossEncoder(
+                self.model_id,
+                device="cpu",
+                local_files_only=self.local_files_only,
+            )
+        return self._model
+
+    def score_pairs(self, query: str, passages: Sequence[str]) -> list[float]:
+        if not passages:
+            return []
+        model = self._ensure_loaded()
+        pairs = [(query, str(p)[:1000]) for p in passages]
+        raw = model.predict(pairs, show_progress_bar=False)
+        return [float(x) for x in raw]
+
+
+_DEFAULT_VN_RERANKER: VnCrossEncoderReranker | None = None
+_RERANKER_LOAD_ATTEMPTED: bool = False
+
+
+def get_default_vn_reranker(*, local_files_only: bool = True) -> VnCrossEncoderReranker | None:
+    """Return cached local multilingual Cross-Encoder reranker if available, else None."""
+    global _DEFAULT_VN_RERANKER, _RERANKER_LOAD_ATTEMPTED
+    if _DEFAULT_VN_RERANKER is not None:
+        return _DEFAULT_VN_RERANKER
+    if _RERANKER_LOAD_ATTEMPTED and local_files_only:
+        return None
+    _RERANKER_LOAD_ATTEMPTED = True
+    try:
+        rr = VnCrossEncoderReranker(local_files_only=local_files_only)
+        rr._ensure_loaded()
+        _DEFAULT_VN_RERANKER = rr
+        return rr
+    except Exception:
+        return None
 
 _VN_STOPWORDS = {
     "là", "gì", "của", "trong", "tại", "về", "các", "những", "cho", "với", "như", "thế", "nào",
@@ -604,6 +654,8 @@ def search_and_verify_vn_narrative(
 
     # 3. RRF Fusion + ALCE Verbatim & Precision Gate
     scored_hits: list[VnNarrativeHit] = []
+    audit_opinion_hits: list[VnNarrativeHit] = []
+    asks_audit_opinion = any("y kien" in p and "kiem toan" in p for p in phrases)
     min_lex_tokens = 1 if phrases else min(2, len(tokens))
 
     for cid in candidate_ids:
@@ -622,7 +674,7 @@ def search_and_verify_vn_narrative(
         matched_phrases = [p for p in phrases if p in c_folded]
         matched_toks = tuple(t for t in tokens if re.search(rf"\b{re.escape(t)}\b", c_folded))
         audit_syn = any("kiem toan" in p for p in phrases) and (
-            "y kien cua kiem toan" in c_folded or "trung thuc va hop ly" in c_folded
+            "y kien cua kiem toan" in c_folded or "theo y kien cua chung toi" in c_folded
         )
 
         lex_ok = bool(matched_phrases or audit_syn or len(matched_toks) >= min_lex_tokens)
@@ -630,9 +682,11 @@ def search_and_verify_vn_narrative(
         sem_ok = bool(d_sim is not None and d_sim >= PURE_DENSE_MIN_COSINE)
         if not lex_ok and not sem_ok:
             continue
-        # If query explicitly asks for audit opinion, do not let generic non-audit semantic chunks pass
-        if any("kiem toan" in p for p in phrases) and not (matched_phrases or audit_syn):
-            continue
+        # If query explicitly asks for audit opinion, require audit-opinion evidence (not generic BCTC title!)
+        if any("kiem toan" in p for p in phrases):
+            has_audit_phrase = any("kiem toan" in p for p in matched_phrases)
+            if not (has_audit_phrase or audit_syn):
+                continue
 
         span, span_toks, span_phrases = _select_best_verbatim_span(
             chunk,
@@ -655,29 +709,37 @@ def search_and_verify_vn_narrative(
             bonus += 0.015 * (d_sim - 0.80)
 
         final_score = round(rrf + bonus, 5)
-        scored_hits.append(
-            VnNarrativeHit(
-                page_1based=chunk.page_1based,
-                quoted_span=span,
-                score=final_score,
-                matched_tokens=span_toks or matched_toks,
-                verbatim_verified=True,
-                page_width=chunk.page_width,
-                page_height=chunk.page_height,
-                chunk_id=chunk.chunk_id,
-                retrieval_mode=effective_mode,
-                fts_rank=r_fts,
-                dense_rank=r_den,
-                dense_score=round(d_sim, 4) if d_sim is not None else None,
-                rrf_score=round(rrf, 5),
-            )
+        hit_obj = VnNarrativeHit(
+            page_1based=chunk.page_1based,
+            quoted_span=span,
+            score=final_score,
+            matched_tokens=span_toks or matched_toks,
+            verbatim_verified=True,
+            page_width=chunk.page_width,
+            page_height=chunk.page_height,
+            chunk_id=chunk.chunk_id,
+            retrieval_mode=effective_mode,
+            fts_rank=r_fts,
+            dense_rank=r_den,
+            dense_score=round(d_sim, 4) if d_sim is not None else None,
+            rrf_score=round(rrf, 5),
         )
+        scored_hits.append(hit_obj)
+        if audit_syn:
+            audit_opinion_hits.append(hit_obj)
+
+    if asks_audit_opinion and audit_opinion_hits:
+        scored_hits = audit_opinion_hits
 
     scored_hits.sort(key=lambda h: (h.score, -h.page_1based), reverse=True)
+    top_score = scored_hits[0].score if scored_hits else 0.0
     picked: list[VnNarrativeHit] = []
     seen_pages: set[int] = set()
     for hit in scored_hits:
         if hit.page_1based in seen_pages:
+            continue
+        # Relative precision cutoff: do not attach weak secondary pages far below the top verified hit
+        if picked and top_score > 0 and hit.score < top_score * 0.65:
             continue
         seen_pages.add(hit.page_1based)
         picked.append(hit)

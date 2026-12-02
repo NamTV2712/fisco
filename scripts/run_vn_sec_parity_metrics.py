@@ -43,6 +43,7 @@ from src.ingestion.vn_narrative_index import (
     ensure_vn_dense_index,
     ensure_vn_fts_index,
     get_default_vn_embedder,
+    get_default_vn_reranker,
 )
 from src.ingestion.vn_pdf_store import DEFAULT_VN_CACHE_ROOT, VnPilotCache
 from src.runtime.vietnam_provider import VietnamVasProvider
@@ -246,9 +247,10 @@ def _compute_ir_policy_metrics(per_query_ranked_pages: list[tuple[list[int], set
 
 
 def evaluate_vn_ir_ablation(cache: VnPilotCache) -> dict[str, Any]:
-    """Run FTS5-only vs Dense-E5-only vs Hybrid-RRF IR ablation on real cached Vietnam PDFs."""
+    """Run FTS5-only vs Dense-E5-only vs Hybrid-RRF vs Hybrid-RRF+CrossEncoder Rerank IR ablation."""
     embedder = get_default_vn_embedder(local_files_only=True)
-    fts_data: dict[str, tuple[Path, dict[str, int]]] = {}
+    reranker = get_default_vn_reranker(local_files_only=True)
+    fts_data: dict[str, tuple[Path, dict[str, int], dict[str, str]]] = {}
     dense_data: dict[str, tuple[np.ndarray, list[str]]] = {}
 
     for sid in ("FPT_FY2024_ANNUAL", "VCB_FY2024_ANNUAL"):
@@ -260,7 +262,8 @@ def evaluate_vn_ir_ablation(cache: VnPilotCache) -> dict[str, Any]:
             continue
         db_path, chunks = ensure_vn_fts_index(pdf_path, cache=cache, content_sha256=ver.content_sha256)
         cid_to_page = {c.chunk_id: c.page_1based for c in chunks}
-        fts_data[sid] = (db_path, cid_to_page)
+        cid_to_text = {c.chunk_id: c.text_orig for c in chunks}
+        fts_data[sid] = (db_path, cid_to_page, cid_to_text)
         if embedder is not None:
             vectors, cid_order = ensure_vn_dense_index(
                 chunks,
@@ -273,12 +276,13 @@ def evaluate_vn_ir_ablation(cache: VnPilotCache) -> dict[str, Any]:
     fts_runs: list[tuple[list[int], set[int]]] = []
     dense_runs: list[tuple[list[int], set[int]]] = []
     hybrid_runs: list[tuple[list[int], set[int]]] = []
+    rerank_runs: list[tuple[list[int], set[int]]] = []
 
     for qspec in VN_IR_BENCHMARK_QUERIES:
         sid = qspec["source_id"]
         if sid not in fts_data:
             continue
-        db_path, cid_to_page = fts_data[sid]
+        db_path, cid_to_page, cid_to_text = fts_data[sid]
         query = qspec["query"]
         gold = set(qspec["gold_pages"])
         tokens, _ = _extract_query_anchors(query)
@@ -324,11 +328,21 @@ def evaluate_vn_ir_ablation(cache: VnPilotCache) -> dict[str, Any]:
         hyb_sorted = sorted(rrf_scores.items(), key=lambda kv: kv[1], reverse=True)
         hybrid_runs.append(([chunk_page[cid] for cid, _ in hyb_sorted], gold))
 
+        # 4. Hybrid RRF + Multilingual Cross-Encoder Reranker (top-24 candidates -> reranked)
+        if reranker is not None and hyb_sorted:
+            top_cids = [cid for cid, _ in hyb_sorted[:24]]
+            passages = [cid_to_text.get(cid, "") for cid in top_cids]
+            ce_scores = reranker.score_pairs(query, passages)
+            reranked = sorted(zip(top_cids, ce_scores), key=lambda kv: kv[1], reverse=True)
+            rerank_runs.append(([chunk_page[cid] for cid, _ in reranked], gold))
+
     return {
         "embedder": getattr(embedder, "model_id", None) if embedder is not None else None,
+        "reranker": getattr(reranker, "model_id", None) if reranker is not None else None,
         "fts5_only": _compute_ir_policy_metrics(fts_runs),
         "dense_e5_only": _compute_ir_policy_metrics(dense_runs) if embedder is not None else None,
         "hybrid_rrf_k60": _compute_ir_policy_metrics(hybrid_runs),
+        "hybrid_rrf_rerank": _compute_ir_policy_metrics(rerank_runs) if rerank_runs else None,
     }
 
 

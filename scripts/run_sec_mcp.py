@@ -20,6 +20,12 @@ def main() -> None:
         help="Shared local cache and generation directory for Live SEC",
     )
     parser.add_argument(
+        "--vn-dir",
+        type=Path,
+        default=Path(".local/vn-pilot"),
+        help="Shared local cache directory for Vietnam HOSE/VAS filings",
+    )
+    parser.add_argument(
         "--offline",
         action="store_true",
         help="Serve strictly from the verified local cache with zero network requests",
@@ -44,10 +50,16 @@ def main() -> None:
         client = SECEdgarClient(ua)
 
     from src.runtime.neuro_symbolic import build_env_intent_llm
+    from src.runtime.vietnam_provider import VietnamVasProvider
 
     intent_llm = None if args.no_llm_nlu else build_env_intent_llm(offline=args.offline)
     service = LiveSecService(root=args.live_sec_dir, client=client, intent_fallback_llm=intent_llm)
-    run_mcp_stdio(service, prefer_official_sdk=not args.no_sdk)
+    vn_provider = VietnamVasProvider(
+        root=args.vn_dir,
+        auto_fetch_top50=not args.offline,
+        auto_fetch_hose=not args.offline,
+    )
+    run_mcp_stdio(service, vn_provider=vn_provider, prefer_official_sdk=not args.no_sdk)
 
 
 if __name__ == "__main__":
