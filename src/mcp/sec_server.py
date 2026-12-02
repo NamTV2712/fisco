@@ -239,7 +239,8 @@ VN_AND_CROSS_MARKET_TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
                     "default": ["gross_margin", "revenue", "net_income"],
                 },
                 "period": {"type": "string", "default": "FY2024", "description": "Fiscal period (e.g. FY2024, Q3 FY2026)."},
-                "knowledge_as_of": {"type": "string", "description": "ISO date cutoff YYYY-MM-DD."},
+                "scope": {"type": "string", "enum": ["consolidated", "parent"], "default": "consolidated"},
+                "knowledge_as_of": {"type": "string", "description": "ISO date cutoff YYYY-MM-DD (defaults to UTC today)."},
                 "language": {"type": "string", "enum": ["vi", "en"], "default": "vi"},
             },
             "required": ["vn_issuers", "us_issuers"],
@@ -376,6 +377,7 @@ class FilingScopeSecMcpServer:
                     sec_service=self.service,
                     metrics=tuple(str(x) for x in (args.get("metrics") or ("gross_margin", "revenue", "net_income"))),
                     period=str(args.get("period") or "FY2024"),
+                    scope=str(args.get("scope") or "consolidated"),
                     knowledge_as_of=args.get("knowledge_as_of"),
                     language=str(args.get("language") or "vi"),
                 )
@@ -640,6 +642,7 @@ def run_mcp_stdio(
                     us_issuers: list[str],
                     metrics: list[str] | None = None,
                     period: str = "FY2024",
+                    scope: str = "consolidated",
                     knowledge_as_of: str | None = None,
                     language: str = "vi",
                 ) -> dict[str, Any]:
@@ -652,6 +655,7 @@ def run_mcp_stdio(
                         sec_service=service,
                         metrics=tuple(metrics or ("gross_margin", "revenue", "net_income")),
                         period=period,
+                        scope=scope,
                         knowledge_as_of=knowledge_as_of,
                         language=language,
                     )

@@ -473,7 +473,10 @@ class ResearchHandler(BaseHTTPRequestHandler):
             self._handle_vn_export_xlsx()
             return
         if self.path == "/api/cross-market/compare":
-            self._handle_cross_market_compare()
+            self._handle_cross_market_compare(as_xlsx=False)
+            return
+        if self.path == "/api/cross-market/compare.xlsx":
+            self._handle_cross_market_compare(as_xlsx=True)
             return
         if self.path != "/api/research":
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
@@ -1503,8 +1506,8 @@ class ResearchHandler(BaseHTTPRequestHandler):
         )
         self.wfile.write(xlsx_bytes)
 
-    def _handle_cross_market_compare(self) -> None:
-        from src.runtime.cross_market import compare_cross_market
+    def _handle_cross_market_compare(self, *, as_xlsx: bool = False) -> None:
+        from src.runtime.cross_market import compare_cross_market, export_cross_market_xlsx
 
         vn_prov = self.server.vn_provider
         if vn_prov is None:
@@ -1520,6 +1523,7 @@ class ResearchHandler(BaseHTTPRequestHandler):
             return
         metrics = tuple(str(m) for m in (data.get("metrics") or ("gross_margin", "revenue", "net_income")))
         period = str(data.get("period") or "FY2024")
+        scope = str(data.get("scope") or "consolidated")
         knowledge_as_of = data.get("knowledge_as_of")
         language = str(data.get("language") or "vi")
         try:
@@ -1530,9 +1534,20 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 sec_service=self.server.live_sec_service,
                 metrics=metrics,
                 period=period,
+                scope=scope,
                 knowledge_as_of=str(knowledge_as_of) if knowledge_as_of else None,
                 language=language,
             )
+            if as_xlsx:
+                xlsx_bytes = export_cross_market_xlsx(result)
+                self._headers(
+                    HTTPStatus.OK,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    len(xlsx_bytes),
+                    disposition='attachment; filename="fisco-cross-market.xlsx"',
+                )
+                self.wfile.write(xlsx_bytes)
+                return
         except Exception as exc:
             self._error(HTTPStatus.BAD_REQUEST, f"Cross-market comparison failed: {exc}")
             return

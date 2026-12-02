@@ -182,7 +182,7 @@ def test_cross_market_comparison_preserves_currency_and_builds_ratio_chart() -> 
         period="FY2024",
         language="vi",
     )
-    assert res["schema"] == "fisco-cross-market-comparison-v1"
+    assert res["schema"] == "fisco-cross-market-comparison-v2"
     assert res["status"] == "VERIFIED"
     assert res["verified_cells"] == 4
     assert res["total_cells"] == 4
@@ -292,7 +292,7 @@ def test_mcp_server_exposes_vn_and_cross_market_tools_via_jsonrpc(tmp_path: Path
     assert "37,71%" in vn_ans["answer"]
 
     cmp_res = resps[3]["result"]["structuredContent"]
-    assert cmp_res["schema"] == "fisco-cross-market-comparison-v1"
+    assert cmp_res["schema"] == "fisco-cross-market-comparison-v2"
     assert cmp_res["verified_cells"] >= 1
 
 
@@ -329,7 +329,7 @@ def test_http_api_cross_market_compare_endpoint(tmp_path: Path) -> None:
                 resp = conn.getresponse()
                 assert resp.status == 200
                 payload = json.loads(resp.read())
-                assert payload["schema"] == "fisco-cross-market-comparison-v1"
+                assert payload["schema"] == "fisco-cross-market-comparison-v2"
                 assert payload["chart_spec"]["unit"] == "%"
                 assert len(payload["comparison_table"]["rows"]) == 4
             finally:
