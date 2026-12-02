@@ -238,7 +238,24 @@ _VAS_CELL_TO_METRIC: dict[tuple[str, str], str] = {
     ("B01", "300"): "total_liabilities",
     ("B01", "400"): "total_equity",
     ("B01", "440"): "total_liabilities_and_equity",
+    # Tier-2 Banking B03/TCTD-HN (TT49/2014/TT-NHNN)
+    ("B03_TCTD", "B03_I"): "net_interest_income",
+    ("B03_TCTD", "B03_TOI"): "total_operating_income",
+    ("B03_TCTD", "B03_VIII"): "operating_expenses_bank",
+    ("B03_TCTD", "B03_XI"): "pretax_income",
+    ("B03_TCTD", "B03_XIII"): "net_income",
 }
+
+_VN_SEGMENT_NOTE_CUE_RE = re.compile(
+    r"mảng\s+|bộ\s+phận|viễn\s+thông|cntt\s+nước\s+ngoài|cntt\s+trong\s+nước|nội\s+dung\s+số|giáo\s+dục|segment",
+    re.I,
+)
+
+_VN_ADVISORY_RE = re.compile(
+    r"có\s+nên\s+(?:mua|bán|đầu\s+tư|nắm\s+giữ)|nên\s+(?:mua|bán)\s+cổ\s+phiếu|khuyến\s+nghị\s+(?:mua|bán|đầu\s+tư)|"
+    r"giá\s+mục\s+tiêu|dự\s+báo\s+giá\s+cổ\s+phiếu|should\s+i\s+(?:buy|sell|invest)|target\s+price|stock\s+pick",
+    re.I,
+)
 
 _VN_METRIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("headcount", re.compile(r"nhân\s+sự|cán\s+bộ\s+nhân\s+viên|cbnv|quy\s+mô\s+lao\s+động|số\s+lượng\s+nhân\s+viên|headcount|employees", re.I)),
@@ -418,15 +435,18 @@ class VietnamVasProvider:
         manifest_path: Path = DEFAULT_VN_MANIFEST_PATH,
         ocr_engine: Any | None = None,
         enable_pdf_extraction: bool = True,
+        intent_fallback_llm: Any | None = None,
     ) -> None:
         self.cache = cache if cache is not None else VnPilotCache(root=root, manifest_path=manifest_path)
         self.ocr_engine = ocr_engine
         self.enable_pdf_extraction = enable_pdf_extraction
+        self.intent_fallback_llm = intent_fallback_llm
         self._facts: list[NormalizedFact] = []
         self._notes: list[dict[str, Any]] = []
         self._custom_issuers: dict[str, dict[str, Any]] = {}
         self._active_source_id: str | None = None
         self._extracted_cache: dict[tuple[str, str], tuple[list[NormalizedFact], list[dict[str, Any]]]] = {}
+        self._note_tables_cache: dict[str, list[Any]] = {}
 
     def _get_ocr_engine(self) -> Any | None:
         if self.ocr_engine is not None:
@@ -1047,6 +1067,286 @@ class VietnamVasProvider:
                 )
         return None
 
+    def _eligible_cached_versions(
+        self,
+        issuer: NormalizedIssuer,
+        *,
+        cutoff_iso: str,
+        pinned_ver: VnDocumentVersion | None = None,
+    ) -> list[VnDocumentVersion]:
+        if pinned_ver is not None:
+            return [pinned_ver] if self.cache.cached_pdf_path(pinned_ver) is not None else []
+        out: list[VnDocumentVersion] = []
+        for ver in self.cache.versions:
+            if ver.issuer != issuer.ticker:
+                continue
+            ev = self.cache.get_event(ver.event_id)
+            if ev is None:
+                continue
+            if ev.source_type == "user_upload" and not ev.published_on_vn:
+                continue
+            if ev.published_on_vn and ev.published_on_vn > cutoff_iso:
+                continue
+            if self.cache.cached_pdf_path(ver) is not None:
+                out.append(ver)
+        out.sort(key=lambda v: ((self.cache.get_event(v.event_id).published_on_vn if self.cache.get_event(v.event_id) else "") or "", v.version_id))
+        return out
+
+    def _try_tier2_note_table_lookup(
+        self,
+        *,
+        issuer: NormalizedIssuer,
+        question: str,
+        cutoff_iso: str,
+        pinned_ver: VnDocumentVersion | None,
+        out_lang: str,
+        started: float,
+    ) -> dict[str, Any] | None:
+        """Tier-2: query real geometric non-code B09-DN note / segment tables on cached digital PDFs."""
+        if not self.enable_pdf_extraction:
+            return None
+        from src.ingestion.vn_note_table_parser import extract_noncode_note_tables, query_noncode_note_tables
+
+        versions = self._eligible_cached_versions(issuer, cutoff_iso=cutoff_iso, pinned_ver=pinned_ver)
+        for ver in reversed(versions):
+            pdf_path = self.cache.cached_pdf_path(ver)
+            if pdf_path is None:
+                continue
+            cells = self._note_tables_cache.get(ver.content_sha256)
+            if cells is None:
+                cells = extract_noncode_note_tables(pdf_path, content_sha256=ver.content_sha256)
+                self._note_tables_cache[ver.content_sha256] = cells
+            hit = query_noncode_note_tables(cells, question)
+            if hit is None:
+                continue
+            ev = self.cache.get_event(ver.event_id)
+            val = Decimal(hit.decimal_value)
+            unit_mult = int(Decimal(hit.unit_multiplier))
+            disp = _format_vnd_display(val, scale=unit_mult, unit="VND", out_lang=out_lang)
+            bbox_q = ",".join(f"{float(v):.2f}" for v in hit.bbox)
+            local_pdf_url = f"/api/vn/pdf/{ver.source_id}.pdf#page={hit.page_1based}"
+            crop_url = f"/api/vn/crop?source_id={ver.source_id}&page={hit.page_1based}&bbox={bbox_q}"
+            src = {
+                "id": "vn_src_1",
+                "citation": 1,
+                "company": issuer.name,
+                "ticker": issuer.ticker,
+                "issuer_id": issuer.issuer_id,
+                "market": self.market,
+                "filing_id": ver.version_id,
+                "source_id": ver.source_id,
+                "form": ev.document_kind if ev else "annual_report",
+                "filed": (ev.published_on_vn if ev else None) or "",
+                "period": hit.period_label,
+                "end": hit.period_end,
+                "scope": hit.scope,
+                "page": hit.page_1based,
+                "page_index0": hit.page_1based - 1,
+                "section": hit.table_title,
+                "row_label": hit.row_label,
+                "column_header": hit.column_header,
+                "cell_text": hit.raw_text,
+                "quoted_span": f"{hit.row_label} [{hit.column_header}]: {hit.raw_text} {hit.unit_label}",
+                "extraction_method": "native_pdf_text",
+                "bbox": list(hit.bbox),
+                "page_width": hit.page_width,
+                "page_height": hit.page_height,
+                "url": f"{ver.pdf_url}#page={hit.page_1based}" if ver.pdf_url else None,
+                "local_url": local_pdf_url,
+                "local_pdf_url": local_pdf_url,
+                "crop_image_url": crop_url,
+                "content_sha256": f"sha256:{ver.content_sha256}",
+            }
+            check_note = " (đã đối chiếu tổng ngang = Tổng cộng)" if hit.horizontal_sum_verified else ""
+            ans = (
+                f"{hit.row_label} — cột **{hit.column_header}** của {issuer.name} ({issuer.ticker}, {hit.period_label}, trang {hit.page_1based}) là **{disp}** [Source 1]{check_note}."
+                if out_lang == "vi"
+                else f"{hit.row_label} — **{hit.column_header}** of {issuer.name} ({issuer.ticker}, {hit.period_label}, page {hit.page_1based}) is **{disp}** [Source 1]."
+            )
+            return {
+                "status": "VERIFIED",
+                "market": self.market,
+                "provider": self.provider_id,
+                "tier": "tier2_note_table",
+                "knowledge_as_of": cutoff_iso,
+                "answer": ans,
+                "cells": [
+                    {
+                        "cell_id": f"vn_note_{issuer.ticker}_{hit.page_1based}_{hit.column_header}",
+                        "ticker": issuer.ticker,
+                        "company": issuer.name,
+                        "issuer_id": issuer.issuer_id,
+                        "market": self.market,
+                        "metric_id": "note_table_cell",
+                        "fiscal_period": hit.period_label,
+                        "period_end": hit.period_end,
+                        "reporting_scope": hit.scope,
+                        "value": str(val),
+                        "display_value": disp,
+                        "unit": hit.unit_label,
+                        "scale": unit_mult,
+                        "status": "verified",
+                        "filing_id": ver.version_id,
+                        "checks": list(hit.checks),
+                    }
+                ],
+                "sources": [src],
+                "verification": {"disposition": "VERIFIED", "reason_codes": ["vn_tier2_note_table_verified"]},
+                "elapsed_ms": int((time.perf_counter() - started) * 1000),
+            }
+        return None
+
+    def _try_tier3_fts_narrative_qa(
+        self,
+        *,
+        issuer: NormalizedIssuer,
+        question: str,
+        cutoff_iso: str,
+        pinned_ver: VnDocumentVersion | None,
+        out_lang: str,
+        started: float,
+    ) -> dict[str, Any] | None:
+        """Tier-3: Vietnamese SQLite FTS5 + ALCE verbatim citation QA on real cached PDFs."""
+        if not self.enable_pdf_extraction:
+            return None
+        from src.ingestion.vn_narrative_index import search_and_verify_vn_narrative
+
+        versions = self._eligible_cached_versions(issuer, cutoff_iso=cutoff_iso, pinned_ver=pinned_ver)
+        for ver in reversed(versions):
+            pdf_path = self.cache.cached_pdf_path(ver)
+            if pdf_path is None:
+                continue
+            hits = search_and_verify_vn_narrative(
+                pdf_path,
+                cache=self.cache,
+                content_sha256=ver.content_sha256,
+                question=question,
+                top_k=2,
+            )
+            if not hits:
+                continue
+            ev = self.cache.get_event(ver.event_id)
+            sources = []
+            quote_lines = []
+            for idx, h in enumerate(hits, 1):
+                local_pdf_url = f"/api/vn/pdf/{ver.source_id}.pdf#page={h.page_1based}"
+                sources.append(
+                    {
+                        "id": f"vn_src_{idx}",
+                        "citation": idx,
+                        "company": issuer.name,
+                        "ticker": issuer.ticker,
+                        "issuer_id": issuer.issuer_id,
+                        "market": self.market,
+                        "filing_id": ver.version_id,
+                        "source_id": ver.source_id,
+                        "form": ev.document_kind if ev else "annual_report",
+                        "filed": (ev.published_on_vn if ev else None) or "",
+                        "period": f"FY{(ev.period_end or '2024')[:4]}" if ev else "FY2024",
+                        "scope": ev.scope if ev else "consolidated",
+                        "page": h.page_1based,
+                        "page_index0": h.page_1based - 1,
+                        "section": "Báo cáo thường niên / Thuyết minh BCTC",
+                        "quoted_span": h.quoted_span,
+                        "extraction_method": "fts5_alce_verbatim",
+                        "url": f"{ver.pdf_url}#page={h.page_1based}" if ver.pdf_url else None,
+                        "local_url": local_pdf_url,
+                        "local_pdf_url": local_pdf_url,
+                        "content_sha256": f"sha256:{ver.content_sha256}",
+                    }
+                )
+                quote_lines.append(f"- Trang {h.page_1based} [Source {idx}]: “{h.quoted_span}”")
+            ans = (
+                f"Trích dẫn nguyên văn đã xác minh (ALCE) từ hồ sơ {issuer.name} ({issuer.ticker}):\n" + "\n".join(quote_lines)
+                if out_lang == "vi"
+                else f"ALCE-verified verbatim disclosure from {issuer.name} ({issuer.ticker}):\n" + "\n".join(quote_lines)
+            )
+            return {
+                "status": "VERIFIED",
+                "market": self.market,
+                "provider": self.provider_id,
+                "tier": "tier3_fts5_alce_narrative",
+                "knowledge_as_of": cutoff_iso,
+                "answer": ans,
+                "cells": [],
+                "sources": sources,
+                "verification": {"disposition": "VERIFIED", "reason_codes": ["vn_tier3_fts5_alce_verified"]},
+                "elapsed_ms": int((time.perf_counter() - started) * 1000),
+            }
+        return None
+
+    def _try_peer_comparison(
+        self,
+        *,
+        issuers: list[NormalizedIssuer],
+        metric_id: str,
+        req_period: str | None,
+        req_scope: str | None,
+        cutoff_iso: str,
+        out_lang: str,
+        started: float,
+    ) -> dict[str, Any] | None:
+        """Compare a verified metric across 2+ Vietnam issuers using shared CalcNode arithmetic."""
+        if len(issuers) < 2:
+            return None
+        per_issuer: list[tuple[NormalizedIssuer, dict[str, Any]]] = []
+        all_sources: list[dict[str, Any]] = []
+        all_cells: list[dict[str, Any]] = []
+        for iss in issuers[:4]:
+            sub = self.answer_question(
+                f"{metric_id} {req_period or ''} {iss.ticker}",
+                knowledge_as_of=cutoff_iso,
+                language=out_lang,
+            )
+            if sub.get("status") != "VERIFIED" or not sub.get("cells"):
+                return None
+            per_issuer.append((iss, sub))
+            for s in sub.get("sources") or []:
+                s_copy = dict(s)
+                s_copy["citation"] = len(all_sources) + 1
+                s_copy["id"] = f"vn_src_{len(all_sources) + 1}"
+                all_sources.append(s_copy)
+            all_cells.extend(sub["cells"])
+
+        lines = [
+            f"- **{iss.name} ({iss.ticker})**: {sub['cells'][0]['display_value']} ({sub['cells'][0]['fiscal_period']})"
+            for iss, sub in per_issuer
+        ]
+        # Exact Decimal difference between first two issuers
+        v0 = Decimal(per_issuer[0][1]["cells"][0]["value"])
+        v1 = Decimal(per_issuer[1][1]["cells"][0]["value"])
+        u0 = per_issuer[0][1]["cells"][0].get("unit", "VND")
+        diff_val = v0 - v1
+        if u0 == "ratio":
+            pp = (diff_val * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            diff_str = f"{pp:+} điểm phần trăm (pp)" if out_lang == "vi" else f"{pp:+} pp"
+        else:
+            diff_str = _format_vnd_display(diff_val, scale=int(per_issuer[0][1]["cells"][0].get("scale") or 1), unit=u0, out_lang=out_lang)
+
+        ans = (
+            f"So sánh chỉ tiêu **{metric_id}** giữa các doanh nghiệp Việt Nam (ngày chốt {cutoff_iso}):\n"
+            + "\n".join(lines)
+            + f"\n- Chênh lệch ({per_issuer[0][0].ticker} − {per_issuer[1][0].ticker}): **{diff_str}**."
+            if out_lang == "vi"
+            else f"Peer comparison for **{metric_id}** (as of {cutoff_iso}):\n"
+            + "\n".join(lines)
+            + f"\n- Spread ({per_issuer[0][0].ticker} - {per_issuer[1][0].ticker}): **{diff_str}**."
+        )
+        payload = {
+            "status": "VERIFIED",
+            "market": self.market,
+            "provider": self.provider_id,
+            "tier": "tier1_peer_compare",
+            "knowledge_as_of": cutoff_iso,
+            "answer": ans,
+            "cells": all_cells,
+            "sources": all_sources,
+            "verification": {"disposition": "VERIFIED", "reason_codes": ["vn_peer_comparison_verified"]},
+            "elapsed_ms": int((time.perf_counter() - started) * 1000),
+        }
+        payload["chart_spec"] = build_declarative_chart_spec(payload, language=out_lang)
+        return payload
+
     def answer_question(
         self,
         question: str,
@@ -1054,6 +1354,7 @@ class VietnamVasProvider:
         knowledge_as_of: date | str | None = None,
         language: str = "auto",
         selected_source_id: str | None = None,
+        _allow_llm_nlu: bool = True,
     ) -> dict[str, Any]:
         """Answer a Vietnamese or English question over Vietnam filings with strict 0-false-VERIFIED guards."""
         started = time.perf_counter()
@@ -1107,6 +1408,57 @@ class VietnamVasProvider:
         req_scope = _extract_vn_requested_scope(question)
         req_period = _extract_vn_requested_period(question)
 
+        # Guard #0: Investment/stock-buying advice -> UNSUPPORTED + verified decision-support facts!
+        if _VN_ADVISORY_RE.search(question):
+            brief_facts = self.retrieve_financial_facts(
+                issuer.ticker,
+                metrics=["revenue", "gross_profit", "operating_income", "pretax_income", "net_income", "net_interest_income", "total_operating_income", "total_liabilities", "total_equity"],
+                knowledge_as_of=cutoff_iso,
+                selected_source_id=pinned_ver.source_id if pinned_ver else None,
+            )
+            brief_facts.sort(key=lambda f: (f.period_end or "", f.metric_id), reverse=True)
+            top_facts = brief_facts[:4]
+            brief_sources = [self._fact_to_source(f, issuer, citation=i) for i, f in enumerate(top_facts, 1)]
+            brief_cells = [
+                {
+                    "cell_id": f"vn_brief_{issuer.ticker}_{f.metric_id}_{f.fiscal_period}",
+                    "ticker": issuer.ticker,
+                    "company": issuer.name,
+                    "metric_id": f.metric_id,
+                    "fiscal_period": f.fiscal_period,
+                    "value": str(f.value),
+                    "display_value": _format_vnd_display(f.value, scale=f.scale, unit=f.currency, out_lang=out_lang),
+                    "unit": f.currency,
+                    "status": "verified",
+                }
+                for f in top_facts
+            ]
+            bullet_lines = [
+                f"- {f.locator.row_label or f.metric_id} ({f.fiscal_period}): **{_format_vnd_display(f.value, scale=f.scale, unit=f.currency, out_lang=out_lang)}** [Source {i}]"
+                for i, f in enumerate(top_facts, 1)
+            ]
+            brief_block = ("\n\nSố liệu đã xác minh từ hồ sơ gốc để bạn tự tham khảo:\n" + "\n".join(bullet_lines)) if bullet_lines else ""
+            ans = (
+                f"FiSco không đưa ra khuyến nghị mua/bán hay tư vấn đầu tư cho cổ phiếu {issuer.name} ({issuer.ticker}).{brief_block}"
+                if out_lang == "vi"
+                else f"FiSco does not provide buy/sell recommendations or investment advice for {issuer.name} ({issuer.ticker}).{brief_block}"
+            )
+            payload = {
+                "status": "UNSUPPORTED",
+                "market": self.market,
+                "provider": self.provider_id,
+                "tier": "advisory_decision_support",
+                "knowledge_as_of": cutoff_iso,
+                "answer": ans,
+                "cells": brief_cells,
+                "sources": brief_sources,
+                "verification": {"disposition": "UNSUPPORTED", "reason_codes": ["investment_advice_unsupported"]},
+                "elapsed_ms": int((time.perf_counter() - started) * 1000),
+            }
+            if brief_cells:
+                payload["chart_spec"] = build_declarative_chart_spec(payload, language=out_lang)
+            return payload
+
         # Guard #1: Narrower HR role/base-salary question MUST NOT substitute bank-wide average income!
         if _NARROW_HR_ROLE_RE.search(question):
             return {
@@ -1147,6 +1499,17 @@ class VietnamVasProvider:
                 )
             ]
             if not note_hits:
+                # Tier-3 fallback: search real cached PDF via FTS5 + ALCE verbatim verification!
+                tier3_res = self._try_tier3_fts_narrative_qa(
+                    issuer=issuer,
+                    question=question,
+                    cutoff_iso=cutoff_iso,
+                    pinned_ver=pinned_ver,
+                    out_lang=out_lang,
+                    started=started,
+                )
+                if tier3_res is not None:
+                    return tier3_res
                 return {
                     "status": "ABSTAIN",
                     "market": self.market,
@@ -1196,14 +1559,118 @@ class VietnamVasProvider:
                 "elapsed_ms": int((time.perf_counter() - started) * 1000),
             }
 
-        # Identify requested metric
+        # Tier-2 segment / non-code note table check BEFORE generic consolidated revenue when user asks about a specific segment!
+        if _VN_SEGMENT_NOTE_CUE_RE.search(question):
+            tier2_res = self._try_tier2_note_table_lookup(
+                issuer=issuer,
+                question=question,
+                cutoff_iso=cutoff_iso,
+                pinned_ver=pinned_ver,
+                out_lang=out_lang,
+                started=started,
+            )
+            if tier2_res is not None:
+                return tier2_res
+
+        # Identify requested metric (also accept direct canonical metric IDs from internal calls / NLU compiler)
         matched_metric: str | None = None
         for mid, pat in _VN_METRIC_PATTERNS:
-            if pat.search(question):
+            if pat.search(question) or re.search(rf"\b{re.escape(mid)}\b", question):
                 matched_metric = mid
                 break
 
+        # Multi-issuer peer comparison (e.g. "So sánh lợi nhuận sau thuế của FPT và VCB năm 2024")
+        if matched_metric is not None and not pinned_ver and len(issuers) >= 2:
+            peer_res = self._try_peer_comparison(
+                issuers=issuers,
+                metric_id=matched_metric,
+                req_period=req_period,
+                req_scope=req_scope,
+                cutoff_iso=cutoff_iso,
+                out_lang=out_lang,
+                started=started,
+            )
+            if peer_res is not None:
+                return peer_res
+
         if matched_metric is None:
+            # Tier-4 Neuro-Symbolic NLU Compiler fallback (Groq) FIRST for free-form paraphrased questions!
+            if _allow_llm_nlu and self.intent_fallback_llm is not None:
+                from src.runtime.neuro_symbolic import propose_vn_intent_fallback
+
+                compiled = propose_vn_intent_fallback(
+                    question,
+                    llm_fn=self.intent_fallback_llm,
+                    known_tickers=list(self._all_issuers().keys()),
+                )
+                if compiled.get("status") == "compiled":
+                    itype = compiled.get("intent_type")
+                    c_metric = compiled.get("metric_id")
+                    c_period = compiled.get("period") or req_period or ""
+                    c_scope = compiled.get("scope") or req_scope or ""
+                    c_issuers = compiled.get("issuers") or [issuer.ticker]
+                    if itype == "peer_compare" and c_metric and len(c_issuers) >= 2:
+                        resolved_peers = [self.resolve_issuer(t) for t in c_issuers if t in self._all_issuers()]
+                        peer_res = self._try_peer_comparison(
+                            issuers=resolved_peers,
+                            metric_id=c_metric,
+                            req_period=c_period or None,
+                            req_scope=c_scope or None,
+                            cutoff_iso=cutoff_iso,
+                            out_lang=out_lang,
+                            started=started,
+                        )
+                        if peer_res is not None:
+                            peer_res["nlu_compiler"] = {"used_llm_fallback": True, "compiled_plan": compiled}
+                            return peer_res
+                    elif itype == "direct_metric" and c_metric:
+                        canon_q = f"{c_metric} {c_scope} {c_period} {c_issuers[0]}".strip()
+                        re_res = self.answer_question(
+                            canon_q,
+                            knowledge_as_of=cutoff_iso,
+                            language=out_lang,
+                            selected_source_id=selected_source_id,
+                            _allow_llm_nlu=False,
+                        )
+                        re_res["nlu_compiler"] = {"used_llm_fallback": True, "compiled_plan": compiled}
+                        return re_res
+                    elif itype == "note_table" and compiled.get("note_query"):
+                        t2 = self._try_tier2_note_table_lookup(
+                            issuer=issuer,
+                            question=compiled["note_query"],
+                            cutoff_iso=cutoff_iso,
+                            pinned_ver=pinned_ver,
+                            out_lang=out_lang,
+                            started=started,
+                        )
+                        if t2 is not None:
+                            t2["nlu_compiler"] = {"used_llm_fallback": True, "compiled_plan": compiled}
+                            return t2
+
+            # Tier-2 non-code note table lookup fallback
+            tier2_res = self._try_tier2_note_table_lookup(
+                issuer=issuer,
+                question=question,
+                cutoff_iso=cutoff_iso,
+                pinned_ver=pinned_ver,
+                out_lang=out_lang,
+                started=started,
+            )
+            if tier2_res is not None:
+                return tier2_res
+
+            # Tier-3 FTS5 + ALCE open narrative QA fallback on real cached PDFs!
+            tier3_res = self._try_tier3_fts_narrative_qa(
+                issuer=issuer,
+                question=question,
+                cutoff_iso=cutoff_iso,
+                pinned_ver=pinned_ver,
+                out_lang=out_lang,
+                started=started,
+            )
+            if tier3_res is not None:
+                return tier3_res
+
             return {
                 "status": "UNSUPPORTED",
                 "market": self.market,

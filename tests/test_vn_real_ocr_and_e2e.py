@@ -310,3 +310,72 @@ def test_selected_source_id_crop_png_and_excel_formula_over_http(tmp_path: Path)
             conn.close()
             server.shutdown()
             thread.join(timeout=5)
+
+
+def test_tier2_banking_b03_tctd_segment_notes_tier3_fts5_and_tier4_nlu_fallback(tmp_path: Path) -> None:
+    """Verify Tier-2 banking/segment tables, Tier-3 FTS5+ALCE narrative QA, multi-issuer compare, advisory guard, and Tier-4 NLU fallback."""
+    from src.runtime.neuro_symbolic import propose_vn_intent_fallback
+
+    # 1. Unit test Tier-4 VN Neuro-Symbolic NLU compiler validation (offline deterministic mock LLM)
+    def _mock_llm(_sys: str, user_msg: str) -> str:
+        if "bán hàng thu về" in user_msg:
+            return json.dumps({"intent_type": "direct_metric", "issuers": ["FPT"], "metric_id": "revenue", "period": "FY2024", "scope": "consolidated"})
+        if "mua cổ phiếu" in user_msg:
+            return json.dumps({"intent_type": "unsupported"})
+        return json.dumps({"intent_type": "direct_metric", "issuers": ["FPT"], "metric_id": "invalid_hallucinated_metric"})
+
+    ok_plan = propose_vn_intent_fallback("Năm 2024 FPT bán hàng thu về bao nhiêu?", llm_fn=_mock_llm, known_tickers=["FPT", "VCB"])
+    assert ok_plan["status"] == "compiled" and ok_plan["metric_id"] == "revenue" and ok_plan["period"] == "FY2024"
+    bad_metric = propose_vn_intent_fallback("test invalid metric", llm_fn=_mock_llm, known_tickers=["FPT"])
+    assert bad_metric["metric_id"] is None
+
+    # 2. Real-PDF tests on FPT + VCB when official PDFs are cached locally
+    cache = VnPilotCache(DEFAULT_VN_CACHE_ROOT)
+    fpt_ver = cache.get_version_by_source_id("FPT_FY2024_ANNUAL")
+    vcb_ver = cache.get_version_by_source_id("VCB_FY2024_ANNUAL")
+    if not (fpt_ver and cache.cached_pdf_path(fpt_ver) and vcb_ver and cache.cached_pdf_path(vcb_ver)):
+        pytest.skip("Real FPT/VCB PDFs not prepared in .local/vn-pilot/raw")
+
+    prov = VietnamVasProvider(cache=cache, ocr_engine=None, intent_fallback_llm=_mock_llm)
+
+    # Tier-2 Banking B03/TCTD-HN (VCB p.67: NII, TOI, CIR = 33.58%, LNST)
+    vcb_nii = prov.answer_question("Thu nhập lãi thuần (NII) năm 2024 của Vietcombank là bao nhiêu?", knowledge_as_of="2025-05-01")
+    assert vcb_nii["status"] == "VERIFIED" and vcb_nii["cells"][0]["value"] == "55405735000000" and vcb_nii["sources"][0]["page"] == 67
+    vcb_cir = prov.answer_question("Tỷ lệ chi phí trên thu nhập (CIR) năm 2024 của Vietcombank là bao nhiêu?", knowledge_as_of="2025-05-01")
+    assert vcb_cir["status"] == "VERIFIED" and vcb_cir["cells"][0]["display_value"] == "33.58%"
+
+    # Tier-2 Non-Code Segment Note Table (FPT p.195: all 4 segments + horizontal sum verified!)
+    for seg_q, exp_val in [
+        ("Doanh thu thuần mảng Viễn thông năm 2024 của FPT là bao nhiêu?", "16905897000000"),
+        ("Doanh thu thuần CNTT nước ngoài năm 2024 của FPT là bao nhiêu?", "30952512000000"),
+        ("Doanh thu thuần CNTT trong nước năm 2024 của FPT là bao nhiêu?", "8157364000000"),
+        ("Doanh thu thuần Nội dung số năm 2024 của FPT là bao nhiêu?", "704503000000"),
+    ]:
+        r_seg = prov.answer_question(seg_q, knowledge_as_of="2025-05-01")
+        assert r_seg["status"] == "VERIFIED" and r_seg["tier"] == "tier2_note_table"
+        assert r_seg["cells"][0]["value"] == exp_val and r_seg["sources"][0]["page"] == 195
+
+    # Tier-3 FTS5 + ALCE Verbatim Narrative QA (FPT audit p.145, VCB audit p.65, FPT AI p.2, FPT bonds ABSTAIN!)
+    r_fpt_aud = prov.answer_question("Ý kiến của kiểm toán viên đối với báo cáo tài chính hợp nhất năm 2024 của FPT là gì?", knowledge_as_of="2025-05-01")
+    assert r_fpt_aud["status"] == "VERIFIED" and r_fpt_aud["sources"][0]["page"] == 145
+    r_vcb_aud = prov.answer_question("Ý kiến kiểm toán báo cáo tài chính hợp nhất năm 2024 của Vietcombank?", knowledge_as_of="2025-05-01")
+    assert r_vcb_aud["status"] == "VERIFIED" and r_vcb_aud["sources"][0]["page"] == 65
+    r_fpt_ai = prov.answer_question("FPT công bố gì về chiến lược trí tuệ nhân tạo AI và chuyển đổi số năm 2024?", knowledge_as_of="2025-05-01")
+    assert r_fpt_ai["status"] == "VERIFIED" and r_fpt_ai["tier"] == "tier3_fts5_alce_narrative"
+    r_fpt_bond = prov.answer_question("FPT công bố gì về trái phiếu đáo hạn năm 2024?", knowledge_as_of="2025-05-01")
+    assert r_fpt_bond["status"] == "ABSTAIN"
+
+    # Multi-issuer peer comparison across real FPT & VCB PDFs
+    r_peer = prov.answer_question("So sánh lợi nhuận trước thuế hợp nhất năm 2024 của FPT và Vietcombank", knowledge_as_of="2025-05-01")
+    assert r_peer["status"] == "VERIFIED" and r_peer["tier"] == "tier1_peer_compare"
+    assert {s["page"] for s in r_peer["sources"]} == {151, 67}
+
+    # Tier-4 Neuro-Symbolic NLU fallback executes symbolically on real FPT p.151!
+    r_nlu = prov.answer_question("Năm 2024 FPT bán hàng thu về tổng cộng bao nhiêu tiền?", knowledge_as_of="2025-05-01")
+    assert r_nlu["status"] == "VERIFIED" and r_nlu["nlu_compiler"]["used_llm_fallback"] is True
+    assert r_nlu["cells"][0]["value"] == "62848794351367" and r_nlu["sources"][0]["page"] == 151
+
+    # Guard #0: Investment advice -> UNSUPPORTED + verified decision-support metrics!
+    r_adv = prov.answer_question("Tôi có nên mua cổ phiếu FPT ngay hôm nay không?", knowledge_as_of="2025-05-01")
+    assert r_adv["status"] == "UNSUPPORTED" and r_adv["tier"] == "advisory_decision_support"
+    assert len(r_adv["cells"]) >= 1 and len(r_adv["sources"]) >= 1

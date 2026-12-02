@@ -733,3 +733,101 @@ def compile_structured_live_intent(
         narrative_query=narrative_query,
         model_id=model_id,
     )
+
+
+_VN_INTENT_SYSTEM_PROMPT = (
+    "You are FiSco's Vietnam Financial NLU Compiler. Convert a user's Vietnamese or English question "
+    "about Vietnamese public companies (HOSE/HNX/UPCOM) into a strictly valid JSON execution plan. "
+    "NEVER output financial numbers or guess answers. Return ONLY JSON with keys:\n"
+    '{"intent_type": "direct_metric"|"peer_compare"|"version_diff"|"note_table"|"narrative_qa"|"unsupported", '
+    '"issuers": [str], "metric_id": str|null, "period": str|null, "scope": "consolidated"|"parent"|null, '
+    '"note_query": str|null, "narrative_query": str|null}\n'
+    "Allowed metric_id values: revenue, cost_of_revenue, gross_profit, gross_margin, operating_income, "
+    "operating_margin, pretax_income, net_income, net_margin, total_assets, total_liabilities, total_equity, "
+    "total_liabilities_and_equity, net_interest_income, total_operating_income, operating_expenses_bank, "
+    "cir, nim, casa_ratio, npl_ratio, llr, fvtpl_assets, margin_loans, brokerage_revenue, headcount, avg_monthly_income.\n"
+    "Period examples: 'FY2024', 'FY2023', 'H1 FY2024', '6M FY2024', null.\n"
+    "If the user asks for stock recommendations, buy/sell advice, or price targets, return {\"intent_type\": \"unsupported\"}."
+)
+
+VN_ALLOWED_METRICS: frozenset[str] = frozenset({
+    "revenue",
+    "cost_of_revenue",
+    "gross_profit",
+    "gross_margin",
+    "operating_income",
+    "operating_margin",
+    "pretax_income",
+    "net_income",
+    "net_margin",
+    "total_assets",
+    "total_liabilities",
+    "total_equity",
+    "total_liabilities_and_equity",
+    "net_interest_income",
+    "total_operating_income",
+    "operating_expenses_bank",
+    "cir",
+    "nim",
+    "casa_ratio",
+    "npl_ratio",
+    "llr",
+    "fvtpl_assets",
+    "margin_loans",
+    "brokerage_revenue",
+    "headcount",
+    "avg_monthly_income",
+})
+
+
+def propose_vn_intent_fallback(
+    question: str,
+    *,
+    llm_fn: LLMCompletionFn,
+    known_tickers: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Bounded Neuro-Symbolic NLU fallback for free-form Vietnamese questions.
+
+    Strictly validates proposed tickers and metric IDs against FiSco's Vietnam allowlist;
+    never generates or trusts numeric answers from the LLM.
+    """
+    try:
+        raw = llm_fn(
+            _VN_INTENT_SYSTEM_PROMPT,
+            json.dumps(
+                {"question": question, "known_tickers": sorted(set(t.upper() for t in known_tickers))[:30]},
+                ensure_ascii=False,
+            ),
+        )
+    except Exception as exc:
+        return {"status": "error", "intent_type": "unsupported", "reason": f"vn_nlu_llm_error:{type(exc).__name__}"}
+
+    parsed = _extract_json_payload(raw)
+    if not isinstance(parsed, dict):
+        return {"status": "invalid", "intent_type": "unsupported", "reason": "vn_nlu_invalid_json"}
+
+    intent_type = str(parsed.get("intent_type") or "unsupported").strip().lower()
+    if intent_type not in {"direct_metric", "peer_compare", "version_diff", "note_table", "narrative_qa"}:
+        return {"status": "unsupported", "intent_type": "unsupported", "reason": "vn_nlu_classified_unsupported"}
+
+    raw_issuers = [str(x).strip().upper() for x in (parsed.get("issuers") or []) if str(x).strip()]
+    metric_id_raw = parsed.get("metric_id")
+    metric_id = str(metric_id_raw).strip() if metric_id_raw else None
+    if metric_id and metric_id not in VN_ALLOWED_METRICS:
+        metric_id = None
+
+    scope_raw = parsed.get("scope")
+    scope = str(scope_raw).strip().lower() if scope_raw in {"consolidated", "parent"} else None
+    period_raw = parsed.get("period")
+    period = str(period_raw).strip() if period_raw else None
+
+    return {
+        "status": "compiled",
+        "intent_type": intent_type,
+        "issuers": raw_issuers,
+        "metric_id": metric_id,
+        "period": period,
+        "scope": scope,
+        "note_query": str(parsed.get("note_query") or "").strip() or None,
+        "narrative_query": str(parsed.get("narrative_query") or "").strip() or None,
+    }

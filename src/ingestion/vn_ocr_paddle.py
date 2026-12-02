@@ -133,6 +133,7 @@ class PaddleVnOcrEngine:
                 use_textline_orientation=False,
                 text_det_limit_side_len=self.det_limit_side_len,
                 text_det_limit_type="max",
+                text_recognition_batch_size=4,
                 device="cpu",
                 enable_mkldnn=False,
                 cpu_threads=self.cpu_threads,

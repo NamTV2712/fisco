@@ -1631,9 +1631,11 @@ def main() -> None:
         lab_reranker = getattr(graph.retriever, "reranker", None) or CrossEncoder(
             CROSS_ENCODER_MODEL, revision=CROSS_ENCODER_REVISION, device="cpu",
         )
+    from src.runtime.neuro_symbolic import build_env_intent_llm
     from src.runtime.vietnam_provider import VietnamVasProvider
 
-    vn_provider = VietnamVasProvider()
+    vn_intent_llm = None if args.no_llm_nlu else build_env_intent_llm(offline=False)
+    vn_provider = VietnamVasProvider(intent_fallback_llm=vn_intent_llm)
     live_sec_service = None
     if args.live_sec:
         from configs.settings import settings

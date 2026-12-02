@@ -899,6 +899,15 @@ def extract_and_verify_pdf_tables(
         finally:
             pdf.close()
 
+        # Tier-2 Digital Banking B03/TCTD-HN fallback (e.g. VCB p.67 with no TT200 Mã số column!)
+        if not all_records and len(scanned_pages) < n_pages * 0.5:
+            from src.ingestion.vn_note_table_parser import extract_banking_b03_tctd_cells
+
+            bank_recs, bank_eqs = extract_banking_b03_tctd_cells(pdf_path, content_sha256=pdf_sha)
+            if bank_recs:
+                all_records.extend(bank_recs)
+                all_equations.extend(bank_eqs)
+
         # Pass 2: run OCR discovery ONLY on hybrid statement pages OR predominantly scanned PDFs
         # (never waste OCR probing cover/divider photo pages of a digital annual report like VCB!).
         ocr_candidate_pages: list[int] = list(hybrid_statement_pages)
@@ -912,23 +921,44 @@ def extract_and_verify_pdf_tables(
             probe_candidates = ocr_candidate_pages[:max_scanned_probe_pages]
             for p1 in probe_candidates:
                 pages_probed += 1
-                # Fast top-32% header probe at 115 DPI (catches title, form code, date headers, and row 300!)
+                # Stage A: ultra-fast top-16% title strip at 100 DPI (~1.6s/page) to skip cover/opinion/TOC pages
+                pil_title, w_pt, h_pt, rot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=100.0)
+                tw, th = pil_title.size
+                title_crop = pil_title.crop((0, 0, tw, int(th * 0.16)))
+                title_res = ocr_engine.read_pil_image(
+                    title_crop,
+                    page_1based=p1,
+                    page_width_pt=w_pt,
+                    page_height_pt=h_pt,
+                    rotation=rot,
+                    dpi=100.0,
+                    full_image_size=(tw, th),
+                    is_header_probe=True,
+                )
+                title_text = " ".join(b.text for b in title_res.boxes)
+                stmt_kind = _detect_statement_kind_from_header(title_text)
+                if stmt_kind != "B01":
+                    continue
+
+                # Stage B: matched a B01 page -> probe y=[14%..32%] band at 115 DPI to check off-BS & code 300!
                 pil_probe, w_pt, h_pt, rot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=115.0)
                 pw, ph = pil_probe.size
-                header_crop = pil_probe.crop((0, 0, pw, int(ph * 0.32)))
+                band_y0 = int(ph * 0.14)
+                band_y1 = int(ph * 0.32)
+                band_crop = pil_probe.crop((0, band_y0, pw, band_y1))
                 probe_res = ocr_engine.read_pil_image(
-                    header_crop,
+                    band_crop,
                     page_1based=p1,
                     page_width_pt=w_pt,
                     page_height_pt=h_pt,
                     rotation=rot,
                     dpi=115.0,
+                    crop_offset_px=(0.0, float(band_y0)),
                     full_image_size=(pw, ph),
                     is_header_probe=True,
                 )
-                probe_text = " ".join(b.text for b in probe_res.boxes)
-                stmt_kind = _detect_statement_kind_from_header(probe_text)
-                if stmt_kind != "B01":
+                probe_text = f"{title_text} " + " ".join(b.text for b in probe_res.boxes)
+                if _detect_statement_kind_from_header(probe_text) != "B01":
                     continue
 
                 # Check if this B01 page holds Liabilities & Equity (code 300 / "NỢ PHẢI TRẢ" / "N PHI TR")
