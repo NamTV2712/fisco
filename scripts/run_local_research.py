@@ -152,6 +152,9 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if self.path == "/api/vn/top50":
             self._handle_vn_top50()
             return
+        if self.path.startswith("/api/vn/hose/filings"):
+            self._handle_vn_hose_filings()
+            return
         if self.path.startswith("/api/vn/pdf/"):
             self._handle_vn_pdf()
             return
@@ -1287,6 +1290,25 @@ class ResearchHandler(BaseHTTPRequestHandler):
             return
         self._send_json({"enabled": True, "companies": vn_prov.list_top50_catalog()})
 
+    def _handle_vn_hose_filings(self) -> None:
+        from urllib.parse import parse_qs
+
+        vn_prov = self.server.vn_provider
+        if vn_prov is None:
+            self._send_json({"enabled": False, "filings": []})
+            return
+        qs = parse_qs(urlsplit(self.path).query)
+        ticker = (qs.get("ticker") or [""])[0].strip().upper()
+        if not ticker:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide ?ticker=FPT query parameter.")
+            return
+        try:
+            filings = vn_prov.list_hose_filings(ticker, allow_network=True)
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, f"Could not list HOSE filings for {ticker}: {exc}")
+            return
+        self._send_json({"enabled": True, "ticker": ticker, "filings": filings})
+
     def _handle_vn_fetch(self) -> None:
         vn_prov = self.server.vn_provider
         if vn_prov is None:
@@ -1676,7 +1698,7 @@ def main() -> None:
     from src.runtime.vietnam_provider import VietnamVasProvider
 
     vn_intent_llm = None if args.no_llm_nlu else build_env_intent_llm(offline=False)
-    vn_provider = VietnamVasProvider(intent_fallback_llm=vn_intent_llm, auto_fetch_top50=True)
+    vn_provider = VietnamVasProvider(intent_fallback_llm=vn_intent_llm, auto_fetch_top50=True, auto_fetch_hose=True)
     live_sec_service = None
     if args.live_sec:
         from configs.settings import settings

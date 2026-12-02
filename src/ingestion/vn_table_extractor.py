@@ -194,7 +194,7 @@ def _detect_statement_kind_from_header(header_text: str) -> str | None:
     if re.search(r"\bB\s*[0O]?2\s*[-–]?\s*CTCK", folded):
         return "B02_CTCK"
     if (
-        re.search(r"\bB\s*[0O]?2\s*[-–]?\s*DN", folded)
+        re.search(r"\bB\s*[0O]?2[AB]?\s*[-–]?\s*DN", folded)
         or "KET QUA HOAT DONG KINH DOANH" in folded
         or "KET QUA KINH DOANH" in folded
         or re.search(r"KT\s+QU.?\s+HOT\s+D.?NG\s+KINH\s+DOANH", folded)
@@ -818,6 +818,22 @@ _B02_CORE_ANCHOR_CODES: frozenset[str] = frozenset({"01", "02", "10", "11", "20"
 _B02_SCANNED_TARGET_CODES: tuple[str, ...] = ("01", "02", "10", "11", "20", "30", "40", "50", "51", "52", "60")
 
 
+def _infer_quarter_from_header(header_text: str, stmt_date: str | None) -> int | None:
+    folded = _fold_upper(header_text)
+    if re.search(r"QUY\s*(?:IV|4)\b", folded):
+        return 4
+    if re.search(r"QUY\s*(?:III|3)\b", folded):
+        return 3
+    if re.search(r"QUY\s*(?:II|2)\b", folded):
+        return 2
+    if re.search(r"QUY\s*(?:I|1)\b", folded):
+        return 1
+    if stmt_date and len(stmt_date) >= 7:
+        mo = stmt_date[5:7]
+        return {"03": 1, "06": 2, "09": 3, "12": 4}.get(mo)
+    return None
+
+
 def _detect_scanned_b02_columns(
     boxes: Sequence[VnOcrBox],
     *,
@@ -825,62 +841,108 @@ def _detect_scanned_b02_columns(
     h_pt: float,
     code_col_x: float,
     header_text: str,
-) -> list[tuple[float, float, str, str, str]]:
-    """Detect the 2 fiscal-year numeric columns of a scanned B02-DN/HN page.
+) -> list[tuple[float, float, str, str, str, str]]:
+    """Detect 2 (annual/6M) or 4 (quarterly + YTD cumulative) numeric columns on a scanned B02/B02a-DN/HN page.
 
-    Supports both explicit year headers (`2024 | 2023`, KPMG/PwC/Deloitte) and relative labels
-    (`Năm nay | Năm trước`, EY) using the statement end date from the page title.
+    Returns tuples `(x0, x1, col_header, period_label, period_end, period_kind)`.
     """
-    top_boxes = [b for b in boxes if b.bbox_pdf[1] < h_pt * 0.25 and b.bbox_pdf[0] > max(code_col_x + 15.0, w_pt * 0.45)]
+    hdr_max_y = h_pt * (0.38 if w_pt > h_pt else 0.28)
+    top_boxes = [b for b in boxes if b.bbox_pdf[1] < hdr_max_y and b.bbox_pdf[0] > max(code_col_x + 15.0, w_pt * 0.42)]
     stmt_date = _parse_statement_as_of_date(header_text)
     stmt_year = int(stmt_date[:4]) if stmt_date else None
     if stmt_year is None:
         yrs = [int(m.group(1)) for m in _YEAR_RE.finditer(header_text) if 2015 <= int(m.group(1)) <= 2035]
         stmt_year = max(yrs) if yrs else None
 
-    # Method 1: explicit 4-digit year headers in numeric column region
+    q_num = _infer_quarter_from_header(header_text, stmt_date)
+    q_end_md = {1: "03-31", 2: "06-30", 3: "09-30", 4: "12-31"}.get(q_num or 4, "12-31")
+    folded_hdr = _fold_upper(header_text)
+    is_6m_only = bool(re.search(r"6\s*THANG|BAN\s+NIEN", folded_hdr)) and (stmt_date is None or stmt_date[5:7] == "06")
+
+    # Method 1: explicit 4-digit year headers in numeric column region (`2024`, `Năm 2026`, `31/12/2024`)
     year_hdrs: list[tuple[float, float, str, int]] = []
+    min_hdr_y = h_pt * 0.11
     for b in top_boxes:
-        m = re.fullmatch(r"(?:Năm\s+)?(20\d{2})", b.text.strip(), re.I)
-        if m and b.bbox_pdf[1] > h_pt * 0.11:
+        if b.bbox_pdf[1] <= min_hdr_y:
+            continue
+        m = re.fullmatch(r"(?:N[aăâ]m\s+)?(20\d{2})", b.text.strip(), re.I)
+        if m:
             yr = int(m.group(1))
             if 2015 <= yr <= 2035:
                 year_hdrs.append((b.bbox_pdf[0], b.bbox_pdf[2], b.text.strip(), yr))
     year_hdrs.sort(key=lambda item: item[0])
-    # Deduplicate same x-band
     dedup_yrs: list[tuple[float, float, str, int]] = []
     for item in year_hdrs:
         if not dedup_yrs or abs(item[0] - dedup_yrs[-1][0]) > 40.0:
             dedup_yrs.append(item)
 
-    if len(dedup_yrs) >= 2:
-        c0, c1 = dedup_yrs[-2], dedup_yrs[-1]
+    # 4-column quarterly + YTD cumulative layout (`Quý III: 2026 | 2025` + `Lũy kế: 2026 | 2025`)
+    if len(dedup_yrs) >= 4:
+        c0, c1, c2, c3 = dedup_yrs[-4:]
+        q = q_num or 3
+        end_md = {1: "03-31", 2: "06-30", 3: "09-30", 4: "12-31"}[q]
+        ytd_m = q * 3
         return [
-            (c0[0], c0[1], c0[2], f"FY{c0[3]}", f"{c0[3]}-12-31"),
-            (c1[0], c1[1], c1[2], f"FY{c1[3]}", f"{c1[3]}-12-31"),
+            (c0[0], c0[1], f"Quý {q} {c0[2]}", f"Q{q} FY{c0[3]}", f"{c0[3]}-{end_md}", "quarter"),
+            (c1[0], c1[1], f"Quý {q} {c1[2]}", f"Q{q} FY{c1[3]}", f"{c1[3]}-{end_md}", "quarter"),
+            (c2[0], c2[1], f"Lũy kế {ytd_m}T {c2[2]}", f"{ytd_m}M FY{c2[3]}", f"{c2[3]}-{end_md}", f"ytd_{ytd_m}m"),
+            (c3[0], c3[1], f"Lũy kế {ytd_m}T {c3[2]}", f"{ytd_m}M FY{c3[3]}", f"{c3[3]}-{end_md}", f"ytd_{ytd_m}m"),
         ]
 
-    # Method 2: relative headers (`Năm nay` / `Năm trước`, `Kỳ này` / `Kỳ trước`)
-    cur_box: VnOcrBox | None = None
-    prev_box: VnOcrBox | None = None
+    if len(dedup_yrs) >= 2:
+        c0, c1 = dedup_yrs[-2], dedup_yrs[-1]
+        if is_6m_only:
+            return [
+                (c0[0], c0[1], c0[2], f"6M FY{c0[3]}", f"{c0[3]}-06-30", "ytd_6m"),
+                (c1[0], c1[1], c1[2], f"6M FY{c1[3]}", f"{c1[3]}-06-30", "ytd_6m"),
+            ]
+        return [
+            (c0[0], c0[1], c0[2], f"FY{c0[3]}", f"{c0[3]}-12-31", "annual"),
+            (c1[0], c1[1], c1[2], f"FY{c1[3]}", f"{c1[3]}-12-31", "annual"),
+        ]
+
+    # Method 2: relative headers (`Năm nay` / `Năm trước`, `Kỳ này` / `Kỳ trước`) — supports 2 or 4 columns!
+    rel_hdrs: list[tuple[float, float, str, int]] = []
     for b in top_boxes:
         f = _fold_upper(b.text)
         if re.search(r"NAM\s+NAY|KY\s+NAY|CURRENT\s+YEAR", f):
-            cur_box = b
+            rel_hdrs.append((b.bbox_pdf[0], b.bbox_pdf[2], b.text.strip(), 0))
         elif re.search(r"NAM\s+TR.?C|KY\s+TR.?C|PREVIOUS\s+YEAR|PRIOR\s+YEAR", f):
-            prev_box = b
+            rel_hdrs.append((b.bbox_pdf[0], b.bbox_pdf[2], b.text.strip(), -1))
+    rel_hdrs.sort(key=lambda item: item[0])
+    dedup_rel: list[tuple[float, float, str, int]] = []
+    for item in rel_hdrs:
+        if not dedup_rel or abs(item[0] - dedup_rel[-1][0]) > 35.0:
+            dedup_rel.append(item)
 
-    if cur_box is not None and prev_box is not None and stmt_year is not None:
+    if len(dedup_rel) >= 4 and stmt_year is not None:
+        c0, c1, c2, c3 = dedup_rel[-4:]
+        q = q_num or 3
+        end_md = {1: "03-31", 2: "06-30", 3: "09-30", 4: "12-31"}[q]
+        ytd_m = q * 3
         return [
-            (cur_box.bbox_pdf[0], cur_box.bbox_pdf[2], cur_box.text.strip(), f"FY{stmt_year}", f"{stmt_year}-12-31"),
-            (prev_box.bbox_pdf[0], prev_box.bbox_pdf[2], prev_box.text.strip(), f"FY{stmt_year - 1}", f"{stmt_year - 1}-12-31"),
+            (c0[0], c0[1], f"Quý {q} {c0[2]}", f"Q{q} FY{stmt_year + c0[3]}", f"{stmt_year + c0[3]}-{end_md}", "quarter"),
+            (c1[0], c1[1], f"Quý {q} {c1[2]}", f"Q{q} FY{stmt_year + c1[3]}", f"{stmt_year + c1[3]}-{end_md}", "quarter"),
+            (c2[0], c2[1], f"Lũy kế {ytd_m}T {c2[2]}", f"{ytd_m}M FY{stmt_year + c2[3]}", f"{stmt_year + c2[3]}-{end_md}", f"ytd_{ytd_m}m"),
+            (c3[0], c3[1], f"Lũy kế {ytd_m}T {c3[2]}", f"{ytd_m}M FY{stmt_year + c3[3]}", f"{stmt_year + c3[3]}-{end_md}", f"ytd_{ytd_m}m"),
         ]
 
-    # Fallback: infer 2 columns from rightmost numeric box x-centers if stmt_year is known
+    if len(dedup_rel) >= 2 and stmt_year is not None:
+        c0, c1 = dedup_rel[-2], dedup_rel[-1]
+        if is_6m_only:
+            return [
+                (c0[0], c0[1], c0[2], f"6M FY{stmt_year + c0[3]}", f"{stmt_year + c0[3]}-06-30", "ytd_6m"),
+                (c1[0], c1[1], c1[2], f"6M FY{stmt_year + c1[3]}", f"{stmt_year + c1[3]}-06-30", "ytd_6m"),
+            ]
+        return [
+            (c0[0], c0[1], c0[2], f"FY{stmt_year + c0[3]}", f"{stmt_year + c0[3]}-12-31", "annual"),
+            (c1[0], c1[1], c1[2], f"FY{stmt_year + c1[3]}", f"{stmt_year + c1[3]}-12-31", "annual"),
+        ]
+
     if stmt_year is not None:
         return [
-            (w_pt * 0.56, w_pt * 0.74, f"FY{stmt_year}", f"FY{stmt_year}", f"{stmt_year}-12-31"),
-            (w_pt * 0.75, w_pt * 0.94, f"FY{stmt_year - 1}", f"FY{stmt_year - 1}", f"{stmt_year - 1}-12-31"),
+            (w_pt * 0.56, w_pt * 0.74, f"FY{stmt_year}", f"FY{stmt_year}", f"{stmt_year}-{q_end_md}", "annual"),
+            (w_pt * 0.75, w_pt * 0.94, f"FY{stmt_year - 1}", f"FY{stmt_year - 1}", f"{stmt_year - 1}-{q_end_md}", "annual"),
         ]
     return []
 
@@ -894,28 +956,28 @@ def parse_and_verify_scanned_income_statement_page(
     target_codes: Sequence[str] = _B02_SCANNED_TARGET_CODES,
     min_confidence: float = 0.75,
 ) -> tuple[list[VnCellOrSpanRecord], list[VasEquationCheck]]:
-    """Parse a scanned Vietnam B02-DN/HN Income Statement page with single-cell crop re-OCR & 0-VND VAS equations.
+    """Parse a scanned Vietnam B02/B02a-DN/HN Income Statement page (2-column annual/6M OR 4-column quarterly+YTD).
 
-    Handles both KPMG/PwC/Deloitte layouts (Mã số in middle, explicit `2024 | 2023` headers, positive expenses)
-    and EY layouts (Mã số at far left, `Năm nay | Năm trước` headers, parenthesized negative expenses),
-    including 2-line wrapped labels and merged two-column OCR boxes.
+    Handles KPMG/PwC/Deloitte/EY layouts, landscape 4-column interim statements (`Quý X` + `Lũy kế`),
+    2-line wrapped labels, merged multi-column boxes, mandatory single-cell crop re-OCR, and exact 0-VND VAS equations.
     """
     boxes = list(page_result.boxes)
     w_pt = page_result.page_width_pt
     h_pt = page_result.page_height_pt
     p1 = page_result.page_1based
 
-    header_boxes = [b for b in boxes if b.bbox_pdf[1] < h_pt * 0.23]
+    hdr_cut_y = h_pt * (0.36 if w_pt > h_pt else 0.25)
+    header_boxes = [b for b in boxes if b.bbox_pdf[1] < hdr_cut_y]
     header_text = " ".join(b.text for b in sorted(header_boxes, key=lambda b: (b.bbox_pdf[1], b.bbox_pdf[0])))
     scope = _detect_scope_from_header(header_text)
     unit_mult, unit_label = _detect_unit_from_header(header_text)
 
-    # Dynamically locate the vertical `Mã số` column cluster (left for EY, middle for KPMG/PwC/Deloitte)
+    # Dynamically locate the vertical `Mã số` column cluster (left for EY, middle for KPMG/PwC/Deloitte/FPT)
     code_candidates = [
         b
         for b in boxes
         if b.bbox_pdf[0] < w_pt * 0.62
-        and h_pt * 0.14 < b.bbox_pdf[1] < h_pt * 0.90
+        and h_pt * 0.14 < b.bbox_pdf[1] < h_pt * 0.92
         and b.text.strip() in _B02_ALL_VALID_CODES
     ]
     clusters: list[list[VnOcrBox]] = []
@@ -944,7 +1006,6 @@ def parse_and_verify_scanned_income_statement_page(
     if best_score[0] < 3 or len(best_cluster) < 4:
         return [], []
 
-    # Sort code boxes top-to-bottom and deduplicate identical codes (keep first occurrence)
     all_code_boxes: list[VnOcrBox] = []
     seen_codes: set[str] = set()
     for cb in sorted(best_cluster, key=lambda b: b.bbox_pdf[1]):
@@ -961,17 +1022,17 @@ def parse_and_verify_scanned_income_statement_page(
         code_col_x=code_col_x,
         header_text=header_text,
     )
-    if len(cols) < 2:
+    n_cols = len(cols)
+    if n_cols < 2:
         return [], []
 
-    c0_x0, c0_x1 = cols[0][0], cols[0][1]
-    c1_x0, c1_x1 = cols[1][0], cols[1][1]
-    col_mid_x = ((c0_x0 + c0_x1) / 2.0 + (c1_x0 + c1_x1) / 2.0) / 2.0
-
-    # Refine column bounds using actual single-number boxes in the numeric zone
-    num_zone_min_x = max(code_col_x + 25.0, w_pt * 0.48)
+    # Compute initial column x-bounds & refine per column from actual single-number boxes
+    col_bounds: list[list[float]] = [[c[0], c[1]] for c in cols]
+    init_centers = [(b[0] + b[1]) / 2.0 for b in col_bounds]
+    num_zone_min_x = max(code_col_x + 25.0, min(b[0] for b in col_bounds) - 35.0)
     first_code_y = all_code_boxes[0].bbox_pdf[1]
     last_code_y = all_code_boxes[-1].bbox_pdf[3]
+
     single_num_boxes = [
         b
         for b in boxes
@@ -979,20 +1040,24 @@ def parse_and_verify_scanned_income_statement_page(
         and (first_code_y - 14.0) <= ((b.bbox_pdf[1] + b.bbox_pdf[3]) / 2.0) <= (last_code_y + 18.0)
         and len(_FORMATTED_LARGE_NUM_RE.findall(b.text)) == 1
     ]
-    left_nums = [b for b in single_num_boxes if ((b.bbox_pdf[0] + b.bbox_pdf[2]) / 2.0) < col_mid_x]
-    right_nums = [b for b in single_num_boxes if ((b.bbox_pdf[0] + b.bbox_pdf[2]) / 2.0) >= col_mid_x]
-    if left_nums and right_nums:
-        c0_x0 = min(b.bbox_pdf[0] for b in left_nums)
-        c0_x1 = max(b.bbox_pdf[2] for b in left_nums)
-        c1_x0 = min(b.bbox_pdf[0] for b in right_nums)
-        c1_x1 = max(b.bbox_pdf[2] for b in right_nums)
-        col_mid_x = (c0_x1 + c1_x0) / 2.0
+    buckets: dict[int, list[VnOcrBox]] = {i: [] for i in range(n_cols)}
+    for b in single_num_boxes:
+        cx = (b.bbox_pdf[0] + b.bbox_pdf[2]) / 2.0
+        nearest = min(range(n_cols), key=lambda i: abs(cx - init_centers[i]))
+        buckets[nearest].append(b)
+    for i in range(n_cols):
+        if buckets[i]:
+            col_bounds[i][0] = min(b.bbox_pdf[0] for b in buckets[i])
+            col_bounds[i][1] = max(b.bbox_pdf[2] for b in buckets[i])
+
+    col_centers = [(b[0] + b[1]) / 2.0 for b in col_bounds]
+    col_mids = [(col_bounds[i][1] + col_bounds[i + 1][0]) / 2.0 for i in range(n_cols - 1)]
 
     # Assign every numeric box in the table body to its nearest code row within +-13.5 pt (handles wrapped lines!)
     code_y_centers = [((cb.bbox_pdf[1] + cb.bbox_pdf[3]) / 2.0) for cb in all_code_boxes]
     nums_by_row: dict[int, list[VnOcrBox]] = {i: [] for i in range(len(all_code_boxes))}
     for nb in boxes:
-        if nb.bbox_pdf[2] < c0_x0 - 10.0:
+        if nb.bbox_pdf[2] < col_bounds[0][0] - 10.0:
             continue
         if not (_FORMATTED_LARGE_NUM_RE.search(nb.text) or _SINGLE_NUM_RE.search(nb.text.strip())):
             continue
@@ -1005,14 +1070,12 @@ def parse_and_verify_scanned_income_statement_page(
 
     target_set = set(target_codes)
     extracted_raw: list[dict[str, Any]] = []
-    cells_by_col: dict[int, dict[tuple[str, str], Decimal]] = {0: {}, 1: {}}
+    cells_by_col: dict[int, dict[tuple[str, str], Decimal]] = {i: {} for i in range(n_cols)}
 
     for idx, cb in enumerate(all_code_boxes):
         code = cb.text.strip()
         if code not in target_set:
             continue
-        row_yc = code_y_centers[idx]
-        # Build clean row label from canonical VAS dictionary or left-side text
         meta = VAS_TT200_CODE_TO_METRIC.get(("B02", code))
         row_label = meta[1] if meta else f"Mã số {code}"
 
@@ -1020,24 +1083,19 @@ def parse_and_verify_scanned_income_statement_page(
         col_candidates: dict[int, tuple[str, tuple[float, float, float, float], float, bool]] = {}
         for nb in row_num_boxes:
             nums_in_box = _FORMATTED_LARGE_NUM_RE.findall(nb.text)
-            spans_both = (nb.bbox_pdf[0] < col_mid_x - 10.0) and (nb.bbox_pdf[2] > col_mid_x + 10.0)
-            if len(nums_in_box) >= 2 or spans_both:
-                left_bbox = (
-                    min(nb.bbox_pdf[0], c0_x0),
-                    nb.bbox_pdf[1],
-                    min(col_mid_x - 2.0, max(c0_x1 + 2.0, col_mid_x - 2.0)),
-                    nb.bbox_pdf[3],
-                )
-                right_bbox = (
-                    max(col_mid_x + 2.0, min(c1_x0 - 2.0, col_mid_x + 2.0)),
-                    nb.bbox_pdf[1],
-                    max(nb.bbox_pdf[2], c1_x1),
-                    nb.bbox_pdf[3],
-                )
-                for c_idx, split_bbox, expected_tok in (
-                    (0, left_bbox, nums_in_box[0] if len(nums_in_box) >= 1 else ""),
-                    (1, right_bbox, nums_in_box[1] if len(nums_in_box) >= 2 else ""),
-                ):
+            spanned_cols = [
+                i
+                for i in range(n_cols)
+                if nb.bbox_pdf[0] < (col_mids[i] if i < n_cols - 1 else w_pt) - 8.0
+                and nb.bbox_pdf[2] > (col_mids[i - 1] if i > 0 else 0.0) + 8.0
+            ]
+            if len(nums_in_box) >= 2 or len(spanned_cols) >= 2:
+                covered = spanned_cols if len(spanned_cols) >= 2 else list(range(min(len(nums_in_box), n_cols)))
+                for tok_i, c_idx in enumerate(covered):
+                    bx0 = max(nb.bbox_pdf[0], col_mids[c_idx - 1] + 2.0) if c_idx > 0 else min(nb.bbox_pdf[0], col_bounds[c_idx][0])
+                    bx1 = min(nb.bbox_pdf[2], col_mids[c_idx] - 2.0) if c_idx < n_cols - 1 else max(nb.bbox_pdf[2], col_bounds[c_idx][1])
+                    split_bbox = (min(bx0, bx1), nb.bbox_pdf[1], max(bx0, bx1), nb.bbox_pdf[3])
+                    expected_tok = nums_in_box[tok_i] if tok_i < len(nums_in_box) else ""
                     hyp = ocr_engine.read_region_from_image(
                         full_pil_img,
                         page_1based=p1,
@@ -1055,12 +1113,11 @@ def parse_and_verify_scanned_income_statement_page(
                     )
             else:
                 cx = (nb.bbox_pdf[0] + nb.bbox_pdf[2]) / 2.0
-                c_idx = 0 if cx < col_mid_x else 1
-                # Prefer box closest vertically to row_yc if multiple candidates fell in same column
+                c_idx = min(range(n_cols), key=lambda i: abs(cx - col_centers[i]))
                 if c_idx not in col_candidates:
                     col_candidates[c_idx] = (nb.text.strip(), nb.bbox_pdf, nb.confidence, False)
 
-        for c_idx in (0, 1):
+        for c_idx in range(n_cols):
             if c_idx not in col_candidates:
                 continue
             full_raw, cell_bbox, full_conf, was_split = col_candidates[c_idx]
@@ -1136,7 +1193,7 @@ def parse_and_verify_scanned_income_statement_page(
     for item in extracted_raw:
         c_idx = item["col_idx"]
         code = item["code"]
-        _, _, col_hdr, period_label, period_end = cols[c_idx]
+        _, _, col_hdr, period_label, period_end, period_kind = cols[c_idx]
         rel_eqs = eq_by_col_code.get((c_idx, code), [])
         failed_eqs = [eq.equation_id for eq in rel_eqs if eq.passed is False]
         passed_eqs = [eq.equation_id for eq in rel_eqs if eq.passed is True]
@@ -1150,9 +1207,10 @@ def parse_and_verify_scanned_income_statement_page(
             checks.append("eq_incomplete_operands")
 
         is_verified = bool(item["cell_ok"] and passed_eqs and not failed_eqs)
+        p_slug = period_label.replace(" ", "_")
         records.append(
             VnCellOrSpanRecord(
-                record_id=f"vn_cell:{content_sha256[:12]}:p{p1}:B02:{code}:{period_end}",
+                record_id=f"vn_cell:{content_sha256[:12]}:p{p1}:B02:{code}:{p_slug}",
                 content_sha256=content_sha256,
                 page_index0=p1 - 1,
                 page_1based=p1,
@@ -1170,7 +1228,7 @@ def parse_and_verify_scanned_income_statement_page(
                 decimal_value=str(item["value"]) if item["value"] is not None else None,
                 unit_multiplier=str(unit_mult),
                 unit_label=unit_label,
-                period_kind="annual",
+                period_kind=period_kind,
                 period_label=period_label,
                 scope=scope,
                 extraction_method="re_ocr_verified" if is_verified else "paddle_ocr",
@@ -1314,10 +1372,11 @@ def extract_and_verify_pdf_tables(
             ctck_b02_pages: list[tuple[VnOcrPageResult, Any]] = []
             for p1 in probe_candidates:
                 pages_probed += 1
-                # Stage A: fast top-22% title strip at 100 DPI to classify B01 / B02 / B03_TCTD / B02_CTCK / B09
+                # Stage A: fast top title strip at 100 DPI (34% on landscape interim reports, 22% on portrait)
                 pil_title, w_pt, h_pt, rot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=100.0)
                 tw, th = pil_title.size
-                title_crop = pil_title.crop((0, 0, tw, int(th * 0.22)))
+                title_frac = 0.34 if w_pt > h_pt else 0.22
+                title_crop = pil_title.crop((0, 0, tw, int(th * title_frac)))
                 title_res = ocr_engine.read_pil_image(
                     title_crop,
                     page_1based=p1,

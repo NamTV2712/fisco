@@ -38,6 +38,10 @@ from src.ingestion.vn_pdf_store import (
     VnDocumentVersion,
     VnPilotCache,
 )
+from src.ingestion.vn_hose_client import (
+    HoseFilingEntry,
+    HoseLiveClient,
+)
 from src.ingestion.vn_top50_catalog import (
     DEFAULT_VN_TOP50_CATALOG_PATH,
     build_top50_issuer_directory,
@@ -359,14 +363,27 @@ def _extract_vn_requested_scope(question: str) -> str | None:
 
 
 def _extract_vn_requested_period(question: str) -> str | None:
-    m_d = re.search(r"(?:ngày|tại\s+ngày|đến\s+ngày)?\s*(30|31)\s*/\s*(0?6|12)\s*/\s*(20\d{2})", question, re.I)
+    m_d = re.search(r"(?:ngày|tại\s+ngày|đến\s+ngày)?\s*(30|31)\s*/\s*(0?6|0?9|12)\s*/\s*(20\d{2})", question, re.I)
     if m_d:
         mo, yr = int(m_d.group(2)), m_d.group(3)
-        return f"H1 FY{yr}" if mo == 6 else f"FY{yr}"
-    m_q = re.search(r"(?:quý|quy|Q)\s*([1-4])\s*(?:năm|nam|FY|/)?\s*((?:19|20)\d{2})", question, re.I)
+        if mo == 6:
+            return f"H1 FY{yr}"
+        if mo == 9:
+            return f"9M FY{yr}"
+        return f"FY{yr}"
+    m_9m = re.search(r"(?:lũy\s+kế\s+|luy\s+ke\s+)?(?:9\s*tháng|9\s*thang|\b9T\b|\b9M\b)\s*(?:đầu\s+năm\s+|dau\s+nam\s+|năm\s+|nam\s+|FY\s*|/)?\s*((?:19|20)\d{2})", question, re.I)
+    if m_9m:
+        return f"9M FY{m_9m.group(1)}"
+    m_q = re.search(
+        r"(?:quý|quy|Q)\s*(IV|III|II|I|[1-4])\s*(?:năm|nam|FY|/|\.)?\s*((?:19|20)\d{2})",
+        question,
+        re.I,
+    )
     if m_q:
-        return f"Q{m_q.group(1)} FY{m_q.group(2)}"
-    m_h1 = re.search(r"(?:6\s*tháng|bán\s+niên|ban\s+nien|H1|6M)\s*(?:đầu\s+năm\s+|năm\s+|FY\s*)?((?:19|20)\d{2})", question, re.I)
+        roman_map = {"I": "1", "II": "2", "III": "3", "IV": "4"}
+        q_tok = roman_map.get(m_q.group(1).upper(), m_q.group(1))
+        return f"Q{q_tok} FY{m_q.group(2)}"
+    m_h1 = re.search(r"(?:lũy\s+kế\s+|luy\s+ke\s+)?(?:6\s*tháng|6\s*thang|bán\s+niên|ban\s+nien|\bH1\b|\b6M\b|\b6T\b)\s*(?:đầu\s+năm\s+|dau\s+nam\s+|năm\s+|nam\s+|FY\s*|/)?\s*((?:19|20)\d{2})", question, re.I)
     if m_h1:
         return f"6M FY{m_h1.group(1)}"
     m_fy = re.search(r"(?:năm\s+tài\s+chính|năm|nam|FY|cuối\s+năm)\s*((?:19|20)\d{2})", question, re.I)
@@ -381,7 +398,16 @@ def _extract_vn_requested_period(question: str) -> str | None:
 def _period_matches_request(fact_period: str, fact_period_end: str, requested_periods: set[str]) -> bool:
     if fact_period in requested_periods:
         return True
-    # Balance sheets at 2024-06-30 satisfy H1 FY2024, 6M FY2024, Q2 FY2024, and generic FY2024 queries
+    fp_up = (fact_period or "").strip().upper()
+    # Strict separation between standalone quarters (Q1/Q2/Q3/Q4) and cumulative YTD (6M/9M/FY)
+    if re.fullmatch(r"Q[1-4]\s+FY20\d{2}", fp_up):
+        return fp_up in {p.strip().upper() for p in requested_periods}
+    if re.fullmatch(r"9M\s+FY20\d{2}", fp_up):
+        return fp_up in {p.strip().upper() for p in requested_periods}
+    if re.fullmatch(r"6M\s+FY20\d{2}", fp_up):
+        yr = fp_up[-4:]
+        return bool({p.strip().upper() for p in requested_periods} & {f"6M FY{yr}", f"H1 FY{yr}"})
+    # Balance sheets at YYYY-06-30 (labeled H1 FYxxxx) satisfy H1, 6M, Q2 queries; YYYY-12-31 satisfies FY
     if fact_period_end and len(fact_period_end) >= 7:
         yr = fact_period_end[:4]
         mo = fact_period_end[5:7]
@@ -389,7 +415,7 @@ def _period_matches_request(fact_period: str, fact_period_end: str, requested_pe
             aliases = {f"H1 FY{yr}", f"6M FY{yr}", f"Q2 FY{yr}", f"{yr}-06-30"}
             if requested_periods & aliases:
                 return True
-        if mo == "12":
+        if mo == "12" and fp_up.startswith("FY"):
             aliases = {f"FY{yr}", f"{yr}-12-31"}
             if requested_periods & aliases:
                 return True
@@ -450,6 +476,8 @@ class VietnamVasProvider:
         manifest_path: Path = DEFAULT_VN_MANIFEST_PATH,
         top50_catalog_path: Path = DEFAULT_VN_TOP50_CATALOG_PATH,
         auto_fetch_top50: bool = False,
+        auto_fetch_hose: bool = False,
+        hose_client: HoseLiveClient | None = None,
         ocr_engine: Any | None = None,
         enable_pdf_extraction: bool = True,
         intent_fallback_llm: Any | None = None,
@@ -458,6 +486,8 @@ class VietnamVasProvider:
         self.cache = cache if cache is not None else VnPilotCache(root=root, manifest_path=manifest_path)
         self.top50_catalog_path = Path(top50_catalog_path)
         self.auto_fetch_top50 = auto_fetch_top50
+        self.auto_fetch_hose = auto_fetch_hose
+        self.hose_client = hose_client if hose_client is not None else HoseLiveClient(cache_root=self.cache.root)
         self.ocr_engine = ocr_engine
         self.enable_pdf_extraction = enable_pdf_extraction
         self.intent_fallback_llm = intent_fallback_llm
@@ -468,6 +498,50 @@ class VietnamVasProvider:
         self._active_source_id: str | None = None
         self._extracted_cache: dict[tuple[str, str], tuple[list[NormalizedFact], list[dict[str, Any]]]] = {}
         self._note_tables_cache: dict[str, list[Any]] = {}
+
+    def list_hose_filings(
+        self,
+        ticker: str,
+        *,
+        allow_network: bool = True,
+        force_refresh: bool = False,
+    ) -> list[dict[str, Any]]:
+        """List official quarterly & annual HOSE financial statement PDFs for a ticker."""
+        entries = self.hose_client.list_financial_filings(
+            ticker,
+            allow_network=allow_network,
+            force_refresh=force_refresh,
+        )
+        cached_sids = {v.source_id: self.cache.cached_pdf_path(v) is not None for v in self.cache.versions}
+        out: list[dict[str, Any]] = []
+        for e in entries:
+            d = e.to_dict()
+            d["cached_locally"] = bool(cached_sids.get(e.source_id, False))
+            d["local_pdf_url"] = f"/api/vn/pdf/{e.source_id}.pdf" if d["cached_locally"] else None
+            out.append(d)
+        return out
+
+    def fetch_hose_filing(
+        self,
+        ticker: str,
+        *,
+        requested_period: str | None = None,
+        requested_scope: str | None = None,
+        cutoff_iso: str | None = None,
+    ) -> tuple[VnDisclosureEvent, VnDocumentVersion, Path]:
+        """Discover and atomically cache one official HOSE quarterly or annual PDF on demand."""
+        entry = self.hose_client.find_best_filing(
+            ticker,
+            requested_period=requested_period,
+            requested_scope=requested_scope,
+            cutoff_iso=cutoff_iso,
+            allow_network=True,
+        )
+        if entry is None:
+            raise KeyError(
+                f"No official HOSE filing found for '{ticker}' (period={requested_period}, scope={requested_scope}, cutoff={cutoff_iso})."
+            )
+        return self.hose_client.ensure_filing_cached(self.cache, entry)
 
     def list_top50_catalog(self) -> list[dict[str, Any]]:
         """Return Top-50 Vietnam companies + official HOSE filings with local cache flags."""
@@ -531,7 +605,11 @@ class VietnamVasProvider:
 
         req_fy: int | None = None
         if requested_period:
-            m_yr = re.search(r"(20\d{2})", requested_period)
+            rp_up = requested_period.strip().upper()
+            if rp_up.startswith(("Q", "6M", "9M", "H1")):
+                # Top-50 catalog only holds annual audited PDFs; let HoseLiveClient handle quarters/H1!
+                return None
+            m_yr = re.search(r"(20\d{2})", rp_up)
             if m_yr:
                 req_fy = int(m_yr.group(1))
 
@@ -559,6 +637,69 @@ class VietnamVasProvider:
             return None
         try:
             _, ver, _ = ensure_top50_filing_cached(self.cache, entry)
+            return ver
+        except Exception:
+            return None
+
+    def _maybe_auto_fetch_hose(
+        self,
+        *,
+        issuer_ticker: str,
+        requested_period: str | None,
+        requested_scope: str | None,
+        cutoff_iso: str,
+    ) -> VnDocumentVersion | None:
+        """Lazily fetch ONE official HOSE quarterly or annual PDF on-demand when `auto_fetch_hose=True`."""
+        if not self.auto_fetch_hose or not issuer_ticker:
+            return None
+
+        target_scope = requested_scope or "consolidated"
+        # Check if we already have a cached PDF matching requested period + scope + cutoff
+        for ver in self.cache.versions:
+            if ver.issuer != issuer_ticker:
+                continue
+            if self.cache.cached_pdf_path(ver) is None:
+                continue
+            ev = self.cache.get_event(ver.event_id)
+            if ev is None or (ev.source_type == "user_upload" and not ev.published_on_vn):
+                continue
+            if ev.published_on_vn and ev.published_on_vn > cutoff_iso:
+                continue
+            if requested_scope is not None:
+                if requested_scope == "parent" and ev.scope not in {"parent", "separate"}:
+                    continue
+                if requested_scope == "consolidated" and ev.scope not in {"consolidated", "group"}:
+                    continue
+            if requested_period is None:
+                return ver
+            rp_up = requested_period.strip().upper()
+            ev_end = ev.period_end or ""
+            if rp_up.startswith("FY") and ev_end == f"{rp_up[-4:]}-12-31":
+                return ver
+            if rp_up.startswith("Q1") and ev_end == f"{rp_up[-4:]}-03-31":
+                return ver
+            if rp_up.startswith(("Q2", "6M", "H1")) and ev_end == f"{rp_up[-4:]}-06-30":
+                return ver
+            if rp_up.startswith(("Q3", "9M")) and ev_end == f"{rp_up[-4:]}-09-30":
+                return ver
+            if rp_up.startswith("Q4") and ev_end == f"{rp_up[-4:]}-12-31" and "q4" in ev.document_kind.lower():
+                return ver
+            # Also reuse comparative prior-year period already extracted in a newer cached quarterly/annual PDF!
+            cached_facts, _ = self._ensure_extracted_facts_for_version(ver)
+            if any(_period_matches_request(f.fiscal_period, f.period_end or "", {requested_period}) for f in cached_facts):
+                return ver
+
+        try:
+            entry = self.hose_client.find_best_filing(
+                issuer_ticker,
+                requested_period=requested_period,
+                requested_scope=requested_scope if requested_scope else target_scope,
+                cutoff_iso=cutoff_iso,
+                allow_network=True,
+            )
+            if entry is None:
+                return None
+            _, ver, _ = self.hose_client.ensure_filing_cached(self.cache, entry)
             return ver
         except Exception:
             return None
@@ -919,10 +1060,10 @@ class VietnamVasProvider:
                 return []
             # Real PDF extracted facts from this exact pinned version (allows user uploads without published_on_vn!)
             pdf_facts, _ = self._ensure_extracted_facts_for_version(ver) if needs_table_extraction else ([], [])
-            seen_keys = {(f.filing_id, f.metric_id, f.period_end) for f in pdf_facts}
+            seen_keys = {(f.filing_id, f.metric_id, f.fiscal_period, f.period_end) for f in pdf_facts}
             candidate_facts.extend(pdf_facts)
             for f in self._facts:
-                if f.filing_id == ver.version_id and (f.filing_id, f.metric_id, f.period_end) not in seen_keys:
+                if f.filing_id == ver.version_id and (f.filing_id, f.metric_id, f.fiscal_period, f.period_end) not in seen_keys:
                     candidate_facts.append(f)
         else:
             # Lazily extract verified facts from all cached official versions of this issuer known by cutoff
@@ -942,12 +1083,12 @@ class VietnamVasProvider:
                     vf, _ = self._ensure_extracted_facts_for_version(ver)
                     pdf_facts_all.extend(vf)
 
-            seen_pdf_keys = {(f.filing_id, f.metric_id, f.period_end) for f in pdf_facts_all}
+            seen_pdf_keys = {(f.filing_id, f.metric_id, f.fiscal_period, f.period_end) for f in pdf_facts_all}
             candidate_facts.extend(pdf_facts_all)
             for f in self._facts:
                 if f.issuer_id != resolved.issuer_id:
                     continue
-                if (f.filing_id, f.metric_id, f.period_end) in seen_pdf_keys:
+                if (f.filing_id, f.metric_id, f.fiscal_period, f.period_end) in seen_pdf_keys:
                     continue
                 candidate_facts.append(f)
 
@@ -970,10 +1111,10 @@ class VietnamVasProvider:
                     continue
             eligible.append(fact)
 
-        # Group by (metric_id, period_end or fiscal_period) preferring consolidated/group over parent/separate when scope unspecified
-        grouped: dict[tuple[str, str], list[NormalizedFact]] = {}
+        # Group by (metric_id, fiscal_period, period_end) so Q3 standalone & 9M YTD never collide!
+        grouped: dict[tuple[str, str, str], list[NormalizedFact]] = {}
         for f in eligible:
-            grouped.setdefault((f.metric_id, f.period_end or f.fiscal_period), []).append(f)
+            grouped.setdefault((f.metric_id, f.fiscal_period, f.period_end or ""), []).append(f)
 
         selected: list[NormalizedFact] = []
         for items in grouped.values():
@@ -1582,14 +1723,21 @@ class VietnamVasProvider:
         req_scope = _extract_vn_requested_scope(question)
         req_period = _extract_vn_requested_period(question)
 
-        # On-demand HOSE PDF fetch for Top-50 issuers when auto_fetch_top50=True and not yet cached
-        if self.auto_fetch_top50 and pinned_ver is None:
+        # On-demand official HOSE PDF fetch (single PDF per requested ticker+period) when enabled
+        if pinned_ver is None and (self.auto_fetch_top50 or self.auto_fetch_hose):
             for iss in issuers[:4]:
-                self._maybe_auto_fetch_top50(
+                ver_hit = self._maybe_auto_fetch_top50(
                     issuer_ticker=iss.ticker,
                     requested_period=req_period,
                     cutoff_iso=cutoff_iso,
                 )
+                if ver_hit is None and self.auto_fetch_hose:
+                    self._maybe_auto_fetch_hose(
+                        issuer_ticker=iss.ticker,
+                        requested_period=req_period,
+                        requested_scope=req_scope,
+                        cutoff_iso=cutoff_iso,
+                    )
 
         # Guard #0: Investment/stock-buying advice -> UNSUPPORTED + verified decision-support facts!
         if _VN_ADVISORY_RE.search(question):
