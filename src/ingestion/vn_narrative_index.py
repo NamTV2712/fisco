@@ -1,34 +1,55 @@
-"""Tier-3 Vietnam FTS5 Narrative Index + ALCE Verbatim Citation Verification.
+"""Tier-3 Vietnam Semantic Chunking, Multilingual Dense Vectorize, Hybrid FTS5/Dense RRF & ALCE Verification.
 
-Mirrors FiSco's SEC `narrative_qa.py` ALCE verification design for unstructured Vietnamese
+Mirrors FiSco's SEC Hybrid Retrieval + ALCE Narrative QA stack (`chunker.py` + `embedder.py` +
+`sparse_fts5.py` + `hybrid_retriever.py` + `narrative_qa.py`) specifically tuned for Vietnamese
 Annual Reports (BCTN) and Financial Statement Footnotes (B09-DN):
-1. Builds a persistent per-PDF SQLite FTS5 index (`<cache_root>/fts/<sha256>.sqlite`)
-   storing BOTH accented Vietnamese text and diacritic-folded text for every page/block.
-2. Filters out recurring annual-report header/navigation chrome so real disclosure prose ranks first.
-3. Enforces strict ALCE verbatim grounding: every cited sentence MUST appear verbatim on the
-   reopened PDF page and carry primary topic anchors from the user's question; otherwise
-   returns `ABSTAIN` (`0 false VERIFIED`).
+
+1. **Structured Vietnamese Chunking (`chunk_vn_pdf_pages`)**:
+   - Strips recurring sidebar/header chrome while keeping exact verbatim body text.
+   - Splits along Vietnamese sentence boundaries (never splitting inside dot-thousands numbers
+     like `54.687` or `62.848.794`) into overlapping semantic chunks (`~170 words`, 1-sentence overlap).
+   - Preserves `(chunk_id, content_sha256, page_1based, chunk_index, page_width, page_height)`.
+2. **Chunk-Level SQLite FTS5 Index (`ensure_vn_chunk_fts_index`)**:
+   - Stores both accented Vietnamese and diacritic-folded text per chunk at `.local/vn-pilot/fts/`.
+3. **Cached Multilingual Dense Vector Store (`VnMultilingualE5Embedder` + `ensure_vn_dense_index`)**:
+   - Encodes chunks once with `intfloat/multilingual-e5-small` (`passage: ` / `query: ` prefixes,
+     384-dim L2-normalized float32) and persists atomically at `.local/vn-pilot/vectors/<key>.npz`.
+   - Falls back cleanly to chunk-level FTS5 if the embedding model is not present offline.
+4. **Hybrid FTS5 + Dense RRF + ALCE Verbatim Gate (`search_and_verify_vn_narrative`)**:
+   - Combines Sparse FTS5 BM25 and Dense Cosine similarity via Reciprocal Rank Fusion (`k = 60`).
+   - Enforces hard-instrument presence checks (e.g. `trái phiếu` with 0 mentions -> `ABSTAIN`),
+     strict pure-dense cosine threshold (`>= 0.82`), and exact ALCE verbatim substring verification.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import sqlite3
+import threading
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Protocol, Sequence, runtime_checkable
+
+import numpy as np
 
 from src.ingestion.vn_pdf_parser import normalize_ws, strip_vietnamese_diacritics
-from src.ingestion.vn_pdf_store import VnDocumentVersion, VnPilotCache
+from src.ingestion.vn_pdf_store import VnPilotCache
+
+VN_CHUNKER_VERSION = "vn-chunker-v2"
+VN_EMBED_MODEL_ID = "intfloat/multilingual-e5-small"
+VN_RRF_K = 60
+PURE_DENSE_MIN_COSINE = 0.82
 
 _VN_STOPWORDS = {
     "là", "gì", "của", "trong", "tại", "về", "các", "những", "cho", "với", "như", "thế", "nào",
     "năm", "nay", "có", "không", "được", "bị", "theo", "và", "hay", "hoặc", "từ", "đến", "ra",
     "vào", "lên", "xuống", "này", "đó", "khi", "để", "một", "nhiều", "bao", "nhiêu", "nêu",
-    "hãy", "cho", "biết", "công", "bố", "thuyết", "minh", "báo", "cáo", "tài", "chính", "hợp",
-    "nhất", "thường", "niên", "tập", "đoàn", "công", "ty", "ngân", "hàng",
+    "hãy", "biết", "công", "bố", "thuyết", "minh", "báo", "cáo", "tài", "chính", "hợp",
+    "nhất", "thường", "niên", "tập", "đoàn", "ty", "ngân", "hàng",
     "la", "gi", "cua", "trong", "tai", "ve", "cac", "nhung", "cho", "voi", "nhu", "the", "nao",
     "nam", "co", "khong", "duoc", "bi", "theo", "va", "hay", "hoac", "tu", "den", "khi", "de",
     "mot", "bao", "nhieu", "neu", "hay", "biet", "cong", "bo", "thuyet", "minh", "bao", "cao",
@@ -60,6 +81,11 @@ _PRIORITY_PHRASES = (
     "trai phieu",
     "ty le no xau",
     "no xau",
+    "ty gia",
+    "ngoai te",
+    "tin dung xanh",
+    "nang luong tai tao",
+    "phuc loi",
     "chuyen doi so",
     "tri tue nhan tao",
     "chien luoc phat trien",
@@ -68,6 +94,46 @@ _PRIORITY_PHRASES = (
     "thong tu 99",
     "co tuc",
 )
+
+# Domain synonym pairs for Vietnamese FTS5 recall alongside Dense embeddings
+_VN_DOMAIN_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "ngoai te": ("ty gia", "hoi doai", "usd", "jpy"),
+    "ty gia": ("ngoai te", "hoi doai"),
+    "du an xanh": ("tin dung xanh", "moi truong", "nang luong tai tao"),
+    "tin dung xanh": ("moi truong", "nang luong tai tao", "ben vung"),
+}
+
+# Hard financial instruments that MUST literally appear in the PDF to avoid false dense-similarity matches!
+_HARD_PRESENCE_TERMS: tuple[str, ...] = (
+    "trai phieu",
+    "chung quyen",
+    "co phieu uu dai",
+    "thong tu 99",
+)
+
+
+@dataclass(frozen=True)
+class VnNarrativeChunk:
+    """One overlapping semantic chunk of a Vietnamese PDF page with immutable provenance."""
+
+    chunk_id: str
+    page_1based: int
+    chunk_index: int
+    text_orig: str
+    text_folded: str
+    page_width: float | None = None
+    page_height: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "chunk_id": self.chunk_id,
+            "page_1based": self.page_1based,
+            "chunk_index": self.chunk_index,
+            "text_orig": self.text_orig,
+            "text_folded": self.text_folded,
+            "page_width": self.page_width,
+            "page_height": self.page_height,
+        }
 
 
 @dataclass(frozen=True)
@@ -79,6 +145,86 @@ class VnNarrativeHit:
     verbatim_verified: bool
     page_width: float | None = None
     page_height: float | None = None
+    chunk_id: str = ""
+    retrieval_mode: str = "hybrid"
+    fts_rank: int | None = None
+    dense_rank: int | None = None
+    dense_score: float | None = None
+    rrf_score: float | None = None
+
+
+@runtime_checkable
+class VnDenseEmbedder(Protocol):
+    """Pluggable dense embedder interface for Vietnamese narrative chunks."""
+
+    model_id: str
+
+    def embed_passages(self, texts: Sequence[str]) -> np.ndarray:
+        ...
+
+    def embed_query(self, text: str) -> np.ndarray:
+        ...
+
+
+class VnMultilingualE5Embedder:
+    """CPU-friendly multilingual dense embedder using `intfloat/multilingual-e5-small` (384-dim)."""
+
+    _SHARED_MODEL_LOCK = threading.Lock()
+    _SHARED_MODELS: dict[str, Any] = {}
+
+    def __init__(self, model_id: str = VN_EMBED_MODEL_ID, *, local_files_only: bool = False) -> None:
+        self.model_id = model_id
+        self.local_files_only = local_files_only
+
+    def _get_model(self) -> Any:
+        cached = self._SHARED_MODELS.get(self.model_id)
+        if cached is not None:
+            return cached
+        with self._SHARED_MODEL_LOCK:
+            cached = self._SHARED_MODELS.get(self.model_id)
+            if cached is not None:
+                return cached
+            os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+            from sentence_transformers import SentenceTransformer
+
+            try:
+                model = SentenceTransformer(self.model_id, device="cpu", local_files_only=True)
+            except Exception:
+                if self.local_files_only:
+                    raise
+                model = SentenceTransformer(self.model_id, device="cpu")
+            self._SHARED_MODELS[self.model_id] = model
+            return model
+
+    def embed_passages(self, texts: Sequence[str]) -> np.ndarray:
+        if not texts:
+            return np.zeros((0, 384), dtype=np.float32)
+        model = self._get_model()
+        prefixed = [f"passage: {t}" for t in texts]
+        vecs = model.encode(prefixed, batch_size=32, normalize_embeddings=True, show_progress_bar=False)
+        return np.asarray(vecs, dtype=np.float32)
+
+    def embed_query(self, text: str) -> np.ndarray:
+        model = self._get_model()
+        vec = model.encode([f"query: {text}"], normalize_embeddings=True, show_progress_bar=False)[0]
+        return np.asarray(vec, dtype=np.float32)
+
+
+_DEFAULT_EMBEDDER: VnMultilingualE5Embedder | None = None
+
+
+def get_default_vn_embedder(*, local_files_only: bool = True) -> VnMultilingualE5Embedder | None:
+    """Return shared `multilingual-e5-small` embedder if cached locally (or downloadable when `local_files_only=False`)."""
+    global _DEFAULT_EMBEDDER
+    if _DEFAULT_EMBEDDER is not None:
+        return _DEFAULT_EMBEDDER
+    try:
+        emb = VnMultilingualE5Embedder(VN_EMBED_MODEL_ID, local_files_only=local_files_only)
+        emb._get_model()
+        _DEFAULT_EMBEDDER = emb
+        return emb
+    except Exception:
+        return None
 
 
 def _clean_page_chrome(raw_text: str) -> str:
@@ -92,10 +238,96 @@ def _clean_page_chrome(raw_text: str) -> str:
         low = s.casefold()
         if any(ch in low for ch in _CHROME_PHRASES):
             continue
-        if re.fullmatch(r"\d{1,3}(?:\s+\d{1,3})?", s):  # bare page/section numbers like "07 145"
+        if re.fullmatch(r"\d{1,3}(?:\s+\d{1,3})?", s):
             continue
         kept.append(s)
     return normalize_ws(" ".join(kept))
+
+
+def _split_vietnamese_sentences(text: str) -> list[str]:
+    """Split Vietnamese text into sentences without breaking on dot-thousands numbers (e.g. 54.687)."""
+    parts = re.split(
+        r"(?<!\d)[.!?](?=\s+[A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ“\"•])",
+        text,
+    )
+    out: list[str] = []
+    for p in parts:
+        s = p.strip()
+        if len(s) >= 20:
+            out.append(s)
+    return out
+
+
+def chunk_vn_pdf_pages(
+    pdf_path: Path,
+    *,
+    content_sha256: str,
+    target_words: int = 160,
+    max_words: int = 230,
+    overlap_sentences: int = 1,
+) -> list[VnNarrativeChunk]:
+    """Split all digital pages of a Vietnam PDF into overlapping verbatim-safe semantic chunks."""
+    import pypdfium2 as pdfium
+
+    chunks: list[VnNarrativeChunk] = []
+    pdf = pdfium.PdfDocument(str(pdf_path))
+    try:
+        for idx0 in range(len(pdf)):
+            page = pdf[idx0]
+            w_pt, h_pt = page.get_size()
+            raw = page.get_textpage().get_text_bounded() or ""
+            clean = _clean_page_chrome(raw)
+            if len(clean) < 30 or clean.count("...") >= 3:
+                continue
+
+            sentences = _split_vietnamese_sentences(clean)
+            if not sentences:
+                sentences = [clean]
+
+            # Pack sentences into overlapping chunks while preserving exact verbatim substrings
+            page_chunks_text: list[str] = []
+            cur_sents: list[str] = []
+            cur_words = 0
+
+            def _flush(sents: list[str]) -> None:
+                if not sents:
+                    return
+                joined = normalize_ws(". ".join(s.rstrip(".") for s in sents))
+                # If raw page already contains the exact slice from first..last sentence, use exact slice for ALCE!
+                first_idx = clean.find(sents[0])
+                last_idx = clean.rfind(sents[-1])
+                if first_idx != -1 and last_idx != -1 and last_idx >= first_idx:
+                    exact = clean[first_idx : last_idx + len(sents[-1])].strip()
+                    if len(exact) <= len(joined) + 40:
+                        joined = exact
+                if len(joined) >= 25:
+                    page_chunks_text.append(joined)
+
+            for sent in sentences:
+                w_cnt = len(sent.split())
+                if cur_sents and (cur_words + w_cnt > max_words or (cur_words >= target_words and w_cnt >= 15)):
+                    _flush(cur_sents)
+                    cur_sents = cur_sents[-overlap_sentences:] if overlap_sentences > 0 else []
+                    cur_words = sum(len(s.split()) for s in cur_sents)
+                cur_sents.append(sent)
+                cur_words += w_cnt
+            _flush(cur_sents)
+
+            for c_idx, c_text in enumerate(page_chunks_text):
+                chunks.append(
+                    VnNarrativeChunk(
+                        chunk_id=f"vn_chk:{content_sha256[:12]}:p{idx0 + 1}:c{c_idx}",
+                        page_1based=idx0 + 1,
+                        chunk_index=c_idx,
+                        text_orig=c_text,
+                        text_folded=strip_vietnamese_diacritics(c_text).casefold(),
+                        page_width=round(float(w_pt), 2),
+                        page_height=round(float(h_pt), 2),
+                    )
+                )
+    finally:
+        pdf.close()
+    return chunks
 
 
 def ensure_vn_fts_index(
@@ -103,24 +335,44 @@ def ensure_vn_fts_index(
     *,
     cache: VnPilotCache,
     content_sha256: str,
-) -> Path:
-    """Build or reuse a persistent SQLite FTS5 index for a digital Vietnam PDF."""
-    import pypdfium2 as pdfium
-
+) -> tuple[Path, list[VnNarrativeChunk]]:
+    """Build or reuse a persistent chunk-level SQLite FTS5 index for a digital Vietnam PDF."""
     fts_dir = cache.root / "fts"
     fts_dir.mkdir(parents=True, exist_ok=True)
-    db_path = fts_dir / f"{content_sha256[:20]}.sqlite"
+    db_path = fts_dir / f"{content_sha256[:20]}_{VN_CHUNKER_VERSION}.sqlite"
     if db_path.is_file():
-        return db_path
+        conn = sqlite3.connect(str(db_path))
+        try:
+            rows = conn.execute(
+                "SELECT chunk_id, page_1based, chunk_index, page_width, page_height, text_orig, text_folded FROM vn_chunks_fts"
+            ).fetchall()
+        finally:
+            conn.close()
+        chunks = [
+            VnNarrativeChunk(
+                chunk_id=str(r[0]),
+                page_1based=int(r[1]),
+                chunk_index=int(r[2]),
+                page_width=float(r[3]) if r[3] is not None else None,
+                page_height=float(r[4]) if r[4] is not None else None,
+                text_orig=str(r[5]),
+                text_folded=str(r[6]),
+            )
+            for r in rows
+        ]
+        return db_path, chunks
 
+    chunks = chunk_vn_pdf_pages(pdf_path, content_sha256=content_sha256)
     tmp_path = fts_dir / f".{content_sha256[:20]}.{uuid.uuid4().hex}.sqlite"
     try:
         conn = sqlite3.connect(str(tmp_path))
         try:
             conn.execute(
                 """
-                CREATE VIRTUAL TABLE vn_pages_fts USING fts5(
+                CREATE VIRTUAL TABLE vn_chunks_fts USING fts5(
+                    chunk_id UNINDEXED,
                     page_1based UNINDEXED,
+                    chunk_index UNINDEXED,
                     page_width UNINDEXED,
                     page_height UNINDEXED,
                     text_orig,
@@ -129,32 +381,55 @@ def ensure_vn_fts_index(
                 )
                 """
             )
-            pdf = pdfium.PdfDocument(str(pdf_path))
-            try:
-                rows: list[tuple[int, float, float, str, str]] = []
-                for idx0 in range(len(pdf)):
-                    page = pdf[idx0]
-                    w_pt, h_pt = page.get_size()
-                    raw = page.get_textpage().get_text_bounded() or ""
-                    clean = _clean_page_chrome(raw)
-                    if len(clean) < 25:
-                        continue
-                    folded = strip_vietnamese_diacritics(clean).casefold()
-                    rows.append((idx0 + 1, round(float(w_pt), 2), round(float(h_pt), 2), clean, folded))
-                conn.executemany(
-                    "INSERT INTO vn_pages_fts (page_1based, page_width, page_height, text_orig, text_folded) VALUES (?, ?, ?, ?, ?)",
-                    rows,
-                )
-                conn.commit()
-            finally:
-                pdf.close()
+            conn.executemany(
+                "INSERT INTO vn_chunks_fts (chunk_id, page_1based, chunk_index, page_width, page_height, text_orig, text_folded) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (c.chunk_id, c.page_1based, c.chunk_index, c.page_width, c.page_height, c.text_orig, c.text_folded)
+                    for c in chunks
+                ],
+            )
+            conn.commit()
         finally:
             conn.close()
         os.replace(tmp_path, db_path)
     finally:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
-    return db_path
+    return db_path, chunks
+
+
+def ensure_vn_dense_index(
+    chunks: Sequence[VnNarrativeChunk],
+    *,
+    cache: VnPilotCache,
+    content_sha256: str,
+    embedder: VnDenseEmbedder,
+) -> tuple[np.ndarray, list[str]]:
+    """Build or load cached L2-normalized dense chunk vectors keyed by `(pdf_sha256, chunker, model_id)`."""
+    vec_dir = cache.root / "vectors"
+    vec_dir.mkdir(parents=True, exist_ok=True)
+    vec_key = hashlib.sha256(
+        f"{content_sha256}|{VN_CHUNKER_VERSION}|{embedder.model_id}".encode("utf-8")
+    ).hexdigest()[:24]
+    npz_path = vec_dir / f"{vec_key}.npz"
+    if npz_path.is_file():
+        with np.load(str(npz_path), allow_pickle=False) as data:
+            vectors = np.asarray(data["vectors"], dtype=np.float32)
+            chunk_ids = json.loads(str(data["chunk_ids_json"]))
+        if len(chunk_ids) == len(chunks) and vectors.shape[0] == len(chunks):
+            return vectors, chunk_ids
+
+    chunk_ids = [c.chunk_id for c in chunks]
+    vectors = embedder.embed_passages([c.text_orig for c in chunks])
+    tmp_path = vec_dir / f".{vec_key}.{uuid.uuid4().hex}.npz"
+    try:
+        with tmp_path.open("wb") as fh:
+            np.savez(fh, vectors=vectors, chunk_ids_json=json.dumps(chunk_ids))
+        os.replace(tmp_path, npz_path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    return vectors, chunk_ids
 
 
 def _extract_query_anchors(question: str) -> tuple[list[str], list[str]]:
@@ -173,16 +448,65 @@ def _extract_query_anchors(question: str) -> tuple[list[str], list[str]]:
     return tokens, phrases
 
 
-def _split_vietnamese_sentences(text: str) -> list[str]:
-    """Split Vietnamese text into sentences without breaking on dot-thousands numbers (e.g. 54.687)."""
-    # Split only at `.` / `!` / `?` followed by whitespace + uppercase/opening quote (not digit.digit!)
-    parts = re.split(r"(?<!\d)[.!?](?=\s+[A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ“\"])", text)
-    out: list[str] = []
-    for p in parts:
-        s = p.strip()
-        if len(s) >= 24:
-            out.append(s)
-    return out
+def _select_best_verbatim_span(
+    chunk: VnNarrativeChunk,
+    *,
+    tokens: Sequence[str],
+    phrases: Sequence[str],
+    query_vec: np.ndarray | None = None,
+    embedder: VnDenseEmbedder | None = None,
+) -> tuple[str, tuple[str, ...], list[str]]:
+    """Pick the tightest ALCE-verified verbatim sentence span inside `chunk.text_orig`."""
+    sentences = _split_vietnamese_sentences(chunk.text_orig)
+    if not sentences:
+        span = chunk.text_orig[:420]
+        s_f = chunk.text_folded
+        return (
+            span,
+            tuple(t for t in tokens if re.search(rf"\b{re.escape(t)}\b", s_f)),
+            [p for p in phrases if p in s_f],
+        )
+
+    sent_vecs: np.ndarray | None = None
+    if query_vec is not None and embedder is not None and len(sentences) > 1:
+        try:
+            sent_vecs = embedder.embed_passages(sentences)
+        except Exception:
+            sent_vecs = None
+
+    best_idx = 0
+    best_score = -1.0
+    best_toks: tuple[str, ...] = ()
+    best_phrases: list[str] = []
+
+    for i, sent in enumerate(sentences):
+        s_folded = strip_vietnamese_diacritics(sent).casefold()
+        mp = [p for p in phrases if p in s_folded]
+        mt = tuple(t for t in tokens if re.search(rf"\b{re.escape(t)}\b", s_folded))
+        lex_s = len(mp) * 4.0 + len(mt) * 1.5
+        if any("kiem toan" in p for p in phrases) and "trung thuc va hop ly" in s_folded:
+            lex_s += 5.0
+        sem_s = float(sent_vecs[i] @ query_vec) * 4.0 if sent_vecs is not None else 0.0
+        sc = lex_s + sem_s
+        if sc > best_score:
+            best_score = sc
+            best_idx = i
+            best_toks = mt
+            best_phrases = mp
+
+    span = sentences[best_idx]
+    if len(span) < 100 and best_idx + 1 < len(sentences):
+        cand_pair = f"{span}. {sentences[best_idx + 1]}"
+        if cand_pair in chunk.text_orig:
+            span = cand_pair
+        else:
+            p1 = chunk.text_orig.find(span)
+            p2 = chunk.text_orig.find(sentences[best_idx + 1], max(0, p1))
+            if p1 != -1 and p2 != -1 and p2 - p1 <= 360:
+                span = chunk.text_orig[p1 : p2 + len(sentences[best_idx + 1])].strip()
+    if len(span) > 420:
+        span = span[:417].rsplit(" ", 1)[0] + "..."
+    return span, best_toks, best_phrases
 
 
 def search_and_verify_vn_narrative(
@@ -192,97 +516,167 @@ def search_and_verify_vn_narrative(
     content_sha256: str,
     question: str,
     top_k: int = 2,
+    mode: str = "hybrid",  # "hybrid" | "fts5" | "dense"
+    embedder: VnDenseEmbedder | None = None,
 ) -> list[VnNarrativeHit]:
-    """Search FTS5 Vietnamese index and return ALCE-verified verbatim passages."""
+    """Run Chunk-Level Hybrid (FTS5 BM25 + Multilingual-E5 Dense Cosine -> RRF) + ALCE Verbatim Verification."""
     tokens, phrases = _extract_query_anchors(question)
     if not tokens and not phrases:
         return []
 
-    db_path = ensure_vn_fts_index(pdf_path, cache=cache, content_sha256=content_sha256)
-    fts_terms = [f'"{t}"' for t in tokens[:10]]
-    if not fts_terms:
+    db_path, chunks = ensure_vn_fts_index(pdf_path, cache=cache, content_sha256=content_sha256)
+    if not chunks:
         return []
-    fts_query = " OR ".join(fts_terms)
+    chunk_by_id = {c.chunk_id: c for c in chunks}
 
-    conn = sqlite3.connect(str(db_path))
-    try:
-        rows = conn.execute(
-            """
-            SELECT page_1based, page_width, page_height, text_orig, text_folded, bm25(vn_pages_fts) AS rank
-            FROM vn_pages_fts
-            WHERE vn_pages_fts MATCH ?
-            ORDER BY rank ASC
-            LIMIT 12
-            """,
-            (fts_query,),
-        ).fetchall()
-    finally:
-        conn.close()
+    # Hard financial-instrument presence gate (prevents dense similarity hallucinating absent items like "trái phiếu"!)
+    q_folded = strip_vietnamese_diacritics(normalize_ws(question)).casefold()
+    for hard_term in _HARD_PRESENCE_TERMS:
+        if hard_term in q_folded:
+            if not any(hard_term in c.text_folded for c in chunks):
+                return []
 
-    if not rows:
+    # 1. Sparse FTS5 BM25 retrieval over overlapping chunks (with targeted Vietnamese domain synonyms)
+    fts_ranks: dict[str, int] = {}
+    if mode in {"hybrid", "fts5"} and tokens:
+        expanded_terms = list(tokens[:12])
+        for src_phrase, syns in _VN_DOMAIN_SYNONYMS.items():
+            if src_phrase in q_folded:
+                for syn in syns:
+                    for st in syn.split():
+                        if st not in expanded_terms:
+                            expanded_terms.append(st)
+        fts_query = " OR ".join(f'"{t}"' for t in expanded_terms[:16])
+        conn = sqlite3.connect(str(db_path))
+        try:
+            rows = conn.execute(
+                """
+                SELECT chunk_id, bm25(vn_chunks_fts) AS rank
+                FROM vn_chunks_fts
+                WHERE vn_chunks_fts MATCH ?
+                ORDER BY rank ASC
+                LIMIT 25
+                """,
+                (fts_query,),
+            ).fetchall()
+        finally:
+            conn.close()
+        for rank_idx, (cid, _bm25) in enumerate(rows, 1):
+            fts_ranks[str(cid)] = rank_idx
+
+    # 2. Dense Vietnamese Vector retrieval (`intfloat/multilingual-e5-small`)
+    dense_ranks: dict[str, int] = {}
+    dense_scores: dict[str, float] = {}
+    active_embedder: VnDenseEmbedder | None = None
+    q_vec: np.ndarray | None = None
+    if mode in {"hybrid", "dense"}:
+        active_embedder = embedder if embedder is not None else get_default_vn_embedder(local_files_only=True)
+        if active_embedder is not None:
+            try:
+                vectors, cid_order = ensure_vn_dense_index(
+                    chunks,
+                    cache=cache,
+                    content_sha256=content_sha256,
+                    embedder=active_embedder,
+                )
+                if vectors.shape[0] > 0:
+                    q_vec = active_embedder.embed_query(question)
+                    sims = vectors @ q_vec
+                    top_n = min(25, len(cid_order))
+                    top_indices = np.argsort(-sims)[:top_n]
+                    for rank_idx, arr_idx in enumerate(top_indices, 1):
+                        cid = cid_order[int(arr_idx)]
+                        dense_ranks[cid] = rank_idx
+                        dense_scores[cid] = float(sims[int(arr_idx)])
+            except Exception:
+                active_embedder = None
+                q_vec = None
+
+    effective_mode = (
+        "hybrid_fts5_dense_rrf"
+        if (mode == "hybrid" and dense_ranks)
+        else ("dense_only" if (mode == "dense" and dense_ranks) else "fts5_only")
+    )
+
+    candidate_ids = set(fts_ranks.keys()) | set(dense_ranks.keys())
+    if not candidate_ids:
         return []
 
-    # Score individual sentences inside top FTS5 pages and enforce strict ALCE verbatim grounding
-    candidates: list[VnNarrativeHit] = []
-    min_required_tokens = 1 if phrases else min(2, len(tokens))
+    # 3. RRF Fusion + ALCE Verbatim & Precision Gate
+    scored_hits: list[VnNarrativeHit] = []
+    min_lex_tokens = 1 if phrases else min(2, len(tokens))
 
-    for page_1based, pw, ph, text_orig, _text_folded, _rank in rows:
-        # Skip pure Table of Contents pages (many `...` or 6+ chapter numbers)
-        if text_orig.count("...") >= 3:
+    for cid in candidate_ids:
+        chunk = chunk_by_id.get(cid)
+        if chunk is None:
             continue
-        sentences = _split_vietnamese_sentences(text_orig)
-        if not sentences:
-            sentences = [text_orig[:380]]
+        r_fts = fts_ranks.get(cid)
+        r_den = dense_ranks.get(cid)
+        d_sim = dense_scores.get(cid)
+        rrf = (1.0 / (VN_RRF_K + r_fts) if r_fts is not None else 0.0) + (
+            1.0 / (VN_RRF_K + r_den) if r_den is not None else 0.0
+        )
 
-        for s_idx, sent in enumerate(sentences):
-            s_folded = strip_vietnamese_diacritics(sent).casefold()
-            matched_phrases = [p for p in phrases if p in s_folded]
-            matched_toks = tuple(t for t in tokens if re.search(rf"\b{re.escape(t)}\b", s_folded))
+        # Lexical anchor check on chunk
+        c_folded = chunk.text_folded
+        matched_phrases = [p for p in phrases if p in c_folded]
+        matched_toks = tuple(t for t in tokens if re.search(rf"\b{re.escape(t)}\b", c_folded))
+        audit_syn = any("kiem toan" in p for p in phrases) and (
+            "y kien cua kiem toan" in c_folded or "trung thuc va hop ly" in c_folded
+        )
 
-            if phrases and not matched_phrases:
-                # Allow synonym phrase match for audit opinion ("y kien kiem toan" <-> "y kien cua kiem toan" / "trung thuc va hop ly")
-                audit_syn = any("kiem toan" in p for p in phrases) and (
-                    "y kien cua kiem toan" in s_folded or "trung thuc va hop ly" in s_folded
-                )
-                if not audit_syn and len(matched_toks) < max(2, len(tokens)):
-                    continue
-            if len(matched_toks) < min_required_tokens:
-                continue
+        lex_ok = bool(matched_phrases or audit_syn or len(matched_toks) >= min_lex_tokens)
+        # Allow pure semantic (synonym) match ONLY when dense cosine is strictly above high-confidence floor!
+        sem_ok = bool(d_sim is not None and d_sim >= PURE_DENSE_MIN_COSINE)
+        if not lex_ok and not sem_ok:
+            continue
+        # If query explicitly asks for audit opinion, do not let generic non-audit semantic chunks pass
+        if any("kiem toan" in p for p in phrases) and not (matched_phrases or audit_syn):
+            continue
 
-            # Expand slightly with next sentence if current sentence is a short heading (e.g. "Ý KIẾN CỦA KIỂM TOÁN VIÊN")
-            span = sent
-            if len(span) < 90 and s_idx + 1 < len(sentences):
-                cand_pair = f"{sent}. {sentences[s_idx + 1]}"
-                if cand_pair in text_orig:
-                    span = cand_pair
-            if len(span) > 420:
-                span = span[:417].rsplit(" ", 1)[0] + "..."
+        span, span_toks, span_phrases = _select_best_verbatim_span(
+            chunk,
+            tokens=tokens,
+            phrases=phrases,
+            query_vec=q_vec,
+            embedder=active_embedder,
+        )
+        check_core = span[:-3] if span.endswith("...") else span
+        if check_core not in chunk.text_orig:
+            continue
 
-            # ALCE Verbatim Check: exact core substring MUST exist in the page text!
-            check_core = span[:-3] if span.endswith("...") else span
-            verbatim_ok = check_core in text_orig
-            if not verbatim_ok:
-                continue
+        # Combine RRF with explicit phrase/audit precision boost so exact legal disclosures always rank #1
+        bonus = 0.0
+        if span_phrases or matched_phrases:
+            bonus += 0.025 * max(len(span_phrases), len(matched_phrases))
+        if audit_syn:
+            bonus += 0.04
+        if d_sim is not None and d_sim >= 0.84:
+            bonus += 0.015 * (d_sim - 0.80)
 
-            audit_bonus = 5.0 if (any("kiem toan" in p for p in phrases) and "trung thuc va hop ly" in s_folded) else 0.0
-            score = len(matched_phrases) * 4.0 + len(matched_toks) * 1.5 + audit_bonus + min(1.0, len(span) / 250.0)
-            candidates.append(
-                VnNarrativeHit(
-                    page_1based=int(page_1based),
-                    quoted_span=span,
-                    score=round(score, 3),
-                    matched_tokens=matched_toks,
-                    verbatim_verified=True,
-                    page_width=float(pw) if pw else None,
-                    page_height=float(ph) if ph else None,
-                )
+        final_score = round(rrf + bonus, 5)
+        scored_hits.append(
+            VnNarrativeHit(
+                page_1based=chunk.page_1based,
+                quoted_span=span,
+                score=final_score,
+                matched_tokens=span_toks or matched_toks,
+                verbatim_verified=True,
+                page_width=chunk.page_width,
+                page_height=chunk.page_height,
+                chunk_id=chunk.chunk_id,
+                retrieval_mode=effective_mode,
+                fts_rank=r_fts,
+                dense_rank=r_den,
+                dense_score=round(d_sim, 4) if d_sim is not None else None,
+                rrf_score=round(rrf, 5),
             )
+        )
 
-    candidates.sort(key=lambda h: (h.score, -h.page_1based), reverse=True)
-    # Deduplicate by page so we show diverse pages
+    scored_hits.sort(key=lambda h: (h.score, -h.page_1based), reverse=True)
     picked: list[VnNarrativeHit] = []
     seen_pages: set[int] = set()
-    for hit in candidates:
+    for hit in scored_hits:
         if hit.page_1based in seen_pages:
             continue
         seen_pages.add(hit.page_1based)

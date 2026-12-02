@@ -436,11 +436,13 @@ class VietnamVasProvider:
         ocr_engine: Any | None = None,
         enable_pdf_extraction: bool = True,
         intent_fallback_llm: Any | None = None,
+        narrative_embedder: Any | None = None,
     ) -> None:
         self.cache = cache if cache is not None else VnPilotCache(root=root, manifest_path=manifest_path)
         self.ocr_engine = ocr_engine
         self.enable_pdf_extraction = enable_pdf_extraction
         self.intent_fallback_llm = intent_fallback_llm
+        self.narrative_embedder = narrative_embedder
         self._facts: list[NormalizedFact] = []
         self._notes: list[dict[str, Any]] = []
         self._custom_issuers: dict[str, dict[str, Any]] = {}
@@ -1222,6 +1224,8 @@ class VietnamVasProvider:
                 content_sha256=ver.content_sha256,
                 question=question,
                 top_k=2,
+                mode="hybrid",
+                embedder=self.narrative_embedder,
             )
             if not hits:
                 continue
@@ -1248,7 +1252,13 @@ class VietnamVasProvider:
                         "page_index0": h.page_1based - 1,
                         "section": "Báo cáo thường niên / Thuyết minh BCTC",
                         "quoted_span": h.quoted_span,
-                        "extraction_method": "fts5_alce_verbatim",
+                        "chunk_id": h.chunk_id,
+                        "retrieval_mode": h.retrieval_mode,
+                        "fts_rank": h.fts_rank,
+                        "dense_rank": h.dense_rank,
+                        "dense_score": h.dense_score,
+                        "rrf_score": h.rrf_score,
+                        "extraction_method": f"{h.retrieval_mode}_alce_verbatim",
                         "url": f"{ver.pdf_url}#page={h.page_1based}" if ver.pdf_url else None,
                         "local_url": local_pdf_url,
                         "local_pdf_url": local_pdf_url,
@@ -1266,11 +1276,12 @@ class VietnamVasProvider:
                 "market": self.market,
                 "provider": self.provider_id,
                 "tier": "tier3_fts5_alce_narrative",
+                "retrieval_mode": hits[0].retrieval_mode,
                 "knowledge_as_of": cutoff_iso,
                 "answer": ans,
                 "cells": [],
                 "sources": sources,
-                "verification": {"disposition": "VERIFIED", "reason_codes": ["vn_tier3_fts5_alce_verified"]},
+                "verification": {"disposition": "VERIFIED", "reason_codes": ["vn_tier3_hybrid_alce_verified"]},
                 "elapsed_ms": int((time.perf_counter() - started) * 1000),
             }
         return None

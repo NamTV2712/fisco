@@ -379,3 +379,96 @@ def test_tier2_banking_b03_tctd_segment_notes_tier3_fts5_and_tier4_nlu_fallback(
     r_adv = prov.answer_question("Tôi có nên mua cổ phiếu FPT ngay hôm nay không?", knowledge_as_of="2025-05-01")
     assert r_adv["status"] == "UNSUPPORTED" and r_adv["tier"] == "advisory_decision_support"
     assert len(r_adv["cells"]) >= 1 and len(r_adv["sources"]) >= 1
+
+
+def test_vn_chunking_dense_vector_cache_and_hybrid_rrf_retrieval(tmp_path: Path) -> None:
+    """Verify Vietnamese overlapping chunking, cached dense vector store, Hybrid RRF fusion, and hard-entity abstention."""
+    import numpy as np
+    from src.ingestion.vn_narrative_index import (
+        ensure_vn_dense_index,
+        ensure_vn_fts_index,
+        get_default_vn_embedder,
+        search_and_verify_vn_narrative,
+    )
+
+    cache = VnPilotCache(DEFAULT_VN_CACHE_ROOT)
+    fpt_ver = cache.get_version_by_source_id("FPT_FY2024_ANNUAL")
+    vcb_ver = cache.get_version_by_source_id("VCB_FY2024_ANNUAL")
+    if not (fpt_ver and cache.cached_pdf_path(fpt_ver) and vcb_ver and cache.cached_pdf_path(vcb_ver)):
+        pytest.skip("Real FPT/VCB PDFs not prepared in .local/vn-pilot/raw")
+
+    # 1. Deterministic offline unit test for Hybrid RRF + vector cache reuse using a lightweight mock embedder
+    class _ToyEmbedder:
+        model_id = "toy-test-embedder-v1"
+
+        def __init__(self) -> None:
+            self.passages_calls = 0
+
+        def embed_passages(self, texts):
+            self.passages_calls += 1
+            out = np.zeros((len(texts), 4), dtype=np.float32)
+            for i, t in enumerate(texts):
+                low = t.casefold()
+                out[i, 0] = 1.0 if ("kiểm toán" in low or "trung thực và hợp lý" in low) else 0.1
+                out[i, 1] = 1.0 if ("môi trường" in low or "tín dụng xanh" in low) else 0.1
+                out[i, 2] = 1.0 if ("phúc lợi" in low or "nhân sự" in low) else 0.1
+                out[i, 3] = 0.2
+                out[i] /= np.linalg.norm(out[i])
+            return out
+
+        def embed_query(self, text):
+            v = np.array([1.0, 0.1, 0.1, 0.2], dtype=np.float32)
+            return v / np.linalg.norm(v)
+
+    tmp_cache = VnPilotCache(tmp_path / "vn_hybrid_tmp")
+    toy = _ToyEmbedder()
+    fpt_pdf = cache.cached_pdf_path(fpt_ver)
+    _, chunks = ensure_vn_fts_index(fpt_pdf, cache=tmp_cache, content_sha256=fpt_ver.content_sha256)
+    assert len(chunks) > 200
+
+    vecs1, _ = ensure_vn_dense_index(chunks, cache=tmp_cache, content_sha256=fpt_ver.content_sha256, embedder=toy)
+    vecs2, _ = ensure_vn_dense_index(chunks, cache=tmp_cache, content_sha256=fpt_ver.content_sha256, embedder=toy)
+    assert toy.passages_calls == 1  # Second load served strictly from .npz cache!
+    assert vecs1.shape == vecs2.shape == (len(chunks), 4)
+
+    hits_toy = search_and_verify_vn_narrative(
+        fpt_pdf,
+        cache=tmp_cache,
+        content_sha256=fpt_ver.content_sha256,
+        question="Ý kiến của kiểm toán viên đối với báo cáo tài chính hợp nhất năm 2024 của FPT là gì?",
+        top_k=1,
+        mode="hybrid",
+        embedder=toy,
+    )
+    assert hits_toy and hits_toy[0].page_1based == 145
+    assert hits_toy[0].retrieval_mode == "hybrid_fts5_dense_rrf"
+    assert hits_toy[0].fts_rank is not None and hits_toy[0].dense_rank is not None and hits_toy[0].rrf_score is not None
+
+    # Hard-entity abstention: "trái phiếu" does not exist in FPT PDF -> MUST return empty even in hybrid mode!
+    hits_absent = search_and_verify_vn_narrative(
+        fpt_pdf,
+        cache=tmp_cache,
+        content_sha256=fpt_ver.content_sha256,
+        question="FPT công bố gì về trái phiếu đáo hạn năm 2024?",
+        top_k=1,
+        mode="hybrid",
+        embedder=toy,
+    )
+    assert hits_absent == []
+
+    # 2. Real `multilingual-e5-small` Hybrid test when model is cached locally
+    real_emb = get_default_vn_embedder(local_files_only=True)
+    if real_emb is not None:
+        vcb_pdf = cache.cached_pdf_path(vcb_ver)
+        hyb_vcb = search_and_verify_vn_narrative(
+            vcb_pdf,
+            cache=cache,
+            content_sha256=vcb_ver.content_sha256,
+            question="Vietcombank cấp vốn cho các dự án xanh, bảo vệ môi trường và năng lượng tái tạo thế nào?",
+            top_k=1,
+            mode="hybrid",
+            embedder=real_emb,
+        )
+        assert hyb_vcb and hyb_vcb[0].retrieval_mode == "hybrid_fts5_dense_rrf"
+        assert hyb_vcb[0].dense_rank == 1 and (hyb_vcb[0].dense_score or 0.0) >= 0.85
+        assert hyb_vcb[0].verbatim_verified is True
