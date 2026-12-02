@@ -223,6 +223,23 @@ VN_DERIVED_RATIO_SPECS: dict[str, dict[str, Any]] = {
     },
 }
 
+_VAS_CELL_TO_METRIC: dict[tuple[str, str], str] = {
+    ("B02", "01"): "gross_revenue",
+    ("B02", "02"): "revenue_deductions",
+    ("B02", "10"): "revenue",
+    ("B02", "11"): "cost_of_revenue",
+    ("B02", "20"): "gross_profit",
+    ("B02", "30"): "operating_income",
+    ("B02", "50"): "pretax_income",
+    ("B02", "60"): "net_income",
+    ("B01", "100"): "current_assets",
+    ("B01", "200"): "non_current_assets",
+    ("B01", "270"): "total_assets",
+    ("B01", "300"): "total_liabilities",
+    ("B01", "400"): "total_equity",
+    ("B01", "440"): "total_liabilities_and_equity",
+}
+
 _VN_METRIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("headcount", re.compile(r"nhân\s+sự|cán\s+bộ\s+nhân\s+viên|cbnv|quy\s+mô\s+lao\s+động|số\s+lượng\s+nhân\s+viên|headcount|employees", re.I)),
     ("avg_monthly_income", re.compile(r"thu\s+nhập\s+bình\s+quân|lương\s+bình\s+quân|mức\s+thu\s+nhập|average\s+(?:monthly\s+)?income", re.I)),
@@ -236,14 +253,18 @@ _VN_METRIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("fvtpl_assets", re.compile(r"\bfvtpl\b|tài\s+sản\s+tài\s+chính\s+ghi\s+nhận\s+thông\s+qua\s+lãi", re.I)),
     ("margin_loans", re.compile(r"cho\s+vay\s+margin|dư\s+nợ\s+margin|các\s+khoản\s+cho\s+vay\s+ký\s+quỹ|margin\s+loans?", re.I)),
     ("brokerage_revenue", re.compile(r"doanh\s+thu\s+(?:nghiệp\s+vụ\s+)?môi\s+giới|brokerage\s+revenue", re.I)),
-    ("gross_margin", re.compile(r"biên\s+lợi\s+nhuận\s+gộp|gross\s+margin", re.I)),
+    ("gross_margin", re.compile(r"biên\s+(?:lợi\s+nhuận\s+)?gộp|gross\s+margin", re.I)),
     ("operating_margin", re.compile(r"biên\s+lợi\s+nhuận\s+hoạt\s+động|operating\s+margin", re.I)),
     ("net_margin", re.compile(r"biên\s+lợi\s+nhuận\s+(?:ròng|sau\s+thuế)|net\s+(?:profit\s+)?margin", re.I)),
     ("gross_profit", re.compile(r"lợi\s+nhuận\s+gộp|gross\s+profit", re.I)),
+    ("cost_of_revenue", re.compile(r"giá\s+vốn\s+hàng\s+bán|giá\s+vốn|cost\s+of\s+(?:goods\s+sold|revenue)|\bcogs\b", re.I)),
+    ("revenue_deductions", re.compile(r"các\s+khoản\s+giảm\s+trừ\s+doanh\s+thu|giảm\s+trừ\s+doanh\s+thu|revenue\s+deductions", re.I)),
     ("operating_income", re.compile(r"lợi\s+nhuận\s+thuần\s+từ\s+hoạt\s+động\s+kinh\s+doanh|lợi\s+nhuận\s+hoạt\s+động|operating\s+income", re.I)),
     ("pretax_income", re.compile(r"lợi\s+nhuận\s+(?:kế\s+toán\s+)?trước\s+thuế|\blntt\b|profit\s+before\s+tax", re.I)),
     ("net_income", re.compile(r"lợi\s+nhuận\s+sau\s+thuế|lợi\s+nhuận\s+ròng|\blnst\b|net\s+(?:income|profit)", re.I)),
     ("revenue", re.compile(r"doanh\s+thu\s+thuần|doanh\s+thu\s+hoạt\s+động|doanh\s+thu|net\s+revenue|revenue", re.I)),
+    ("total_liabilities_and_equity", re.compile(r"tổng\s+(?:cộng\s+)?nguồn\s+vốn|tổng\s+(?:cộng\s+)?nợ\s+phải\s+trả\s+và\s+vốn\s+chủ\s+sở\s+hữu|total\s+liabilities\s+and\s+equity", re.I)),
+    ("total_liabilities", re.compile(r"tổng\s+(?:cộng\s+)?nợ\s+phải\s+trả|nợ\s+phải\s+trả|total\s+liabilities|\bliabilities\b", re.I)),
     ("total_assets", re.compile(r"tổng\s+(?:cộng\s+)?tài\s+sản|total\s+assets", re.I)),
     ("total_equity", re.compile(r"vốn\s+chủ\s+sở\s+hữu|\bvcsh\b|total\s+equity", re.I)),
     ("operating_cash_flow", re.compile(r"lưu\s+chuyển\s+tiền\s+(?:thuần\s+)?từ\s+hoạt\s+động\s+kinh\s+doanh|dòng\s+tiền\s+hoạt\s+động|operating\s+cash\s+flow", re.I)),
@@ -306,6 +327,10 @@ def _extract_vn_requested_scope(question: str) -> str | None:
 
 
 def _extract_vn_requested_period(question: str) -> str | None:
+    m_d = re.search(r"(?:ngày|tại\s+ngày|đến\s+ngày)?\s*(30|31)\s*/\s*(0?6|12)\s*/\s*(20\d{2})", question, re.I)
+    if m_d:
+        mo, yr = int(m_d.group(2)), m_d.group(3)
+        return f"H1 FY{yr}" if mo == 6 else f"FY{yr}"
     m_q = re.search(r"(?:quý|quy|Q)\s*([1-4])\s*(?:năm|nam|FY|/)?\s*((?:19|20)\d{2})", question, re.I)
     if m_q:
         return f"Q{m_q.group(1)} FY{m_q.group(2)}"
@@ -321,6 +346,64 @@ def _extract_vn_requested_period(question: str) -> str | None:
     return None
 
 
+def _period_matches_request(fact_period: str, fact_period_end: str, requested_periods: set[str]) -> bool:
+    if fact_period in requested_periods:
+        return True
+    # Balance sheets at 2024-06-30 satisfy H1 FY2024, 6M FY2024, Q2 FY2024, and generic FY2024 queries
+    if fact_period_end and len(fact_period_end) >= 7:
+        yr = fact_period_end[:4]
+        mo = fact_period_end[5:7]
+        if mo == "06":
+            aliases = {f"H1 FY{yr}", f"6M FY{yr}", f"Q2 FY{yr}", f"{yr}-06-30"}
+            if requested_periods & aliases:
+                return True
+        if mo == "12":
+            aliases = {f"FY{yr}", f"{yr}-12-31"}
+            if requested_periods & aliases:
+                return True
+    return False
+
+
+def _normalize_date_token(tok: str) -> str | None:
+    m1 = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(20\d{2})", tok.strip())
+    if m1:
+        d, mo, y = int(m1.group(1)), int(m1.group(2)), int(m1.group(3))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}-{mo:02d}-{d:02d}"
+    m2 = re.fullmatch(r"(20\d{2})-(\d{2})-(\d{2})", tok.strip())
+    if m2:
+        return tok.strip()
+    return None
+
+
+def _extract_two_comparison_cutoffs(question: str) -> tuple[str, str] | None:
+    """Extract two dd/mm/yyyy or yyyy-mm-dd cutoff dates from a version-comparison question."""
+    low = strip_vietnamese_diacritics(question).casefold()
+    if not any(k in low for k in ("so sanh", "chenh lech", "khac biet", "thay doi", "compare", "diff", "phien ban")):
+        return None
+    dt_pat = r"(\d{1,2}/\d{1,2}/20\d{2}|20\d{2}-\d{2}-\d{2})"
+    m_pair = re.search(
+        rf"(?:giữa|giua|mốc|moc|từ|tu|between)[^0-9]{{0,24}}{dt_pat}[^0-9]{{1,30}}(?:và|va|với|voi|đến|den|and|vs\.?)[^0-9]{{0,24}}{dt_pat}",
+        question,
+        re.I,
+    )
+    if m_pair:
+        d1 = _normalize_date_token(m_pair.group(1))
+        d2 = _normalize_date_token(m_pair.group(2))
+        if d1 and d2 and d1 != d2:
+            return (d1, d2) if d1 < d2 else (d2, d1)
+    dates: list[str] = []
+    for m in re.finditer(dt_pat, question):
+        norm = _normalize_date_token(m.group(1))
+        if norm and norm not in dates:
+            dates.append(norm)
+    if len(dates) >= 2:
+        # Use the last two dates so a leading balance-sheet date (e.g. "tại 30/06/2024") is never treated as a cutoff
+        pair = sorted(dates[-2:])
+        return pair[0], pair[1]
+    return None
+
+
 class VietnamVasProvider:
     """Market-independent `MarketProvider` implementation for Vietnam corporate, bank, and securities filings."""
 
@@ -333,11 +416,127 @@ class VietnamVasProvider:
         cache: VnPilotCache | None = None,
         root: Path = DEFAULT_VN_CACHE_ROOT,
         manifest_path: Path = DEFAULT_VN_MANIFEST_PATH,
+        ocr_engine: Any | None = None,
+        enable_pdf_extraction: bool = True,
     ) -> None:
         self.cache = cache if cache is not None else VnPilotCache(root=root, manifest_path=manifest_path)
+        self.ocr_engine = ocr_engine
+        self.enable_pdf_extraction = enable_pdf_extraction
         self._facts: list[NormalizedFact] = []
         self._notes: list[dict[str, Any]] = []
         self._custom_issuers: dict[str, dict[str, Any]] = {}
+        self._active_source_id: str | None = None
+        self._extracted_cache: dict[tuple[str, str], tuple[list[NormalizedFact], list[dict[str, Any]]]] = {}
+
+    def _get_ocr_engine(self) -> Any | None:
+        if self.ocr_engine is not None:
+            return self.ocr_engine
+        try:
+            from src.ingestion.vn_ocr_paddle import PaddleVnOcrEngine
+
+            eng = PaddleVnOcrEngine(models_root=self.cache.models_dir)
+            eng.verified_models()
+            self.ocr_engine = eng
+            return eng
+        except Exception:
+            return None
+
+    def _ensure_extracted_facts_for_version(
+        self,
+        ver: VnDocumentVersion,
+    ) -> tuple[list[NormalizedFact], list[dict[str, Any]]]:
+        """Extract & verify cells from a real cached PDF version, returning `(verified_facts, abstained_cells)`."""
+        if not self.enable_pdf_extraction:
+            return [], []
+        pdf_path = self.cache.cached_pdf_path(ver)
+        if pdf_path is None or not pdf_path.is_file():
+            return [], []
+
+        mem_key = (ver.version_id, ver.content_sha256)
+        if mem_key in self._extracted_cache:
+            return self._extracted_cache[mem_key]
+
+        from src.ingestion.vn_table_extractor import extract_and_verify_pdf_tables
+
+        doc = extract_and_verify_pdf_tables(
+            pdf_path,
+            cache=self.cache,
+            ocr_engine=self._get_ocr_engine(),
+            content_sha256=ver.content_sha256,
+        )
+        ev = self.cache.get_event(ver.event_id)
+        issuer = self.resolve_issuer(ver.issuer)
+        filing_date = (ev.published_on_vn if ev else None) or ""
+        form_type = ev.document_kind if ev else "financial_statements"
+        rev_kind = "RESTATED" if ver.previous_version_id else "ORIGINAL"
+
+        verified_facts: list[NormalizedFact] = []
+        abstained_cells: list[dict[str, Any]] = []
+        for rec in doc.cells:
+            metric_id = _VAS_CELL_TO_METRIC.get((rec.statement_kind, rec.line_code or ""))
+            if metric_id is None:
+                continue
+            if rec.verification_status != "VERIFIED" or rec.decimal_value is None:
+                abstained_cells.append(
+                    {
+                        "metric_id": metric_id,
+                        "line_code": rec.line_code,
+                        "page_1based": rec.page_1based,
+                        "bbox": list(rec.bbox) if rec.bbox is not None else None,
+                        "checks": list(rec.checks),
+                        "raw_text": rec.raw_text,
+                        "period_end": rec.period_end,
+                        "period_label": rec.period_label,
+                    }
+                )
+                continue
+            val = Decimal(rec.decimal_value)
+            unit_mult = int(Decimal(rec.unit_multiplier))
+            loc = SourceLocator(
+                locator_type="pdf_table_cell",
+                filing_id=ver.version_id,
+                official_url=f"{ver.pdf_url}#page={rec.page_1based}" if ver.pdf_url else None,
+                content_sha256=f"sha256:{rec.content_sha256}",
+                section=f"{rec.statement_kind} ({rec.scope})",
+                page=rec.page_1based,
+                page_index0=rec.page_index0,
+                page_width=rec.page_width,
+                page_height=rec.page_height,
+                rotation=rec.rotation,
+                bbox=rec.bbox,
+                row_label=rec.row_label,
+                column_header=rec.column_header,
+                cell_text=rec.raw_text,
+                quoted_span=f"Mã số {rec.line_code} — {rec.row_label} ({rec.column_header or rec.period_end}): {rec.raw_text} {rec.unit_label}",
+                concept_id=f"VAS:{rec.statement_kind}:{rec.line_code}",
+                binding_method=rec.extraction_method,
+                extraction_method=rec.extraction_method,
+            )
+            verified_facts.append(
+                NormalizedFact(
+                    fact_id=rec.record_id,
+                    issuer_id=issuer.issuer_id,
+                    filing_id=ver.version_id,
+                    market=self.market,
+                    provider=self.provider_id,
+                    metric_id=metric_id,
+                    fiscal_period=rec.period_label,
+                    period_start=ev.period_start if ev else None,
+                    period_end=rec.period_end or (ev.period_end if ev else ""),
+                    reporting_scope=rec.scope,
+                    accounting_basis=ver.accounting_regime,
+                    value=val,
+                    currency=rec.unit_label,
+                    scale=unit_mult,
+                    filing_date=filing_date,
+                    form_type=form_type,
+                    revision_kind=rev_kind,
+                    original_filing_id=ver.previous_version_id,
+                    locator=loc,
+                )
+            )
+        self._extracted_cache[mem_key] = (verified_facts, abstained_cells)
+        return verified_facts, abstained_cells
 
     def register_issuer(
         self,
@@ -525,21 +724,64 @@ class VietnamVasProvider:
         revision_policy: str = "latest_known_by_cutoff",
         requested_currency: str | None = None,
         requested_scope: str | None = None,
+        selected_source_id: str | None = None,
     ) -> list[NormalizedFact]:
         resolved = self.resolve_issuer(issuer)
         cutoff_iso = _parse_cutoff(knowledge_as_of).isoformat()
         wanted_metrics = set(metrics)
         wanted_periods = set(periods) if periods else None
+        active_sid = selected_source_id or self._active_source_id
+
+        candidate_facts: list[NormalizedFact] = []
+        needs_table_extraction = not wanted_metrics or bool(wanted_metrics - {"headcount", "avg_monthly_income"})
+
+        if active_sid:
+            ver = self.cache.get_version_by_source_id(active_sid) or self.cache.get_version(active_sid)
+            if ver is None:
+                return []
+            # Real PDF extracted facts from this exact pinned version (allows user uploads without published_on_vn!)
+            pdf_facts, _ = self._ensure_extracted_facts_for_version(ver) if needs_table_extraction else ([], [])
+            seen_keys = {(f.filing_id, f.metric_id, f.period_end) for f in pdf_facts}
+            candidate_facts.extend(pdf_facts)
+            for f in self._facts:
+                if f.filing_id == ver.version_id and (f.filing_id, f.metric_id, f.period_end) not in seen_keys:
+                    candidate_facts.append(f)
+        else:
+            # Lazily extract verified facts from all cached official versions of this issuer known by cutoff
+            pdf_facts_all: list[NormalizedFact] = []
+            if needs_table_extraction:
+                for ver in self.cache.versions:
+                    if ver.issuer != resolved.ticker:
+                        continue
+                    ev = self.cache.get_event(ver.event_id)
+                    if ev is None:
+                        continue
+                    if ev.source_type == "user_upload" and not ev.published_on_vn:
+                        # Unverified uploads without publication dates are only queried when explicitly selected
+                        continue
+                    if ev.published_on_vn and ev.published_on_vn > cutoff_iso:
+                        continue
+                    vf, _ = self._ensure_extracted_facts_for_version(ver)
+                    pdf_facts_all.extend(vf)
+
+            seen_pdf_keys = {(f.filing_id, f.metric_id, f.period_end) for f in pdf_facts_all}
+            candidate_facts.extend(pdf_facts_all)
+            for f in self._facts:
+                if f.issuer_id != resolved.issuer_id:
+                    continue
+                if (f.filing_id, f.metric_id, f.period_end) in seen_pdf_keys:
+                    continue
+                candidate_facts.append(f)
 
         eligible: list[NormalizedFact] = []
-        for fact in self._facts:
-            if fact.issuer_id != resolved.issuer_id:
+        for fact in candidate_facts:
+            if not active_sid and fact.issuer_id != resolved.issuer_id:
                 continue
             if wanted_metrics and fact.metric_id not in wanted_metrics:
                 continue
-            if wanted_periods is not None and fact.fiscal_period not in wanted_periods:
+            if wanted_periods is not None and not _period_matches_request(fact.fiscal_period, fact.period_end or "", wanted_periods):
                 continue
-            if fact.filing_date and fact.filing_date > cutoff_iso:
+            if not active_sid and fact.filing_date and fact.filing_date > cutoff_iso:
                 continue
             if requested_currency and fact.currency.upper() != requested_currency.upper():
                 continue
@@ -550,10 +792,10 @@ class VietnamVasProvider:
                     continue
             eligible.append(fact)
 
-        # Group by (metric_id, fiscal_period) preferring consolidated/group over parent/separate when scope unspecified
+        # Group by (metric_id, period_end or fiscal_period) preferring consolidated/group over parent/separate when scope unspecified
         grouped: dict[tuple[str, str], list[NormalizedFact]] = {}
         for f in eligible:
-            grouped.setdefault((f.metric_id, f.fiscal_period), []).append(f)
+            grouped.setdefault((f.metric_id, f.period_end or f.fiscal_period), []).append(f)
 
         selected: list[NormalizedFact] = []
         for items in grouped.values():
@@ -820,12 +1062,29 @@ class VietnamVasProvider:
         is_vi = bool(re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", question, re.I))
         out_lang = ("vi" if is_vi else "en") if language == "auto" else language
 
-        # Resolve issuer (explicitly selected report or extracted from question)
-        issuers = self.extract_issuers_from_question(question)
-        if not issuers and selected_source_id:
-            ver = self.cache.get_version_by_source_id(selected_source_id) or self.cache.get_version(selected_source_id)
-            if ver is not None:
-                issuers = [self.resolve_issuer(ver.issuer)]
+        # Resolve issuer (when selected_source_id is explicitly pinned, ALWAYS bind to that exact PDF!)
+        pinned_ver: VnDocumentVersion | None = None
+        if selected_source_id:
+            pinned_ver = self.cache.get_version_by_source_id(selected_source_id) or self.cache.get_version(selected_source_id)
+            if pinned_ver is None:
+                return {
+                    "status": "ABSTAIN",
+                    "market": self.market,
+                    "provider": self.provider_id,
+                    "knowledge_as_of": cutoff_iso,
+                    "answer": (
+                        f"Không tìm thấy hồ sơ Việt Nam '{selected_source_id}' trong bộ nhớ cache."
+                        if out_lang == "vi"
+                        else f"Selected Vietnam source '{selected_source_id}' was not found in cache."
+                    ),
+                    "cells": [],
+                    "sources": [],
+                    "verification": {"disposition": "ABSTAIN", "reason_codes": ["vn_selected_source_not_found"]},
+                    "elapsed_ms": int((time.perf_counter() - started) * 1000),
+                }
+            issuers = [self.resolve_issuer(pinned_ver.issuer)]
+        else:
+            issuers = self.extract_issuers_from_question(question)
 
         if not issuers:
             return {
@@ -961,23 +1220,124 @@ class VietnamVasProvider:
                 "elapsed_ms": int((time.perf_counter() - started) * 1000),
             }
 
+        # Version comparison question (e.g. "So sánh nợ phải trả SSI giữa ngày 01/08/2024 và 15/08/2024")
+        cmp_cutoffs = _extract_two_comparison_cutoffs(question) if not pinned_ver else None
+        if cmp_cutoffs is not None:
+            early_c, late_c = cmp_cutoffs
+            cmp_metric: str | None = None
+            for mid, pat in _VN_METRIC_PATTERNS:
+                if pat.search(question):
+                    cmp_metric = mid
+                    break
+            if cmp_metric is not None:
+                cmp_period = req_period or "H1 FY2024"
+                diff_res = self.compare_versions(
+                    issuer.ticker,
+                    period=cmp_period,
+                    cutoff_early=early_c,
+                    cutoff_late=late_c,
+                    metrics=[cmp_metric],
+                    scope=req_scope or "consolidated",
+                )
+                if diff_res["diffs"]:
+                    d0 = diff_res["diffs"][0]
+                    early_facts = self.retrieve_financial_facts(
+                        issuer.ticker,
+                        metrics=[cmp_metric],
+                        periods=[cmp_period],
+                        knowledge_as_of=early_c,
+                        requested_scope=req_scope or "consolidated",
+                    )
+                    late_facts = self.retrieve_financial_facts(
+                        issuer.ticker,
+                        metrics=[cmp_metric],
+                        periods=[cmp_period],
+                        knowledge_as_of=late_c,
+                        requested_scope=req_scope or "consolidated",
+                    )
+                    sources = []
+                    if early_facts:
+                        sources.append(self._fact_to_source(early_facts[-1], issuer, citation=1))
+                    if late_facts:
+                        sources.append(self._fact_to_source(late_facts[-1], issuer, citation=2))
+                    if out_lang == "vi":
+                        ans = (
+                            f"So sánh {cmp_metric} của {issuer.name} ({issuer.ticker}, kỳ {d0['fiscal_period']}, phạm vi {d0['scope']}):\n"
+                            f"- Tại ngày chốt {early_c} ({d0['early_filing_id']}): **{d0['early_display']}** [Source 1]\n"
+                            f"- Tại ngày chốt {late_c} ({d0['late_filing_id']}): **{d0['late_display']}** [Source 2]\n"
+                            f"- Chênh lệch: **{d0['delta_display']}** ({'không đổi' if not d0['value_changed'] else 'có điều chỉnh'})."
+                        )
+                    else:
+                        ans = (
+                            f"Version comparison for {cmp_metric} of {issuer.name} ({issuer.ticker}, {d0['fiscal_period']}, scope={d0['scope']}):\n"
+                            f"- As of {early_c} ({d0['early_filing_id']}): **{d0['early_display']}** [Source 1]\n"
+                            f"- As of {late_c} ({d0['late_filing_id']}): **{d0['late_display']}** [Source 2]\n"
+                            f"- Delta: **{d0['delta_display']}**."
+                        )
+                    return {
+                        "status": "VERIFIED",
+                        "market": self.market,
+                        "provider": self.provider_id,
+                        "knowledge_as_of": late_c,
+                        "answer": ans,
+                        "cells": [
+                            {
+                                "cell_id": f"vn_diff_{issuer.ticker}_{cmp_metric}_{d0['fiscal_period']}",
+                                "ticker": issuer.ticker,
+                                "company": issuer.name,
+                                "issuer_id": issuer.issuer_id,
+                                "market": self.market,
+                                "metric_id": cmp_metric,
+                                "fiscal_period": d0["fiscal_period"],
+                                "reporting_scope": d0["scope"],
+                                "value": d0["delta_value"],
+                                "display_value": d0["delta_display"],
+                                "unit": d0["currency"],
+                                "status": "verified",
+                                "calc_tree": d0["calc_tree"],
+                                "version_diff": d0,
+                            }
+                        ],
+                        "sources": sources,
+                        "version_comparison": diff_res,
+                        "verification": {"disposition": "VERIFIED", "reason_codes": ["vn_version_diff_verified"]},
+                        "elapsed_ms": int((time.perf_counter() - started) * 1000),
+                    }
+
         # Check if derived ratio (e.g. gross_margin, operating_margin, NIM, CIR, CASA, NPL, LLR)
         if matched_metric in VN_DERIVED_RATIO_SPECS:
             spec = VN_DERIVED_RATIO_SPECS[matched_metric]
             num_id = spec["numerator"]
             den_id = spec["denominator"]
             periods_arg = [req_period] if req_period else None
+            wanted_ratio_metrics = [num_id, den_id]
+            if matched_metric == "gross_margin":
+                wanted_ratio_metrics.append("cost_of_revenue")
             facts = self.retrieve_financial_facts(
                 issuer.ticker,
-                metrics=[num_id, den_id],
+                metrics=wanted_ratio_metrics,
                 periods=periods_arg,
                 knowledge_as_of=cutoff_iso,
                 requested_scope=req_scope,
+                selected_source_id=pinned_ver.source_id if pinned_ver else None,
             )
             by_period: dict[str, dict[str, NormalizedFact]] = {}
             for f in facts:
                 by_period.setdefault(f.fiscal_period, {})[f.metric_id] = f
-            complete_periods = [p for p, mp in sorted(by_period.items()) if num_id in mp and den_id in mp]
+
+            # For gross_margin, prefer exact shared formula (revenue - cost_of_revenue) / revenue (same CalcTree as Excel!)
+            use_rev_minus_cogs = False
+            if matched_metric == "gross_margin":
+                complete_periods = [
+                    p for p, mp in sorted(by_period.items()) if "revenue" in mp and "cost_of_revenue" in mp
+                ]
+                if complete_periods:
+                    use_rev_minus_cogs = True
+                else:
+                    complete_periods = [p for p, mp in sorted(by_period.items()) if num_id in mp and den_id in mp]
+            else:
+                complete_periods = [p for p, mp in sorted(by_period.items()) if num_id in mp and den_id in mp]
+
             if not complete_periods:
                 return {
                     "status": "ABSTAIN",
@@ -995,6 +1355,77 @@ class VietnamVasProvider:
                     "elapsed_ms": int((time.perf_counter() - started) * 1000),
                 }
             chosen_p = complete_periods[-1]
+            if use_rev_minus_cogs:
+                f_rev = by_period[chosen_p]["revenue"]
+                f_cogs = by_period[chosen_p]["cost_of_revenue"]
+                if f_rev.value == 0:
+                    return {
+                        "status": "ABSTAIN",
+                        "market": self.market,
+                        "provider": self.provider_id,
+                        "knowledge_as_of": cutoff_iso,
+                        "answer": f"Mẫu số (doanh thu thuần) bằng 0, không thể tính {spec['label_vi']}.",
+                        "cells": [],
+                        "sources": [],
+                        "verification": {"disposition": "ABSTAIN", "reason_codes": ["zero_denominator"]},
+                        "elapsed_ms": int((time.perf_counter() - started) * 1000),
+                    }
+                leaf_rev = self._leaf_from_fact(f_rev, issuer)
+                leaf_cogs = self._leaf_from_fact(f_cogs, issuer)
+                ratio_node: Any = DivideNode(
+                    numerator=SubtractNode(left=leaf_rev, right=leaf_cogs, unit=f_rev.currency),
+                    denominator=leaf_rev,
+                    unit="percent",
+                )
+                ratio_val = evaluate_calc_tree(ratio_node)
+                disp = _format_vnd_display(ratio_val, unit="ratio", out_lang=out_lang)
+                sources = [
+                    self._fact_to_source(f_rev, issuer, citation=1),
+                    self._fact_to_source(f_cogs, issuer, citation=2),
+                ]
+                cell = {
+                    "cell_id": f"vn_cell_{issuer.ticker}_{matched_metric}_{chosen_p}",
+                    "ticker": issuer.ticker,
+                    "company": issuer.name,
+                    "issuer_id": issuer.issuer_id,
+                    "market": self.market,
+                    "metric_id": matched_metric,
+                    "fiscal_period": chosen_p,
+                    "period_end": f_rev.period_end,
+                    "reporting_scope": f_rev.reporting_scope,
+                    "accounting_basis": f_rev.accounting_basis,
+                    "value": str(ratio_val),
+                    "display_value": disp,
+                    "unit": "ratio",
+                    "status": "verified",
+                    "definition": "(Doanh thu thuần [Mã 10] − Giá vốn hàng bán [Mã 11]) / Doanh thu thuần [Mã 10]" if out_lang == "vi" else "(Net Revenue [Line 10] - Cost of Goods Sold [Line 11]) / Net Revenue [Line 10]",
+                    "calc_tree": ratio_node.to_dict(),
+                    "operands": [
+                        {"metric_id": "revenue", "value": str(f_rev.value), "display_value": _format_vnd_display(f_rev.value, scale=f_rev.scale, unit=f_rev.currency, out_lang=out_lang), "locator": f_rev.locator.to_dict()},
+                        {"metric_id": "cost_of_revenue", "value": str(f_cogs.value), "display_value": _format_vnd_display(f_cogs.value, scale=f_cogs.scale, unit=f_cogs.currency, out_lang=out_lang), "locator": f_cogs.locator.to_dict()},
+                    ],
+                }
+                ans = (
+                    f"{spec['label_vi']} của {issuer.name} ({issuer.ticker}) kỳ {chosen_p} (phạm vi {f_rev.reporting_scope}, chế độ {f_rev.accounting_basis}) là **{disp}**.\n"
+                    f"Công thức dùng chung Chat & Excel: (Dòng 10 − Dòng 11) / Dòng 10 = ({_format_vnd_display(f_rev.value, scale=f_rev.scale, unit=f_rev.currency, out_lang='vi')} [Source 1] − {_format_vnd_display(f_cogs.value, scale=f_cogs.scale, unit=f_cogs.currency, out_lang='vi')} [Source 2]) / {_format_vnd_display(f_rev.value, scale=f_rev.scale, unit=f_rev.currency, out_lang='vi')} [Source 1]."
+                    if out_lang == "vi"
+                    else f"{spec['label_en']} of {issuer.name} ({issuer.ticker}) for {chosen_p} (scope={f_rev.reporting_scope}, regime={f_rev.accounting_basis}) is **{disp}**.\n"
+                    f"Shared formula: (Line 10 - Line 11) / Line 10 = ({_format_vnd_display(f_rev.value, scale=f_rev.scale, unit=f_rev.currency, out_lang='en')} [Source 1] - {_format_vnd_display(f_cogs.value, scale=f_cogs.scale, unit=f_cogs.currency, out_lang='en')} [Source 2]) / {_format_vnd_display(f_rev.value, scale=f_rev.scale, unit=f_rev.currency, out_lang='en')} [Source 1]."
+                )
+                payload = {
+                    "status": "VERIFIED",
+                    "market": self.market,
+                    "provider": self.provider_id,
+                    "knowledge_as_of": cutoff_iso,
+                    "answer": ans,
+                    "cells": [cell],
+                    "sources": sources,
+                    "verification": {"disposition": "VERIFIED", "reason_codes": ["vn_ratio_verified"]},
+                    "elapsed_ms": int((time.perf_counter() - started) * 1000),
+                }
+                payload["chart_spec"] = build_declarative_chart_spec(payload, language=out_lang)
+                return payload
+
             f_num = by_period[chosen_p][num_id]
             f_den = by_period[chosen_p][den_id]
             if f_den.value == 0:
@@ -1061,7 +1492,7 @@ class VietnamVasProvider:
             payload["chart_spec"] = build_declarative_chart_spec(payload, language=out_lang)
             return payload
 
-        # Direct base fact lookup (structured facts first, then live PDF HR extraction fallback)
+        # Direct base fact lookup (structured/extracted facts first, then live PDF HR extraction fallback)
         periods_arg = [req_period] if req_period else None
         facts = self.retrieve_financial_facts(
             issuer.ticker,
@@ -1069,6 +1500,7 @@ class VietnamVasProvider:
             periods=periods_arg,
             knowledge_as_of=cutoff_iso,
             requested_scope=req_scope,
+            selected_source_id=pinned_ver.source_id if pinned_ver else None,
         )
         if not facts and matched_metric in {"headcount", "avg_monthly_income"}:
             pdf_fact = self._try_live_pdf_hr_lookup(
@@ -1081,22 +1513,37 @@ class VietnamVasProvider:
                 facts = [pdf_fact]
 
         if not facts:
-            reason = "vn_scope_mismatch_or_unavailable" if req_scope else "vn_fact_unavailable_by_cutoff"
+            # Check whether an extracted cell existed but failed verification (occluded / disagreement / equation fail)
+            abstained_review: list[dict[str, Any]] = []
+            for (_, _), (_, abst_list) in self._extracted_cache.items():
+                for item in abst_list:
+                    if item["metric_id"] == matched_metric:
+                        abstained_review.append(item)
+            reason = (
+                "vn_cell_verification_failed"
+                if abstained_review
+                else ("vn_scope_mismatch_or_unavailable" if req_scope else "vn_fact_unavailable_by_cutoff")
+            )
             return {
                 "status": "ABSTAIN",
                 "market": self.market,
                 "provider": self.provider_id,
                 "knowledge_as_of": cutoff_iso,
                 "answer": (
-                    f"Không có dữ liệu đã xác minh cho chỉ tiêu '{matched_metric}' của {issuer.ticker}"
+                    f"Không thể xác minh ô dữ liệu cho chỉ tiêu '{matched_metric}' của {issuer.ticker}"
                     + (f" kỳ {req_period}" if req_period else "")
                     + (f" phạm vi {req_scope}" if req_scope else "")
-                    + f" tính đến ngày chốt {cutoff_iso}."
+                    + (
+                        f" (cần kiểm tra lại vùng trang {abstained_review[0]['page_1based']}, lý do: {', '.join(abstained_review[0]['checks'])})."
+                        if abstained_review
+                        else f" tính đến ngày chốt {cutoff_iso}."
+                    )
                     if out_lang == "vi"
                     else f"No verified data found for '{matched_metric}' of {issuer.ticker} matching the requested period/scope through {cutoff_iso}."
                 ),
                 "cells": [],
                 "sources": [],
+                "review_candidates": abstained_review,
                 "verification": {"disposition": "ABSTAIN", "reason_codes": [reason]},
                 "elapsed_ms": int((time.perf_counter() - started) * 1000),
             }
@@ -1163,19 +1610,30 @@ class VietnamVasProvider:
         self,
         issuers: Sequence[str],
         *,
-        kpis: Sequence[str] = ("revenue", "operating_income", "operating_margin", "net_income"),
+        kpis: Sequence[str] = ("revenue", "gross_margin", "operating_income", "operating_margin", "net_income"),
         knowledge_as_of: date | str | None = None,
         revision_policy: str = "latest_known_by_cutoff",
+        selected_source_id: str | None = None,
     ) -> bytes:
         """Build a shared Peer Grid and export a live-formula Excel workbook for Vietnam issuers."""
-        grid = build_peer_grid_from_provider(
-            self,
-            list(issuers),
-            kpis=tuple(kpis),
-            knowledge_as_of=knowledge_as_of,
-            revision_policy=revision_policy,
-        )
-        return export_peer_grid_xlsx(grid)
+        prev = self._active_source_id
+        self._active_source_id = selected_source_id
+        try:
+            target_issuers = list(issuers)
+            if selected_source_id and not target_issuers:
+                ver = self.cache.get_version_by_source_id(selected_source_id) or self.cache.get_version(selected_source_id)
+                if ver is not None:
+                    target_issuers = [ver.issuer]
+            grid = build_peer_grid_from_provider(
+                self,
+                target_issuers,
+                kpis=tuple(kpis),
+                knowledge_as_of=knowledge_as_of,
+                revision_policy=revision_policy,
+            )
+            return export_peer_grid_xlsx(grid)
+        finally:
+            self._active_source_id = prev
 
     def _leaf_from_fact(self, fact: NormalizedFact, issuer: NormalizedIssuer) -> LeafNode:
         op_key = operand_key_for(
@@ -1212,6 +1670,12 @@ class VietnamVasProvider:
         url = loc.official_url
         if url and loc.page and "#page=" not in url:
             url = f"{url}#page={loc.page}"
+        source_id = fact.filing_id.removeprefix("VN_DOC:")
+        local_pdf_url = f"/api/vn/pdf/{source_id}.pdf#page={loc.page}" if loc.page else f"/api/vn/pdf/{source_id}.pdf"
+        crop_url: str | None = None
+        if loc.page and loc.bbox is not None and len(loc.bbox) == 4:
+            bbox_q = ",".join(f"{float(v):.2f}" for v in loc.bbox)
+            crop_url = f"/api/vn/crop?source_id={source_id}&page={loc.page}&bbox={bbox_q}"
         return {
             "id": f"vn_src_{citation}",
             "citation": citation,
@@ -1220,6 +1684,7 @@ class VietnamVasProvider:
             "issuer_id": issuer.issuer_id,
             "market": fact.market,
             "filing_id": fact.filing_id,
+            "source_id": source_id,
             "form": fact.form_type,
             "filed": fact.filing_date,
             "period": fact.fiscal_period,
@@ -1240,6 +1705,9 @@ class VietnamVasProvider:
             "page_height": loc.page_height,
             "rotation": loc.rotation,
             "url": url,
+            "local_url": local_pdf_url,
+            "local_pdf_url": local_pdf_url,
+            "crop_image_url": crop_url,
             "content_sha256": loc.content_sha256,
             "locator": loc.to_dict(),
         }

@@ -290,13 +290,34 @@ async function openEvidenceDrawer(source) {
   if (source.value) bodyEl.append(node("p", [source.metric || source.metric_id, source.value, source.unit].filter(Boolean).join(" · ")));
 
   const linkRow = node("div", null, "reference-row");
-  const ext = externalLink(source.official_url || source.url, "Open official SEC filing ↗");
-  const pdf = localFilingLink(source.local_url, "Open cited PDF page ↗");
+  const isVn = source.market === "VN" || Boolean(source.crop_image_url || source.local_pdf_url);
+  const ext = externalLink(source.official_url || source.url, isVn ? "Mở hồ sơ gốc chính thức ↗" : "Open official SEC filing ↗");
+  const pdf = localFilingLink(source.local_pdf_url || source.local_url, isVn ? "Mở trang PDF đầy đủ ↗" : "Open cited PDF page ↗");
   const facts = externalLink(source.facts_url, "Open SEC Company Facts ↗");
   if (ext) linkRow.append(ext);
   if (pdf) linkRow.append(pdf);
   if (facts) linkRow.append(facts);
   if (linkRow.childElementCount) bodyEl.append(linkRow);
+
+  if (source.crop_image_url) {
+    const cropWrap = node("div", null, "vn-cell-crop-wrap");
+    const img = document.createElement("img");
+    img.src = source.crop_image_url;
+    img.alt = `Ô nguồn trang ${source.page || ""}`;
+    img.style.maxWidth = "100%";
+    img.style.border = "1px solid var(--border, #d1d5db)";
+    img.style.borderRadius = "6px";
+    img.loading = "lazy";
+    cropWrap.append(img);
+    const caption = [
+      source.row_label || null,
+      source.column_header ? `Cột: ${source.column_header}` : null,
+      source.extraction_method ? `Phương pháp: ${source.extraction_method}` : null,
+      Array.isArray(source.bbox) ? `bbox=[${source.bbox.join(", ")}]` : null,
+    ].filter(Boolean).join(" · ");
+    bodyEl.append(node("h3", "Ảnh cắt ô nguồn trong PDF gốc"), cropWrap);
+    if (caption) bodyEl.append(node("p", caption, "meta"));
+  }
 
   const primaryText = source.excerpt || source.quoted_span || "";
   if (primaryText) {
@@ -2194,12 +2215,13 @@ function renderSources(result) {
       item.append(node("p", [source.tag, source.start, source.end, source.filed && `Filed ${source.filed}`].filter(Boolean).join(" · "), "meta"));
     }
     const links = node("div", null, "reference-row");
-    links.append(linkButton("Inspect inline", () => openEvidenceDrawer(source)));
-    for (const link of [localFilingLink(source.local_url, "Open cited PDF page"),
+    const isVnSource = source.market === "VN" || Boolean(source.crop_image_url || source.local_pdf_url);
+    links.append(linkButton(isVnSource ? "Mở ô nguồn" : "Inspect inline", () => openEvidenceDrawer(source)));
+    for (const link of [localFilingLink(source.local_pdf_url || source.local_url, isVnSource ? "Mở trang PDF đầy đủ" : "Open cited PDF page"),
       localFilingLink(source.unit_source_url, `Units declaration · page ${source.unit_source_page}`)]) {
       if (link) links.append(link);
     }
-    for (const link of [externalLink(source.url, "Open source filing"), externalLink(source.facts_url, "Open SEC Company Facts")]) {
+    for (const link of [externalLink(source.url, isVnSource ? "Hồ sơ gốc chính thức" : "Open source filing"), externalLink(source.facts_url, "Open SEC Company Facts")]) {
       if (link) links.append(link);
     }
     if (links.childElementCount) item.append(links);

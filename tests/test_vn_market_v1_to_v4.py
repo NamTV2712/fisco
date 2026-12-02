@@ -205,8 +205,8 @@ def test_v1_v2_v3_fpt_vcb_ssi_cii_provider_market_routing_excel_and_http_api(tmp
         market="VN",
     )
     assert fpt_rev["status"] == "VERIFIED"
-    assert fpt_rev["cells"][0]["value"] == "62849000000000"
-    assert fpt_rev["sources"][0]["page"] == 146
+    assert fpt_rev["cells"][0]["value"] == "62848794351367"
+    assert fpt_rev["sources"][0]["page"] == 151
     assert fpt_rev["sources"][0]["bbox"] is not None
     assert fpt_rev.get("chart_spec") is not None
 

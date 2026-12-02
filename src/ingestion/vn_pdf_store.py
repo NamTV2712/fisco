@@ -22,7 +22,9 @@ import csv
 import hashlib
 import json
 import os
+import shutil
 import tempfile
+import threading
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -36,6 +38,32 @@ VN_TIMEZONE = "Asia/Ho_Chi_Minh"
 DEFAULT_VN_MANIFEST_PATH = Path("docs/examples/vn_pilot_sources.csv")
 DEFAULT_VN_CACHE_ROOT = Path(".local/vn-pilot")
 MAX_PDF_BYTES = 120 * 1024 * 1024  # 120 MB safety ceiling per filing PDF
+
+# Pinned PaddleOCR 3.7.0 CPU models for Vietnamese financial tables (name + core inference file SHA-256).
+VN_OCR_MODEL_MANIFEST: dict[str, dict[str, Any]] = {
+    "PP-OCRv5_mobile_det": {
+        "role": "text_detection",
+        "files": {
+            "config.json": "7ac1c33f377ba58561f4b89d3180b6add2b7c5c60a4edac90fa4e0ceccdc6665",
+            "inference.json": "05feef1acb00aa4cd7362b15f7f501fc4f99d7b1fa73c1c871e0c7b1504b0f5c",
+            "inference.pdiparams": "afa1820cb16c1fd0dad589d0f8b389139061c1ef6d68019685fd07be997dda5b",
+            "inference.yml": "98069072e1b6b37d727fd9d9f11725faa46d6ea0de012f2ed26caea011c37699",
+        },
+    },
+    "latin_PP-OCRv5_mobile_rec": {
+        "role": "text_recognition_vi",
+        "files": {
+            "config.json": "e0f5ccc44fe86254956f27746058bc4cf88d86145668cecf22ba5dd962483c80",
+            "inference.json": "820b2ee8e5072de5156c3d55124c2b03c82ef278d59f453f857c0789bacb4da1",
+            "inference.pdiparams": "53cdc8b481a7394bb108f96d0fb3432b0a8f392e22c7d18f06dbb2d42b8b25f9",
+            "inference.yml": "0bbe984570f597af3638e50bdf2e8276f3ab26a61966096538b3b0d1849f5c84",
+        },
+    },
+}
+
+VN_OCR_MODEL_FINGERPRINT: str = hashlib.sha256(
+    json.dumps(VN_OCR_MODEL_MANIFEST, sort_keys=True).encode("utf-8")
+).hexdigest()[:16]
 
 
 @dataclass(frozen=True)
@@ -120,11 +148,18 @@ class VnCellOrSpanRecord:
     extraction_method: str  # "native_pdf_text" | "docling_table" | "paddle_ocr" | "mistral_ocr" | "azure_ocr" | "re_ocr_verified"
     confidence: float = 1.0
     checks: tuple[str, ...] = ()
+    period_end: str | None = None
+    verification_status: str = "VERIFIED"  # "VERIFIED" | "ABSTAIN" | "UNVERIFIED"
+    reocr_checked: bool = False
+    reocr_raw_text: str | None = None
+    equation_ids: tuple[str, ...] = ()
+    model_fingerprint: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
         out["bbox"] = [float(v) for v in self.bbox] if self.bbox is not None else None
         out["checks"] = list(self.checks)
+        out["equation_ids"] = list(self.equation_ids)
         return out
 
 
@@ -293,11 +328,19 @@ class VnPilotCache:
         self.root = Path(root)
         self.raw_dir = self.root / "raw"
         self.uploads_dir = self.root / "uploads"
+        self.extracted_dir = self.root / "extracted"
+        self.models_dir = self.root / "models"
+        self.debug_dir = self.root / "debug"
         self.meta_path = self.root / "registry.json"
         self.manifest_path = Path(manifest_path)
         self.raw_dir.mkdir(parents=True, exist_ok=True)
         self.uploads_dir.mkdir(parents=True, exist_ok=True)
+        self.extracted_dir.mkdir(parents=True, exist_ok=True)
+        self.models_dir.mkdir(parents=True, exist_ok=True)
+        self.debug_dir.mkdir(parents=True, exist_ok=True)
 
+        self._lock_guard = threading.Lock()
+        self._extraction_locks: dict[str, threading.Lock] = {}
         self._events: dict[str, VnDisclosureEvent] = {}
         self._versions: dict[str, VnDocumentVersion] = {}
         self._load_manifest_and_registry()
@@ -502,3 +545,162 @@ class VnPilotCache:
         self._versions[ver.version_id] = ver
         self._save_registry()
         return ev, ver, target
+
+    def extraction_lock(self, cache_key: str) -> threading.Lock:
+        """Return a per-document lock so concurrent requests share a single extraction pass."""
+        with self._lock_guard:
+            lock = self._extraction_locks.get(cache_key)
+            if lock is None:
+                lock = threading.Lock()
+                self._extraction_locks[cache_key] = lock
+            return lock
+
+    def load_extracted_cache(self, cache_key: str) -> dict[str, Any] | None:
+        path = self.extracted_dir / f"{cache_key}.json"
+        if not path.is_file():
+            return None
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def save_extracted_cache(self, cache_key: str, payload: dict[str, Any]) -> Path:
+        target = self.extracted_dir / f"{cache_key}.json"
+        tmp = self.extracted_dir / f".{cache_key}.{uuid.uuid4().hex}.part"
+        try:
+            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, target)
+        finally:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+        return target
+
+
+def verify_vn_ocr_models(
+    models_root: Path,
+    *,
+    fallback_paddlex_dir: Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Verify SHA-256 of pinned PaddleOCR detection & Vietnamese recognition models offline.
+
+    Checks `models_root/<model_name>` first; if absent and `fallback_paddlex_dir` has verified
+    files, returns them without network access. Raises `FileNotFoundError` or `ValueError` on
+    any missing or corrupted model file.
+    """
+    verified: dict[str, dict[str, Any]] = {}
+    paddlex_default = fallback_paddlex_dir or (Path.home() / ".paddlex" / "official_models")
+
+    for model_name, spec in VN_OCR_MODEL_MANIFEST.items():
+        candidate_dirs = [models_root / model_name, paddlex_default / model_name]
+        chosen_dir: Path | None = None
+        last_missing: list[str] = []
+        for cand in candidate_dirs:
+            if not cand.is_dir():
+                last_missing.append(f"{model_name} (dir not found: {cand})")
+                continue
+            missing_files = [fn for fn in spec["files"] if not (cand / fn).is_file()]
+            if not missing_files:
+                chosen_dir = cand
+                break
+            last_missing.append(f"{model_name} missing files {missing_files} in {cand}")
+
+        if chosen_dir is None:
+            raise FileNotFoundError(
+                f"Required Vietnam OCR model '{model_name}' not found locally ({'; '.join(last_missing)}). "
+                "Run `uv run --locked --extra vn-ocr python -m scripts.run_vn_qualification --mode all --prepare` first."
+            )
+
+        file_hashes: dict[str, str] = {}
+        for fn, expected_sha in spec["files"].items():
+            actual_sha = sha256_hex_file(chosen_dir / fn)
+            if actual_sha != expected_sha:
+                raise ValueError(
+                    f"OCR model SHA-256 mismatch for {model_name}/{fn}: expected {expected_sha}, got {actual_sha}"
+                )
+            file_hashes[fn] = actual_sha
+        verified[model_name] = {
+            "role": spec["role"],
+            "model_dir": str(chosen_dir),
+            "files": file_hashes,
+        }
+    return verified
+
+
+def prepare_vn_pilot_assets(
+    cache: VnPilotCache,
+    *,
+    models_root: Path | None = None,
+    download: bool = True,
+) -> dict[str, Any]:
+    """Verify (and optionally download with `--prepare`) all official VN PDFs and OCR models."""
+    m_root = Path(models_root) if models_root is not None else cache.models_dir
+    m_root.mkdir(parents=True, exist_ok=True)
+
+    pdf_receipts: dict[str, dict[str, Any]] = {}
+    for ver in cache.versions:
+        ev = cache.get_event(ver.event_id)
+        if ev is not None and ev.source_type == "user_upload":
+            continue
+        existing = cache.cached_pdf_path(ver)
+        if existing is None:
+            if not download:
+                raise FileNotFoundError(
+                    f"Official Vietnam PDF '{ver.source_id}' ({ver.content_sha256[:12]}) is not in cache {cache.raw_dir}. "
+                    "Run with `--prepare` to download and verify official PDFs."
+                )
+            existing = cache.fetch_manifest_pdf(ver.source_id)
+        else:
+            actual = sha256_hex_file(existing)
+            if ver.content_sha256 and actual != ver.content_sha256:
+                raise ValueError(
+                    f"Cached PDF SHA-256 mismatch for {ver.source_id}: expected {ver.content_sha256}, got {actual}"
+                )
+        pdf_receipts[ver.source_id] = {
+            "version_id": ver.version_id,
+            "path": str(existing),
+            "sha256": ver.content_sha256,
+            "bytes": existing.stat().st_size,
+        }
+
+    # Verify or prepare OCR models
+    try:
+        model_receipts = verify_vn_ocr_models(m_root)
+    except FileNotFoundError:
+        if not download:
+            raise
+        # Download official models via PaddleOCR once, then copy core files into cache.models_dir
+        os.environ.setdefault("FLAGS_use_mkldnn", "0")
+        from paddleocr import PaddleOCR
+
+        PaddleOCR(
+            text_detection_model_name="PP-OCRv5_mobile_det",
+            text_recognition_model_name="latin_PP-OCRv5_mobile_rec",
+            use_doc_orientation_classify=False,
+            use_doc_unwarping=False,
+            use_textline_orientation=False,
+            device="cpu",
+            enable_mkldnn=False,
+        )
+        model_receipts = verify_vn_ocr_models(m_root)
+
+    # Mirror verified model files into cache.models_dir so the cache directory is self-contained
+    for model_name, info in model_receipts.items():
+        src_dir = Path(info["model_dir"])
+        dst_dir = m_root / model_name
+        if src_dir.resolve() != dst_dir.resolve():
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            for fn in VN_OCR_MODEL_MANIFEST[model_name]["files"]:
+                target_file = dst_dir / fn
+                if not target_file.is_file() or sha256_hex_file(target_file) != VN_OCR_MODEL_MANIFEST[model_name]["files"][fn]:
+                    shutil.copy2(src_dir / fn, target_file)
+            info["model_dir"] = str(dst_dir)
+
+    # Final strict verification against cache.models_dir alone
+    verified_models = verify_vn_ocr_models(m_root, fallback_paddlex_dir=m_root)
+    return {
+        "schema": "fisco-vn-assets-receipt-v1",
+        "cache_root": str(cache.root),
+        "model_fingerprint": VN_OCR_MODEL_FINGERPRINT,
+        "pdfs": pdf_receipts,
+        "models": verified_models,
+    }

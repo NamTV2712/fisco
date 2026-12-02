@@ -92,8 +92,8 @@
       "question": "Doanh thu thuần hợp nhất năm 2024 của FPT là bao nhiêu?",
       "cutoff": "2025-05-01",
       "expect_status": "VERIFIED",
-      "expect_value": "62849000000000",
-      "expect_page": 146
+      "expect_value": "62848794351367",
+      "expect_page": 151
     },
     {
       "id": "VN_DEV_08",
@@ -103,7 +103,8 @@
       "question": "Biên lợi nhuận gộp hợp nhất năm 2024 của FPT là bao nhiêu?",
       "cutoff": "2025-05-01",
       "expect_status": "VERIFIED",
-      "expect_page": 146
+      "expect_display": "37.71%",
+      "expect_page": 151
     },
     {
       "id": "VN_DEV_09",
@@ -640,5 +641,5 @@
       "expect_status": "ABSTAIN"
     }
   ],
-  "suite_sha256": "sha256:9b03378c0a8278462997fd5196845af7da561b6235b315a9979d8cf2abbd90d7"
+  "suite_sha256": "sha256:0e988f3ef8d6afa9b12f08ee3483414d7239524269e9e5567cf92c2879ef44c6"
 }

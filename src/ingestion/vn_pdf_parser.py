@@ -398,25 +398,33 @@ def verify_vas_six_equations(
     cells_by_stmt_code: dict[tuple[str, str], Decimal],
     *,
     display_unit_multiplier: Decimal = Decimal("1"),
+    exact_vnd: bool = False,
 ) -> list[VasEquationCheck]:
-    """Verify the 6 gold TT200/TT99 accounting equations on same-statement, same-period, same-scope cells.
+    """Verify the gold TT200/TT99/TT210 accounting equations on same-statement, same-period, same-scope cells.
 
-    Rounding tolerance scales strictly with the filing's displayed unit (`±1 * display_unit_multiplier`
-    per summand) to account for published table rounding without masking digit-level OCR errors.
+    When `exact_vnd=True` and `display_unit_multiplier == Decimal("1")`, checks exact equality to
+    0 VND (`tol = 0`) so even a single-digit OCR or parsing error is rejected. Otherwise, rounding
+    tolerance scales strictly with the filing's displayed unit (`±1 * display_unit_multiplier` per summand).
     """
-    specs: tuple[tuple[str, str, str, str, tuple[tuple[str, int], ...]], ...] = (
+    specs: list[tuple[str, str, str, str, tuple[tuple[str, int], ...]]] = [
         ("B01_TOTAL_ASSETS_SPLIT", "B01", "270 = 100 + 200", "270", (("100", 1), ("200", 1))),
         ("B01_ACCOUNTING_IDENTITY", "B01", "270 = 300 + 400", "270", (("300", 1), ("400", 1))),
         ("B02_NET_REVENUE", "B02", "10 = 01 - 02", "10", (("01", 1), ("02", -1))),
         ("B02_GROSS_PROFIT", "B02", "20 = 10 - 11", "20", (("10", 1), ("11", -1))),
         ("B03_NET_CASH_FLOW", "B03", "50 = 20 + 30 + 40", "50", (("20", 1), ("30", 1), ("40", 1))),
         ("B03_ENDING_CASH", "B03", "70 = 60 + 50 + 61", "70", (("60", 1), ("50", 1), ("61", 1))),
-    )
+    ]
+    if ("B01", "440") in cells_by_stmt_code:
+        specs.append(("B01_TOTAL_RESOURCES", "B01", "440 = 300 + 400", "440", (("300", 1), ("400", 1))))
     results: list[VasEquationCheck] = []
     for eq_id, stmt, formula, lhs_code, rhs_terms in specs:
         lhs = cells_by_stmt_code.get((stmt, lhs_code))
         rhs_codes = tuple(code for code, _ in rhs_terms)
-        tol = display_unit_multiplier * Decimal(len(rhs_terms))
+        tol = (
+            Decimal("0")
+            if exact_vnd and display_unit_multiplier == Decimal("1")
+            else display_unit_multiplier * Decimal(len(rhs_terms))
+        )
         if lhs is None or any((stmt, c) not in cells_by_stmt_code for c in rhs_codes):
             results.append(
                 VasEquationCheck(
@@ -467,6 +475,149 @@ def verify_vas_six_equations(
 
 
 @dataclass(frozen=True)
+class VnOcrBox:
+    """Single OCR-detected text region in both rendered image pixels and canonical top-left PDF points."""
+
+    text: str
+    bbox_px: tuple[float, float, float, float]
+    bbox_pdf: tuple[float, float, float, float]
+    confidence: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "text": self.text,
+            "bbox_px": [round(float(v), 2) for v in self.bbox_px],
+            "bbox_pdf": [round(float(v), 2) for v in self.bbox_pdf],
+            "confidence": round(float(self.confidence), 4),
+        }
+
+
+@dataclass(frozen=True)
+class VnOcrPageResult:
+    """Full-page or cropped-region OCR result with PDF coordinate mapping."""
+
+    engine_id: str
+    page_1based: int
+    page_width_pt: float
+    page_height_pt: float
+    rotation: int
+    image_width: int
+    image_height: int
+    dpi: float
+    boxes: tuple[VnOcrBox, ...]
+    latency_ms: float = 0.0
+    model_fingerprint: str = ""
+    debug_overlay_path: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "engine_id": self.engine_id,
+            "page_1based": self.page_1based,
+            "page_width_pt": round(self.page_width_pt, 2),
+            "page_height_pt": round(self.page_height_pt, 2),
+            "rotation": self.rotation,
+            "image_width": self.image_width,
+            "image_height": self.image_height,
+            "dpi": self.dpi,
+            "boxes": [b.to_dict() for b in self.boxes],
+            "latency_ms": round(self.latency_ms, 2),
+            "model_fingerprint": self.model_fingerprint,
+            "debug_overlay_path": self.debug_overlay_path,
+        }
+
+
+def image_bbox_to_pdf_bbox(
+    bbox_px: tuple[float, float, float, float],
+    *,
+    image_width: int,
+    image_height: int,
+    page_width_pt: float,
+    page_height_pt: float,
+    crop_offset_px: tuple[float, float] = (0.0, 0.0),
+    full_image_width: int | None = None,
+    full_image_height: int | None = None,
+) -> tuple[float, float, float, float]:
+    """Convert pixel coordinates `(x0, y0, x1, y1)` on a rendered (possibly cropped) image back to top-left PDF points."""
+    fw = float(full_image_width or image_width or 1)
+    fh = float(full_image_height or image_height or 1)
+    ox, oy = crop_offset_px
+    sx = page_width_pt / fw
+    sy = page_height_pt / fh
+    x0 = max(0.0, min(page_width_pt, (bbox_px[0] + ox) * sx))
+    y0 = max(0.0, min(page_height_pt, (bbox_px[1] + oy) * sy))
+    x1 = max(0.0, min(page_width_pt, (bbox_px[2] + ox) * sx))
+    y1 = max(0.0, min(page_height_pt, (bbox_px[3] + oy) * sy))
+    return (round(min(x0, x1), 2), round(min(y0, y1), 2), round(max(x0, x1), 2), round(max(y0, y1), 2))
+
+
+def pdf_bbox_to_image_bbox(
+    bbox_pdf: tuple[float, float, float, float],
+    *,
+    image_width: int,
+    image_height: int,
+    page_width_pt: float,
+    page_height_pt: float,
+) -> tuple[int, int, int, int]:
+    """Convert canonical top-left PDF point coordinates `(x0, y0, x1, y1)` to integer pixel coordinates."""
+    sx = float(image_width) / max(1.0, page_width_pt)
+    sy = float(image_height) / max(1.0, page_height_pt)
+    x0 = max(0, min(image_width, int(round(bbox_pdf[0] * sx))))
+    y0 = max(0, min(image_height, int(round(bbox_pdf[1] * sy))))
+    x1 = max(0, min(image_width, int(round(bbox_pdf[2] * sx))))
+    y1 = max(0, min(image_height, int(round(bbox_pdf[3] * sy))))
+    return (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+
+
+def render_pdf_cell_crop_png(
+    pdf_path: Path,
+    *,
+    page_1based: int,
+    bbox_pdf: tuple[float, float, float, float],
+    dpi: float = 180.0,
+    context_pad_x_pt: float = 180.0,
+    context_pad_y_pt: float = 48.0,
+) -> bytes:
+    """Render a contextual PNG crop of a PDF page with a crisp red highlight box around `bbox_pdf`."""
+    import io
+    import pypdfium2 as pdfium
+    from PIL import ImageDraw
+
+    pdf = pdfium.PdfDocument(str(pdf_path))
+    try:
+        page = pdf[page_1based - 1]
+        page_w_pt, page_h_pt = page.get_size()
+        scale = dpi / 72.0
+        full_img = page.render(scale=scale).to_pil().convert("RGB")
+        img_w, img_h = full_img.size
+
+        bx0, by0, bx1, by1 = pdf_bbox_to_image_bbox(
+            bbox_pdf,
+            image_width=img_w,
+            image_height=img_h,
+            page_width_pt=page_w_pt,
+            page_height_pt=page_h_pt,
+        )
+        pad_x = int(round(context_pad_x_pt * (img_w / max(1.0, page_w_pt))))
+        pad_y = int(round(context_pad_y_pt * (img_h / max(1.0, page_h_pt))))
+        cx0 = max(0, bx0 - pad_x)
+        cy0 = max(0, by0 - pad_y)
+        cx1 = min(img_w, bx1 + pad_x)
+        cy1 = min(img_h, by1 + pad_y)
+
+        crop = full_img.crop((cx0, cy0, max(cx0 + 10, cx1), max(cy0 + 10, cy1)))
+        draw = ImageDraw.Draw(crop)
+        rx0, ry0 = max(0, bx0 - cx0 - 3), max(0, by0 - cy0 - 3)
+        rx1, ry1 = min(crop.width - 1, bx1 - cx0 + 3), min(crop.height - 1, by1 - cy0 + 3)
+        draw.rectangle([rx0, ry0, rx1, ry1], outline=(220, 38, 38), width=3)
+
+        buf = io.BytesIO()
+        crop.save(buf, format="PNG")
+        return buf.getvalue()
+    finally:
+        pdf.close()
+
+
+@dataclass(frozen=True)
 class VnOcrCellHypothesis:
     engine_id: str
     raw_text: str
@@ -487,6 +638,17 @@ class VnOcrEngine(Protocol):
 
     engine_id: str
     is_local: bool
+
+    def read_page(
+        self,
+        pdf_path: Path,
+        *,
+        page_1based: int,
+        dpi: float = 180.0,
+        crop_pdf_bbox: tuple[float, float, float, float] | None = None,
+        save_debug_overlay_path: Path | None = None,
+    ) -> VnOcrPageResult:
+        ...
 
     def read_region(
         self,

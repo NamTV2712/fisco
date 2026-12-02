@@ -152,6 +152,9 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/vn/pdf/"):
             self._handle_vn_pdf()
             return
+        if self.path.startswith("/api/vn/crop"):
+            self._handle_vn_crop()
+            return
         if self.path not in ASSETS:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
             return
@@ -1298,6 +1301,46 @@ class ResearchHandler(BaseHTTPRequestHandler):
         )
         self.wfile.write(content)
 
+    def _handle_vn_crop(self) -> None:
+        from urllib.parse import parse_qs
+        from src.ingestion.vn_pdf_parser import render_pdf_cell_crop_png
+
+        vn_prov = self.server.vn_provider
+        if vn_prov is None:
+            self._error(HTTPStatus.NOT_FOUND, "Vietnam filings mode is not enabled.")
+            return
+        parsed = urlsplit(self.path)
+        qs = parse_qs(parsed.query)
+        source_id = (qs.get("source_id") or [""])[0].strip()
+        page_raw = (qs.get("page") or ["1"])[0].strip()
+        bbox_raw = (qs.get("bbox") or [""])[0].strip()
+        if not source_id or not bbox_raw:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide source_id, page, and bbox query parameters.")
+            return
+        ver = vn_prov.cache.get_version_by_source_id(source_id) or vn_prov.cache.get_version(source_id)
+        if ver is None:
+            self._error(HTTPStatus.NOT_FOUND, f"Vietnam PDF not found: {source_id}")
+            return
+        local_path = vn_prov.cache.cached_pdf_path(ver)
+        if local_path is None or not local_path.is_file():
+            self._error(HTTPStatus.NOT_FOUND, f"PDF not cached locally yet for {source_id}.")
+            return
+        try:
+            page_1based = int(page_raw)
+            coords = [float(v) for v in bbox_raw.split(",")]
+            if len(coords) != 4:
+                raise ValueError("bbox must contain 4 numbers")
+            png_bytes = render_pdf_cell_crop_png(
+                local_path,
+                page_1based=page_1based,
+                bbox_pdf=(coords[0], coords[1], coords[2], coords[3]),
+            )
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, f"Could not render cell crop: {exc}")
+            return
+        self._headers(HTTPStatus.OK, "image/png", len(png_bytes))
+        self.wfile.write(png_bytes)
+
     def _handle_vn_upload(self) -> None:
         import base64
 
@@ -1370,16 +1413,18 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if data is None:
             return
         issuers = data.get("issuers")
-        if not isinstance(issuers, list) or not issuers:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide a non-empty 'issuers' list.")
+        selected_source_id = str(data.get("selected_source_id") or "").strip() or None
+        if (not isinstance(issuers, list) or not issuers) and not selected_source_id:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide a non-empty 'issuers' list or 'selected_source_id'.")
             return
         try:
-            kpis = tuple(data.get("kpis") or ("revenue", "operating_income", "operating_margin", "net_income"))
+            kpis = tuple(data.get("kpis") or ("revenue", "gross_margin", "operating_income", "operating_margin", "net_income"))
             xlsx_bytes = vn_prov.export_xlsx(
-                [str(x) for x in issuers],
+                [str(x) for x in (issuers or [])],
                 kpis=kpis,
                 knowledge_as_of=data.get("knowledge_as_of"),
                 revision_policy=str(data.get("revision_policy") or "latest_known_by_cutoff"),
+                selected_source_id=selected_source_id,
             )
         except Exception as exc:
             self._error(HTTPStatus.BAD_REQUEST, str(exc))
