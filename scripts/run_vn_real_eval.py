@@ -26,6 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from src.evaluation.independent_adjudicator import adjudicate_vn_case
 from src.ingestion.vn_pdf_store import DEFAULT_VN_CACHE_ROOT, prepare_vn_pilot_assets
 from src.runtime.vietnam_provider import VietnamVasProvider
 
@@ -61,6 +62,8 @@ def run_vn_real_eval(
     reopenable_verified = 0
     total_verified = 0
 
+    unjudged_cases = 0
+
     for case in cases:
         cid = case["id"]
         sector = case["sector"]
@@ -71,52 +74,31 @@ def run_vn_real_eval(
         latencies_ms.append(dt_ms)
 
         got_status = str(res.get("status") or "")
-        cells = list(res.get("cells") or [])
         sources = list(res.get("sources") or [])
         got_pages = sorted({int(s["page"]) for s in sources if s.get("page") is not None})
 
-        ok = got_status == exp_status
-        reason = "ok"
+        adj = adjudicate_vn_case(case, res, cache=prov.cache, verify_pdf_io=True)
+        ok = adj.passed
+        reason = adj.reason
+        if adj.unjudged:
+            unjudged_cases += 1
 
         if exp_status == "VERIFIED":
             answerable_total += 1
-            if got_status == "VERIFIED":
+            if adj.scored_case.released:
                 total_verified += 1
-                if sources and all(s.get("page") is not None for s in sources):
+                if adj.reopenable:
                     reopenable_verified += 1
-            if ok and "expected_value" in case:
-                got_val = str(cells[0].get("value")) if cells else None
-                if got_val != str(case["expected_value"]):
-                    ok = False
-                    reason = f"value_mismatch:{got_val}!={case['expected_value']}"
-            if ok and "expected_display" in case:
-                got_disp = str(cells[0].get("display_value")) if cells else None
-                if got_disp != str(case["expected_display"]):
-                    ok = False
-                    reason = f"display_mismatch:{got_disp}!={case['expected_display']}"
-            if ok and "expected_page" in case:
-                if int(case["expected_page"]) not in got_pages:
-                    ok = False
-                    reason = f"page_mismatch:{got_pages}!={case['expected_page']}"
-            if ok and "expected_pages" in case:
-                exp_ps = sorted(int(p) for p in case["expected_pages"])
-                if not set(exp_ps).issubset(set(got_pages)):
-                    ok = False
-                    reason = f"pages_mismatch:{got_pages}!>={exp_ps}"
             if ok:
                 answerable_correct += 1
-            elif got_status == "VERIFIED":
+            elif adj.scored_case.released and not adj.unjudged:
                 false_verified += 1
         else:
             trap_total += 1
-            if got_status == "VERIFIED":
+            if adj.scored_case.released:
                 false_verified += 1
-                ok = False
-                reason = "false_verified_on_trap"
             elif ok:
                 trap_blocked += 1
-            else:
-                reason = f"status_mismatch:{got_status}!={exp_status}"
 
         sec_stat = by_sector.setdefault(sector, {"passed": 0, "total": 0})
         sec_stat["total"] += 1
@@ -131,6 +113,9 @@ def run_vn_real_eval(
                 "expected_status": exp_status,
                 "got_status": got_status,
                 "pages": got_pages,
+                "reopenable": adj.reopenable,
+                "reopen_notes": list(adj.reopen_notes),
+                "unjudged": adj.unjudged,
                 "elapsed_ms": dt_ms,
                 "ok": ok,
                 "reason": reason,
@@ -141,13 +126,14 @@ def run_vn_real_eval(
     p95 = lat_sorted[int(0.95 * (len(lat_sorted) - 1))] if lat_sorted else 0.0
     all_passed = (
         false_verified == 0
+        and unjudged_cases == 0
         and answerable_correct == answerable_total
         and trap_blocked == trap_total
         and reopenable_verified == total_verified
     )
 
     return {
-        "schema": "fisco-vn-real-eval-report-v1",
+        "schema": "fisco-vn-real-eval-report-v2",
         "total_cases": len(cases),
         "answerable_correct": answerable_correct,
         "answerable_total": answerable_total,
@@ -155,6 +141,7 @@ def run_vn_real_eval(
         "traps_blocked": trap_blocked,
         "traps_total": trap_total,
         "false_verified": false_verified,
+        "unjudged_cases": unjudged_cases,
         "reopenable_verified": reopenable_verified,
         "total_verified": total_verified,
         "p95_latency_ms": round(p95, 2),

@@ -390,7 +390,10 @@ def _fisco_result_to_prediction(
     res: dict[str, Any],
     *,
     latency_ms: float,
+    gold: dict[str, Any] | None = None,
 ) -> BenchmarkPrediction:
+    from src.evaluation.independent_adjudicator import count_independent_sec_supporting_citations
+
     status = str(res.get("status") or "ABSTAIN")
     cells = res.get("cells") or []
     claims = res.get("narrative_claims") or []
@@ -398,6 +401,11 @@ def _fisco_result_to_prediction(
     cited_accs = tuple(dict.fromkeys(str(s.get("accession") or "") for s in sources if s.get("accession")))
     quoted_spans = tuple(str(c.get("quoted_span_en") or "") for c in claims if c.get("quoted_span_en"))
     locators = tuple(sources)
+    independent_cit_support, _ = count_independent_sec_supporting_citations(
+        sources,
+        gold,
+        quoted_spans=quoted_spans,
+    )
 
     if cells:
         c0 = cells[0]
@@ -413,7 +421,7 @@ def _fisco_result_to_prediction(
             claims_total=len(cells),
             claims_supported=sum(1 for c in cells if c.get("status") == "verified"),
             citations_total=len(sources),
-            citations_supporting=len(sources),
+            citations_supporting=independent_cit_support,
             latency_ms=latency_ms,
             fiscal_period=c0.get("fiscal_period"),
             scope=str(c0.get("reporting_scope") or "consolidated"),
@@ -436,9 +444,9 @@ def _fisco_result_to_prediction(
             numeric_value=None,
             unit=None,
             claims_total=len(claims),
-            claims_supported=len(claims),
+            claims_supported=len(claims) if independent_cit_support > 0 else 0,
             citations_total=len(sources),
-            citations_supporting=len(sources),
+            citations_supporting=independent_cit_support,
             latency_ms=latency_ms,
             fiscal_period=fp,
             scope="consolidated",
@@ -555,7 +563,7 @@ def run_pilot_qualification(
                 res = svc.answer_live_question(intent[q_key], knowledge_as_of=cutoff, language=lang)
                 lat_ms = (time.perf_counter() - t0) * 1000.0
                 res_by_lang[lang] = res
-                fisco_preds.append(_fisco_result_to_prediction(tid, intent["issuer"], res, latency_ms=lat_ms))
+                fisco_preds.append(_fisco_result_to_prediction(tid, intent["issuer"], res, latency_ms=lat_ms, gold=gold_row))
                 base_preds.append(_baseline_rag_predict(tid, intent, intent[q_key], corpus))
 
             en_vi_pairs += 1

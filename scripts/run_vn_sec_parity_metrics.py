@@ -30,6 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from src.evaluation.independent_adjudicator import adjudicate_vn_case
 from src.evaluation.primary_metrics import (
     CitationAdjudication,
     ClaimAdjudication,
@@ -50,66 +51,111 @@ from src.runtime.vietnam_provider import VietnamVasProvider
 
 DEFAULT_REAL_EVAL_SUITE = REPO_ROOT / "tests" / "fixtures" / "vn_real_eval_suite.json"
 
-# Quarterly real-PDF cases appended when FPT Q3 2026 HOSE PDF is cached locally
+# Locked quarterly real-PDF cases (always part of the 50-case locked benchmark)
+_FPT_Q3_2026_SHA = "e32a7edba4e40fd08af58587abaf8b95c9c7b70cd120c14e5f33b6153b1c9e14"
+_FPT_Q3_2025_SHA = "fe01af2c48c75482f1e3af43cc6294fa8b44ff2f0b113798285b30c03616d162"
+
 QUARTERLY_REAL_CASES: tuple[dict[str, Any], ...] = (
     {
         "id": "QTR_FPT_Q3_2026_REV",
         "sector": "quarterly",
+        "pdf_type": "digital",
+        "question_type": "numeric",
         "issuer": "FPT",
         "question": "Doanh thu thuần hợp nhất quý 3 năm 2026 của FPT là bao nhiêu?",
         "cutoff": "2026-12-01",
         "expected_status": "VERIFIED",
         "expected_value": "13754159003395",
+        "expected_unit": "VND",
+        "expected_period": "Q3 FY2026",
+        "expected_scope": "consolidated",
+        "expected_source_id": "FPT_Q3_FY2026_CONSOL_FILED_HOSE",
+        "expected_pdf_sha256": _FPT_Q3_2026_SHA,
         "expected_page": 7,
     },
     {
         "id": "QTR_FPT_Q3_2026_GM",
         "sector": "quarterly",
+        "pdf_type": "digital",
+        "question_type": "ratio",
         "issuer": "FPT",
         "question": "Biên lợi nhuận gộp quý 3 năm 2026 của FPT là bao nhiêu?",
         "cutoff": "2026-12-01",
         "expected_status": "VERIFIED",
         "expected_display": "31.00%",
+        "expected_unit": "%",
+        "expected_period": "Q3 FY2026",
+        "expected_scope": "consolidated",
+        "expected_source_id": "FPT_Q3_FY2026_CONSOL_FILED_HOSE",
+        "expected_pdf_sha256": _FPT_Q3_2026_SHA,
         "expected_page": 7,
     },
     {
         "id": "QTR_FPT_Q3_2026_NI",
         "sector": "quarterly",
+        "pdf_type": "digital",
+        "question_type": "numeric",
         "issuer": "FPT",
         "question": "Lợi nhuận sau thuế quý 3 năm 2026 của FPT là bao nhiêu?",
         "cutoff": "2026-12-01",
         "expected_status": "VERIFIED",
         "expected_value": "2729313537249",
+        "expected_unit": "VND",
+        "expected_period": "Q3 FY2026",
+        "expected_scope": "consolidated",
+        "expected_source_id": "FPT_Q3_FY2026_CONSOL_FILED_HOSE",
+        "expected_pdf_sha256": _FPT_Q3_2026_SHA,
         "expected_page": 7,
     },
     {
         "id": "QTR_FPT_Q3_2025_REV",
         "sector": "quarterly",
+        "pdf_type": "digital",
+        "question_type": "numeric",
         "issuer": "FPT",
         "question": "Doanh thu thuần hợp nhất quý 3 năm 2025 của FPT là bao nhiêu?",
         "cutoff": "2026-12-01",
         "expected_status": "VERIFIED",
         "expected_value": "17204521225302",
+        "expected_unit": "VND",
+        "expected_period": "Q3 FY2025",
+        "expected_scope": "consolidated",
+        "expected_source_id": "FPT_Q3_FY2026_CONSOL_FILED_HOSE",
+        "expected_pdf_sha256": _FPT_Q3_2026_SHA,
         "expected_page": 7,
     },
     {
         "id": "QTR_FPT_9M_2026_REV",
         "sector": "quarterly",
+        "pdf_type": "digital",
+        "question_type": "numeric",
         "issuer": "FPT",
         "question": "Doanh thu thuần hợp nhất lũy kế 9 tháng năm 2026 của FPT là bao nhiêu?",
         "cutoff": "2026-12-01",
         "expected_status": "VERIFIED",
         "expected_value": "40022659671369",
+        "expected_unit": "VND",
+        "expected_period": "9M FY2026",
+        "expected_scope": "consolidated",
+        "expected_source_id": "FPT_Q3_FY2026_CONSOL_FILED_HOSE",
+        "expected_pdf_sha256": _FPT_Q3_2026_SHA,
         "expected_page": 7,
     },
     {
         "id": "QTR_FPT_9M_2026_NI",
         "sector": "quarterly",
+        "pdf_type": "digital",
+        "question_type": "numeric",
         "issuer": "FPT",
         "question": "Lợi nhuận sau thuế lũy kế 9 tháng năm 2026 của FPT là bao nhiêu?",
         "cutoff": "2026-12-01",
         "expected_status": "VERIFIED",
         "expected_value": "7776442470351",
+        "expected_unit": "VND",
+        "expected_period": "9M FY2026",
+        "expected_scope": "consolidated",
+        "expected_source_id": "FPT_Q3_FY2026_CONSOL_FILED_HOSE",
+        "expected_pdf_sha256": _FPT_Q3_2026_SHA,
         "expected_page": 7,
     },
 )
@@ -211,11 +257,10 @@ def _compute_ir_policy_metrics(per_query_ranked_pages: list[tuple[list[int], set
         hits5 = [p for p in top5 if p in gold]
         hits10 = [p for p in top10 if p in gold]
 
-        # Standard Recall@k (using min(len(gold), k) denominator or hit-any-gold-page when multiple gold pages exist)
-        denom5 = min(len(gold), 5)
-        denom10 = min(len(gold), 10)
-        r5 += len(hits5) / max(1, denom5)
-        r10 += len(hits10) / max(1, denom10)
+        # True standard Recall@K = (# relevant pages retrieved in top-K) / (total relevant gold pages)
+        gold_total = max(1, len(gold))
+        r5 += len(hits5) / gold_total
+        r10 += len(hits10) / gold_total
         hit5 += 1.0 if hits5 else 0.0
         hit10 += 1.0 if hits10 else 0.0
         prec10_sum += len(hits10) / max(1, len(top10))
@@ -351,147 +396,96 @@ def run_vn_sec_parity_metrics(*, cache_root: Path = DEFAULT_VN_CACHE_ROOT) -> di
     prov = VietnamVasProvider(cache=cache, auto_fetch_top50=False, auto_fetch_hose=False)
 
     suite = json.loads(DEFAULT_REAL_EVAL_SUITE.read_text(encoding="utf-8"))
-    cases: list[dict[str, Any]] = list(suite.get("cases", []))
-
-    # Include real quarterly HOSE cases if FPT Q3 2026 PDF is cached
-    if cache.get_version_by_source_id("FPT_Q3_FY2026_CONSOL_FILED_HOSE") is not None:
-        cases.extend(QUARTERLY_REAL_CASES)
+    # Locked explicit 50-case list (never mutate denominator based on cache presence)
+    cases: list[dict[str, Any]] = list(suite.get("cases", [])) + list(QUARTERLY_REAL_CASES)
 
     scored_cases: list[ScoredCase] = []
-    latencies_ms: list[float] = []
+    cold_latencies_ms: list[float] = []
+    warm_latencies_ms: list[float] = []
     by_sector: dict[str, dict[str, int]] = {}
+    by_question_type: dict[str, dict[str, int]] = {}
+    by_pdf_type: dict[str, dict[str, int]] = {}
     reopenable_verified = 0
     total_verified = 0
+    unjudged_cases = 0
+    failed_cases: list[dict[str, Any]] = []
 
     for case in cases:
         cid = case["id"]
         sector = case["sector"]
-        exp_status = case["expected_status"]
-        answerable = exp_status == "VERIFIED"
+        qtype = str(case.get("question_type") or ("trap" if case.get("expected_status") != "VERIFIED" else "numeric"))
+        ptype = str(case.get("pdf_type") or "unknown")
 
+        # First pass = cold/initial read on this provider instance
         t0 = time.perf_counter()
         res = prov.answer_question(case["question"], knowledge_as_of=case["cutoff"])
-        dt_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        latencies_ms.append(dt_ms)
+        dt_cold = round((time.perf_counter() - t0) * 1000.0, 2)
+        cold_latencies_ms.append(dt_cold)
 
-        got_status = str(res.get("status") or "")
-        released = got_status == "VERIFIED"
-        cells = list(res.get("cells") or [])
-        sources = list(res.get("sources") or [])
-        got_pages = [int(s["page"]) for s in sources if s.get("page") is not None]
+        # Second pass = warm cached read on same provider instance
+        t1 = time.perf_counter()
+        _ = prov.answer_question(case["question"], knowledge_as_of=case["cutoff"])
+        dt_warm = round((time.perf_counter() - t1) * 1000.0, 2)
+        warm_latencies_ms.append(dt_warm)
 
-        # Evaluate exactness against ground truth
-        has_num = ("expected_value" in case) or ("expected_display" in case)
-        val_ok = True
-        if "expected_value" in case:
-            got_val = str(cells[0].get("value")) if cells else None
-            val_ok = got_val == str(case["expected_value"])
-        if "expected_display" in case:
-            got_disp = str(cells[0].get("display_value")) if cells else None
-            val_ok = val_ok and (got_disp == str(case["expected_display"]))
+        adj = adjudicate_vn_case(case, res, cache=cache, verify_pdf_io=True)
+        scored_cases.append(adj.scored_case)
 
-        page_ok = True
-        gold_pages: set[str] = set()
-        if "expected_page" in case:
-            gold_pages.add(f"p{case['expected_page']}")
-            page_ok = int(case["expected_page"]) in got_pages
-        if "expected_pages" in case:
-            for p in case["expected_pages"]:
-                gold_pages.add(f"p{p}")
-            page_ok = set(int(p) for p in case["expected_pages"]).issubset(set(got_pages))
-
-        answer_exact = (released and val_ok and page_ok) if answerable else False
-
-        if released:
+        if adj.unjudged:
+            unjudged_cases += 1
+        if adj.scored_case.released:
             total_verified += 1
-            if sources and all(s.get("page") is not None for s in sources):
+            if adj.reopenable:
                 reopenable_verified += 1
+        if not adj.passed:
+            failed_cases.append({"id": cid, "reason": adj.reason, "reopen_notes": list(adj.reopen_notes)})
 
-        num_checks = None
-        if answerable and has_num:
-            is_ratio = "expected_display" in case and "%" in str(case["expected_display"])
-            num_checks = NumericChecks(
-                values=bool(released and val_ok),
-                company=bool(released and cells),
-                metric=bool(released and cells),
-                period=bool(released and page_ok),
-                currency=bool(released and val_ok),
-                scale=bool(released and val_ok),
-                reporting_basis=bool(released and page_ok),
-                calculation=bool(released and val_ok) if is_ratio else None,
-            )
-
-        claims = None
-        if released:
-            dedup_pages = list(dict.fromkeys(got_pages or [0]))
-            cits = tuple(
-                CitationAdjudication(
-                    citation_id=f"p{p}",
-                    supports_claim=(not gold_pages) or (f"p{p}" in gold_pages),
-                )
-                for p in dedup_pages
-            )
-            claims = (
-                ClaimAdjudication(
-                    claim_id=f"{cid}:main",
-                    supported_by_context=bool(answer_exact),
-                    supported_by_citation_set=bool(answer_exact and any(c.supports_claim for c in cits)),
-                    citations=cits,
-                ),
-            )
-
-        retrieval_adj = None
-        if gold_pages:
-            ranked = tuple(dict.fromkeys(f"p{p}" for p in got_pages))
-            retrieval_adj = RetrievalAdjudication(
-                granularity="page",
-                ranked_ids=ranked,
-                relevant_ids=frozenset(gold_pages),
-                gold_targets={"gold_page": frozenset(gold_pages)},
-            )
-
-        scored_cases.append(
-            ScoredCase(
-                case_id=cid,
-                answerable=answerable,
-                released=released,
-                answer_exact=answer_exact if answerable else None,
-                numeric_applicable=bool(answerable and has_num),
-                numeric_checks=num_checks,
-                claims=claims,
-                retrieval=retrieval_adj,
-            )
-        )
-
-        passed = answer_exact if answerable else (not released and got_status == exp_status)
-        sec = by_sector.setdefault(sector, {"passed": 0, "total": 0})
-        sec["total"] += 1
-        if passed:
-            sec["passed"] += 1
+        for bucket, key in ((by_sector, sector), (by_question_type, qtype), (by_pdf_type, ptype)):
+            st = bucket.setdefault(key, {"passed": 0, "total": 0})
+            st["total"] += 1
+            if adj.passed:
+                st["passed"] += 1
 
     tier1_primary = score_primary_metrics(scored_cases)
     tier2_ir = evaluate_vn_ir_ablation(cache)
 
-    lat_sorted = sorted(latencies_ms)
-    p50 = lat_sorted[len(lat_sorted) // 2] if lat_sorted else 0.0
-    p95 = lat_sorted[int(0.95 * (len(lat_sorted) - 1))] if lat_sorted else 0.0
+    def _pcts(vals: list[float]) -> dict[str, float]:
+        s = sorted(vals)
+        if not s:
+            return {"p50_ms": 0.0, "p95_ms": 0.0}
+        return {
+            "p50_ms": round(s[len(s) // 2], 2),
+            "p95_ms": round(s[int(0.95 * (len(s) - 1))], 2),
+        }
+
+    cold_stats = _pcts(cold_latencies_ms)
+    warm_stats = _pcts(warm_latencies_ms)
 
     # Strip verbose per_case array from top summary while preserving exact SEC primary_metrics schema
     tier1_summary = {k: v for k, v in tier1_primary.items() if k != "per_case"}
 
     return {
-        "schema": "fisco-vn-sec-parity-scorecard-v1",
+        "schema": "fisco-vn-sec-parity-scorecard-v2",
+        "locked_case_count": len(cases),
         "total_real_pdf_cases": len(cases),
+        "unjudged_cases": unjudged_cases,
+        "failed_cases": failed_cases,
         "tier1_primary_metrics_sec_shared": tier1_summary,
         "tier2_ir_retrieval_ablation": tier2_ir,
         "tier3_governance_and_ops": {
             "reopenable_verified": reopenable_verified,
             "total_verified": total_verified,
             "reopenable_rate": round(reopenable_verified / max(1, total_verified), 4),
-            "p50_latency_ms": round(p50, 2),
-            "p95_latency_ms": round(p95, 2),
+            "cold_p50_latency_ms": cold_stats["p50_ms"],
+            "cold_p95_latency_ms": cold_stats["p95_ms"],
+            "warm_p50_latency_ms": warm_stats["p50_ms"],
+            "warm_p95_latency_ms": warm_stats["p95_ms"],
+            "p50_latency_ms": cold_stats["p50_ms"],
+            "p95_latency_ms": cold_stats["p95_ms"],
             "estimated_cost_usd": "0.00",
             "by_sector": by_sector,
+            "by_question_type": by_question_type,
+            "by_pdf_type": by_pdf_type,
         },
     }
 
