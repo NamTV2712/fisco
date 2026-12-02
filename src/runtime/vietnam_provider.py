@@ -252,6 +252,13 @@ _VAS_CELL_TO_METRIC: dict[tuple[str, str], str] = {
     ("B03_TCTD", "B03_VIII"): "operating_expenses_bank",
     ("B03_TCTD", "B03_XI"): "pretax_income",
     ("B03_TCTD", "B03_XIII"): "net_income",
+    # Securities B02-CTCK (TT210/2014 & TT334/2016/TT-BTC)
+    ("B02_CTCK", "01"): "fvtpl_gains",
+    ("B02_CTCK", "06"): "brokerage_revenue",
+    ("B02_CTCK", "20"): "revenue",
+    ("B02_CTCK", "70"): "operating_income",
+    ("B02_CTCK", "90"): "pretax_income",
+    ("B02_CTCK", "200"): "net_income",
 }
 
 _VN_SEGMENT_NOTE_CUE_RE = re.compile(
@@ -623,7 +630,7 @@ class VietnamVasProvider:
             # both KPMG/PwC (positive) and EY (parenthesized negative) layouts so shared Chat & Excel
             # formulas `(revenue - cost_of_revenue) / revenue` are always exact while `loc.cell_text`
             # preserves the verbatim printed string from the PDF.
-            if metric_id in {"cost_of_revenue", "revenue_deductions"}:
+            if metric_id in {"cost_of_revenue", "revenue_deductions", "operating_expenses_bank"}:
                 val = abs(val)
             unit_mult = int(Decimal(rec.unit_multiplier))
             loc = SourceLocator(

@@ -185,8 +185,16 @@ def _detect_statement_kind_from_header(header_text: str) -> str | None:
     # Exclude off-balance-sheet pages and footnote/disclosure pages ("THUYẾT MINH BÁO CÁO TÀI CHÍNH")
     if "NGOAI BAO CAO" in folded or "NGOAI BANG" in folded or "THUYET MINH BAO CAO TAI CHINH" in folded:
         return None
+    # Banking (TT49 / TT27): B03/TCTD is Income Statement; B02/TCTD is Balance Sheet (not corporate B02!)
+    if re.search(r"\bB\s*[0O]?3\s*[-–/]\s*TCTD", folded):
+        return "B03_TCTD"
+    if re.search(r"\bB\s*[0O]?[24]\s*[-–/]\s*TCTD", folded):
+        return None
+    # Securities (TT210 / TT334): B02-CTCK uses separate codes (20=rev, 90=PBT, 200=NI)
+    if re.search(r"\bB\s*[0O]?2\s*[-–]?\s*CTCK", folded):
+        return "B02_CTCK"
     if (
-        re.search(r"\bB\s*[0O]?2\s*[-–]?\s*(?:DN|CTCK)", folded)
+        re.search(r"\bB\s*[0O]?2\s*[-–]?\s*DN", folded)
         or "KET QUA HOAT DONG KINH DOANH" in folded
         or "KET QUA KINH DOANH" in folded
         or re.search(r"KT\s+QU.?\s+HOT\s+D.?NG\s+KINH\s+DOANH", folded)
@@ -1302,12 +1310,14 @@ def extract_and_verify_pdf_tables(
             probe_candidates = ocr_candidate_pages[:max_scanned_probe_pages]
             found_b01 = False
             found_b02 = False
+            found_bank_b03 = False
+            ctck_b02_pages: list[tuple[VnOcrPageResult, Any]] = []
             for p1 in probe_candidates:
                 pages_probed += 1
-                # Stage A: fast top-20% title strip at 100 DPI to classify B01 / B02 / B09 and skip cover/opinion pages
+                # Stage A: fast top-22% title strip at 100 DPI to classify B01 / B02 / B03_TCTD / B02_CTCK / B09
                 pil_title, w_pt, h_pt, rot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=100.0)
                 tw, th = pil_title.size
-                title_crop = pil_title.crop((0, 0, tw, int(th * 0.20)))
+                title_crop = pil_title.crop((0, 0, tw, int(th * 0.22)))
                 title_res = ocr_engine.read_pil_image(
                     title_crop,
                     page_1based=p1,
@@ -1320,17 +1330,77 @@ def extract_and_verify_pdf_tables(
                 )
                 title_text = " ".join(b.text for b in title_res.boxes)
                 title_folded = _fold_upper(title_text)
+                stmt_kind = _detect_statement_kind_from_header(title_text)
 
-                # Stop early once we reach B09 Notes / B03 Cash Flow after finding primary statements
-                if (found_b01 or found_b02) and (
+                # If we were collecting multi-page B02-CTCK and moved past it, finalize & stop probing!
+                if ctck_b02_pages and stmt_kind != "B02_CTCK":
+                    break
+
+                # Stop early once we reach B09 Notes / Cash Flow after finding primary statements
+                if (found_b01 or found_b02 or found_bank_b03) and (
                     "THUYET MINH BAO CAO TAI CHINH" in title_folded
                     or re.search(r"\bB\s*[0O]?9\s*[-–]?\s*(?:DN|CTCK)", title_folded)
+                    or re.search(r"\bB\s*[0O]?4\s*[-–/]\s*TCTD", title_folded)
                     or (found_b02 and re.search(r"\bB\s*[0O]?3\s*[-–]?\s*(?:DN|CTCK)", title_folded))
                 ):
                     break
 
-                stmt_kind = _detect_statement_kind_from_header(title_text)
-                if stmt_kind == "B01" and not found_b01:
+                if stmt_kind == "B03_TCTD" and not found_bank_b03:
+                    from src.ingestion.vn_sector_ocr_extractors import parse_and_verify_scanned_banking_b03_page
+
+                    full_pil, fw_pt, fh_pt, frot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=180.0)
+                    overlay_path = (
+                        cache.debug_dir / f"{pdf_sha[:12]}_p{p1}_b03tctd_ocr_overlay.png"
+                        if save_debug_overlays
+                        else None
+                    )
+                    page_res = ocr_engine.read_pil_image(
+                        full_pil,
+                        page_1based=p1,
+                        page_width_pt=fw_pt,
+                        page_height_pt=fh_pt,
+                        rotation=frot,
+                        dpi=180.0,
+                        save_debug_overlay_path=overlay_path,
+                        is_header_probe=False,
+                    )
+                    if page_res.debug_overlay_path:
+                        debug_overlays.append(page_res.debug_overlay_path)
+
+                    recs, eqs = parse_and_verify_scanned_banking_b03_page(
+                        page_res,
+                        full_pil_img=full_pil,
+                        ocr_engine=ocr_engine,
+                        content_sha256=pdf_sha,
+                    )
+                    if recs:
+                        all_records.extend(recs)
+                        all_equations.extend(eq.to_dict() for eq in eqs)
+                        found_bank_b03 = True
+                        break
+                elif stmt_kind == "B02_CTCK" and len(ctck_b02_pages) < 2:
+                    full_pil, fw_pt, fh_pt, frot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=180.0)
+                    overlay_path = (
+                        cache.debug_dir / f"{pdf_sha[:12]}_p{p1}_b02ctck_ocr_overlay.png"
+                        if save_debug_overlays
+                        else None
+                    )
+                    page_res = ocr_engine.read_pil_image(
+                        full_pil,
+                        page_1based=p1,
+                        page_width_pt=fw_pt,
+                        page_height_pt=fh_pt,
+                        rotation=frot,
+                        dpi=180.0,
+                        save_debug_overlay_path=overlay_path,
+                        is_header_probe=False,
+                    )
+                    if page_res.debug_overlay_path:
+                        debug_overlays.append(page_res.debug_overlay_path)
+                    ctck_b02_pages.append((page_res, full_pil))
+                    if len(ctck_b02_pages) >= 2:
+                        break
+                elif stmt_kind == "B01" and not found_b01:
                     # Stage B: probe y=[14%..32%] band at 115 DPI to check off-BS & Liabilities/Equity (code 300)
                     pil_probe, w_pt, h_pt, rot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=115.0)
                     pw, ph = pil_probe.size
@@ -1422,6 +1492,18 @@ def extract_and_verify_pdf_tables(
                         found_b02 = True
                         if found_b01:
                             break
+
+            if ctck_b02_pages:
+                from src.ingestion.vn_sector_ocr_extractors import parse_and_verify_scanned_securities_b02_pages
+
+                sec_recs, sec_eqs = parse_and_verify_scanned_securities_b02_pages(
+                    ctck_b02_pages,
+                    ocr_engine=ocr_engine,
+                    content_sha256=pdf_sha,
+                )
+                if sec_recs:
+                    all_records.extend(sec_recs)
+                    all_equations.extend(eq.to_dict() for eq in sec_eqs)
 
             tel_after_pages = getattr(getattr(ocr_engine, "telemetry", None), "pages_ocred", 0)
             tel_after_reocr = getattr(getattr(ocr_engine, "telemetry", None), "region_reocrs", 0)

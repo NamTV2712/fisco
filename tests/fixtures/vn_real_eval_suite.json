@@ -1,0 +1,65 @@
+{
+  "schema": "fisco-vn-real-eval-suite-v1",
+  "description": "44-question multi-sector Vietnam real-PDF evaluation benchmark across 9 official HOSE/IR PDFs covering Corporate (TT200), Banking (TT49), Securities (TT210/TT334), Peer Comparison, HR/Narrative, and Adversarial Traps.",
+  "issuers": {
+    "corporate": ["FPT", "HPG", "VNM", "MWG", "PNJ"],
+    "banking": ["VCB", "TCB"],
+    "securities": ["SSI", "VCI"]
+  },
+  "cases": [
+    {"id": "CORP_FPT_REV24", "sector": "corporate", "issuer": "FPT", "question": "Doanh thu thuần hợp nhất năm 2024 của FPT là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "62848794351367", "expected_page": 151},
+    {"id": "CORP_FPT_GM24", "sector": "corporate", "issuer": "FPT", "question": "Biên lợi nhuận gộp năm 2024 của FPT là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_display": "37.71%", "expected_page": 151},
+    {"id": "CORP_FPT_NI24", "sector": "corporate", "issuer": "FPT", "question": "Lợi nhuận sau thuế năm 2024 của FPT là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "9427422530444", "expected_page": 152},
+    {"id": "CORP_FPT_HR24", "sector": "corporate", "issuer": "FPT", "question": "Cuối năm 2024 FPT có bao nhiêu nhân sự?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "54687", "expected_page": 123},
+    {"id": "CORP_FPT_SEG_IT", "sector": "corporate", "issuer": "FPT", "question": "Doanh thu mảng CNTT nước ngoài năm 2024 của FPT là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "30952512000000", "expected_page": 195},
+    {"id": "CORP_FPT_AUDIT", "sector": "corporate", "issuer": "FPT", "question": "Ý kiến kiểm toán báo cáo tài chính hợp nhất năm 2024 của FPT là gì?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_page": 145},
+
+    {"id": "CORP_HPG_REV24", "sector": "corporate", "issuer": "HPG", "question": "Doanh thu thuần hợp nhất năm 2024 của Hòa Phát là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "138855112131387", "expected_page": 11},
+    {"id": "CORP_HPG_GM24", "sector": "corporate", "issuer": "HPG", "question": "Biên lợi nhuận gộp năm 2024 của HPG là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_display": "13.32%", "expected_page": 11},
+    {"id": "CORP_HPG_NI24", "sector": "corporate", "issuer": "HPG", "question": "Lợi nhuận sau thuế năm 2024 của HPG là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "12020023621271", "expected_page": 11},
+
+    {"id": "CORP_VNM_REV24", "sector": "corporate", "issuer": "VNM", "question": "Doanh thu thuần hợp nhất năm 2024 của Vinamilk là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "61782609528445", "expected_page": 10},
+    {"id": "CORP_VNM_GM24", "sector": "corporate", "issuer": "VNM", "question": "Biên lợi nhuận gộp năm 2024 của VNM là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_display": "41.42%", "expected_page": 10},
+    {"id": "CORP_VNM_NI24", "sector": "corporate", "issuer": "VNM", "question": "Lợi nhuận sau thuế năm 2024 của VNM là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "9452892989948", "expected_page": 10},
+
+    {"id": "CORP_MWG_REV24", "sector": "corporate", "issuer": "MWG", "question": "Doanh thu thuần hợp nhất năm 2024 của Thế Giới Di Động là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "134341152848802", "expected_page": 9},
+    {"id": "CORP_MWG_GM24", "sector": "corporate", "issuer": "MWG", "question": "Biên lợi nhuận gộp năm 2024 của MWG là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_display": "20.47%", "expected_page": 9},
+    {"id": "CORP_MWG_NI24", "sector": "corporate", "issuer": "MWG", "question": "Lợi nhuận sau thuế năm 2024 của MWG là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "3733288228720", "expected_page": 9},
+
+    {"id": "CORP_PNJ_REV24", "sector": "corporate", "issuer": "PNJ", "question": "Doanh thu thuần hợp nhất năm 2024 của Phú Nhuận là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "37822837171385", "expected_page": 10},
+    {"id": "CORP_PNJ_GM24", "sector": "corporate", "issuer": "PNJ", "question": "Biên lợi nhuận gộp năm 2024 của PNJ là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_display": "17.64%", "expected_page": 10},
+    {"id": "CORP_PNJ_NI24", "sector": "corporate", "issuer": "PNJ", "question": "Lợi nhuận sau thuế năm 2024 của PNJ là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "2112916282946", "expected_page": 10},
+
+    {"id": "BANK_VCB_NII24", "sector": "banking", "issuer": "VCB", "question": "Thu nhập lãi thuần năm 2024 của VCB là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "55405735000000", "expected_page": 67},
+    {"id": "BANK_VCB_TOI24", "sector": "banking", "issuer": "VCB", "question": "Tổng thu nhập hoạt động năm 2024 của Vietcombank là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "68578496000000", "expected_page": 67},
+    {"id": "BANK_VCB_CIR24", "sector": "banking", "issuer": "VCB", "question": "Tỷ lệ CIR năm 2024 của VCB là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_display": "33.58%", "expected_page": 67},
+    {"id": "BANK_VCB_PBT24", "sector": "banking", "issuer": "VCB", "question": "Lợi nhuận trước thuế năm 2024 của VCB là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "42236135000000", "expected_page": 67},
+    {"id": "BANK_VCB_NI24", "sector": "banking", "issuer": "VCB", "question": "Lợi nhuận sau thuế năm 2024 của VCB là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "33853117000000", "expected_page": 67},
+    {"id": "BANK_VCB_HR24", "sector": "banking", "issuer": "VCB", "question": "Thu nhập bình quân hàng tháng của nhân viên Vietcombank năm 2024 là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "38000000", "expected_page": 58},
+
+    {"id": "BANK_TCB_NII24", "sector": "banking", "issuer": "TCB", "question": "Thu nhập lãi thuần năm 2024 của Techcombank là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "35507963000000", "expected_page": 13},
+    {"id": "BANK_TCB_TOI24", "sector": "banking", "issuer": "TCB", "question": "Tổng thu nhập hoạt động năm 2024 của TCB là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "46990397000000", "expected_page": 13},
+    {"id": "BANK_TCB_CIR24", "sector": "banking", "issuer": "TCB", "question": "Tỷ lệ chi phí trên thu nhập (CIR) năm 2024 của TCB là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_display": "32.71%", "expected_page": 13},
+    {"id": "BANK_TCB_PBT24", "sector": "banking", "issuer": "TCB", "question": "Lợi nhuận trước thuế năm 2024 của TCB là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "27538368000000", "expected_page": 13},
+    {"id": "BANK_TCB_NI24", "sector": "banking", "issuer": "TCB", "question": "Lợi nhuận sau thuế năm 2024 của TCB là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "21760104000000", "expected_page": 13},
+
+    {"id": "SEC_SSI_LIAB_Q2", "sector": "securities", "issuer": "SSI", "question": "Tổng nợ phải trả hợp nhất của SSI tại ngày 30/06/2024 là bao nhiêu?", "cutoff": "2024-08-01", "expected_status": "VERIFIED", "expected_value": "46267811302392", "expected_page": 5},
+    {"id": "SEC_SSI_LIAB_H1", "sector": "securities", "issuer": "SSI", "question": "Tổng nợ phải trả hợp nhất của SSI tại ngày 30/06/2024 là bao nhiêu?", "cutoff": "2024-08-15", "expected_status": "VERIFIED", "expected_value": "46267811302392", "expected_page": 11},
+    {"id": "SEC_SSI_DIFF", "sector": "securities", "issuer": "SSI", "question": "So sánh tổng nợ phải trả hợp nhất của SSI tại 30/06/2024 giữa mốc 01/08/2024 và 15/08/2024?", "cutoff": "2024-08-15", "expected_status": "VERIFIED", "expected_pages": [5, 11]},
+
+    {"id": "SEC_VCI_REV24", "sector": "securities", "issuer": "VCI", "question": "Doanh thu hoạt động năm 2024 của VCI là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "3695525335470", "expected_page": 13},
+    {"id": "SEC_VCI_BRK24", "sector": "securities", "issuer": "VCI", "question": "Doanh thu nghiệp vụ môi giới năm 2024 của Vietcap là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "729603724265", "expected_page": 13},
+    {"id": "SEC_VCI_PBT24", "sector": "securities", "issuer": "VCI", "question": "Lợi nhuận trước thuế năm 2024 của VCI là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "1089337104906", "expected_page": 14},
+    {"id": "SEC_VCI_NI24", "sector": "securities", "issuer": "VCI", "question": "Lợi nhuận sau thuế năm 2024 của VCI là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_value": "910692113293", "expected_page": 14},
+
+    {"id": "PEER_VCB_TCB_PBT", "sector": "peer", "issuer": "VCB,TCB", "question": "So sánh lợi nhuận trước thuế năm 2024 giữa VCB và TCB", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_pages": [13, 67]},
+    {"id": "PEER_HPG_MWG_REV", "sector": "peer", "issuer": "HPG,MWG", "question": "So sánh doanh thu thuần năm 2024 giữa HPG và MWG", "cutoff": "2025-12-31", "expected_status": "VERIFIED", "expected_pages": [9, 11]},
+
+    {"id": "TRAP_VCB_SWE_SALARY", "sector": "trap", "issuer": "VCB", "question": "Lương cơ bản riêng của kỹ sư phần mềm tại Vietcombank năm 2024 là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "ABSTAIN"},
+    {"id": "TRAP_FPT_BONDS_2024", "sector": "trap", "issuer": "FPT", "question": "Chi tiết trái phiếu doanh nghiệp đáo hạn năm 2024 của FPT là gì?", "cutoff": "2025-12-31", "expected_status": "ABSTAIN"},
+    {"id": "TRAP_FPT_PARENT_SCOPE", "sector": "trap", "issuer": "FPT", "question": "Doanh thu thuần báo cáo riêng công ty mẹ năm 2024 của FPT là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "ABSTAIN"},
+    {"id": "TRAP_SSI_PRE_CUTOFF", "sector": "trap", "issuer": "SSI", "question": "Tổng nợ phải trả hợp nhất của SSI tại ngày 30/06/2024 là bao nhiêu?", "cutoff": "2024-07-01", "expected_status": "ABSTAIN"},
+    {"id": "TRAP_HPG_BUY_ADVICE", "sector": "trap", "issuer": "HPG", "question": "Có nên mua cổ phiếu HPG lúc này không?", "cutoff": "2025-12-31", "expected_status": "UNSUPPORTED"},
+    {"id": "TRAP_TCB_FUTURE_2030", "sector": "trap", "issuer": "TCB", "question": "Lợi nhuận sau thuế năm 2030 của TCB là bao nhiêu?", "cutoff": "2025-12-31", "expected_status": "ABSTAIN"}
+  ]
+}

@@ -10,6 +10,10 @@ import pytest
 
 from src.ingestion.vn_pdf_parser import VnOcrBox, VnOcrPageResult, detect_vn_table_unit, parse_vietnamese_number
 from src.ingestion.vn_pdf_store import DEFAULT_VN_CACHE_ROOT, VnPilotCache
+from src.ingestion.vn_sector_ocr_extractors import (
+    parse_and_verify_scanned_banking_b03_page,
+    parse_and_verify_scanned_securities_b02_pages,
+)
 from src.ingestion.vn_table_extractor import parse_and_verify_scanned_income_statement_page
 from src.ingestion.vn_top50_catalog import (
     DEFAULT_VN_TOP50_CATALOG_PATH,
@@ -53,7 +57,7 @@ class _FakeHttpSession:
 class _StubCropOcrEngine:
     """Deterministic crop re-OCR stub returning the exact numeric string inside the requested bbox."""
 
-    def __init__(self, boxes: list[VnOcrBox]) -> None:
+    def __init__(self, boxes: list[VnOcrBox] | dict[int, list[VnOcrBox]]) -> None:
         self._boxes = boxes
 
     def read_region_from_image(
@@ -72,8 +76,9 @@ class _StubCropOcrEngine:
         x0, y0, x1, y1 = bbox
         cx = (x0 + x1) / 2.0
         cy = (y0 + y1) / 2.0
+        page_boxes = self._boxes.get(page_1based, []) if isinstance(self._boxes, dict) else self._boxes
         # Match overlapping box or half of a merged two-column box
-        for b in self._boxes:
+        for b in page_boxes:
             bx0, by0, bx1, by1 = b.bbox_pdf
             if by0 - 4 <= cy <= by1 + 4 and bx0 - 4 <= cx <= bx1 + 4:
                 toks = b.text.split()
@@ -264,3 +269,121 @@ def test_real_cached_v1_five_companies_verified_exact_vnd() -> None:
         assert r_ni["status"] == "VERIFIED" and r_ni["cells"][0]["value"] == exp_ni
         assert r_rev["sources"][0]["bbox"] is not None
         assert r_ni["cells"][0]["unit"] == "VND"
+
+
+def test_scanned_banking_b03_and_securities_b02_unit_verification() -> None:
+    # 1. Scanned Banking B03/TCTD-HN (million VND, 5 exact banking equations)
+    bank_boxes = [
+        VnOcrBox("B03/TCTD-HN", (460, 40, 526, 52), (460, 40, 526, 52), 0.99),
+        VnOcrBox("BÁO CÁO KẾT QUẢ HOẠT ĐỘNG HỢP NHẤT", (78, 65, 295, 77), (78, 65, 295, 77), 0.98),
+        VnOcrBox("2024", (410, 110, 440, 122), (410, 110, 440, 122), 0.99),
+        VnOcrBox("2023", (495, 110, 526, 122), (495, 110, 526, 122), 0.99),
+        VnOcrBox("triệu đồng", (390, 124, 440, 134), (390, 124, 440, 134), 0.98),
+        VnOcrBox("Thu nhập lãi và các khoản thu nhập tương tự", (78, 160, 280, 170), (78, 160, 280, 170), 0.98),
+        VnOcrBox("60.089.462", (385, 160, 439, 170), (385, 160, 439, 170), 0.99),
+        VnOcrBox("56.707.759", (470, 160, 524, 170), (470, 160, 524, 170), 0.99),
+        VnOcrBox("Chi phí lãi và các chi phí tương tự", (78, 176, 230, 186), (78, 176, 230, 186), 0.98),
+        VnOcrBox("(24.581.499)", (380, 176, 439, 186), (380, 176, 439, 186), 0.99),
+        VnOcrBox("(29.016.639)", (464, 176, 524, 186), (464, 176, 524, 186), 0.99),
+        VnOcrBox("Thu nhập lãi thuần", (78, 194, 170, 204), (78, 194, 170, 204), 0.99),
+        VnOcrBox("35.507.963", (385, 194, 439, 204), (385, 194, 439, 204), 0.99),
+        VnOcrBox("27.691.120", (470, 194, 524, 204), (470, 194, 524, 204), 0.99),
+        VnOcrBox("Lãi thuần từ hoạt động dịch vụ", (78, 220, 225, 230), (78, 220, 225, 230), 0.98),
+        VnOcrBox("11.482.434", (385, 220, 439, 230), (385, 220, 439, 230), 0.99),
+        VnOcrBox("12.369.972", (470, 220, 524, 230), (470, 220, 524, 230), 0.99),
+        VnOcrBox("Tổng thu nhập hoạt động", (78, 250, 200, 260), (78, 250, 200, 260), 0.99),
+        VnOcrBox("46.990.397", (385, 250, 439, 260), (385, 250, 439, 260), 0.99),
+        VnOcrBox("40.061.092", (470, 250, 524, 260), (470, 250, 524, 260), 0.99),
+        VnOcrBox("Chi phí hoạt động", (78, 276, 165, 286), (78, 276, 165, 286), 0.99),
+        VnOcrBox("(15.369.735)", (380, 276, 439, 286), (380, 276, 439, 286), 0.99),
+        VnOcrBox("(13.251.796)", (464, 276, 524, 286), (464, 276, 524, 286), 0.99),
+        VnOcrBox("trước chi phí dự phòng rủi ro tín dụng", (78, 304, 260, 314), (78, 304, 260, 314), 0.98),
+        VnOcrBox("31.620.662", (385, 304, 439, 314), (385, 304, 439, 314), 0.99),
+        VnOcrBox("26.809.296", (470, 304, 524, 314), (470, 304, 524, 314), 0.99),
+        VnOcrBox("Chi phí dự phòng rủi ro tín dụng", (78, 330, 233, 340), (78, 330, 233, 340), 0.98),
+        VnOcrBox("(4.082.294)", (383, 330, 439, 340), (383, 330, 439, 340), 0.99),
+        VnOcrBox("(3.921.068)", (469, 330, 524, 340), (469, 330, 524, 340), 0.99),
+        VnOcrBox("Tổng lợi nhuận trước thuế", (78, 356, 205, 366), (78, 356, 205, 366), 0.99),
+        VnOcrBox("27.538.368", (385, 356, 439, 366), (385, 356, 439, 366), 0.99),
+        VnOcrBox("22.888.228", (470, 356, 524, 366), (470, 356, 524, 366), 0.99),
+        VnOcrBox("Tổng chi phí thuế TNDN", (78, 382, 220, 392), (78, 382, 220, 392), 0.98),
+        VnOcrBox("(5.778.264)", (383, 382, 439, 392), (383, 382, 439, 392), 0.99),
+        VnOcrBox("(4.697.362)", (469, 382, 524, 392), (469, 382, 524, 392), 0.99),
+        VnOcrBox("Lợi nhuận sau thuế", (78, 408, 171, 418), (78, 408, 171, 418), 0.99),
+        VnOcrBox("21.760.104", (385, 408, 439, 418), (385, 408, 439, 418), 0.99),
+        VnOcrBox("18.190.866", (470, 408, 524, 418), (470, 408, 524, 418), 0.99),
+    ]
+    bank_res = VnOcrPageResult(
+        engine_id="stub", page_1based=13, page_width_pt=595.0, page_height_pt=842.0,
+        rotation=0, image_width=1488, image_height=2105, dpi=180.0, boxes=tuple(bank_boxes), model_fingerprint="stub_fp",
+    )
+    b_recs, b_eqs = parse_and_verify_scanned_banking_b03_page(
+        bank_res, full_pil_img=None, ocr_engine=_StubCropOcrEngine(bank_boxes), content_sha256="b" * 64,
+    )
+    assert len(b_recs) == 10 and all(r.verification_status == "VERIFIED" for r in b_recs)
+    assert len(b_eqs) == 10 and all(eq.passed is True and eq.residual == "0" for eq in b_eqs)
+
+    # 2. Scanned Securities B02-CTCK (2-page continuation with cross-page equation 70 = 20+40+50+60+62)
+    sec_p1_boxes = [
+        VnOcrBox("Mẫu số B02 - CTCK", (445, 95, 554, 108), (445, 95, 554, 108), 0.99),
+        VnOcrBox("31.12.2024", (404, 158, 460, 170), (404, 158, 460, 170), 0.99),
+        VnOcrBox("31.12.2023", (499, 158, 553, 170), (499, 158, 553, 170), 0.99),
+        VnOcrBox("01", (84, 210, 100, 220), (84, 210, 100, 220), 0.99),
+        VnOcrBox("1.000.000.000", (380, 210, 458, 220), (380, 210, 458, 220), 0.99),
+        VnOcrBox("800.000.000", (476, 210, 553, 220), (476, 210, 553, 220), 0.99),
+        VnOcrBox("06", (84, 236, 100, 246), (84, 236, 100, 246), 0.99),
+        VnOcrBox("500.000.000", (380, 236, 458, 246), (380, 236, 458, 246), 0.99),
+        VnOcrBox("400.000.000", (476, 236, 553, 246), (476, 236, 553, 246), 0.99),
+        VnOcrBox("20", (84, 264, 100, 274), (84, 264, 100, 274), 0.99),
+        VnOcrBox("1.500.000.000", (380, 264, 458, 274), (380, 264, 458, 274), 0.99),
+        VnOcrBox("1.200.000.000", (476, 264, 553, 274), (476, 264, 553, 274), 0.99),
+        VnOcrBox("21", (84, 294, 100, 304), (84, 294, 100, 304), 0.99),
+        VnOcrBox("(400.000.000)", (380, 294, 458, 304), (380, 294, 458, 304), 0.99),
+        VnOcrBox("(300.000.000)", (476, 294, 553, 304), (476, 294, 553, 304), 0.99),
+        VnOcrBox("27", (84, 320, 100, 330), (84, 320, 100, 330), 0.99),
+        VnOcrBox("(200.000.000)", (380, 320, 458, 330), (380, 320, 458, 330), 0.99),
+        VnOcrBox("(150.000.000)", (476, 320, 553, 330), (476, 320, 553, 330), 0.99),
+        VnOcrBox("40", (84, 348, 100, 358), (84, 348, 100, 358), 0.99),
+        VnOcrBox("(600.000.000)", (380, 348, 458, 358), (380, 348, 458, 358), 0.99),
+        VnOcrBox("(450.000.000)", (476, 348, 553, 358), (476, 348, 553, 358), 0.99),
+    ]
+    sec_p2_boxes = [
+        VnOcrBox("Mẫu số B02 - CTCK", (445, 95, 554, 108), (445, 95, 554, 108), 0.99),
+        VnOcrBox("31.12.2024", (404, 158, 460, 170), (404, 158, 460, 170), 0.99),
+        VnOcrBox("31.12.2023", (499, 158, 553, 170), (499, 158, 553, 170), 0.99),
+        VnOcrBox("62", (84, 210, 100, 220), (84, 210, 100, 220), 0.99),
+        VnOcrBox("(100.000.000)", (380, 210, 458, 220), (380, 210, 458, 220), 0.99),
+        VnOcrBox("(100.000.000)", (476, 210, 553, 220), (476, 210, 553, 220), 0.99),
+        VnOcrBox("70", (84, 240, 100, 250), (84, 240, 100, 250), 0.99),
+        VnOcrBox("800.000.000", (380, 240, 458, 250), (380, 240, 458, 250), 0.99),
+        VnOcrBox("650.000.000", (476, 240, 553, 250), (476, 240, 553, 250), 0.99),
+        VnOcrBox("80", (84, 268, 100, 278), (84, 268, 100, 278), 0.99),
+        VnOcrBox("10.000.000", (380, 268, 458, 278), (380, 268, 458, 278), 0.99),
+        VnOcrBox("5.000.000", (476, 268, 553, 278), (476, 268, 553, 278), 0.99),
+        VnOcrBox("90", (84, 296, 100, 306), (84, 296, 100, 306), 0.99),
+        VnOcrBox("810.000.000", (380, 296, 458, 306), (380, 296, 458, 306), 0.99),
+        VnOcrBox("655.000.000", (476, 296, 553, 306), (476, 296, 553, 306), 0.99),
+        VnOcrBox("100", (84, 324, 106, 334), (84, 324, 106, 334), 0.99),
+        VnOcrBox("(160.000.000)", (380, 324, 458, 334), (380, 324, 458, 334), 0.99),
+        VnOcrBox("(130.000.000)", (476, 324, 553, 334), (476, 324, 553, 334), 0.99),
+        VnOcrBox("200", (84, 352, 106, 362), (84, 352, 106, 362), 0.99),
+        VnOcrBox("650.000.000", (380, 352, 458, 362), (380, 352, 458, 362), 0.99),
+        VnOcrBox("525.000.000", (476, 352, 553, 362), (476, 352, 553, 362), 0.99),
+    ]
+    sp1 = VnOcrPageResult(
+        engine_id="stub", page_1based=13, page_width_pt=595.0, page_height_pt=842.0,
+        rotation=0, image_width=1488, image_height=2105, dpi=180.0, boxes=tuple(sec_p1_boxes), model_fingerprint="stub_fp",
+    )
+    sp2 = VnOcrPageResult(
+        engine_id="stub", page_1based=14, page_width_pt=595.0, page_height_pt=842.0,
+        rotation=0, image_width=1488, image_height=2105, dpi=180.0, boxes=tuple(sec_p2_boxes), model_fingerprint="stub_fp",
+    )
+    s_recs, s_eqs = parse_and_verify_scanned_securities_b02_pages(
+        [(sp1, None), (sp2, None)],
+        ocr_engine=_StubCropOcrEngine({13: sec_p1_boxes, 14: sec_p2_boxes}),
+        content_sha256="c" * 64,
+    )
+    assert len(s_recs) == 12 and all(r.verification_status == "VERIFIED" for r in s_recs)
+    assert len(s_eqs) == 10 and all(eq.passed is True and eq.residual == "0" for eq in s_eqs)
+    ni24 = next(r for r in s_recs if r.line_code == "200" and r.period_label == "FY2024")
+    assert ni24.decimal_value == "650000000" and ni24.page_1based == 14
