@@ -186,16 +186,18 @@ def _detect_statement_kind_from_header(header_text: str) -> str | None:
     if "NGOAI BAO CAO" in folded or "NGOAI BANG" in folded or "THUYET MINH BAO CAO TAI CHINH" in folded:
         return None
     if (
-        re.search(r"\bB\s*0?2\s*[-–]?\s*(?:DN|CTCK)", folded)
+        re.search(r"\bB\s*[0O]?2\s*[-–]?\s*(?:DN|CTCK)", folded)
         or "KET QUA HOAT DONG KINH DOANH" in folded
         or "KET QUA KINH DOANH" in folded
+        or re.search(r"KT\s+QU.?\s+HOT\s+D.?NG\s+KINH\s+DOANH", folded)
     ):
         return "B02"
     if (
-        re.search(r"\bB\s*0?1[AB]?\s*[-–]?\s*(?:DN|CTCK)", folded)
+        re.search(r"\bB\s*[0O]?1[AB]?\s*[-–]?\s*(?:DN|CTCK)", folded)
         or "TINH HINH TAI CHINH" in folded
         or "TNH HINH TAI CHINH" in folded
         or "CAN DOI KE TOAN" in folded
+        or re.search(r"CN\s+DI\s+K.?\s+TO.?N", folded)
     ):
         return "B01"
     return None
@@ -217,6 +219,9 @@ def _parse_statement_as_of_date(header_text: str) -> str | None:
 
 def _detect_unit_from_header(header_text: str) -> tuple[Decimal, str]:
     label, mult, _ = detect_vn_table_unit(header_text)
+    if label == "people":
+        # Financial statements B01/B02/B03 are monetary; never misclassify signature text ("Người lập") as headcount
+        return Decimal("1"), "VND"
     if mult != Decimal("1") or label != "VND":
         return mult, label
     if re.search(r"\bVND\b", _fold_upper(header_text)):
@@ -798,6 +803,382 @@ def parse_and_verify_scanned_balance_sheet_page(
     return records, all_eqs
 
 
+_B02_ALL_VALID_CODES: frozenset[str] = frozenset(
+    {"01", "02", "10", "11", "20", "21", "22", "23", "24", "25", "26", "30", "31", "32", "40", "50", "51", "52", "60", "61", "62"}
+)
+_B02_CORE_ANCHOR_CODES: frozenset[str] = frozenset({"01", "02", "10", "11", "20", "30", "50", "60"})
+_B02_SCANNED_TARGET_CODES: tuple[str, ...] = ("01", "02", "10", "11", "20", "30", "40", "50", "51", "52", "60")
+
+
+def _detect_scanned_b02_columns(
+    boxes: Sequence[VnOcrBox],
+    *,
+    w_pt: float,
+    h_pt: float,
+    code_col_x: float,
+    header_text: str,
+) -> list[tuple[float, float, str, str, str]]:
+    """Detect the 2 fiscal-year numeric columns of a scanned B02-DN/HN page.
+
+    Supports both explicit year headers (`2024 | 2023`, KPMG/PwC/Deloitte) and relative labels
+    (`Năm nay | Năm trước`, EY) using the statement end date from the page title.
+    """
+    top_boxes = [b for b in boxes if b.bbox_pdf[1] < h_pt * 0.25 and b.bbox_pdf[0] > max(code_col_x + 15.0, w_pt * 0.45)]
+    stmt_date = _parse_statement_as_of_date(header_text)
+    stmt_year = int(stmt_date[:4]) if stmt_date else None
+    if stmt_year is None:
+        yrs = [int(m.group(1)) for m in _YEAR_RE.finditer(header_text) if 2015 <= int(m.group(1)) <= 2035]
+        stmt_year = max(yrs) if yrs else None
+
+    # Method 1: explicit 4-digit year headers in numeric column region
+    year_hdrs: list[tuple[float, float, str, int]] = []
+    for b in top_boxes:
+        m = re.fullmatch(r"(?:Năm\s+)?(20\d{2})", b.text.strip(), re.I)
+        if m and b.bbox_pdf[1] > h_pt * 0.11:
+            yr = int(m.group(1))
+            if 2015 <= yr <= 2035:
+                year_hdrs.append((b.bbox_pdf[0], b.bbox_pdf[2], b.text.strip(), yr))
+    year_hdrs.sort(key=lambda item: item[0])
+    # Deduplicate same x-band
+    dedup_yrs: list[tuple[float, float, str, int]] = []
+    for item in year_hdrs:
+        if not dedup_yrs or abs(item[0] - dedup_yrs[-1][0]) > 40.0:
+            dedup_yrs.append(item)
+
+    if len(dedup_yrs) >= 2:
+        c0, c1 = dedup_yrs[-2], dedup_yrs[-1]
+        return [
+            (c0[0], c0[1], c0[2], f"FY{c0[3]}", f"{c0[3]}-12-31"),
+            (c1[0], c1[1], c1[2], f"FY{c1[3]}", f"{c1[3]}-12-31"),
+        ]
+
+    # Method 2: relative headers (`Năm nay` / `Năm trước`, `Kỳ này` / `Kỳ trước`)
+    cur_box: VnOcrBox | None = None
+    prev_box: VnOcrBox | None = None
+    for b in top_boxes:
+        f = _fold_upper(b.text)
+        if re.search(r"NAM\s+NAY|KY\s+NAY|CURRENT\s+YEAR", f):
+            cur_box = b
+        elif re.search(r"NAM\s+TR.?C|KY\s+TR.?C|PREVIOUS\s+YEAR|PRIOR\s+YEAR", f):
+            prev_box = b
+
+    if cur_box is not None and prev_box is not None and stmt_year is not None:
+        return [
+            (cur_box.bbox_pdf[0], cur_box.bbox_pdf[2], cur_box.text.strip(), f"FY{stmt_year}", f"{stmt_year}-12-31"),
+            (prev_box.bbox_pdf[0], prev_box.bbox_pdf[2], prev_box.text.strip(), f"FY{stmt_year - 1}", f"{stmt_year - 1}-12-31"),
+        ]
+
+    # Fallback: infer 2 columns from rightmost numeric box x-centers if stmt_year is known
+    if stmt_year is not None:
+        return [
+            (w_pt * 0.56, w_pt * 0.74, f"FY{stmt_year}", f"FY{stmt_year}", f"{stmt_year}-12-31"),
+            (w_pt * 0.75, w_pt * 0.94, f"FY{stmt_year - 1}", f"FY{stmt_year - 1}", f"{stmt_year - 1}-12-31"),
+        ]
+    return []
+
+
+def parse_and_verify_scanned_income_statement_page(
+    page_result: VnOcrPageResult,
+    *,
+    full_pil_img: Any,
+    ocr_engine: Any,
+    content_sha256: str,
+    target_codes: Sequence[str] = _B02_SCANNED_TARGET_CODES,
+    min_confidence: float = 0.75,
+) -> tuple[list[VnCellOrSpanRecord], list[VasEquationCheck]]:
+    """Parse a scanned Vietnam B02-DN/HN Income Statement page with single-cell crop re-OCR & 0-VND VAS equations.
+
+    Handles both KPMG/PwC/Deloitte layouts (Mã số in middle, explicit `2024 | 2023` headers, positive expenses)
+    and EY layouts (Mã số at far left, `Năm nay | Năm trước` headers, parenthesized negative expenses),
+    including 2-line wrapped labels and merged two-column OCR boxes.
+    """
+    boxes = list(page_result.boxes)
+    w_pt = page_result.page_width_pt
+    h_pt = page_result.page_height_pt
+    p1 = page_result.page_1based
+
+    header_boxes = [b for b in boxes if b.bbox_pdf[1] < h_pt * 0.23]
+    header_text = " ".join(b.text for b in sorted(header_boxes, key=lambda b: (b.bbox_pdf[1], b.bbox_pdf[0])))
+    scope = _detect_scope_from_header(header_text)
+    unit_mult, unit_label = _detect_unit_from_header(header_text)
+
+    # Dynamically locate the vertical `Mã số` column cluster (left for EY, middle for KPMG/PwC/Deloitte)
+    code_candidates = [
+        b
+        for b in boxes
+        if b.bbox_pdf[0] < w_pt * 0.62
+        and h_pt * 0.14 < b.bbox_pdf[1] < h_pt * 0.90
+        and b.text.strip() in _B02_ALL_VALID_CODES
+    ]
+    clusters: list[list[VnOcrBox]] = []
+    for cb in sorted(code_candidates, key=lambda b: (b.bbox_pdf[0] + b.bbox_pdf[2]) / 2.0):
+        cx = (cb.bbox_pdf[0] + cb.bbox_pdf[2]) / 2.0
+        placed = False
+        for cl in clusters:
+            cl_x = sum((x.bbox_pdf[0] + x.bbox_pdf[2]) / 2.0 for x in cl) / len(cl)
+            if abs(cx - cl_x) <= 16.0:
+                cl.append(cb)
+                placed = True
+                break
+        if not placed:
+            clusters.append([cb])
+
+    best_cluster: list[VnOcrBox] = []
+    best_score = (-1, -1)
+    for cl in clusters:
+        distinct = {b.text.strip() for b in cl}
+        core_hits = len(distinct & _B02_CORE_ANCHOR_CODES)
+        score = (core_hits, len(distinct))
+        if score > best_score:
+            best_score = score
+            best_cluster = cl
+
+    if best_score[0] < 3 or len(best_cluster) < 4:
+        return [], []
+
+    # Sort code boxes top-to-bottom and deduplicate identical codes (keep first occurrence)
+    all_code_boxes: list[VnOcrBox] = []
+    seen_codes: set[str] = set()
+    for cb in sorted(best_cluster, key=lambda b: b.bbox_pdf[1]):
+        c_txt = cb.text.strip()
+        if c_txt not in seen_codes:
+            seen_codes.add(c_txt)
+            all_code_boxes.append(cb)
+
+    code_col_x = sum((b.bbox_pdf[0] + b.bbox_pdf[2]) / 2.0 for b in all_code_boxes) / len(all_code_boxes)
+    cols = _detect_scanned_b02_columns(
+        boxes,
+        w_pt=w_pt,
+        h_pt=h_pt,
+        code_col_x=code_col_x,
+        header_text=header_text,
+    )
+    if len(cols) < 2:
+        return [], []
+
+    c0_x0, c0_x1 = cols[0][0], cols[0][1]
+    c1_x0, c1_x1 = cols[1][0], cols[1][1]
+    col_mid_x = ((c0_x0 + c0_x1) / 2.0 + (c1_x0 + c1_x1) / 2.0) / 2.0
+
+    # Refine column bounds using actual single-number boxes in the numeric zone
+    num_zone_min_x = max(code_col_x + 25.0, w_pt * 0.48)
+    first_code_y = all_code_boxes[0].bbox_pdf[1]
+    last_code_y = all_code_boxes[-1].bbox_pdf[3]
+    single_num_boxes = [
+        b
+        for b in boxes
+        if b.bbox_pdf[2] >= num_zone_min_x
+        and (first_code_y - 14.0) <= ((b.bbox_pdf[1] + b.bbox_pdf[3]) / 2.0) <= (last_code_y + 18.0)
+        and len(_FORMATTED_LARGE_NUM_RE.findall(b.text)) == 1
+    ]
+    left_nums = [b for b in single_num_boxes if ((b.bbox_pdf[0] + b.bbox_pdf[2]) / 2.0) < col_mid_x]
+    right_nums = [b for b in single_num_boxes if ((b.bbox_pdf[0] + b.bbox_pdf[2]) / 2.0) >= col_mid_x]
+    if left_nums and right_nums:
+        c0_x0 = min(b.bbox_pdf[0] for b in left_nums)
+        c0_x1 = max(b.bbox_pdf[2] for b in left_nums)
+        c1_x0 = min(b.bbox_pdf[0] for b in right_nums)
+        c1_x1 = max(b.bbox_pdf[2] for b in right_nums)
+        col_mid_x = (c0_x1 + c1_x0) / 2.0
+
+    # Assign every numeric box in the table body to its nearest code row within +-13.5 pt (handles wrapped lines!)
+    code_y_centers = [((cb.bbox_pdf[1] + cb.bbox_pdf[3]) / 2.0) for cb in all_code_boxes]
+    nums_by_row: dict[int, list[VnOcrBox]] = {i: [] for i in range(len(all_code_boxes))}
+    for nb in boxes:
+        if nb.bbox_pdf[2] < c0_x0 - 10.0:
+            continue
+        if not (_FORMATTED_LARGE_NUM_RE.search(nb.text) or _SINGLE_NUM_RE.search(nb.text.strip())):
+            continue
+        nyc = (nb.bbox_pdf[1] + nb.bbox_pdf[3]) / 2.0
+        if nyc < first_code_y - 14.0 or nyc > last_code_y + 18.0:
+            continue
+        best_idx = min(range(len(all_code_boxes)), key=lambda i: abs(nyc - code_y_centers[i]))
+        if abs(nyc - code_y_centers[best_idx]) <= 13.5:
+            nums_by_row[best_idx].append(nb)
+
+    target_set = set(target_codes)
+    extracted_raw: list[dict[str, Any]] = []
+    cells_by_col: dict[int, dict[tuple[str, str], Decimal]] = {0: {}, 1: {}}
+
+    for idx, cb in enumerate(all_code_boxes):
+        code = cb.text.strip()
+        if code not in target_set:
+            continue
+        row_yc = code_y_centers[idx]
+        # Build clean row label from canonical VAS dictionary or left-side text
+        meta = VAS_TT200_CODE_TO_METRIC.get(("B02", code))
+        row_label = meta[1] if meta else f"Mã số {code}"
+
+        row_num_boxes = nums_by_row.get(idx, [])
+        col_candidates: dict[int, tuple[str, tuple[float, float, float, float], float, bool]] = {}
+        for nb in row_num_boxes:
+            nums_in_box = _FORMATTED_LARGE_NUM_RE.findall(nb.text)
+            spans_both = (nb.bbox_pdf[0] < col_mid_x - 10.0) and (nb.bbox_pdf[2] > col_mid_x + 10.0)
+            if len(nums_in_box) >= 2 or spans_both:
+                left_bbox = (
+                    min(nb.bbox_pdf[0], c0_x0),
+                    nb.bbox_pdf[1],
+                    min(col_mid_x - 2.0, max(c0_x1 + 2.0, col_mid_x - 2.0)),
+                    nb.bbox_pdf[3],
+                )
+                right_bbox = (
+                    max(col_mid_x + 2.0, min(c1_x0 - 2.0, col_mid_x + 2.0)),
+                    nb.bbox_pdf[1],
+                    max(nb.bbox_pdf[2], c1_x1),
+                    nb.bbox_pdf[3],
+                )
+                for c_idx, split_bbox, expected_tok in (
+                    (0, left_bbox, nums_in_box[0] if len(nums_in_box) >= 1 else ""),
+                    (1, right_bbox, nums_in_box[1] if len(nums_in_box) >= 2 else ""),
+                ):
+                    hyp = ocr_engine.read_region_from_image(
+                        full_pil_img,
+                        page_1based=p1,
+                        page_width_pt=w_pt,
+                        page_height_pt=h_pt,
+                        bbox=split_bbox,
+                        unit_label=unit_label,
+                        period_label=cols[c_idx][3],
+                    )
+                    col_candidates[c_idx] = (
+                        expected_tok.strip() or hyp.raw_text,
+                        split_bbox,
+                        min(nb.confidence, hyp.confidence),
+                        True,
+                    )
+            else:
+                cx = (nb.bbox_pdf[0] + nb.bbox_pdf[2]) / 2.0
+                c_idx = 0 if cx < col_mid_x else 1
+                # Prefer box closest vertically to row_yc if multiple candidates fell in same column
+                if c_idx not in col_candidates:
+                    col_candidates[c_idx] = (nb.text.strip(), nb.bbox_pdf, nb.confidence, False)
+
+        for c_idx in (0, 1):
+            if c_idx not in col_candidates:
+                continue
+            full_raw, cell_bbox, full_conf, was_split = col_candidates[c_idx]
+            full_parsed = parse_vietnamese_number(full_raw, convention="vi_dot_thousands")
+
+            crop_hyp = ocr_engine.read_region_from_image(
+                full_pil_img,
+                page_1based=p1,
+                page_width_pt=w_pt,
+                page_height_pt=h_pt,
+                bbox=cell_bbox,
+                unit_label=unit_label,
+                period_label=cols[c_idx][3],
+            )
+            checks: list[str] = ["paddle_ocr_full_page", "single_cell_crop_reocr"]
+            if was_split:
+                checks.append("merged_multicolumn_split_reocr")
+
+            disagree = False
+            if full_parsed.value is None or crop_hyp.parsed_value is None:
+                checks.append("ocr_unparseable_value")
+                disagree = True
+            elif full_parsed.value != crop_hyp.parsed_value:
+                checks.append(f"ocr_full_vs_crop_mismatch:{full_parsed.value}!={crop_hyp.parsed_value}")
+                disagree = True
+            else:
+                checks.append("ocr_full_vs_crop_agree")
+
+            if crop_hyp.blurred_or_occluded:
+                checks.append("ocr_occluded_or_blurred")
+                disagree = True
+            if full_conf < min_confidence or crop_hyp.confidence < min_confidence:
+                checks.append(f"ocr_low_confidence:{min(full_conf, crop_hyp.confidence):.3f}")
+                disagree = True
+
+            final_val = (full_parsed.value * unit_mult) if full_parsed.value is not None else None
+            if final_val is not None:
+                cells_by_col[c_idx][("B02", code)] = final_val
+
+            extracted_raw.append(
+                {
+                    "row_idx": idx,
+                    "col_idx": c_idx,
+                    "code": code,
+                    "row_label": row_label,
+                    "raw_text": full_raw,
+                    "reocr_raw_text": crop_hyp.raw_text,
+                    "value": final_val,
+                    "bbox": cell_bbox,
+                    "confidence": min(full_conf, crop_hyp.confidence),
+                    "checks": checks,
+                    "cell_ok": not disagree,
+                }
+            )
+
+    all_eqs: list[VasEquationCheck] = []
+    eq_by_col_code: dict[tuple[int, str], list[VasEquationCheck]] = {}
+    for c_idx, col_map in cells_by_col.items():
+        if not col_map:
+            continue
+        eqs = verify_vas_six_equations(
+            col_map,
+            display_unit_multiplier=unit_mult,
+            exact_vnd=(unit_mult == Decimal("1")),
+        )
+        for eq in eqs:
+            if eq.passed is not None:
+                all_eqs.append(eq)
+                for code in (eq.lhs_code, *eq.rhs_codes):
+                    eq_by_col_code.setdefault((c_idx, code), []).append(eq)
+
+    records: list[VnCellOrSpanRecord] = []
+    for item in extracted_raw:
+        c_idx = item["col_idx"]
+        code = item["code"]
+        _, _, col_hdr, period_label, period_end = cols[c_idx]
+        rel_eqs = eq_by_col_code.get((c_idx, code), [])
+        failed_eqs = [eq.equation_id for eq in rel_eqs if eq.passed is False]
+        passed_eqs = [eq.equation_id for eq in rel_eqs if eq.passed is True]
+
+        checks = list(item["checks"])
+        if passed_eqs:
+            checks.extend(f"eq_pass:{eid}" for eid in passed_eqs)
+        if failed_eqs:
+            checks.extend(f"eq_fail:{eid}" for eid in failed_eqs)
+        if not rel_eqs:
+            checks.append("eq_incomplete_operands")
+
+        is_verified = bool(item["cell_ok"] and passed_eqs and not failed_eqs)
+        records.append(
+            VnCellOrSpanRecord(
+                record_id=f"vn_cell:{content_sha256[:12]}:p{p1}:B02:{code}:{period_end}",
+                content_sha256=content_sha256,
+                page_index0=p1 - 1,
+                page_1based=p1,
+                page_width=round(w_pt, 2),
+                page_height=round(h_pt, 2),
+                rotation=page_result.rotation,
+                bbox=item["bbox"],
+                statement_kind="B02",
+                table_row=item["row_idx"],
+                table_col=c_idx,
+                column_header=col_hdr,
+                line_code=code,
+                row_label=item["row_label"],
+                raw_text=item["raw_text"],
+                decimal_value=str(item["value"]) if item["value"] is not None else None,
+                unit_multiplier=str(unit_mult),
+                unit_label=unit_label,
+                period_kind="annual",
+                period_label=period_label,
+                scope=scope,
+                extraction_method="re_ocr_verified" if is_verified else "paddle_ocr",
+                confidence=round(float(item["confidence"]), 4),
+                checks=tuple(checks),
+                period_end=period_end,
+                verification_status="VERIFIED" if is_verified else "ABSTAIN",
+                reocr_checked=True,
+                reocr_raw_text=item["reocr_raw_text"],
+                equation_ids=tuple(passed_eqs or failed_eqs),
+                model_fingerprint=page_result.model_fingerprint,
+            )
+        )
+    return records, all_eqs
+
+
 def extract_and_verify_pdf_tables(
     pdf_path: Path,
     *,
@@ -919,12 +1300,14 @@ def extract_and_verify_pdf_tables(
             tel_before_reocr = getattr(getattr(ocr_engine, "telemetry", None), "region_reocrs", 0)
 
             probe_candidates = ocr_candidate_pages[:max_scanned_probe_pages]
+            found_b01 = False
+            found_b02 = False
             for p1 in probe_candidates:
                 pages_probed += 1
-                # Stage A: ultra-fast top-16% title strip at 100 DPI (~1.6s/page) to skip cover/opinion/TOC pages
+                # Stage A: fast top-20% title strip at 100 DPI to classify B01 / B02 / B09 and skip cover/opinion pages
                 pil_title, w_pt, h_pt, rot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=100.0)
                 tw, th = pil_title.size
-                title_crop = pil_title.crop((0, 0, tw, int(th * 0.16)))
+                title_crop = pil_title.crop((0, 0, tw, int(th * 0.20)))
                 title_res = ocr_engine.read_pil_image(
                     title_crop,
                     page_1based=p1,
@@ -936,69 +1319,109 @@ def extract_and_verify_pdf_tables(
                     is_header_probe=True,
                 )
                 title_text = " ".join(b.text for b in title_res.boxes)
+                title_folded = _fold_upper(title_text)
+
+                # Stop early once we reach B09 Notes / B03 Cash Flow after finding primary statements
+                if (found_b01 or found_b02) and (
+                    "THUYET MINH BAO CAO TAI CHINH" in title_folded
+                    or re.search(r"\bB\s*[0O]?9\s*[-–]?\s*(?:DN|CTCK)", title_folded)
+                    or (found_b02 and re.search(r"\bB\s*[0O]?3\s*[-–]?\s*(?:DN|CTCK)", title_folded))
+                ):
+                    break
+
                 stmt_kind = _detect_statement_kind_from_header(title_text)
-                if stmt_kind != "B01":
-                    continue
+                if stmt_kind == "B01" and not found_b01:
+                    # Stage B: probe y=[14%..32%] band at 115 DPI to check off-BS & Liabilities/Equity (code 300)
+                    pil_probe, w_pt, h_pt, rot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=115.0)
+                    pw, ph = pil_probe.size
+                    band_y0 = int(ph * 0.14)
+                    band_y1 = int(ph * 0.32)
+                    band_crop = pil_probe.crop((0, band_y0, pw, band_y1))
+                    probe_res = ocr_engine.read_pil_image(
+                        band_crop,
+                        page_1based=p1,
+                        page_width_pt=w_pt,
+                        page_height_pt=h_pt,
+                        rotation=rot,
+                        dpi=115.0,
+                        crop_offset_px=(0.0, float(band_y0)),
+                        full_image_size=(pw, ph),
+                        is_header_probe=True,
+                    )
+                    probe_text = f"{title_text} " + " ".join(b.text for b in probe_res.boxes)
+                    if _detect_statement_kind_from_header(probe_text) != "B01":
+                        continue
 
-                # Stage B: matched a B01 page -> probe y=[14%..32%] band at 115 DPI to check off-BS & code 300!
-                pil_probe, w_pt, h_pt, rot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=115.0)
-                pw, ph = pil_probe.size
-                band_y0 = int(ph * 0.14)
-                band_y1 = int(ph * 0.32)
-                band_crop = pil_probe.crop((0, band_y0, pw, band_y1))
-                probe_res = ocr_engine.read_pil_image(
-                    band_crop,
-                    page_1based=p1,
-                    page_width_pt=w_pt,
-                    page_height_pt=h_pt,
-                    rotation=rot,
-                    dpi=115.0,
-                    crop_offset_px=(0.0, float(band_y0)),
-                    full_image_size=(pw, ph),
-                    is_header_probe=True,
-                )
-                probe_text = f"{title_text} " + " ".join(b.text for b in probe_res.boxes)
-                if _detect_statement_kind_from_header(probe_text) != "B01":
-                    continue
+                    has_300 = any(b.text.strip() == "300" for b in probe_res.boxes) or bool(
+                        re.search(r"N.?\s*PH.?I\s*TR|NGU.?N\s*V.?N", _fold_upper(probe_text))
+                    )
+                    if not has_300:
+                        continue
 
-                # Check if this B01 page holds Liabilities & Equity (code 300 / "NỢ PHẢI TRẢ" / "N PHI TR")
-                has_300 = any(b.text.strip() == "300" for b in probe_res.boxes) or bool(
-                    re.search(r"N.?\s*PH.?I\s*TR", _fold_upper(probe_text))
-                )
-                if not has_300:
-                    continue
+                    full_pil, fw_pt, fh_pt, frot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=180.0)
+                    overlay_path = (
+                        cache.debug_dir / f"{pdf_sha[:12]}_p{p1}_ocr_overlay.png"
+                        if save_debug_overlays
+                        else None
+                    )
+                    page_res = ocr_engine.read_pil_image(
+                        full_pil,
+                        page_1based=p1,
+                        page_width_pt=fw_pt,
+                        page_height_pt=fh_pt,
+                        rotation=frot,
+                        dpi=180.0,
+                        save_debug_overlay_path=overlay_path,
+                        is_header_probe=False,
+                    )
+                    if page_res.debug_overlay_path:
+                        debug_overlays.append(page_res.debug_overlay_path)
 
-                # Found the target Liabilities & Equity balance sheet page dynamically!
-                full_pil, fw_pt, fh_pt, frot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=180.0)
-                overlay_path = (
-                    cache.debug_dir / f"{pdf_sha[:12]}_p{p1}_ocr_overlay.png"
-                    if save_debug_overlays
-                    else None
-                )
-                page_res = ocr_engine.read_pil_image(
-                    full_pil,
-                    page_1based=p1,
-                    page_width_pt=fw_pt,
-                    page_height_pt=fh_pt,
-                    rotation=frot,
-                    dpi=180.0,
-                    save_debug_overlay_path=overlay_path,
-                    is_header_probe=False,
-                )
-                if page_res.debug_overlay_path:
-                    debug_overlays.append(page_res.debug_overlay_path)
+                    recs, eqs = parse_and_verify_scanned_balance_sheet_page(
+                        page_res,
+                        full_pil_img=full_pil,
+                        ocr_engine=ocr_engine,
+                        content_sha256=pdf_sha,
+                        target_codes=("300", "400", "440"),
+                    )
+                    if recs:
+                        all_records.extend(recs)
+                        all_equations.extend(eq.to_dict() for eq in eqs)
+                        found_b01 = True
+                        if found_b02:
+                            break
+                elif stmt_kind == "B02" and not found_b02:
+                    full_pil, fw_pt, fh_pt, frot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=180.0)
+                    overlay_path = (
+                        cache.debug_dir / f"{pdf_sha[:12]}_p{p1}_b02_ocr_overlay.png"
+                        if save_debug_overlays
+                        else None
+                    )
+                    page_res = ocr_engine.read_pil_image(
+                        full_pil,
+                        page_1based=p1,
+                        page_width_pt=fw_pt,
+                        page_height_pt=fh_pt,
+                        rotation=frot,
+                        dpi=180.0,
+                        save_debug_overlay_path=overlay_path,
+                        is_header_probe=False,
+                    )
+                    if page_res.debug_overlay_path:
+                        debug_overlays.append(page_res.debug_overlay_path)
 
-                recs, eqs = parse_and_verify_scanned_balance_sheet_page(
-                    page_res,
-                    full_pil_img=full_pil,
-                    ocr_engine=ocr_engine,
-                    content_sha256=pdf_sha,
-                    target_codes=("300", "400", "440"),
-                )
-                if recs:
-                    all_records.extend(recs)
-                    all_equations.extend(eq.to_dict() for eq in eqs)
-                    break  # Primary B01 liabilities & equity block verified
+                    recs, eqs = parse_and_verify_scanned_income_statement_page(
+                        page_res,
+                        full_pil_img=full_pil,
+                        ocr_engine=ocr_engine,
+                        content_sha256=pdf_sha,
+                    )
+                    if recs:
+                        all_records.extend(recs)
+                        all_equations.extend(eq.to_dict() for eq in eqs)
+                        found_b02 = True
+                        if found_b01:
+                            break
 
             tel_after_pages = getattr(getattr(ocr_engine, "telemetry", None), "pages_ocred", 0)
             tel_after_reocr = getattr(getattr(ocr_engine, "telemetry", None), "region_reocrs", 0)

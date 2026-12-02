@@ -81,6 +81,36 @@ let alertRules = [
   { ticker: "*", metric_id: "yoy_revenue_growth", operator: "<", threshold: 5, threshold_unit: "percent" },
 ];
 
+let vnTop50Loaded = false;
+
+async function ensureVnTop50Options() {
+  if (vnTop50Loaded || !vnReportSelect) return;
+  vnTop50Loaded = true;
+  try {
+    const resp = await fetch("/api/vn/top50");
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const companies = Array.isArray(data.companies) ? data.companies : [];
+    if (!companies.length) return;
+    const existingVals = new Set([...vnReportSelect.options].map((o) => o.value));
+    const group = document.createElement("optgroup");
+    group.label = "Top 50 Việt Nam — BCTC Kiểm toán HOSE (tải theo yêu cầu)";
+    for (const co of companies) {
+      const filings = Array.isArray(co.filings) ? co.filings : [];
+      const preferred = filings.find((f) => f.fiscal_year === 2024) || filings[0];
+      if (!preferred || existingVals.has(preferred.source_id)) continue;
+      const badge = preferred.cached_locally ? " [đã tải]" : " [HOSE]";
+      const opt = node("option", `${co.ticker} · ${co.name} · BCTC ${preferred.fiscal_year}${badge}`);
+      opt.value = preferred.source_id;
+      group.append(opt);
+      existingVals.add(preferred.source_id);
+    }
+    if (group.children.length > 0) vnReportSelect.append(group);
+  } catch (_) {
+    vnTop50Loaded = false;
+  }
+}
+
 function showLiveControls() {
   const isSec = liveSecEnabled && sourceMode.value === "live_sec";
   const isVn = sourceMode.value === "vn_filings";
@@ -90,6 +120,7 @@ function showLiveControls() {
   if (peerWorkbench) peerWorkbench.hidden = !isSec;
   if (vnReportWrap) vnReportWrap.hidden = !isVn;
   if (vnUploadWrap) vnUploadWrap.hidden = !isVn;
+  if (isVn) void ensureVnTop50Options();
 }
 
 vnPdfUpload?.addEventListener("change", async () => {

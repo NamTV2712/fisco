@@ -299,7 +299,9 @@ def detect_vn_table_unit(header_text: str) -> tuple[str, Decimal, str]:
         return ("VND", Decimal("1000"), "nghìn đồng")
     if re.search(r"don\s+vi\s+tinh\s*:?\s*(?:dong|vnd)\b|\(\s*(?:dong|vnd)\s*\)", folded):
         return ("VND", Decimal("1"), "đồng")
-    if re.search(r"\bnguoi\b|\bnhan\s+su\b|\bcan\s+bo\b", folded):
+    if re.search(r"\bnhan\s+su\b|\bcan\s+bo\b", folded) or re.search(
+        r"\bnguoi\b(?!\s+(?:lap|ky|dai\s+dien|kiem|soat|phu\s+trach|dung\s+dau|tiep))", folded
+    ):
         return ("people", Decimal("1"), "người")
     if "%" in folded or "phan tram" in folded:
         return ("%", Decimal("1"), "%")
@@ -416,6 +418,13 @@ def verify_vas_six_equations(
     ]
     if ("B01", "440") in cells_by_stmt_code:
         specs.append(("B01_TOTAL_RESOURCES", "B01", "440 = 300 + 400", "440", (("300", 1), ("400", 1))))
+    if ("B02", "50") in cells_by_stmt_code and ("B02", "30") in cells_by_stmt_code and ("B02", "40") in cells_by_stmt_code:
+        specs.append(("B02_PRETAX_INCOME", "B02", "50 = 30 + 40", "50", (("30", 1), ("40", 1))))
+    if ("B02", "60") in cells_by_stmt_code and ("B02", "50") in cells_by_stmt_code and ("B02", "51") in cells_by_stmt_code:
+        if ("B02", "52") in cells_by_stmt_code:
+            specs.append(("B02_NET_INCOME", "B02", "60 = 50 - 51 - 52", "60", (("50", 1), ("51", -1), ("52", -1))))
+        else:
+            specs.append(("B02_NET_INCOME", "B02", "60 = 50 - 51", "60", (("50", 1), ("51", -1))))
     results: list[VasEquationCheck] = []
     for eq_id, stmt, formula, lhs_code, rhs_terms in specs:
         lhs = cells_by_stmt_code.get((stmt, lhs_code))
@@ -444,13 +453,24 @@ def verify_vas_six_equations(
             continue
 
         rhs_sum = Decimal(0)
-        for code, sign in rhs_terms:
-            val = cells_by_stmt_code[(stmt, code)]
-            # For B02 deductions (02) and COGS (11), filings may print them either positive or negative
-            if stmt == "B02" and sign == -1:
-                rhs_sum -= abs(val)
+        if eq_id == "B02_NET_INCOME":
+            # KPMG prints tax expense 51 positive & deferred tax benefit 52 negative -> 50 - 51 - 52;
+            # EY prints tax expense 51 negative & deferred tax benefit 52 positive -> 50 + 51 + 52.
+            v50 = cells_by_stmt_code[("B02", "50")]
+            v51 = cells_by_stmt_code[("B02", "51")]
+            v52 = cells_by_stmt_code.get(("B02", "52"), Decimal(0))
+            if v51 < 0:
+                rhs_sum = v50 + v51 + v52
             else:
-                rhs_sum += Decimal(sign) * val
+                rhs_sum = v50 - v51 - v52
+        else:
+            for code, sign in rhs_terms:
+                val = cells_by_stmt_code[(stmt, code)]
+                # For B02 deductions (02) and COGS (11), filings may print them either positive or negative
+                if stmt == "B02" and sign == -1:
+                    rhs_sum -= abs(val)
+                else:
+                    rhs_sum += Decimal(sign) * val
         residual = lhs - rhs_sum
         ok = abs(residual) <= tol
         results.append(

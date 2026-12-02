@@ -38,6 +38,14 @@ from src.ingestion.vn_pdf_store import (
     VnDocumentVersion,
     VnPilotCache,
 )
+from src.ingestion.vn_top50_catalog import (
+    DEFAULT_VN_TOP50_CATALOG_PATH,
+    build_top50_issuer_directory,
+    ensure_top50_filing_cached,
+    find_top50_filing,
+    find_top50_filing_by_source_id,
+    load_vn_top50_catalog,
+)
 from src.runtime.calc_tree import (
     CalcNode,
     DivideNode,
@@ -433,12 +441,16 @@ class VietnamVasProvider:
         cache: VnPilotCache | None = None,
         root: Path = DEFAULT_VN_CACHE_ROOT,
         manifest_path: Path = DEFAULT_VN_MANIFEST_PATH,
+        top50_catalog_path: Path = DEFAULT_VN_TOP50_CATALOG_PATH,
+        auto_fetch_top50: bool = False,
         ocr_engine: Any | None = None,
         enable_pdf_extraction: bool = True,
         intent_fallback_llm: Any | None = None,
         narrative_embedder: Any | None = None,
     ) -> None:
         self.cache = cache if cache is not None else VnPilotCache(root=root, manifest_path=manifest_path)
+        self.top50_catalog_path = Path(top50_catalog_path)
+        self.auto_fetch_top50 = auto_fetch_top50
         self.ocr_engine = ocr_engine
         self.enable_pdf_extraction = enable_pdf_extraction
         self.intent_fallback_llm = intent_fallback_llm
@@ -449,6 +461,100 @@ class VietnamVasProvider:
         self._active_source_id: str | None = None
         self._extracted_cache: dict[tuple[str, str], tuple[list[NormalizedFact], list[dict[str, Any]]]] = {}
         self._note_tables_cache: dict[str, list[Any]] = {}
+
+    def list_top50_catalog(self) -> list[dict[str, Any]]:
+        """Return Top-50 Vietnam companies + official HOSE filings with local cache flags."""
+        cached_sids = {
+            v.source_id: self.cache.cached_pdf_path(v) is not None
+            for v in self.cache.versions
+        }
+        items: list[dict[str, Any]] = []
+        for co in load_vn_top50_catalog(self.top50_catalog_path):
+            d = co.to_dict()
+            for f in d["filings"]:
+                sid = f["source_id"]
+                f["cached_locally"] = bool(cached_sids.get(sid, False))
+                f["local_pdf_url"] = f"/api/vn/pdf/{sid}.pdf" if f["cached_locally"] else None
+            items.append(d)
+        return items
+
+    def fetch_top50_filing(
+        self,
+        ticker_or_source_id: str,
+        *,
+        fiscal_year: int | None = None,
+        cutoff_iso: str | None = None,
+        session: Any | None = None,
+        timeout: float = 60.0,
+    ) -> tuple[VnDisclosureEvent, VnDocumentVersion, Path]:
+        """Download and verify one official Top-50 HOSE PDF on-demand into atomic SHA-256 cache."""
+        entry = find_top50_filing_by_source_id(ticker_or_source_id, catalog_path=self.top50_catalog_path)
+        if entry is None:
+            resolved = self.resolve_issuer(ticker_or_source_id)
+            entry = find_top50_filing(
+                resolved.ticker,
+                fiscal_year=fiscal_year,
+                cutoff_iso=cutoff_iso,
+                catalog_path=self.top50_catalog_path,
+            )
+        if entry is None:
+            raise KeyError(f"No Top-50 official HOSE filing found for '{ticker_or_source_id}' (year={fiscal_year}).")
+        return ensure_top50_filing_cached(self.cache, entry, timeout=timeout, session=session)
+
+    def _maybe_auto_fetch_top50(
+        self,
+        *,
+        issuer_ticker: str,
+        requested_period: str | None,
+        cutoff_iso: str,
+        selected_source_id: str | None = None,
+    ) -> VnDocumentVersion | None:
+        """Lazily fetch one official Top-50 HOSE PDF when `auto_fetch_top50=True` and not cached yet."""
+        if not self.auto_fetch_top50:
+            return None
+        if selected_source_id:
+            existing = self.cache.get_version_by_source_id(selected_source_id) or self.cache.get_version(selected_source_id)
+            if existing is not None and self.cache.cached_pdf_path(existing) is not None:
+                return existing
+            entry = find_top50_filing_by_source_id(selected_source_id, catalog_path=self.top50_catalog_path)
+            if entry is not None:
+                _, ver, _ = ensure_top50_filing_cached(self.cache, entry)
+                return ver
+            return None
+
+        req_fy: int | None = None
+        if requested_period:
+            m_yr = re.search(r"(20\d{2})", requested_period)
+            if m_yr:
+                req_fy = int(m_yr.group(1))
+
+        # Check if we already have a cached PDF for this ticker matching requested year & cutoff
+        for ver in self.cache.versions:
+            if ver.issuer != issuer_ticker:
+                continue
+            if self.cache.cached_pdf_path(ver) is None:
+                continue
+            ev = self.cache.get_event(ver.event_id)
+            if ev is None or (ev.source_type == "user_upload" and not ev.published_on_vn):
+                continue
+            if ev.published_on_vn and ev.published_on_vn > cutoff_iso:
+                continue
+            if req_fy is None or (ev.period_end and ev.period_end.startswith(str(req_fy))):
+                return ver
+
+        entry = find_top50_filing(
+            issuer_ticker,
+            fiscal_year=req_fy,
+            cutoff_iso=cutoff_iso,
+            catalog_path=self.top50_catalog_path,
+        )
+        if entry is None:
+            return None
+        try:
+            _, ver, _ = ensure_top50_filing_cached(self.cache, entry)
+            return ver
+        except Exception:
+            return None
 
     def _get_ocr_engine(self) -> Any | None:
         if self.ocr_engine is not None:
@@ -513,6 +619,12 @@ class VietnamVasProvider:
                 )
                 continue
             val = Decimal(rec.decimal_value)
+            # Normalize B02 deductions (02) and COGS (11) to canonical positive magnitude across
+            # both KPMG/PwC (positive) and EY (parenthesized negative) layouts so shared Chat & Excel
+            # formulas `(revenue - cost_of_revenue) / revenue` are always exact while `loc.cell_text`
+            # preserves the verbatim printed string from the PDF.
+            if metric_id in {"cost_of_revenue", "revenue_deductions"}:
+                val = abs(val)
             unit_mult = int(Decimal(rec.unit_multiplier))
             loc = SourceLocator(
                 locator_type="pdf_table_cell",
@@ -534,6 +646,13 @@ class VietnamVasProvider:
                 binding_method=rec.extraction_method,
                 extraction_method=rec.extraction_method,
             )
+            fact_period_end = rec.period_end or (ev.period_end if ev else "")
+            if rec.period_kind == "annual" and len(fact_period_end) >= 4 and fact_period_end[:4].isdigit():
+                fact_period_start: str | None = f"{fact_period_end[:4]}-01-01"
+            elif ev and ev.period_start and fact_period_end == ev.period_end:
+                fact_period_start = ev.period_start
+            else:
+                fact_period_start = None
             verified_facts.append(
                 NormalizedFact(
                     fact_id=rec.record_id,
@@ -543,8 +662,8 @@ class VietnamVasProvider:
                     provider=self.provider_id,
                     metric_id=metric_id,
                     fiscal_period=rec.period_label,
-                    period_start=ev.period_start if ev else None,
-                    period_end=rec.period_end or (ev.period_end if ev else ""),
+                    period_start=fact_period_start,
+                    period_end=fact_period_end,
                     reporting_scope=rec.scope,
                     accounting_basis=ver.accounting_regime,
                     value=val,
@@ -617,7 +736,17 @@ class VietnamVasProvider:
         )
 
     def _all_issuers(self) -> dict[str, dict[str, Any]]:
-        merged = dict(VN_ISSUER_DIRECTORY)
+        merged = build_top50_issuer_directory(self.top50_catalog_path)
+        for tk, info in VN_ISSUER_DIRECTORY.items():
+            if tk in merged:
+                # Preserve Top-50 metadata while honoring explicit pilot aliases/names
+                merged[tk] = {
+                    **merged[tk],
+                    **info,
+                    "aliases": tuple(dict.fromkeys((*info.get("aliases", ()), *merged[tk].get("aliases", ())))),
+                }
+            else:
+                merged[tk] = dict(info)
         merged.update(self._custom_issuers)
         for ev in self.cache.events:
             if ev.issuer not in merged:
@@ -668,17 +797,37 @@ class VietnamVasProvider:
         raise ValueError(f"Could not resolve Vietnam issuer '{query}'.")
 
     def extract_issuers_from_question(self, question: str) -> list[NormalizedIssuer]:
-        folded = strip_vietnamese_diacritics(question or "").casefold()
+        raw_q = question or ""
+        folded = strip_vietnamese_diacritics(raw_q).casefold()
         found: list[NormalizedIssuer] = []
         seen: set[str] = set()
         for ticker, info in self._all_issuers().items():
-            # Match ticker word or alias
-            matched = bool(re.search(r"(?<!\w)" + re.escape(ticker.casefold()) + r"(?!\w)", folded))
-            if not matched:
-                for alias in info.get("aliases") or ():
-                    if len(alias) >= 3 and re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", folded):
-                        matched = True
-                        break
+            tk_low = ticker.casefold()
+            matched = False
+            if ticker == "VND":
+                # Guard against Vietnamese Dong currency mentions ("triệu VND", "tỷ VND", "(VND)")
+                if re.search(r"\bvndirect\b|chung\s+khoan\s+vnd\b|ctck\s+vnd\b|(?:ma|co\s+phieu)\s+vnd\b", folded):
+                    matched = True
+            elif ticker == "HCM":
+                # Guard against city mentions ("TP. HCM", "TP HCM", "tại HCM")
+                if re.search(r"\bhsc\b|chung\s+khoan\s+(?:tp\.?\s*)?hcm\b|(?:ma|co\s+phieu)\s+hcm\b", folded):
+                    matched = True
+            elif ticker in {"BID", "GAS", "POW", "REE"}:
+                # Avoid English common words ("bid", "gas", "pow") unless explicit uppercase ticker or company alias
+                if re.search(r"(?<!\w)" + re.escape(ticker) + r"(?!\w)", raw_q):
+                    matched = True
+                else:
+                    for alias in info.get("aliases") or ():
+                        if alias != tk_low and len(alias) >= 3 and re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", folded):
+                            matched = True
+                            break
+            else:
+                matched = bool(re.search(r"(?<!\w)" + re.escape(tk_low) + r"(?!\w)", folded))
+                if not matched:
+                    for alias in info.get("aliases") or ():
+                        if len(alias) >= 3 and re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", folded):
+                            matched = True
+                            break
             if matched and ticker not in seen:
                 seen.add(ticker)
                 found.append(self.resolve_issuer(ticker))
@@ -1378,6 +1527,13 @@ class VietnamVasProvider:
         pinned_ver: VnDocumentVersion | None = None
         if selected_source_id:
             pinned_ver = self.cache.get_version_by_source_id(selected_source_id) or self.cache.get_version(selected_source_id)
+            if pinned_ver is None and self.auto_fetch_top50:
+                pinned_ver = self._maybe_auto_fetch_top50(
+                    issuer_ticker="",
+                    requested_period=None,
+                    cutoff_iso=cutoff_iso,
+                    selected_source_id=selected_source_id,
+                )
             if pinned_ver is None:
                 return {
                     "status": "ABSTAIN",
@@ -1418,6 +1574,15 @@ class VietnamVasProvider:
         issuer = issuers[0]
         req_scope = _extract_vn_requested_scope(question)
         req_period = _extract_vn_requested_period(question)
+
+        # On-demand HOSE PDF fetch for Top-50 issuers when auto_fetch_top50=True and not yet cached
+        if self.auto_fetch_top50 and pinned_ver is None:
+            for iss in issuers[:4]:
+                self._maybe_auto_fetch_top50(
+                    issuer_ticker=iss.ticker,
+                    requested_period=req_period,
+                    cutoff_iso=cutoff_iso,
+                )
 
         # Guard #0: Investment/stock-buying advice -> UNSUPPORTED + verified decision-support facts!
         if _VN_ADVISORY_RE.search(question):

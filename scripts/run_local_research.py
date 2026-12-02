@@ -149,6 +149,9 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if self.path == "/api/vn/sources":
             self._handle_vn_sources()
             return
+        if self.path == "/api/vn/top50":
+            self._handle_vn_top50()
+            return
         if self.path.startswith("/api/vn/pdf/"):
             self._handle_vn_pdf()
             return
@@ -456,6 +459,9 @@ class ResearchHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/vn/upload":
             self._handle_vn_upload()
+            return
+        if self.path == "/api/vn/fetch":
+            self._handle_vn_fetch()
             return
         if self.path == "/api/vn/compare-versions":
             self._handle_vn_compare_versions()
@@ -1274,6 +1280,41 @@ class ResearchHandler(BaseHTTPRequestHandler):
             })
         self._send_json({"enabled": True, "sources": items})
 
+    def _handle_vn_top50(self) -> None:
+        vn_prov = self.server.vn_provider
+        if vn_prov is None:
+            self._send_json({"enabled": False, "companies": []})
+            return
+        self._send_json({"enabled": True, "companies": vn_prov.list_top50_catalog()})
+
+    def _handle_vn_fetch(self) -> None:
+        vn_prov = self.server.vn_provider
+        if vn_prov is None:
+            self._error(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        target = str(data.get("source_id") or data.get("ticker") or "").strip()
+        if not target:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide 'ticker' or 'source_id' from the Top-50 Vietnam catalog.")
+            return
+        fy_raw = data.get("fiscal_year")
+        fy = int(fy_raw) if fy_raw not in (None, "") else None
+        try:
+            ev, ver, _ = vn_prov.fetch_top50_filing(target, fiscal_year=fy)
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, f"Could not fetch official HOSE filing: {exc}")
+            return
+        self._send_json(
+            {
+                "event": ev.to_dict(),
+                "version": ver.to_dict(),
+                "local_pdf_url": f"/api/vn/pdf/{ver.source_id}.pdf",
+            },
+            status=HTTPStatus.OK,
+        )
+
     def _handle_vn_pdf(self) -> None:
         vn_prov = self.server.vn_provider
         if vn_prov is None:
@@ -1635,7 +1676,7 @@ def main() -> None:
     from src.runtime.vietnam_provider import VietnamVasProvider
 
     vn_intent_llm = None if args.no_llm_nlu else build_env_intent_llm(offline=False)
-    vn_provider = VietnamVasProvider(intent_fallback_llm=vn_intent_llm)
+    vn_provider = VietnamVasProvider(intent_fallback_llm=vn_intent_llm, auto_fetch_top50=True)
     live_sec_service = None
     if args.live_sec:
         from configs.settings import settings

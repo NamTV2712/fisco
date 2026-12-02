@@ -201,9 +201,12 @@ def sha256_hex_file(path: Path) -> str:
 
 def _default_vn_regime(issuer: str, period_end: str) -> str:
     ticker = issuer.strip().upper()
-    if ticker in {"VCB", "TCB", "MBB", "BID", "CTG", "ACB", "VPB", "STB", "HDB", "TPB"}:
+    if ticker in {
+        "VCB", "TCB", "MBB", "BID", "CTG", "ACB", "VPB", "STB", "HDB", "TPB",
+        "VIB", "SHB", "SSB", "LPB", "EIB", "OCB", "MSB",
+    }:
         return "VAS-TT49"
-    if ticker in {"SSI", "VCI", "VND", "HCM", "SHS", "MBS", "FTS", "BSI"}:
+    if ticker in {"SSI", "VCI", "VND", "HCM", "SHS", "MBS", "FTS", "BSI", "VIX"}:
         return "VAS-TT210-TT334"
     try:
         yr = int(period_end[:4])
@@ -545,6 +548,17 @@ class VnPilotCache:
         self._versions[ver.version_id] = ver
         self._save_registry()
         return ev, ver, target
+
+    def register_official_version(
+        self,
+        event: VnDisclosureEvent,
+        version: VnDocumentVersion,
+    ) -> None:
+        """Persist a verified official filing event + version (e.g. on-demand HOSE PDF) atomically."""
+        with self._lock_guard:
+            self._events[event.event_id] = event
+            self._versions[version.version_id] = version
+            self._save_registry()
 
     def extraction_lock(self, cache_key: str) -> threading.Lock:
         """Return a per-document lock so concurrent requests share a single extraction pass."""

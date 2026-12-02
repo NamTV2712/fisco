@@ -1,0 +1,2317 @@
+{
+  "schema": "fisco-vn-top50-catalog-v1",
+  "description": "Top 50 famous Vietnam listed companies (VN30 + 20 HOSE leaders) with direct official HOSE audited consolidated PDF URLs for on-demand SHA-256 caching.",
+  "index_source": "Official HOSE staticfile.hsx.vn filings indexed via F-Fin (CC BY 4.0)",
+  "company_count": 50,
+  "companies": [
+    {
+      "rank": 1,
+      "ticker": "ACB",
+      "name": "Ngân hàng Thương mại Cổ phần Á Châu",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "acb",
+        "ngan hang a chau"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-02-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2440687/20260227%20-%20ACB%20-%20BCTC%20HOP%20NHAT%20NAM%202025%20VN.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-06",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1130/20250306_20250305%20-%20ACB%20-%20BCTC%20HOP%20NHAT%202024%20VN%20SIGNED.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-07",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1130/20240307_20240307%20-%20ACB%20-%20BCTC%20HN%20KT%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 2,
+      "ticker": "BCM",
+      "name": "Tập đoàn Đầu tư và Phát triển Công nghiệp Becamex - CTCP",
+      "industry_vi": "Bất động sản",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "bcm",
+        "becamex"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2449327/20260331%20-%20BCM%20-%20BAO%20CAO%20TAI%20CHINH%20HOP%20NHAT%20KIEM%20TOAN%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/858/20250401_20250331%20-%20BCM%20-%20BAO%20CAO%20TAI%20CHINH%20KIEM%20TOAN%20HOP%20NHAT%202024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/858/20240401_20240401%20-%20BCM%20-%20CBTT%20BCTC%20HOP%20NHAT%20KIEM%20TOAN%20NAM%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 3,
+      "ticker": "BID",
+      "name": "Ngân hàng Thương mại Cổ phần Đầu tư và Phát triển Việt Nam",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "bid",
+        "bidv",
+        "dau tu va phat trien viet nam"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-30",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2448735/20260330%20-%20BID%20-%20CBTT%20BCTC%20HN%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/559/20250331_20250328%20-%20BID%20-%20CBTT%20BCTC%20HN%202024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/559/20240401_20240401%20-%20BID%20-%20CBTT%20BCTC%20HN%20kiem%20toan%20nam%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 4,
+      "ticker": "BVH",
+      "name": "Tập đoàn Bảo Việt",
+      "industry_vi": "Bảo hiểm",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "insurance",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "bvh",
+        "bao viet",
+        "tap doan bao viet"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2448850/20260331%20-%20BVH%20-%20BCTC%20hop%20nhat%20nam%202025%20sau%20kiem%20toan%20TV%20signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/226/20250331_20250331%20-%20BVH%20-%20Bao%20cao%20tai%20chinh%20HN%20nam%202024%20V%20signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-29",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/226/20240329_20240329%20-%20BVH%20-%20BCTCHN%20nam%202023%20sau%20kiem%20toan%20sign.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 5,
+      "ticker": "CTG",
+      "name": "Ngân hàng Thương mại Cổ phần Công thương Việt Nam",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "ctg",
+        "vietinbank",
+        "cong thuong viet nam"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2448737/20260331%20-%20CTG%20-%20BCTC%20hop%20nhat%20kiem%20toan%20nam%202025%20va%20giai%20trinh%20bien%20dong%20loi%20nhuan_signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-05",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/192/20250305_20250305%20-%20CTG%20-%20BCTC%20hop%20nhat%20kiem%20toan%20nam%202024_signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/192/20240401_20240329%20-%20CTG%20-%20BCTC%20hop%20nhat%20kiem%20toan%20nam%202023%20va%20giai%20trinh%20bien%20dong%20loi%20nhuan_signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 6,
+      "ticker": "FPT",
+      "name": "Công ty Cổ phần FPT",
+      "industry_vi": "Công nghệ Thông tin",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "fpt",
+        "tap doan fpt",
+        "fpt corp",
+        "fpt corporation"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-19",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2445581/20260319%20-%20FPT%20-%20BCTC%20hop%20nhat%20nam%202025%20da%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-14",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/13/20250314_20250314%20-%20FPT%20-%20BCTC%20hop%20nhat%20da%20kiem%20toan%20nam%202024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-13",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/13/20240313_20240312%20-%20FPT%20-%20BCTC%20hop%20nhat%20da%20kiem%20toan%20nam%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 7,
+      "ticker": "GAS",
+      "name": "Tổng Công ty Khí Việt Nam - Công ty Cổ phần",
+      "industry_vi": "Điện, Khí & Tiện ích",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "gas",
+        "pv gas",
+        "khi viet nam"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-04",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2442071/20260304%20-%20GAS%20-%20CBTT%20Bao%20cao%20tai%20chinh%20kiem%20toan%20hop%20nhat%202025%20-%20daki.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-03",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/342/20250303_20250228%20-%20GAS%20-%20CBTT%20BCTC%20kiem%20toan%20HN%20-%20VN.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-08",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/342/20240308_20240308%20-%20GAS%20-%20%20CBTT%20BCTC%20HN%202023%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 8,
+      "ticker": "GVR",
+      "name": "Tập đoàn Công nghiệp Cao su Việt Nam - Công ty Cổ phần",
+      "industry_vi": "Hóa chất & Cao su",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "gvr",
+        "cao su viet nam"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-30",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2448347/20260330%20-%20GVR%20-%20CBTT%20Bao%20cao%20tai%20chinh%20hop%20nhat%20nam%202025%20kem%20Giai%20trinh%20%28tieng%20Viet%20%2B%20Anh%29.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/845/20250401_20250331%20-%20GVR%20-%20Bao%20cao%20tai%20chinh%20hop%20nhat%20kiem%20toan%20nam%202024%2Bgiai%20trinh.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/845/20240401_20240330%20-%20GVR%20-%20BCTC%20hop%20nhat%20kiem%20toan%20nam%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 9,
+      "ticker": "HDB",
+      "name": "Ngân hàng Thương mại Cổ phần Phát Triển Thành phố Hồ Chí Minh",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "hdb",
+        "hdbank",
+        "phat trien tp hcm"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2448941/20260331%20-%20HDB%20-%20BCTC%20kiem%20toan%20hop%20nhat%20nam%202025%20%2B%20giai%20trinh.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/706/20250401_20250331%20-%20HDB%20-%20BCTC%20kiem%20toan%20hop%20nhat%20nam%202024%2BGiai%20trinh.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/706/20240401_20240330%20-%20HDB%20-%20BCTC%20hop%20nhat%20kiem%20toan%20nam%202023%2BGiai%20trinh.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 10,
+      "ticker": "HPG",
+      "name": "Công ty Cổ phần Tập đoàn Hòa Phát",
+      "industry_vi": "Thép & Tài nguyên Cơ bản",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "hpg",
+        "hoa phat",
+        "tap doan hoa phat"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2448086/20260327%20-%20HPG%20-%20BCTC%20hop%20nhat%20nam%202025%20sau%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-04-23",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/313/20250423_20250328%20-%20HPG%20-%20BCTC%20hop%20nhat%20sau%20kiem%20toan%20nam%202024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-25",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/313/20240325_20240325%20-%20HPG%20-%20BCTC%20hop%20nhat%20nam%202023%20da%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 11,
+      "ticker": "MBB",
+      "name": "Ngân hàng Thương mại Cổ phần Quân đội",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "mbb",
+        "mbbank",
+        "ngan hang quan doi"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-10",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2443245/20260310%20-%20MBB%20-%20BCTC%20kiem%20toan%20hop%20nhat%20nam%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/300/20250331_20250330%20-%20MBB%20-%20CBTT%20Bao%20cao%20tai%20chinh%20hop%20nhat%20kiem%20toan%20nam%202024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-25",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/300/20240325_20240325%20-%20MBB%20-%20CBTT%20Bao%20cao%20tai%20chinh%20hop%20nhat%20kiem%20toan%202023_signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 12,
+      "ticker": "MSN",
+      "name": "Công ty Cổ phần Tập đoàn Masan",
+      "industry_vi": "Thực phẩm & Đồ uống",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "msn",
+        "masan",
+        "tap doan masan"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-13",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2444238/20260313%20-%20MSN%20-%20Bao%20cao%20tai%20chinh%20hop%20nhat%20kiem%20toan%202025%20-%20signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-03",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/291/20250303_20250303%20-%20MSN%20-%20Bao%20cao%20tai%20chinh%20hop%20nhat%20kiem%20toan%202024%20-%20signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-08",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/291/20240308_20240308%20-%20MSN%20-%20Bao%20cao%20tai%20chinh%20hop%20nhat%20nam%202023%20-%20VN%20-%20signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 13,
+      "ticker": "MWG",
+      "name": "Công ty Cổ phần Đầu tư Thế Giới Di Động",
+      "industry_vi": "Bán lẻ",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "mwg",
+        "the gioi di dong",
+        "mobile world"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-23",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2446045/20260323%20-%20MWG%20-%20BCTC%20Hop%20Nhat%20Kiem%20Toan%20Nam%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-25",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/566/20250325_20250324%20-%20MWG%20-%20BCTC%20Hop%20Nhat%20Kiem%20Toan%20Nam%202024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-20",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/566/20240320_20240320%20-%20MWG%20-%20BCTC%20Hop%20Nhat%20Kiem%20Toan%20Nam%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 14,
+      "ticker": "PLX",
+      "name": "Tập đoàn Xăng dầu Việt Nam",
+      "industry_vi": "Dầu khí & Xăng dầu",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "plx",
+        "petrolimex",
+        "xang dau viet nam"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2449348/20260331%20-%20PLX%20-%20Bao%20cao%20tai%20chinh%20hop%20nhat%20nam%202025%20sau%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/656/20250401_20250331%20-%20PLX%20-%20Bao%20cao%20tai%20chinh%20hop%20nhat%20nam%202024%20sau%20kiem%20toan%20VN.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/656/20240401_20240401%20-%20PLX%20-%20BCTC%20Hop%20nhat%202023%20sau%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 15,
+      "ticker": "POW",
+      "name": "Tổng Công ty Điện lực Dầu khí Việt Nam - CTCP",
+      "industry_vi": "Điện, Khí & Tiện ích",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "pow",
+        "pv power",
+        "dien luc dau khi"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-20",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2445674/20260320%20-%20POW%20-%20Bao%20cao%20tai%20chinh%20hop%20nhat%20nam%202025%20sau%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/762/20250401_20250331%20-%20POW%20-%20BCTC%20hop%20nhat%20nam%202024%20sau%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-29",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/762/20240329_20240329%20-%20POW%20-%20BCTC%20Hop%20nhat%20nam%202023%20sau%20KT.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 16,
+      "ticker": "SAB",
+      "name": "Tổng Công ty Cổ phần Bia - Rượu - Nước Giải khát Sài Gòn",
+      "industry_vi": "Thực phẩm & Đồ uống",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "sab",
+        "sabeco",
+        "bia ruou nuoc giai khat sai gon"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-26",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2447144/20260326%20-%20SAB%20-%20BAO%20CAO%20TAI%20CHINH%20HOP%20NHAT%20KIEM%20TOAN%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/633/20250327_20250327%20-%20SAB%20-%20BAO%20CAO%20TAI%20CHINH%20HOP%20NHAT%20KIEM%20TOAN%202024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-29",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/633/20240329_20230328%20-%20SAB%20-%20BCTC%20HOP%20NHAT%20KIEM%20TOAN%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 17,
+      "ticker": "SHB",
+      "name": "Ngân hàng Thương mại Cổ phần Sài Gòn – Hà Nội",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "shb",
+        "sai gon ha noi"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2449029/20260331%20-%20SHB%20-%20Bao%20cao%20tai%20chinh%20nam%202025%20Hop%20nhat.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1315/20250401_20250331%20-%20SHB%20-%20Bao%20cao%20tai%20chinh%20kiem%20toan%20nam%202024%20Hop%20nhat%20Tieng%20Viet.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1315/20240401_20240329%20-%20SHB%20-%20BCTC%20HOP%20NHAT%20NAM%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 18,
+      "ticker": "SSB",
+      "name": "Ngân hàng Thương mại Cổ phần Đông Nam Á",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "ssb",
+        "seabank",
+        "dong nam a"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-12",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2443838/20260312%20-%20SSB%20-%20BCTC%20hop%20nhat%20kiem%20toan%20nam%202025%20kem%20Giai%20trinh%20bien%20dong%20LNST_signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-20",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1157/20250320_20250319%20-%20SSB%20-%20BCTC%20hop%20nhat%20kiem%20toan%20nam%202024%20kem%20Giai%20trinh%20bien%20dong%20LNST_signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-18",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1157/20240318_20240315%20-%20SSB%20-%20BCTC%20Hop%20nhat%20kiem%20toan%20nam%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 19,
+      "ticker": "SSI",
+      "name": "Công ty Cổ phần Chứng khoán SSI",
+      "industry_vi": "Chứng khoán & Dịch vụ Tài chính",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "securities",
+      "regime_2024": "VAS-TT210-TT334",
+      "aliases": [
+        "ssi",
+        "chung khoan ssi",
+        "ssi securities"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2447708/20260327%20-%20SSI%20-%20Bao%20cao%20tai%20chinh%20hop%20nhat%20nam%202025%20da%20kiem%20toan_signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-21",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/102/20250321_20250320%20-%20SSI%20-%20Bao%20cao%20tai%20chinh%20hop%20nhat%20kiem%20toan%20nam%202024_signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-26",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/102/20240326_20240326%20-%20SSI%20-%20BCTC%20hop%20nhat%20kiem%20toan%20nam%202023%20-%20Signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 20,
+      "ticker": "STB",
+      "name": "Ngân hàng Thương mại Cổ phần Sài Gòn Tài Lộc",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "stb",
+        "sacombank",
+        "sai gon thuong tin"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2447605/20260327%20-%20STB%20-%20BCTC%20Hop%20nhat%20nam%202025%20%28da%20kiem%20toan%29.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/118/20250401_20250331%20-%20STB%20-%20BCTC%20Hop%20nhat%20nam%202024_da%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/118/20240401_20240329%20-%20STB%20-%20BCTC%20hop%20nhat%20nam%202023%20da%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 21,
+      "ticker": "TCB",
+      "name": "Ngân hàng Thương mại Cổ phần Kỹ thương Việt Nam",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "tcb",
+        "techcombank",
+        "ky thuong viet nam"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-17",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2444834/20260317%20-%20TCB%20-%20Techcombank-VAS-bao%20cao%20tai%20chinh%20hop%20nhat-YE25.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-17",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/721/20250317_20250315%20-%20TCB%20-%20Techcombank-VAS-bao%20cao%20tai%20chinh%20hop%20nhat-YE24.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-28",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/721/20240328_20240328%20-%20TCB%20-%20Bao%20cao%20tai%20chinh%20hop%20nhat%20kiem%20toan%20nam%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 22,
+      "ticker": "TPB",
+      "name": "Ngân hàng Thương mại Cổ phần Tiên Phong",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "tpb",
+        "tpbank",
+        "tien phong"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2448786/20260331%20-%20TPB%20-%20BCTC%20hop%20nhat%202025%20da%20kiem%20toan%20kem%20giai%20trinh%20chenh%20lech%20LNST_signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/710/20250331_20250328%20-%20TPB%20-%20BCKT%20hop%20nhat%202024%20kem%20giai%20trinh%20chenh%20lech%20LNST_signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-29",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/710/20240329_20240329%20-%20TPB%20-%20BCTC%20kiem%20toan%20nam%202023%20kem%20giai%20trinh%20chenh%20lech%20LNST.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 23,
+      "ticker": "VCB",
+      "name": "Ngân hàng Thương mại Cổ phần Ngoại thương Việt Nam",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "vcb",
+        "vietcombank",
+        "ngoai thuong viet nam"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2447709/20260327%20-%20VCB%20-%20BCTC%20hop%20nhat%20kiem%20toan%20nam%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/188/20250331_20250328%20-%20VCB%20-%20CBTT%20link%20%26%20BCTC%20hop%20nhat%20nam%202024%20da%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/188/20240401_20240329%20-%20VCB%20-%20BCTC%20Hop%20nhat%20kiem%20toan%20nam%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 24,
+      "ticker": "VHM",
+      "name": "Công ty Cổ phần Vinhomes",
+      "industry_vi": "Bất động sản",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "vhm",
+        "vinhomes"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-23",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2446278/20260323%20-%20VHM%20-%20BCTC%20HN%20Kiem%20toan%20nam%202025%20%2B%20Giai%20trinh%20%28Viet%2BAnh%29.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/719/20250327_20250327%20-%20VHM%20-%20BCTC%20hop%20nhat%20nam%202024%20signed%20%28Viet%2BAnh%29.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-14",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/719/20240314_20240313%20-%20VHM%20-%20BCTC%20Hop%20nhat%20kiem%20toan%20nam%202023%20kem%20giai%20trinh%20%28tieng%20Viet%29.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 25,
+      "ticker": "VIB",
+      "name": "Ngân hàng Thương mại Cổ phần Quốc tế Việt Nam",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "vib",
+        "ngan hang quoc te"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-02",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2441109/20260302%20-%20VIB%20-%20BCTC%20hop%20nhat%20kiem%20toan%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-02-25",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1057/20250225_20250225%20-%20VIB%20-%20BCTC%20hop%20nhat%20kiem%20toan%202024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-02-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1057/20240227_20240227%20-%20VIB%20-%20BCTC%20HN%20kiem%20toan%20nam%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 26,
+      "ticker": "VIC",
+      "name": "Tập đoàn Vingroup - Công ty CP",
+      "industry_vi": "Bất động sản",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "vic",
+        "vingroup",
+        "tap doan vingroup"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-25",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2446953/20260325%20-%20VIC%20-%20BCTC%20hop%20nhat%20kiem%20toan%20-%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/100/20250331_20250330%20-%20VIC%20-%20BCTC%20hop%20nhat%20kiem%20toan%20TV-2024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/100/20240401_20240329%20%E2%80%93%20VIC%20-%20BCTC%20hop%20nhat%20kiem%20toan%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 27,
+      "ticker": "VJC",
+      "name": "Công ty Cổ phần Hàng không Vietjet",
+      "industry_vi": "Hàng không & Du lịch",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "vjc",
+        "vietjet",
+        "hang khong vietjet"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-30",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2448102/20260330%20-%20VJC%20-%20BCTC%20Hop%20nhat%202025%20VN%20seal.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-05-10",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2373831/20250510%20-%20VJC%20-%20BCTC%20Hop%20nhat%20kiem%20toan%20nam%202024.signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/648/20240401_20240401%20-%20VJC%20-%20BCTC%20kiem%20toan%20Hop%20nhat%20nam%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 28,
+      "ticker": "VNM",
+      "name": "Công ty Cổ phần Sữa Việt Nam",
+      "industry_vi": "Thực phẩm & Đồ uống",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "vnm",
+        "vinamilk",
+        "sua viet nam"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-02-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2440890/20260227%20-%20VNM%20-%20BCTC%20HOP%20NHAT%202025%20-%20DA%20KIEM%20TOAN.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-02-28",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/128/20250228_20250228%20-%20VNM%20-%20BCTC%20KIEM%20TOAN%202024%20-%20HOP%20NHAT%20VN.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": null,
+          "pdf_url": "https://data.thebulltrust.com/vn30_bctc_pdfs/VNM_BCTC_2023.pdf",
+          "source_host": "Local",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 29,
+      "ticker": "VPB",
+      "name": "Ngân hàng Thương mại Cổ phần Việt Nam Thịnh Vượng",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "vpb",
+        "vpbank",
+        "viet nam thinh vuong"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-10",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2443296/20260310%20-%20VPB%20-%20BCTC%20kiem%20toan%20hop%20nhat%20nam%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-10",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/676/20250310_20250310%20-%20VPB%20-%20BCTC%20kiem%20toan%20hop%20nhat%20nam%202024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/676/20240401_20240401%20-%20VPB%20-%20BCTC%20hop%20nhat%20kiem%20toan%20nam%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 30,
+      "ticker": "VRE",
+      "name": "Công ty Cổ phần Vincom Retail",
+      "industry_vi": "Bất động sản",
+      "venue": "HOSE",
+      "basket": "VN30",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "vre",
+        "vincom retail"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-16",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2444562/20260316%20-%20VRE%20-%20Bao%20cao%20tai%20chinh%20hop%20nhat%20kiem%20toan%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/683/20250331_20250329%20-%20VRE%20-%20Bao%20cao%20tai%20chinh%20hop%20nhat%20kiem%20toan%202024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/683/20240327_20240326%20-%20VRE%20-%20BCTC%20hn%20kiem%20toan%202023-giai%20trinh%20kqkd.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 31,
+      "ticker": "LPB",
+      "name": "Ngân hàng Thương mại Cổ phần Lộc Phát Việt Nam",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "lpb",
+        "lpbank",
+        "loc phat viet nam"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-30",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2448552/20260330%20-%20LPB%20-%20BCTC%20kiem%20toan%20nam%202025CA.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-28",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1029/20250328_20250328%20-%20LPB%20-%20VI_BaoCaoTaiChinh_KiemToan_2024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1029/20240327_20240327%20-%20LPB%20-%20BCTC%20kiem%20toan%20nam%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 32,
+      "ticker": "EIB",
+      "name": "Ngân hàng Thương mại Cổ phần Xuất nhập khẩu Việt Nam",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "eib",
+        "eximbank",
+        "xuat nhap khau viet nam"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-30",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2448361/20260330%20-%20EIB%20-%20BCTC%20hop%20nhat%20nam%202025%20da%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/189/20250331_20250328%20-%20EIB%20-%20BCTC%20hop%20nhat%20nam%202024%20da%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-28",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/189/20240328_20240328%20-%20EIB%20-%20BCTC%20hop%20nhat%20nam%202023%20da%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 33,
+      "ticker": "OCB",
+      "name": "Ngân hàng Thương mại Cổ phần Phương Đông",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "ocb",
+        "phuong dong"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-20",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1118/20250320_20250320%20-%20OCB%20-%20BCTC%20SAU%20KIEM%20TOAN%20N2024%20HOP%20NHAT.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-26",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1118/20240326_20240325%20-%20OCB%20-%20BCTC%20HOP%20NHAT%20KIEM%20TOAN%20NAM%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 34,
+      "ticker": "MSB",
+      "name": "Ngân hàng Thương mại Cổ phần Hàng Hải Việt Nam",
+      "industry_vi": "Ngân hàng",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "banking",
+      "regime_2024": "VAS-TT49",
+      "aliases": [
+        "msb",
+        "hang hai viet nam"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-30",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2448779/20260330%20-%20MSB%20-%20BCTC%20hop%20nhat%20kiem%20toan%20nam%202025%20signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-04-02",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1117/20250402_20250331%20-%20MSB%20-%20CBTT%20Bao%20cao%20tai%20chinh%20HN%20kiem%20toan%20nam%202024%20signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1117/20240401_20240329%20-%20MSB%20-%20CBTT%20Bao%20cao%20tai%20chinh%20kiem%20toan%20Hop%20nhat%20nam%202023%20signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 35,
+      "ticker": "VCI",
+      "name": "Công ty Cổ phần Chứng khoán Vietcap",
+      "industry_vi": "Chứng khoán & Dịch vụ Tài chính",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "securities",
+      "regime_2024": "VAS-TT210-TT334",
+      "aliases": [
+        "vci",
+        "vietcap",
+        "chung khoan vietcap"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-02-13",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2439372/20260213%20-%20VCI%20-%20BCTC%202025%20-%20CBTT.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/671/20250327_20250327%20-%20VCI%20-%20BCTC%20NAM%202024%20-%20Full.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-26",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/671/20240326_20240326%20-%20VCI%20-%20BCTC%20KIEM%20TOAN%20NAM%202023%20VA%20GIAI%20TRINH.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 36,
+      "ticker": "HCM",
+      "name": "Công ty Cổ phần Chứng khoán Thành phố Hồ Chí Minh",
+      "industry_vi": "Chứng khoán & Dịch vụ Tài chính",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "securities",
+      "regime_2024": "VAS-TT210-TT334",
+      "aliases": [
+        "hcm",
+        "hsc",
+        "chung khoan tp hcm"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2447446/20260327%20-%20HCM%20-%20Bao%20cao%20tai%20chinh%20kiem%20toan%20nam%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-26",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/168/20250326_20250326%20-%20HCM%20-%20Bao%20cao%20tai%20chinh%20kiem%20toan%20nam%202024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-26",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/168/20240326_20240326%20-%20HCM%20-%20BCTC%20kiem%20toan%20nam%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 37,
+      "ticker": "VND",
+      "name": "Công ty Cổ phần Chứng khoán VNDIRECT",
+      "industry_vi": "Chứng khoán & Dịch vụ Tài chính",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "securities",
+      "regime_2024": "VAS-TT210-TT334",
+      "aliases": [
+        "vnd",
+        "vndirect",
+        "chung khoan vndirect"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-30",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2448709/20260330%20-%20VND%20-%20CBTT%20BCTC%20nam%202025%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/674/20250401_20250331%20-%20VND%20-%20CBTT%20Bao%20cao%20tai%20chinh%20nam%202024%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/674/20240401_20240401%20-%20VND%20-%20CBTT%20Bao%20cao%20tai%20chinh%20va%20Bao%20cao%20ty%20le%20ATTC%20nam%202023%20da%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 38,
+      "ticker": "VIX",
+      "name": "Công ty Cổ phần Chứng khoán VIX",
+      "industry_vi": "Chứng khoán & Dịch vụ Tài chính",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "securities",
+      "regime_2024": "VAS-TT210-TT334",
+      "aliases": [
+        "vix",
+        "chung khoan vix"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-23",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2446584/20260323%20-%20VIX-%20%20Baocaotaichinh-%20Nam%202025%20kiem%20toan%20%28kem%20CV%20giai%20trinh%29.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-24",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1134/20250324_20250321%20-%20VIX%20-%20Bao%20cao%20tai%20chinh%20nam%202024%28signed%29.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-11",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/1134/20240311_20240311%20-%20VIX%20-%20BAO%20CAO%20TAI%20CHINH%20NAM%202023_DA%20KIEM%20TOAN%20%2B%20Giai%20trinh.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 39,
+      "ticker": "PNJ",
+      "name": "Công ty Cổ phần Vàng bạc Đá quý Phú Nhuận",
+      "industry_vi": "Vàng bạc, Trang sức & Hàng cá nhân",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "pnj",
+        "phu nhuan",
+        "vang bac da quy phu nhuan"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-28",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/164/20250328_20250328%20-%20PNJ%20-%20BCTC%20nam%202024%20da%20duoc%20kiem%20toan%20boi%20PwC%20%28Hop%20nhat%29_Signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/164/20240327_20240326%20-%20PNJ%20-%20BCTC%20nam%202023%20da%20duoc%20kiem%20toan%20%28Hop%20nhat%29%20%28File%20nhe%29_Signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 40,
+      "ticker": "DGW",
+      "name": "Công ty Cổ phần Thế Giới Số",
+      "industry_vi": "Bán lẻ",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "dgw",
+        "digiworld",
+        "the gioi so"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-24",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2446465/20260324%20-%20DGW%20-%20BCTC%20Hop%20nhat%202025_Kiem%20toan_%28signed%29.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/596/20250331_20250328%20-%20DGW%20-%20Bao%20cao%20tai%20chinh%20hop%20nhat%202024%20sau%20kiem%20toan%20vi.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": null,
+          "pdf_url": "https://data.thebulltrust.com/vn30_bctc_pdfs/DGW_BCTC_2023.pdf",
+          "source_host": "Local",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 41,
+      "ticker": "FRT",
+      "name": "Công ty Cổ phần Bán lẻ Kỹ thuật số FPT",
+      "industry_vi": "Bán lẻ",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "frt",
+        "fpt retail",
+        "ban le ky thuat so fpt",
+        "long chau"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-26",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2447090/20260326%20-%20FRT%20-%20BCTC%20Hop%20nhat%20da%20kiem%20toan%20nam%202025%20signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-07",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/714/20250307_20250307%20-%20FRT%20-%20BCTC%20kiem%20toan%20hop%20nhat%20nam%202024%20signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-07",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/714/20240307_20240307%20-%20FRT%20-%20%20Bao%20cao%20tai%20chinh%20Hop%20nhat%20kiem%20toan%20nam%202023%20signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 42,
+      "ticker": "DGC",
+      "name": "Công ty Cổ phần Tập đoàn Hóa chất Đức Giang",
+      "industry_vi": "Hóa chất & Cao su",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "dgc",
+        "duc giang",
+        "hoa chat duc giang"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-06-20",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2472609/20260620%20-%20DGC%20-%20BCTC%20hop%20nhat%20kiem%20toan%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-03",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/849/20250303_20250228%20-%20DGC%20-%20BCTC%20Hop%20nhat%20kiem%20toan%202024_Consolidated%20FS%2031.12.2024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/849/20240301_20240301%20-%20DGC%20-%20BCTC%20Kiem%20toan%20hop%20nhat%20nam%202023.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 43,
+      "ticker": "DPM",
+      "name": "Tổng Công ty Phân bón và Hóa chất Dầu khí - Công ty Cổ phần",
+      "industry_vi": "Hóa chất & Cao su",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "dpm",
+        "dam phu my",
+        "phan bon va hoa chat dau khi"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-25",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2447083/20260325%20-%20DPM%20-%20BAO%20CAO%20TAI%20CHINH%20HOP%20NHAT%20-%20DA%20KIEM%20TOAN-VN.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-28",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/103/20250328_20250328%20-%20DPM%20-%2025%20-%20623%20-%20PBHC-TCKT%20cong%20bo%20Bao%20cao%20tai%20chinh%20hop%20nhat%20nam%202024%20sau%20kiem%20toan%20%28tieng%20Viet%20va%20tieng%20Anh%29.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-18",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/103/20240318_20240318%20-%20DPM%20-%20BCTC%20CTY%20HOP%20NHAT%20NAM%202023%20SAU%20KT.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 44,
+      "ticker": "DCM",
+      "name": "Công ty Cổ phần - Tổng Công ty Phân bón Dầu Khí Cà Mau",
+      "industry_vi": "Hóa chất & Cao su",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "dcm",
+        "dam ca mau",
+        "phan bon dau khi ca mau"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-03",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/585/20250303_20250228%20-%20DCM%20-%20CBTT%20Bao%20cao%20tai%20chinh%20hop%20nhat%202024%20da%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-02-29",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/585/20240229_20240229%20-%20DCM%20-%20CBTT_BCTC%20hop%20nhat%20nam%202023%20da%20kiem%20toan.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 45,
+      "ticker": "GMD",
+      "name": "Công ty Cổ phần Tập đoàn Gemadept",
+      "industry_vi": "Công nghiệp & Logistics",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "gmd",
+        "gemadept"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-30",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2448548/20260330%20-%20GMD%20-%20BCTC%20Hop%20nhat%20Kiem%20toan%20nam%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/65/20250401_20250331%20-%20GMD%20-%20BCTC%20Hop%20nhat%20Kiem%20toan%20nam%202024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/65/20240401_20240330%20-%20GMD%20-%20BCTC%20Hop%20nhat%20Kiem%20toan%202023%20va%20GT.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 46,
+      "ticker": "REE",
+      "name": "Công ty Cổ phần Cơ điện Lạnh",
+      "industry_vi": "Điện, Khí & Tiện ích",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "ree",
+        "co dien lanh"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-12",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2443837/20260312%20-%20REE%20-%20BCTC%20hop%20nhat%20kiem%20toan%20nam%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-11",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/33/20250311_20250311%20-%20REE%20-%20BCTC%20hop%20nhat%20KT%20nam%202024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-11",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/33/20240311_20240311-%20REE%20-%20BCTC%20HN%20KT%202023%20%28kem%20GT%29.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 47,
+      "ticker": "KBC",
+      "name": "Tổng Công ty Phát triển Đô thị Kinh Bắc - CTCP",
+      "industry_vi": "Bất động sản",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "kbc",
+        "kinh bac",
+        "do thi kinh bac"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-17",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2444804/20260317%20-%20KBC%20-%20Bao%20cao%20tai%20chinh%20kiem%20toan%202025%20-%20Hop%20nhat.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/202/20250401_20250331%20-%20KBC%20-%20CBTT%20Bao%20cao%20tai%20chinh%20hop%20nhat%20kiem%20toan%20nam%202024.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/202/20240401_20240330%20-%20KBC%20-%20BCTC%20hop%20nhat%20kiem%20toan%20nam%202023%2BGiai%20trinh.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 48,
+      "ticker": "NLG",
+      "name": "Công ty Cổ phần Đầu tư Nam Long",
+      "industry_vi": "Bất động sản",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "nlg",
+        "nam long"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-18",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2445132/20260318%20-%20NLG%20-%20CBTT%20Bao%20cao%20tai%20chinh%20nam%202025%20da%20kiem%20toan%20-%20Hop%20nhat.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-17",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/336/20250317_20250317%20-%20NLG%20-%20CBTT%20Bao%20cao%20tai%20chinh%20nam%202024%20da%20kiem%20toan%20-%20Hop%20nhat%20-%20VN.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-19",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/336/20240319_20240319%20-%20NLG%20-%20BCTC%20nam%202023%20da%20kiem%20toan%20-%20Hop%20nhat.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 49,
+      "ticker": "KDH",
+      "name": "Công ty Cổ phần Đầu tư và Kinh doanh nhà Khang Điền",
+      "industry_vi": "Bất động sản",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "kdh",
+        "khang dien",
+        "nha khang dien"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-27",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2447494/20260327%20-%20KDH%20-%20BCTC%20Hop%20nhat%20kiem%20toan%20nam%202025%20%2B%20Giai%20trinh%20sign.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-03-24",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/166/20250324_20250324%20-%20KDH%20-%20BCTC%20Kiem%20toan%20Hop%20nhat%20nam%202024%20%2B%20Giai%20trinh%20sign.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-22",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/166/20240322_20240322%20-%20KDH%20-%20CBTT%20BCTC%20Hop%20nhat%20kiem%20toan%20nam%202023%20%2B%20Giai%20trinh.PDF",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    },
+    {
+      "rank": 50,
+      "ticker": "DXG",
+      "name": "Công ty Cổ phần Bluemarq Group",
+      "industry_vi": "Bất động sản",
+      "venue": "HOSE",
+      "basket": "VN100_LEADER",
+      "sector": "corporate",
+      "regime_2024": "VAS-TT200",
+      "aliases": [
+        "dxg",
+        "dat xanh",
+        "tap doan dat xanh"
+      ],
+      "filings": [
+        {
+          "fiscal_year": 2025,
+          "period_end": "2025-12-31",
+          "published_on_vn": "2026-03-31",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2449021/20260331%20-%20DXG%20-%20BCTC%20HN%20kiem%20toan%202025.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2024,
+          "period_end": "2024-12-31",
+          "published_on_vn": "2025-04-01",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/204/20250401_20250331%20-%20DXG%20-%20BCTC%20HN%20kiem%20toan%202024%20v2.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        },
+        {
+          "fiscal_year": 2023,
+          "period_end": "2023-12-31",
+          "published_on_vn": "2024-03-11",
+          "pdf_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/204/20240311_20240311-%20DXG%20-%20BCTC%20HN%20kiem%20toan%20nam%202023%20-%20signed.pdf",
+          "source_host": "HOSE",
+          "scope": "consolidated",
+          "assurance_status": "audited",
+          "document_kind": "annual_audited_financial_statements"
+        }
+      ]
+    }
+  ]
+}
