@@ -1431,6 +1431,7 @@ def extract_and_verify_pdf_tables(
                         full_pil_img=full_pil,
                         ocr_engine=ocr_engine,
                         content_sha256=pdf_sha,
+                        official_scope=ver.reporting_scope if ver.reporting_scope in {"consolidated", "parent"} else None,
                     )
                     if recs:
                         all_records.extend(recs)
@@ -1559,6 +1560,7 @@ def extract_and_verify_pdf_tables(
                     ctck_b02_pages,
                     ocr_engine=ocr_engine,
                     content_sha256=pdf_sha,
+                    official_scope=ver.reporting_scope if ver.reporting_scope in {"consolidated", "parent"} else None,
                 )
                 if sec_recs:
                     all_records.extend(sec_recs)

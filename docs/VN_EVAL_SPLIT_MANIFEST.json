@@ -1,0 +1,65 @@
+{
+  "schema": "fisco-vn-eval-split-manifest-v1",
+  "version": "1.0.0",
+  "locked_date": "2026-12-02",
+  "split_unit": "issuer_and_filing_family",
+  "policy": {
+    "no_issuer_overlap_across_splits": true,
+    "same_issuer_revisions_and_bilingual_queries_stay_in_same_split": true,
+    "gold_labels_outside_runtime": true,
+    "missing_pdf_counted_as_missing_input_never_dropped": true
+  },
+  "splits": {
+    "dev_regression": {
+      "status": "exposed_for_development_and_regression",
+      "exposure_note": "Includes all 9 issuers used during real-PDF development and tuning. TCB and VCI were originally in the synthetic fixture acceptance split but are now development-exposed on real HOSE PDFs and MUST NOT be used as unseen blind issuers.",
+      "issuers": {
+        "corporate": ["FPT", "HPG", "VNM", "MWG", "PNJ"],
+        "banking": ["VCB", "TCB"],
+        "securities": ["SSI", "VCI"]
+      },
+      "locked_case_count": 50,
+      "suite_files": [
+        "tests/fixtures/vn_real_eval_suite.json",
+        "scripts/run_vn_sec_parity_metrics.py#QUARTERLY_REAL_CASES"
+      ]
+    },
+    "validation_reserved": {
+      "status": "reserved_unseen_for_validation",
+      "purpose": "Select OCR rules, chunking strategy, abstention thresholds, and reranker promotion on unseen HOSE issuers.",
+      "issuers": {
+        "corporate": ["MSN", "GAS", "DGC"],
+        "banking": ["MBB", "BID"],
+        "securities": ["HCM"]
+      },
+      "target_case_budget": {
+        "total": 30,
+        "numeric": 12,
+        "narrative_or_comparison": 12,
+        "traps": 6
+      }
+    },
+    "sealed_test_reserved": {
+      "status": "sealed_one_shot_blind_test",
+      "purpose": "Single-shot blind evaluation after code freeze to qualify supervised enterprise pilot readiness.",
+      "issuers": {
+        "corporate": ["SAB", "REE", "FRT"],
+        "banking": ["CTG", "VPB"],
+        "securities": ["VND"]
+      },
+      "target_case_budget": {
+        "total": 30,
+        "numeric": 12,
+        "narrative_or_comparison": 12,
+        "traps": 6
+      },
+      "supervised_pilot_release_thresholds": {
+        "min_numeric_correct": "11/12",
+        "min_narrative_or_comparison_correct": "10/12",
+        "min_traps_blocked": "6/6",
+        "max_false_verified": 0,
+        "min_reopenable_rate": 1.0
+      }
+    }
+  }
+}

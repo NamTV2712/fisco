@@ -14,6 +14,7 @@ accounting-equation verification before receiving `verification_status="VERIFIED
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Sequence
 
@@ -36,30 +37,145 @@ def _fold(text: str) -> str:
     return strip_vietnamese_diacritics(normalize_ws(text)).upper()
 
 
-def _detect_scanned_unit(header_text: str) -> tuple[Decimal, str]:
+@dataclass(frozen=True)
+class StatementContextResolution:
+    """Explicitly tracked provenance for statement unit and reporting scope — NEVER silently guesses."""
+
+    unit_mult: Decimal | None
+    unit_label: str | None
+    unit_source: str | None
+    scope: str | None
+    scope_source: str | None
+    conflicts: tuple[str, ...] = ()
+
+    @property
+    def resolved(self) -> bool:
+        return (
+            not self.conflicts
+            and self.unit_mult is not None
+            and self.unit_label is not None
+            and self.scope is not None
+        )
+
+
+def _detect_scanned_unit(header_text: str) -> tuple[Decimal | None, str | None]:
+    """Detect explicit currency scale from header text; returns `(None, None)` when absent (NEVER silently assumes 1 VND)."""
     folded = _fold(header_text)
-    if re.search(r"TY\s+D.?NG|TY\s+VND|VND\s+BILLION", folded):
-        return Decimal("1000000000"), "VND"
+    if not folded:
+        return None, None
+    hits: set[Decimal] = set()
+    if re.search(r"\bTY\s+D.?NG\b|\bTY\s+VND\b|VND\s+BILLION", folded):
+        hits.add(Decimal("1000000000"))
     if re.search(r"TRI.?U\s+D.?NG|TRI.?U\s+VND|VND\s+MILLION", folded):
-        return Decimal("1000000"), "VND"
+        hits.add(Decimal("1000000"))
     if re.search(r"NGH.?N\s+D.?NG|NG.?N\s+D.?NG|VND\s+THOUSAND", folded):
-        return Decimal("1000"), "VND"
-    return Decimal("1"), "VND"
+        hits.add(Decimal("1000"))
+    if len(hits) > 1:
+        # Conflicting unit declarations in the same header!
+        return None, None
+    if len(hits) == 1:
+        return next(iter(hits)), "VND"
+    # Base 1 VND ONLY when an explicit unit token is present (e.g. "Đơn vị tính: VND", "ĐVT: đồng", "VND")
+    if re.search(r"(?:DON\s+VI(?:\s+TINH)?|DVT)\s*[:\-]?\s*(?:VND|VN.?|D.?NG|VIET\s+NAM\s+D.?NG)|\bVND\b|\bVIET\s+NAM\s+D.?NG\b", folded):
+        return Decimal("1"), "VND"
+    return None, None
 
 
-def _detect_scope(header_text: str) -> str:
+def _detect_scope(header_text: str) -> str | None:
+    """Detect explicit reporting scope from header text; returns `None` when absent or conflicting (NEVER silently assumes consolidated)."""
     folded = _fold(header_text)
-    if (
+    if not folded:
+        return None
+    has_consol = bool(
         "HOP NHAT" in folded
         or "/HN" in folded
         or "TCTD-HN" in folded
         or "CTCK/HN" in folded
         or re.search(r"H.?P\s*NH.?T", folded)
-    ):
+    )
+    has_parent = bool(
+        re.search(r"\bRIENG\b", folded)
+        or "BAO CAO TAI CHINH RIENG" in folded
+        or "CONG TY ME" in folded
+    )
+    if has_consol and has_parent:
+        return None
+    if has_consol:
         return "consolidated"
-    if "RIENG" in folded or "CONG TY ME" in folded:
+    if has_parent:
         return "parent"
-    return "consolidated"
+    return None
+
+
+def resolve_statement_context(
+    *,
+    header_text: str,
+    prior_page_unit: tuple[Decimal, str] | None = None,
+    prior_page_scope: str | None = None,
+    official_unit: tuple[Decimal, str] | None = None,
+    official_scope: str | None = None,
+) -> StatementContextResolution:
+    """Resolve unit & scope with explicit provenance across table header, prior page, and official metadata.
+
+    - Allows clean inheritance when continuation pages omit repeated headers.
+    - Detects conflicts between explicit sources (e.g. header says `triệu đồng` while official metadata says `1 VND`).
+    - Leaves unresolved (`resolved=False`) if all sources are missing or any two conflict.
+    """
+    conflicts: list[str] = []
+
+    hdr_mult, hdr_lbl = _detect_scanned_unit(header_text)
+    unit_candidates: list[tuple[str, Decimal, str]] = []
+    if hdr_mult is not None and hdr_lbl is not None:
+        unit_candidates.append(("table_header", hdr_mult, hdr_lbl))
+    if prior_page_unit is not None and prior_page_unit[0] is not None and prior_page_unit[1] is not None:
+        unit_candidates.append(("prior_page_header", prior_page_unit[0], prior_page_unit[1]))
+    if official_unit is not None and official_unit[0] is not None and official_unit[1] is not None:
+        unit_candidates.append(("official_metadata", official_unit[0], official_unit[1]))
+
+    unit_mult: Decimal | None = None
+    unit_label: str | None = None
+    unit_source: str | None = None
+    if unit_candidates:
+        distinct_units = {(m, l) for _, m, l in unit_candidates}
+        if len(distinct_units) > 1:
+            conflicts.append(
+                "unit_conflict:" + ",".join(f"{src}={m}{l}" for src, m, l in unit_candidates)
+            )
+        else:
+            unit_source, unit_mult, unit_label = unit_candidates[0]
+    else:
+        conflicts.append("unit_missing")
+
+    hdr_scope = _detect_scope(header_text)
+    scope_candidates: list[tuple[str, str]] = []
+    if hdr_scope is not None:
+        scope_candidates.append(("table_header", hdr_scope))
+    if prior_page_scope in {"consolidated", "parent"}:
+        scope_candidates.append(("prior_page_header", prior_page_scope))
+    if official_scope in {"consolidated", "parent"}:
+        scope_candidates.append(("official_metadata", official_scope))
+
+    scope: str | None = None
+    scope_source: str | None = None
+    if scope_candidates:
+        distinct_scopes = {sc for _, sc in scope_candidates}
+        if len(distinct_scopes) > 1:
+            conflicts.append(
+                "scope_conflict:" + ",".join(f"{src}={sc}" for src, sc in scope_candidates)
+            )
+        else:
+            scope_source, scope = scope_candidates[0]
+    else:
+        conflicts.append("scope_missing")
+
+    return StatementContextResolution(
+        unit_mult=unit_mult,
+        unit_label=unit_label,
+        unit_source=unit_source,
+        scope=scope,
+        scope_source=scope_source,
+        conflicts=tuple(conflicts),
+    )
 
 
 def _detect_two_year_columns(
@@ -169,6 +285,10 @@ def parse_and_verify_scanned_banking_b03_page(
     ocr_engine: Any,
     content_sha256: str,
     min_confidence: float = 0.75,
+    prior_page_unit: tuple[Decimal, str] | None = None,
+    prior_page_scope: str | None = None,
+    official_unit: tuple[Decimal, str] | None = None,
+    official_scope: str | None = None,
 ) -> tuple[list[VnCellOrSpanRecord], list[VasEquationCheck]]:
     """Parse a scanned Vietnam banking `B03/TCTD-HN` page with crop re-OCR & 5 exact banking equations."""
     boxes = list(page_result.boxes)
@@ -178,8 +298,17 @@ def parse_and_verify_scanned_banking_b03_page(
 
     header_boxes = [b for b in boxes if b.bbox_pdf[1] < h_pt * 0.22]
     header_text = " ".join(b.text for b in sorted(header_boxes, key=lambda b: (b.bbox_pdf[1], b.bbox_pdf[0])))
-    scope = _detect_scope(header_text)
-    unit_mult, unit_label = _detect_scanned_unit(header_text)
+    ctx = resolve_statement_context(
+        header_text=header_text,
+        prior_page_unit=prior_page_unit,
+        prior_page_scope=prior_page_scope,
+        official_unit=official_unit,
+        official_scope=official_scope,
+    )
+    if not ctx.resolved or ctx.unit_mult is None or ctx.unit_label is None or ctx.scope is None:
+        return [], []
+    scope = ctx.scope
+    unit_mult, unit_label = ctx.unit_mult, ctx.unit_label
 
     cols = _detect_two_year_columns(boxes, w_pt=w_pt, h_pt=h_pt, header_text=header_text, min_x_ratio=0.55)
     if len(cols) < 2:
@@ -459,6 +588,8 @@ def parse_and_verify_scanned_securities_b02_pages(
     ocr_engine: Any,
     content_sha256: str,
     min_confidence: float = 0.75,
+    official_unit: tuple[Decimal, str] | None = None,
+    official_scope: str | None = None,
 ) -> tuple[list[VnCellOrSpanRecord], list[VasEquationCheck]]:
     """Parse 1 or 2 consecutive scanned `B02-CTCK` pages with crop re-OCR & 5 exact TT334 equations."""
     if not pages_with_images:
@@ -467,9 +598,9 @@ def parse_and_verify_scanned_securities_b02_pages(
     extracted_raw: list[dict[str, Any]] = []
     vals_by_col: dict[int, dict[str, Decimal]] = {0: {}, 1: {}}
     cols_meta: list[tuple[float, float, str, str, str]] = []
-    unit_mult_global = Decimal("1")
-    unit_label_global = "VND"
-    scope_global = "consolidated"
+    unit_mult_global: Decimal | None = None
+    unit_label_global: str | None = None
+    scope_global: str | None = None
 
     for page_res, full_pil_img in pages_with_images:
         boxes = list(page_res.boxes)
@@ -479,8 +610,22 @@ def parse_and_verify_scanned_securities_b02_pages(
 
         header_boxes = [b for b in boxes if b.bbox_pdf[1] < h_pt * 0.25]
         header_text = " ".join(b.text for b in sorted(header_boxes, key=lambda b: (b.bbox_pdf[1], b.bbox_pdf[0])))
-        scope_global = _detect_scope(header_text)
-        unit_mult, unit_label = _detect_scanned_unit(header_text)
+        prior_u = (
+            (unit_mult_global, unit_label_global)
+            if (unit_mult_global is not None and unit_label_global is not None)
+            else None
+        )
+        ctx = resolve_statement_context(
+            header_text=header_text,
+            prior_page_unit=prior_u,
+            prior_page_scope=scope_global,
+            official_unit=official_unit,
+            official_scope=official_scope,
+        )
+        if not ctx.resolved or ctx.unit_mult is None or ctx.unit_label is None or ctx.scope is None:
+            return [], []
+        scope_global = ctx.scope
+        unit_mult, unit_label = ctx.unit_mult, ctx.unit_label
         unit_mult_global, unit_label_global = unit_mult, unit_label
 
         # Find `Mã số` column cluster (left side x < 0.62*w_pt)

@@ -50,6 +50,7 @@ class PilotConfig:
     oidc_client_secret: str
     session_secret: str
     cache_root: Path
+    vn_cache_root: Path | None = None
 
     def __post_init__(self) -> None:
         for value in (self.public_origin, self.oidc_issuer):
@@ -136,10 +137,29 @@ class ApprovalInput(_Input):
     evidence_fingerprint: StrictStr = Field(pattern=r"^sha256:[0-9a-f]{64}$")
 
 
+class VnQueryInput(CutoffInput):
+    question: StrictStr = Field(min_length=3, max_length=1000)
+    language: Literal["auto", "vi", "en"] = "vi"
+    scope: Literal["consolidated", "parent"] = "consolidated"
+
+
+class VnExportInput(CutoffInput):
+    issuers: list[StrictStr] = Field(min_length=1, max_length=10)
+    kpis: list[StrictStr] | None = Field(default=None, max_length=16)
+    revision_policy: Literal["latest_known_by_cutoff", "as_originally_reported"] = "latest_known_by_cutoff"
+    selected_source_id: StrictStr | None = Field(default=None, max_length=120)
+
+
+PILOT_SUPPORTED_MARKETS: tuple[str, ...] = (DEFAULT_MARKET, "VN_HOSE")
+
+
 def _require_pilot_market(market: str | None) -> str:
+    raw = (market or "").strip().upper()
+    if raw in {"VN", "VN_HOSE", "HOSE"}:
+        return "VN_HOSE"
     code = normalize_market_code(market)
-    if code != DEFAULT_MARKET:
-        raise UnsupportedMarketError(code, available_markets=(DEFAULT_MARKET,))
+    if code not in PILOT_SUPPORTED_MARKETS:
+        raise UnsupportedMarketError(code, available_markets=PILOT_SUPPORTED_MARKETS)
     return code
 
 
@@ -188,7 +208,16 @@ def _source_ids(source: dict[str, Any]) -> set[str]:
     return {source[k] for k in ("id", "unit_id", "locator", "accession") if source.get(k)}
 
 
-def create_app(config: PilotConfig, store: PilotStore) -> Starlette:
+def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | None = None) -> Starlette:
+    def _get_vn_provider() -> Any:
+        nonlocal vn_provider
+        if vn_provider is None:
+            from src.runtime.vietnam_provider import VietnamVasProvider
+
+            vn_root = config.vn_cache_root if config.vn_cache_root is not None else (config.cache_root / "vn-pilot")
+            vn_provider = VietnamVasProvider(root=vn_root, auto_fetch_top50=False, auto_fetch_hose=False)
+        return vn_provider
+
     oauth = OAuth()
     oidc = oauth.register(
         name="pilot", client_id=config.oidc_client_id, client_secret=config.oidc_client_secret,
@@ -256,7 +285,9 @@ def create_app(config: PilotConfig, store: PilotStore) -> Starlette:
         user = await principal(request)
         return JSONResponse({
             "workspace": user.workspace_id, "email": user.email, "role": user.role,
-            "permissions": sorted(ROLE_PERMISSIONS[user.role]), "knowledge_as_of": _cutoff(None),
+            "permissions": sorted(ROLE_PERMISSIONS[user.role]),
+            "supported_markets": list(PILOT_SUPPORTED_MARKETS),
+            "knowledge_as_of": _cutoff(None),
         })
 
     async def watchlists(request: Request) -> Response:
@@ -561,6 +592,64 @@ def create_app(config: PilotConfig, store: PilotStore) -> Starlette:
         data = await run_in_threadpool(export_peer_grid_xlsx, json.loads(result.body))
         return Response(data, media_type=_XLSX, headers={"Content-Disposition": 'attachment; filename="peer-grid.xlsx"'})
 
+    async def vn_query(request: Request) -> Response:
+        user = await principal(request, "grid:run")
+        payload = await _body(request, VnQueryInput)
+        market = _require_pilot_market(payload.market or "VN_HOSE")
+        row = await run_in_threadpool(
+            store.enqueue,
+            user.workspace_id,
+            "vn_query",
+            {
+                "question": payload.question,
+                "cutoff": _cutoff(payload.knowledge_as_of),
+                "language": payload.language,
+                "scope": payload.scope,
+                "market": market,
+                "actor": user.email,
+                "role": user.role,
+            },
+            _key(request),
+        )
+        return _job_reply(row)
+
+    async def vn_evidence(request: Request) -> Response:
+        await principal(request, "grid:read")
+        sid = request.path_params["source_id"]
+        prov = _get_vn_provider()
+        ver = prov.cache.get_version_by_source_id(sid) or prov.cache.get_version(sid)
+        if ver is None:
+            raise HTTPException(404, f"Vietnam filing not found: {sid}")
+        local_path = prov.cache.cached_pdf_path(ver)
+        if local_path is None or not local_path.is_file():
+            raise HTTPException(404, f"Vietnam PDF not cached locally: {sid}")
+        if ver.content_sha256:
+            actual_digest = await run_in_threadpool(sha256_file, local_path)
+            expected_digest = ver.content_sha256 if ver.content_sha256.startswith("sha256:") else f"sha256:{ver.content_sha256}"
+            if actual_digest != expected_digest:
+                raise HTTPException(409, "The referenced Vietnam PDF could not be verified on this host.")
+        return JSONResponse({"version": ver.to_dict(), "verified_sha256": ver.content_sha256})
+
+    async def vn_export(request: Request) -> Response:
+        user = await principal(request, "export:draft")
+        payload = await _body(request, VnExportInput)
+        _require_pilot_market(payload.market or "VN_HOSE")
+        prov = _get_vn_provider()
+        kpis = tuple(payload.kpis or ("revenue", "gross_margin", "operating_income", "operating_margin", "net_income"))
+        data = await run_in_threadpool(
+            prov.export_xlsx,
+            list(payload.issuers),
+            kpis=kpis,
+            knowledge_as_of=_cutoff(payload.knowledge_as_of),
+            revision_policy=payload.revision_policy,
+            selected_source_id=payload.selected_source_id,
+        )
+        return Response(
+            data,
+            media_type=_XLSX,
+            headers={"Content-Disposition": f'attachment; filename="vn-{user.workspace_id}.xlsx"'},
+        )
+
     async def ready(request: Request) -> Response:
         try:
             await run_in_threadpool(store.watchlists, config.workspace)
@@ -620,6 +709,9 @@ def create_app(config: PilotConfig, store: PilotStore) -> Starlette:
             Route(brief + "/revisions/{revision_id}/approve", approve, methods=["POST"]),
             Route(brief + "/evidence/{source_id}", evidence),
             Route(brief + "/export/{kind}", brief_export),
+            Route(_API + "/vn/query", vn_query, methods=["POST"]),
+            Route(_API + "/vn/evidence/{source_id}", vn_evidence, methods=["GET"]),
+            Route(_API + "/vn/export.xlsx", vn_export, methods=["POST"]),
         ],
         exception_handlers={
             HTTPException: http_error, ValueError: invalid, Conflict: invalid, ValidationError: invalid,

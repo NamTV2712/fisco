@@ -72,16 +72,63 @@ class _PilotWatchlists(WatchlistMonitor):
 
 
 class PilotWorker:
-    def __init__(self, store: PilotStore, service: LiveSecService, workspace: str):
+    def __init__(
+        self,
+        store: PilotStore,
+        service: LiveSecService,
+        workspace: str,
+        *,
+        vn_provider: Any | None = None,
+    ):
         self.store = store
         self.service = service
         self.workspace = workspace
+        self._vn_provider = vn_provider
         self.worker = uuid.uuid4().hex
+
+    def _get_vn_provider(self) -> Any:
+        if self._vn_provider is None:
+            from src.runtime.vietnam_provider import VietnamVasProvider
+
+            self._vn_provider = VietnamVasProvider(
+                root=self.service.root.parent / "vn-pilot",
+                auto_fetch_top50=False,
+                auto_fetch_hose=False,
+            )
+        return self._vn_provider
 
     def process(self, job: dict[str, Any]) -> tuple[dict[str, Any], Callable[[Connection], None] | None]:
         payload = job["payload_json"]
         kind = job["job_type"]
         workspace = job["workspace_id"]
+        if kind == "vn_query":
+            vn_prov = self._get_vn_provider()
+            res = vn_prov.answer_question(
+                str(payload["question"]),
+                knowledge_as_of=payload.get("cutoff"),
+                language=str(payload.get("language") or "vi"),
+            )
+            srcs = list(res.get("sources") or [])
+            pdf_tags = sorted(
+                {
+                    f"{s.get('source_id') or s.get('filing_id')}:{str(s.get('content_sha256') or '')[:19]}"
+                    for s in srcs
+                    if s.get("source_id") or s.get("filing_id")
+                }
+            )
+            audit_target = ",".join(pdf_tags)[:200] if pdf_tags else f"vn_query:{res.get('status', 'ABSTAIN')}"
+
+            def audit_vn(db: Connection) -> None:
+                self.store.audit(
+                    db,
+                    workspace,
+                    str(payload.get("actor") or "worker"),
+                    str(payload.get("role") or "analyst"),
+                    "vn.query",
+                    audit_target,
+                )
+
+            return {**res, "market": "VN_HOSE", "workspace_id": workspace, "pdf_versions": pdf_tags}, audit_vn
         if kind == "watchlist":
             monitor = _PilotWatchlists(self.service, self.store, workspace)
             watchlist_id = "wl-" + content_key([workspace, payload["name"].strip().casefold()])[:24]

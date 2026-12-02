@@ -326,6 +326,8 @@ def test_scanned_banking_b03_and_securities_b02_unit_verification() -> None:
     # 2. Scanned Securities B02-CTCK (2-page continuation with cross-page equation 70 = 20+40+50+60+62)
     sec_p1_boxes = [
         VnOcrBox("Mẫu số B02 - CTCK", (445, 95, 554, 108), (445, 95, 554, 108), 0.99),
+        VnOcrBox("BÁO CÁO KẾT QUẢ HOẠT ĐỘNG HỢP NHẤT", (78, 110, 340, 122), (78, 110, 340, 122), 0.99),
+        VnOcrBox("Đơn vị tính: VND", (445, 126, 554, 138), (445, 126, 554, 138), 0.99),
         VnOcrBox("31.12.2024", (404, 158, 460, 170), (404, 158, 460, 170), 0.99),
         VnOcrBox("31.12.2023", (499, 158, 553, 170), (499, 158, 553, 170), 0.99),
         VnOcrBox("01", (84, 210, 100, 220), (84, 210, 100, 220), 0.99),

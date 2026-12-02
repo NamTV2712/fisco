@@ -461,14 +461,71 @@ def run_vn_sec_parity_metrics(*, cache_root: Path = DEFAULT_VN_CACHE_ROOT) -> di
     cold_stats = _pcts(cold_latencies_ms)
     warm_stats = _pcts(warm_latencies_ms)
 
+    # Measure Excel export p95 across cached issuers
+    excel_latencies_ms: list[float] = []
+    for sample_tk in ("FPT", "VCB", "HPG"):
+        t_x = time.perf_counter()
+        try:
+            _ = prov.export_xlsx([sample_tk], knowledge_as_of="2025-12-31")
+            excel_latencies_ms.append(round((time.perf_counter() - t_x) * 1000.0, 2))
+        except Exception:
+            pass
+    excel_stats = _pcts(excel_latencies_ms)
+
+    # Explicit missing-input count (check expected_source_id(s) exist in cache)
+    missing_input_cases = 0
+    distinct_issuers: set[str] = set()
+    distinct_documents: set[str] = set()
+    for case in cases:
+        for tk in str(case.get("issuer") or "").split(","):
+            if tk.strip():
+                distinct_issuers.add(tk.strip().upper())
+        req_sids: list[str] = []
+        if case.get("expected_source_id"):
+            req_sids.append(str(case["expected_source_id"]))
+        for sid in case.get("expected_source_ids") or []:
+            req_sids.append(str(sid))
+        for sid in req_sids:
+            distinct_documents.add(sid)
+        if req_sids and any(
+            (v := cache.get_version_by_source_id(sid)) is None or cache.cached_pdf_path(v) is None
+            for sid in req_sids
+        ):
+            missing_input_cases += 1
+
+    # One-sided 95% exact binomial upper bound on release risk (for k=0: 1 - 0.05**(1/n))
+    risk_block = tier1_primary["primary"]["incorrect_or_unsupported_release_risk"]
+    risk_k = int(risk_block["numerator"])
+    risk_n = int(risk_block["denominator"])
+    if risk_n <= 0:
+        one_sided_95_upper = None
+    elif risk_k == 0:
+        one_sided_95_upper = round(1.0 - (0.05 ** (1.0 / risk_n)), 4)
+    else:
+        # Exact Clopper-Pearson upper bound via binary search on binomial CDF
+        lo, hi = risk_k / risk_n, 1.0
+        for _ in range(40):
+            mid = (lo + hi) / 2.0
+            cdf = sum(math.comb(risk_n, i) * (mid**i) * ((1.0 - mid) ** (risk_n - i)) for i in range(risk_k + 1))
+            if cdf > 0.05:
+                lo = mid
+            else:
+                hi = mid
+        one_sided_95_upper = round(hi, 4)
+
     # Strip verbose per_case array from top summary while preserving exact SEC primary_metrics schema
     tier1_summary = {k: v for k, v in tier1_primary.items() if k != "per_case"}
 
     return {
         "schema": "fisco-vn-sec-parity-scorecard-v2",
+        "split_manifest": "docs/VN_EVAL_SPLIT_MANIFEST.json#dev_regression",
         "locked_case_count": len(cases),
         "total_real_pdf_cases": len(cases),
+        "distinct_issuers": len(distinct_issuers),
+        "distinct_documents": len(distinct_documents),
+        "missing_input_cases": missing_input_cases,
         "unjudged_cases": unjudged_cases,
+        "release_risk_one_sided_95_upper_bound": one_sided_95_upper,
         "failed_cases": failed_cases,
         "tier1_primary_metrics_sec_shared": tier1_summary,
         "tier2_ir_retrieval_ablation": tier2_ir,
@@ -480,6 +537,7 @@ def run_vn_sec_parity_metrics(*, cache_root: Path = DEFAULT_VN_CACHE_ROOT) -> di
             "cold_p95_latency_ms": cold_stats["p95_ms"],
             "warm_p50_latency_ms": warm_stats["p50_ms"],
             "warm_p95_latency_ms": warm_stats["p95_ms"],
+            "excel_export_p95_ms": excel_stats["p95_ms"],
             "p50_latency_ms": cold_stats["p50_ms"],
             "p95_latency_ms": cold_stats["p95_ms"],
             "estimated_cost_usd": "0.00",
