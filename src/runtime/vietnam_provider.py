@@ -2112,6 +2112,33 @@ class VietnamVasProvider:
                         "elapsed_ms": int((time.perf_counter() - started) * 1000),
                     }
 
+        # PR2: Two-period variance (+ optional explanation) routing BEFORE single-period lookup!
+        from src.runtime.variance_explainer import (
+            VarianceRequest,
+            execute_variance_analysis,
+            parse_two_period_variance_question,
+        )
+
+        var_intent = parse_two_period_variance_question(question, default_metric=matched_metric)
+        if var_intent is not None and var_intent.metric_id is not None:
+            return execute_variance_analysis(
+                VarianceRequest(
+                    market="VN_HOSE",
+                    ticker=issuer.ticker,
+                    metric_id=var_intent.metric_id,
+                    prior_period=var_intent.prior_period,
+                    current_period=var_intent.current_period,
+                    scope=req_scope or var_intent.scope,
+                    knowledge_as_of=cutoff_iso,
+                    revision_policy="latest_known_by_cutoff",
+                    selected_source_id=pinned_ver.source_id if pinned_ver else None,
+                    require_explanation=var_intent.require_explanation,
+                    language=out_lang,
+                    use_reranker=self.use_narrative_reranker,
+                ),
+                vn_provider=self,
+            )
+
         # Check if derived ratio (e.g. gross_margin, operating_margin, NIM, CIR, CASA, NPL, LLR)
         if matched_metric in VN_DERIVED_RATIO_SPECS:
             spec = VN_DERIVED_RATIO_SPECS[matched_metric]

@@ -1,27 +1,26 @@
-"""Cross-Market Metric Change & Verified Management Explanation Engine (VN VAS/HOSE + US SEC).
+"""Cross-Market Two-Period Variance & Verified Management Explanation Engine (VN VAS/HOSE + US SEC).
 
-Answers: "How much did this metric change, and how did management explain it?"
-("Chỉ tiêu này thay đổi bao nhiêu, và doanh nghiệp giải thích thế nào?")
+Unified typed contract shared by Chat (VI/EN), HTTP API (`/api/variance/explain`), and MCP
+(`explain_metric_change`).
 
-Strict verification invariants:
-1. Both `prior_period` and `current_period` figures must be independently `VERIFIED`
-   using `TypedMetricValue` (no magnitude guessing; exact `Decimal` delta + `pp`/`bps`
-   for ratios or absolute + `%` YoY growth for amounts).
-2. Management explanation passages are marked `VERIFIED` ONLY when the cited verbatim
-   disclosure matches ALL FOUR:
-   - target metric topic,
-   - actual direction of change (`increase` / `decrease` / `unchanged`),
-   - target reporting period/year,
-   - causal explanation / driver wording.
-3. If both figures are verified but no passage satisfies all four checks, returns
-   `status = "PARTIAL"` with both exact verified figures, exact change, and reopenable
-   sources, while explicitly withholding the unverified explanation.
+PR2 invariants:
+1. Typed `VarianceRequest` carrying market, ticker, metric_id, prior_period, current_period,
+   scope, knowledge_as_of, revision_policy, pinned `selected_source_id`, and `require_explanation`.
+2. Direct `MarketProvider` `NormalizedFact` acquisition (reusing derived ratio component facts &
+   exact formulas; pinned single PDF accepts comparative prior-year column with column-level bbox).
+3. Pre-subtraction comparability guards block mixed currency (USD vs VND), mixed period-kind
+   (Q1 vs 9M/FY), and mixed scope (parent vs consolidated) BEFORE subtracting.
+4. Exact unrounded `Decimal` arithmetic: ratios subtract raw ratios first, preserving exact
+   `delta_ratio_exact`, `delta_pp_exact`, and `delta_bps_exact` (e.g. `0.02 bp`) alongside rounded
+   integer `delta_bps`; monetary amounts normalize unit scale once; zero base returns absolute delta
+   with explicit `pct_change_unavailable_reason = "prior_period_zero"`.
 """
 
 from __future__ import annotations
 
 import re
 import time
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Callable, Sequence
@@ -31,6 +30,16 @@ from src.ingestion.vn_pdf_parser import normalize_ws, strip_vietnamese_diacritic
 from src.runtime.value_contract import TypedMetricValue, parse_typed_metric_value
 
 RATIO_METRICS: frozenset[str] = frozenset({"gross_margin", "operating_margin", "net_margin", "cir"})
+
+_METRIC_ALIASES: dict[str, str] = {
+    "net_interest_income": "nii",
+    "total_operating_income": "toi",
+    "cost_to_income": "cir",
+    "profit_before_tax": "pretax_income",
+    "income_before_taxes": "pretax_income",
+    "net_profit": "net_income",
+    "operating_revenue": "revenue",
+}
 
 _METRIC_LABELS: dict[str, tuple[str, str]] = {
     "revenue": ("Doanh thu thuần", "Revenue"),
@@ -42,6 +51,15 @@ _METRIC_LABELS: dict[str, tuple[str, str]] = {
     "nii": ("Thu nhập lãi thuần", "Net Interest Income"),
     "toi": ("Tổng thu nhập hoạt động", "Total Operating Income"),
     "cir": ("Tỷ lệ chi phí/thu nhập (CIR)", "Cost-to-Income Ratio (CIR)"),
+}
+
+# Maps canonical variance metric_id -> underlying MarketProvider NormalizedFact metric_id
+_PROVIDER_BASE_METRIC: dict[str, str] = {
+    "revenue": "revenue",
+    "net_income": "net_income",
+    "pretax_income": "pretax_income",
+    "nii": "net_interest_income",
+    "toi": "total_operating_income",
 }
 
 _VN_Q_TEMPLATES: dict[str, str] = {
@@ -90,25 +108,224 @@ _CAUSAL_CUES: tuple[str, ...] = (
     "due to", "driven by", "primarily", "because", "offset by", "reflecting", "attributed to", "resulted from",
 )
 
+_CHANGE_INTENT_RE = re.compile(
+    r"(thay\s+doi|bien\s+dong|tang\s+giam|tang\s+hay\s+giam|tang\s+bao\s+nhieu|giam\s+bao\s+nhieu|"
+    r"chenh\s+lech\s+(?:giua|tu)|so\s+voi\s+(?:nam|quy|fy|q[1-4])|"
+    r"how\s+much\s+did\b.*\b(?:change|increase|decrease|grow|decline)|"
+    r"\b(?:changed?|change\s+in|variance|yoy\s+change|year[- ]over[- ]year)\b.*\b(?:from|between|vs\.?|versus)\b|"
+    r"\b(?:from|between)\s+(?:fy\s*20\d{2}|q[1-4]\s*(?:fy)?\s*20\d{2}|20\d{2})\s+(?:to|and)\s+(?:fy\s*20\d{2}|q[1-4]\s*(?:fy)?\s*20\d{2}|20\d{2})\b|"
+    r"tu\s+(?:nam|quy\s*[1-4]\s*nam|9\s*thang\s*nam|6\s*thang\s*nam|fy)?\s*20\d{2}\s+(?:sang|den|toi)\s+(?:nam|quy\s*[1-4]\s*nam|9\s*thang\s*nam|6\s*thang\s*nam|fy)?\s*20\d{2})",
+    re.I,
+)
+
+_EXPLAIN_INTENT_RE = re.compile(
+    r"(giai\s+thich|vi\s+sao|tai\s+sao|nguyen\s+nhan|ly\s+do|dong\s+luc|"
+    r"\bwhy\b|\bexplain\b|\bdriver|\bdrivers\b|\bwhat\s+drove\b|\bhow\s+did\s+management\s+explain\b)",
+    re.I,
+)
+
+_NL_METRIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("gross_margin", re.compile(r"bien\s+loi\s+nhuan\s+gop|gross\s+(?:profit\s+)?margin", re.I)),
+    ("operating_margin", re.compile(r"bien\s+loi\s+nhuan\s+hoat\s+dong|operating\s+(?:profit\s+)?margin", re.I)),
+    ("net_margin", re.compile(r"bien\s+loi\s+nhuan\s+(?:rong|sau\s+thue)|net\s+(?:profit\s+)?margin", re.I)),
+    ("cir", re.compile(r"\bcir\b|cost[- ]to[- ]income|chi\s+phi\s*(?:/|tren)\s*thu\s+nhap", re.I)),
+    ("nii", re.compile(r"thu\s+nhap\s+lai\s+thuan|net\s+interest\s+income|\bnii\b", re.I)),
+    ("toi", re.compile(r"tong\s+thu\s+nhap\s+hoat\s+dong|total\s+operating\s+income|\btoi\b", re.I)),
+    ("pretax_income", re.compile(r"loi\s+nhuan\s+truoc\s+thue|profit\s+before\s+tax|income\s+before\s+tax|\blntt\b", re.I)),
+    ("net_income", re.compile(r"loi\s+nhuan\s+sau\s+thue|loi\s+nhuan\s+rong|net\s+income|net\s+profit|\blnst\b", re.I)),
+    ("revenue", re.compile(r"doanh\s+thu\s+thuan|doanh\s+thu\s+hoat\s+dong|doanh\s+thu|\brevenue\b|\bnet\s+sales\b", re.I)),
+)
+
+
+@dataclass(frozen=True)
+class VarianceRequest:
+    """Typed two-period variance (+ optional explanation) request shared across Chat, HTTP API, and MCP."""
+
+    market: str
+    ticker: str
+    metric_id: str
+    prior_period: str | None
+    current_period: str | None
+    scope: str = "consolidated"
+    knowledge_as_of: str | None = None
+    revision_policy: str = "latest_known_by_cutoff"
+    selected_source_id: str | None = None
+    require_explanation: bool = True
+    language: str = "vi"
+    use_reranker: bool = False
+
+
+@dataclass(frozen=True)
+class ParsedVarianceIntent:
+    """Result of parsing a natural-language Vietnamese or English two-period change question."""
+
+    metric_id: str | None
+    prior_period: str | None
+    current_period: str | None
+    scope: str
+    require_explanation: bool
+    missing_comparison_period: bool = False
+
+
+def canonical_variance_metric(metric_id: str | None) -> str:
+    m = str(metric_id or "").strip().lower()
+    return _METRIC_ALIASES.get(m, m)
+
 
 def _fold(text: str) -> str:
     return strip_vietnamese_diacritics(normalize_ws(text)).casefold()
 
 
+def normalize_period_label(period: str | None) -> str | None:
+    if not period:
+        return None
+    p = _fold(period).upper()
+    m_q = re.fullmatch(r"Q([1-4])\s*(?:FY)?\s*(20\d{2})", p)
+    if m_q:
+        return f"Q{m_q.group(1)} FY{m_q.group(2)}"
+    m_9m = re.fullmatch(r"9M\s*(?:FY)?\s*(20\d{2})", p)
+    if m_9m:
+        return f"9M FY{m_9m.group(1)}"
+    m_h1 = re.fullmatch(r"(?:H1|6M)\s*(?:FY)?\s*(20\d{2})", p)
+    if m_h1:
+        return f"H1 FY{m_h1.group(1)}"
+    m_fy = re.fullmatch(r"(?:FY)?\s*(20\d{2})", p)
+    if m_fy:
+        return f"FY{m_fy.group(1)}"
+    return period.strip().upper()
+
+
+def classify_period_kind(period: str | None) -> str:
+    p = normalize_period_label(period) or ""
+    if re.match(r"^Q[1-4]\s+FY20\d{2}$", p):
+        return "quarter"
+    if re.match(r"^9M\s+FY20\d{2}$", p):
+        return "ytd_9m"
+    if re.match(r"^H1\s+FY20\d{2}$", p):
+        return "half_year"
+    if re.match(r"^FY20\d{2}$", p):
+        return "annual"
+    return "unknown"
+
+
+def _period_sort_key(period: str) -> tuple[int, int]:
+    yr = int(_extract_year_token(period) or 0)
+    kind = classify_period_kind(period)
+    if kind == "quarter":
+        q = int(period[1])
+        return (yr, q)
+    if kind == "half_year":
+        return (yr, 2)
+    if kind == "ytd_9m":
+        return (yr, 3)
+    return (yr, 4)
+
+
 def _period_to_vi(period: str) -> str:
-    p = (period or "FY2024").strip().upper()
+    p = normalize_period_label(period) or "FY2024"
     if p.startswith("FY") and len(p) == 6:
         return f"năm {p[2:]}"
     if p.startswith("Q") and "FY" in p:
         return f"quý {p[1]} năm {p[-4:]}"
     if p.startswith("9M") and "FY" in p:
         return f"9 tháng năm {p[-4:]}"
+    if p.startswith("H1") and "FY" in p:
+        return f"6 tháng đầu năm {p[-4:]}"
     return p
 
 
-def _extract_year_token(period: str) -> str | None:
+def _extract_year_token(period: str | None) -> str | None:
     m = re.search(r"(20\d{2})", str(period or ""))
     return m.group(1) if m else None
+
+
+def _extract_ordered_periods(question: str) -> list[str]:
+    """Extract distinct reporting periods mentioned in a question in order of appearance."""
+    folded = _fold(question)
+    # Remove dd/mm/yyyy full cutoff dates so cutoff dates aren't mistaken for fiscal years
+    cleaned = re.sub(r"\b\d{1,2}[/.\-]\d{1,2}[/.\-]20\d{2}\b", " ", folded)
+    cleaned = re.sub(r"\b20\d{2}-\d{2}-\d{2}\b", " ", cleaned)
+    cleaned = re.sub(r"ngay\s+\d{1,2}\s+thang\s+\d{1,2}\s+nam\s+20\d{2}", " ", cleaned)
+
+    tokens: list[tuple[int, int, str]] = []
+    # Match quarterly, 9M, 6M/H1 first
+    patterns: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...] = (
+        (re.compile(r"\b(?:quy|q)\s*([1-4])\s*(?:nam|fy)?\s*(20\d{2})\b", re.I), lambda m: f"Q{m.group(1)} FY{m.group(2)}"),
+        (re.compile(r"\b(?:9\s*thang|9m)\s*(?:dau\s*)?(?:nam|fy)?\s*(20\d{2})\b", re.I), lambda m: f"9M FY{m.group(1)}"),
+        (re.compile(r"\b(?:6\s*thang|ban\s+nien|h1|6m)\s*(?:dau\s*)?(?:nam|fy)?\s*(20\d{2})\b", re.I), lambda m: f"H1 FY{m.group(1)}"),
+        (re.compile(r"\b(?:fy|nam)\s*(20\d{2})\b", re.I), lambda m: f"FY{m.group(1)}"),
+        (re.compile(r"\b(20\d{2})\b"), lambda m: f"FY{m.group(1)}"),
+    )
+    occupied: list[tuple[int, int]] = []
+    for pat, fmt in patterns:
+        for m in pat.finditer(cleaned):
+            s, e = m.span()
+            if any(not (e <= os or s >= oe) for os, oe in occupied):
+                continue
+            occupied.append((s, e))
+            tokens.append((s, e, fmt(m)))
+
+    tokens.sort(key=lambda x: x[0])
+    out: list[str] = []
+    for _, _, p in tokens:
+        if p not in out:
+            out.append(p)
+    return out
+
+
+def parse_two_period_variance_question(
+    question: str,
+    *,
+    default_metric: str | None = None,
+) -> ParsedVarianceIntent | None:
+    """Detect and parse a single-issuer two-period variance/change question in VI or EN.
+
+    Returns `None` if the question is NOT a two-period variance query.
+    Returns `ParsedVarianceIntent(..., missing_comparison_period=True)` when the user asks
+    for a change/variance without providing two periods.
+    """
+    folded = _fold(question)
+    if not _CHANGE_INTENT_RE.search(folded):
+        return None
+    # Do NOT intercept version-cutoff comparisons ("giữa mốc 01/08/2024 và 15/08/2024")
+    if len(re.findall(r"\b\d{1,2}[/.\-]\d{1,2}[/.\-]20\d{2}\b", folded)) >= 2:
+        return None
+
+    metric_id = canonical_variance_metric(default_metric) if default_metric else None
+    if metric_id not in _METRIC_LABELS:
+        metric_id = None
+        for mid, pat in _NL_METRIC_PATTERNS:
+            if pat.search(folded):
+                metric_id = mid
+                break
+
+    req_scope = "parent" if ("cong ty me" in folded or "bao cao rieng" in folded or "parent only" in folded) else "consolidated"
+    require_explanation = bool(_EXPLAIN_INTENT_RE.search(folded))
+    periods = _extract_ordered_periods(question)
+
+    if len(periods) < 2:
+        return ParsedVarianceIntent(
+            metric_id=metric_id,
+            prior_period=periods[0] if periods else None,
+            current_period=None,
+            scope=req_scope,
+            require_explanation=require_explanation,
+            missing_comparison_period=True,
+        )
+
+    # Order prior -> current chronologically when user wrote "2024 so với 2023" / "2024 vs 2023"
+    p1, p2 = periods[0], periods[1]
+    if _period_sort_key(p1) > _period_sort_key(p2):
+        p1, p2 = p2, p1
+
+    return ParsedVarianceIntent(
+        metric_id=metric_id,
+        prior_period=p1,
+        current_period=p2,
+        scope=req_scope,
+        require_explanation=require_explanation,
+        missing_comparison_period=False,
+    )
 
 
 def verify_management_explanation_passage(
@@ -151,28 +368,79 @@ def verify_management_explanation_passage(
     return False, checks, "unmatched:" + ",".join(failed)
 
 
+def validate_operand_comparability(
+    *,
+    prior_val: TypedMetricValue,
+    current_val: TypedMetricValue,
+    prior_period: str,
+    current_period: str,
+    prior_scope: str | None,
+    current_scope: str | None,
+) -> tuple[bool, str | None]:
+    """Block incompatible operands BEFORE subtraction: currency, period-kind, or reporting scope mismatch."""
+    pk_prior = classify_period_kind(prior_period)
+    pk_curr = classify_period_kind(current_period)
+    if pk_prior != "unknown" and pk_curr != "unknown" and pk_prior != pk_curr:
+        return False, f"incompatible_period_kind:{pk_prior}!={pk_curr}"
+
+    ps = str(prior_scope or "").strip().casefold()
+    cs = str(current_scope or "").strip().casefold()
+    if ps and cs and ps != cs:
+        return False, f"incompatible_scope:{ps}!={cs}"
+
+    is_ratio_p = prior_val.value_kind in {"ratio", "percent"}
+    is_ratio_c = current_val.value_kind in {"ratio", "percent"}
+    if is_ratio_p != is_ratio_c:
+        return False, f"incompatible_value_kind:{prior_val.value_kind}!={current_val.value_kind}"
+    if not is_ratio_p:
+        pc = str(prior_val.currency or prior_val.unit or "").strip().upper()
+        cc = str(current_val.currency or current_val.unit or "").strip().upper()
+        if pc and cc and pc != cc:
+            return False, f"incompatible_currency:{pc}!={cc}"
+    return True, None
+
+
 def _compute_change(
     prior_val: TypedMetricValue,
     current_val: TypedMetricValue,
     *,
     language: str,
 ) -> dict[str, Any]:
+    """Compute exact Decimal delta.
+
+    - Ratios: subtract raw unrounded ratios FIRST, preserving exact `delta_ratio_exact`,
+      `delta_pp_exact`, and `delta_bps_exact` (e.g. `0.02 bp`) alongside rounded display `delta_bps`.
+    - Monetary amounts: normalize unit scale ONCE before subtraction. If prior == 0, still return
+      exact absolute delta and explain why `%` YoY growth is unavailable.
+    """
     if prior_val.value_kind in {"ratio", "percent"} and current_val.value_kind in {"ratio", "percent"}:
-        delta_pp = current_val.to_percent_points() - prior_val.to_percent_points()
-        bps = int((delta_pp * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-        direction = "increase" if delta_pp > 0 else ("decrease" if delta_pp < 0 else "unchanged")
-        pp_typed = TypedMetricValue(raw_value=delta_pp, value_kind="percentage_point", unit="pp")
+        prior_ratio = prior_val.raw_value / Decimal("100") if prior_val.value_kind == "percent" else prior_val.raw_value
+        curr_ratio = current_val.raw_value / Decimal("100") if current_val.value_kind == "percent" else current_val.raw_value
+        delta_ratio_exact = curr_ratio - prior_ratio
+        delta_pp_exact = delta_ratio_exact * Decimal("100")
+        delta_bps_exact = delta_ratio_exact * Decimal("10000")
+        delta_pp_2dp = delta_pp_exact.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        bps_rounded = int(delta_bps_exact.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        direction = "increase" if delta_ratio_exact > 0 else ("decrease" if delta_ratio_exact < 0 else "unchanged")
+        pp_typed = TypedMetricValue(raw_value=delta_pp_2dp, value_kind="percentage_point", unit="pp")
+        sign_bps = "+" if bps_rounded > 0 else ""
         return {
             "direction": direction,
             "value_kind": "percentage_point",
             "unit": "pp",
-            "delta_raw": str(delta_pp),
+            "delta_raw": str(delta_pp_2dp),
+            "delta_ratio_exact": format(delta_ratio_exact.normalize(), "f"),
+            "delta_pp_exact": format(delta_pp_exact.normalize(), "f"),
+            "delta_bps_exact": format(delta_bps_exact.normalize(), "f"),
             "delta_display": pp_typed.format_display(language=language, signed=True),
-            "delta_bps": bps,
+            "delta_bps": bps_rounded,
+            "delta_bps_display": f"{sign_bps}{bps_rounded} bps",
             "pct_change_raw": None,
             "pct_change_display": None,
+            "pct_change_unavailable_reason": "ratio_metric_uses_pp_and_bps",
         }
 
+    # Normalize unit scale ONCE before subtraction
     p_amt = prior_val.raw_value * prior_val.scale_factor
     c_amt = current_val.raw_value * current_val.scale_factor
     delta_amt = c_amt - p_amt
@@ -186,11 +454,14 @@ def _compute_change(
     )
     pct_raw: str | None = None
     pct_disp: str | None = None
+    pct_unavail: str | None = None
     if p_amt != 0:
         pct = ((delta_amt / abs(p_amt)) * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         pct_raw = str(pct)
         pct_typed = TypedMetricValue(raw_value=pct, value_kind="percent", unit="%")
         pct_disp = pct_typed.format_display(language=language, signed=True)
+    else:
+        pct_unavail = "prior_period_zero"
     return {
         "direction": direction,
         "value_kind": "amount",
@@ -199,207 +470,667 @@ def _compute_change(
         "delta_raw": str(delta_amt),
         "delta_display": ("+" if delta_amt > 0 else "") + delta_typed.format_display(language=language),
         "delta_bps": None,
+        "delta_bps_display": None,
         "pct_change_raw": pct_raw,
         "pct_change_display": pct_disp,
+        "pct_change_unavailable_reason": pct_unavail,
     }
 
 
-def explain_metric_change(
+@dataclass(frozen=True)
+class _ResolvedOperand:
+    typed_value: TypedMetricValue
+    period: str
+    scope: str
+    sources: list[dict[str, Any]]
+    cell: dict[str, Any]
+
+
+def _resolve_vn_operand_from_provider(
+    vn_provider: Any,
     *,
     ticker: str,
     metric_id: str,
-    prior_period: str = "FY2023",
-    current_period: str = "FY2024",
-    market: str = "VN_HOSE",
+    period: str,
+    scope: str,
+    cutoff: str,
+    revision_policy: str,
+    selected_source_id: str | None,
+    language: str,
+) -> _ResolvedOperand | None:
+    """Resolve one VN period operand directly from `VietnamVasProvider.retrieve_financial_facts`."""
+    if not hasattr(vn_provider, "retrieve_financial_facts") or not hasattr(vn_provider, "resolve_issuer"):
+        return None
+    issuer = vn_provider.resolve_issuer(ticker)
+    if issuer is None:
+        return None
+
+    # Derived ratios: reuse exact component NormalizedFacts & Decimal division formula!
+    if metric_id in RATIO_METRICS:
+        from src.runtime.vietnam_provider import VN_DERIVED_RATIO_SPECS
+
+        spec = VN_DERIVED_RATIO_SPECS.get(metric_id)
+        if spec is None:
+            return None
+        num_id = spec["numerator"]
+        den_id = spec["denominator"]
+        wanted = [num_id, den_id] + (["cost_of_revenue"] if metric_id == "gross_margin" else [])
+        facts = vn_provider.retrieve_financial_facts(
+            issuer.ticker,
+            metrics=wanted,
+            periods=[period],
+            knowledge_as_of=cutoff,
+            revision_policy=revision_policy,
+            requested_scope=scope,
+            selected_source_id=selected_source_id,
+        )
+        by_m = {f.metric_id: f for f in facts}
+        if metric_id == "gross_margin" and "revenue" in by_m and "cost_of_revenue" in by_m:
+            f_rev, f_cogs = by_m["revenue"], by_m["cost_of_revenue"]
+            if f_rev.value == 0:
+                return None
+            ratio_val = (f_rev.value - f_cogs.value) / f_rev.value
+            srcs = [
+                vn_provider._fact_to_source(f_rev, issuer, citation=1),
+                vn_provider._fact_to_source(f_cogs, issuer, citation=2),
+            ]
+            actual_scope = f_rev.reporting_scope or scope
+            actual_period = f_rev.fiscal_period or period
+            period_end = f_rev.period_end
+            basis = f_rev.accounting_basis
+        elif num_id in by_m and den_id in by_m:
+            f_num, f_den = by_m[num_id], by_m[den_id]
+            if f_den.value == 0:
+                return None
+            ratio_val = abs(f_num.value) / f_den.value if metric_id == "cir" else (f_num.value / f_den.value)
+            srcs = [
+                vn_provider._fact_to_source(f_num, issuer, citation=1),
+                vn_provider._fact_to_source(f_den, issuer, citation=2),
+            ]
+            actual_scope = f_num.reporting_scope or scope
+            actual_period = f_num.fiscal_period or period
+            period_end = f_num.period_end
+            basis = f_num.accounting_basis
+        else:
+            return None
+
+        tv = TypedMetricValue(raw_value=ratio_val, value_kind="ratio", unit="%", currency=None)
+        cell = {
+            "cell_id": f"vn_var_{issuer.ticker}_{metric_id}_{actual_period}",
+            "ticker": issuer.ticker,
+            "company": issuer.name,
+            "issuer_id": issuer.issuer_id,
+            "market": "VN_HOSE",
+            "metric_id": metric_id,
+            "fiscal_period": actual_period,
+            "period_end": period_end,
+            "scope": actual_scope,
+            "reporting_scope": actual_scope,
+            "accounting_basis": basis,
+            "value": str(ratio_val),
+            "value_kind": "ratio",
+            "unit": "%",
+            "display_value": tv.format_display(language=language),
+            "status": "verified",
+        }
+        return _ResolvedOperand(typed_value=tv, period=actual_period, scope=actual_scope, sources=srcs, cell=cell)
+
+    base_mid = _PROVIDER_BASE_METRIC.get(metric_id, metric_id)
+    facts = vn_provider.retrieve_financial_facts(
+        issuer.ticker,
+        metrics=[base_mid],
+        periods=[period],
+        knowledge_as_of=cutoff,
+        revision_policy=revision_policy,
+        requested_scope=scope,
+        selected_source_id=selected_source_id,
+    )
+    if not facts:
+        return None
+    f = facts[-1]
+    tv = TypedMetricValue(
+        raw_value=Decimal(str(f.value)),
+        value_kind="amount",
+        unit=f.currency or "VND",
+        currency=f.currency or "VND",
+        scale_factor=Decimal("1"),
+    )
+    src = vn_provider._fact_to_source(f, issuer, citation=1)
+    actual_scope = f.reporting_scope or scope
+    actual_period = f.fiscal_period or period
+    cell = {
+        "cell_id": f"vn_var_{issuer.ticker}_{metric_id}_{actual_period}",
+        "ticker": issuer.ticker,
+        "company": issuer.name,
+        "issuer_id": issuer.issuer_id,
+        "market": "VN_HOSE",
+        "metric_id": metric_id,
+        "fiscal_period": actual_period,
+        "period_end": f.period_end,
+        "scope": actual_scope,
+        "reporting_scope": actual_scope,
+        "accounting_basis": f.accounting_basis,
+        "value": str(tv.raw_value),
+        "value_kind": "amount",
+        "unit": tv.unit,
+        "currency": tv.currency,
+        "display_value": tv.format_display(language=language),
+        "status": "verified",
+    }
+    return _ResolvedOperand(typed_value=tv, period=actual_period, scope=actual_scope, sources=[src], cell=cell)
+
+
+def _sec_fact_to_source(f: Any, *, ticker: str, citation: int) -> dict[str, Any]:
+    loc = getattr(f, "locator", None)
+    return {
+        "id": f"sec_src_{citation}",
+        "citation": citation,
+        "ticker": ticker,
+        "market": "US_SEC",
+        "filing_id": getattr(f, "filing_id", None),
+        "accession": getattr(f, "filing_id", None),
+        "form": getattr(f, "form_type", None),
+        "filed": getattr(f, "filing_date", None),
+        "period": getattr(f, "fiscal_period", None),
+        "end": getattr(f, "period_end", None),
+        "scope": getattr(f, "reporting_scope", "consolidated") or "consolidated",
+        "unit": getattr(f, "currency", "USD"),
+        "xbrl_concept": getattr(loc, "concept_id", None) if loc else None,
+        "url": getattr(loc, "official_url", None) if loc else None,
+        "quoted_span": getattr(loc, "quoted_span", None) if loc else None,
+        "locator": loc.to_dict() if loc and hasattr(loc, "to_dict") else None,
+    }
+
+
+def _resolve_sec_operand_from_provider(
+    sec_service: Any,
+    *,
+    ticker: str,
+    metric_id: str,
+    period: str,
+    scope: str,
+    cutoff: str,
+    revision_policy: str,
+    language: str,
+) -> _ResolvedOperand | None:
+    """Resolve one US SEC period operand directly via `SecEdgarProvider.retrieve_financial_facts`."""
+    if not hasattr(sec_service, "resolve_issuer") or not hasattr(sec_service, "_load_company_facts"):
+        return None
+    from src.runtime.market_provider import SecEdgarProvider
+
+    provider = SecEdgarProvider(sec_service)
+    base_mid = _PROVIDER_BASE_METRIC.get(metric_id, metric_id)
+    if metric_id in RATIO_METRICS:
+        comp_map = {
+            "gross_margin": ("gross_profit", "revenue"),
+            "operating_margin": ("operating_income", "revenue"),
+            "net_margin": ("net_income", "revenue"),
+        }
+        # Ask SecEdgarProvider for derived metric AND components in one pass
+        wanted = [metric_id, *comp_map.get(metric_id, ())]
+        facts = provider.retrieve_financial_facts(
+            ticker,
+            metrics=wanted,
+            periods=[period],
+            knowledge_as_of=cutoff,
+            revision_policy=revision_policy,
+        )
+        by_m = {f.metric_id: f for f in facts}
+        if metric_id in by_m:
+            f = by_m[metric_id]
+            raw_dec = Decimal(str(f.value))
+            # SecEdgarProvider emits ratio fractions (e.g. 0.6462)
+            tv = TypedMetricValue(raw_value=raw_dec, value_kind="ratio", unit="%", currency=None)
+            srcs = [_sec_fact_to_source(f, ticker=ticker, citation=1)]
+            actual_scope = f.reporting_scope or scope
+            actual_period = f.fiscal_period or period
+        elif metric_id in comp_map and comp_map[metric_id][0] in by_m and comp_map[metric_id][1] in by_m:
+            f_num, f_den = by_m[comp_map[metric_id][0]], by_m[comp_map[metric_id][1]]
+            if Decimal(str(f_den.value)) == 0:
+                return None
+            raw_dec = Decimal(str(f_num.value)) / Decimal(str(f_den.value))
+            tv = TypedMetricValue(raw_value=raw_dec, value_kind="ratio", unit="%", currency=None)
+            srcs = [
+                _sec_fact_to_source(f_num, ticker=ticker, citation=1),
+                _sec_fact_to_source(f_den, ticker=ticker, citation=2),
+            ]
+            actual_scope = f_num.reporting_scope or scope
+            actual_period = f_num.fiscal_period or period
+        else:
+            return None
+        cell = {
+            "cell_id": f"sec_var_{ticker}_{metric_id}_{actual_period}",
+            "ticker": ticker,
+            "market": "US_SEC",
+            "metric_id": metric_id,
+            "fiscal_period": actual_period,
+            "scope": actual_scope,
+            "value": str(tv.raw_value),
+            "value_kind": "ratio",
+            "unit": "%",
+            "display_value": tv.format_display(language=language),
+            "status": "verified",
+        }
+        return _ResolvedOperand(typed_value=tv, period=actual_period, scope=actual_scope, sources=srcs, cell=cell)
+
+    facts = provider.retrieve_financial_facts(
+        ticker,
+        metrics=[base_mid],
+        periods=[period],
+        knowledge_as_of=cutoff,
+        revision_policy=revision_policy,
+    )
+    if not facts:
+        return None
+    f = facts[-1]
+    curr = str(getattr(f, "currency", None) or "USD").upper()
+    tv = TypedMetricValue(
+        raw_value=Decimal(str(f.value)),
+        value_kind="amount",
+        unit=curr,
+        currency=curr,
+        scale_factor=Decimal("1"),
+    )
+    srcs = [_sec_fact_to_source(f, ticker=ticker, citation=1)]
+    actual_scope = f.reporting_scope or scope
+    actual_period = f.fiscal_period or period
+    cell = {
+        "cell_id": f"sec_var_{ticker}_{metric_id}_{actual_period}",
+        "ticker": ticker,
+        "market": "US_SEC",
+        "metric_id": metric_id,
+        "fiscal_period": actual_period,
+        "scope": actual_scope,
+        "value": str(tv.raw_value),
+        "value_kind": "amount",
+        "unit": tv.unit,
+        "currency": tv.currency,
+        "display_value": tv.format_display(language=language),
+        "status": "verified",
+    }
+    return _ResolvedOperand(typed_value=tv, period=actual_period, scope=actual_scope, sources=srcs, cell=cell)
+
+
+def _resolve_operand_via_stub_fallback(
+    *,
+    market: str,
+    ticker: str,
+    metric_id: str,
+    period: str,
+    scope: str,
+    cutoff: str,
+    language: str,
+    vn_provider: Any | None,
+    sec_service: Any | None,
+) -> _ResolvedOperand | None:
+    """Fallback ONLY for lightweight test stubs that implement `answer_question` / `answer_live_question`."""
+    default_currency = "VND" if market == "VN_HOSE" else "USD"
+    if market == "VN_HOSE" and vn_provider is not None and hasattr(vn_provider, "answer_question"):
+        tmpl = _VN_Q_TEMPLATES.get(metric_id)
+        if tmpl is None:
+            return None
+        res = vn_provider.answer_question(tmpl.format(ticker=ticker, period_vi=_period_to_vi(period)), knowledge_as_of=cutoff, language=language)
+    elif market == "US_SEC" and sec_service is not None and hasattr(sec_service, "answer_live_question"):
+        tmpl = _US_Q_TEMPLATES.get(metric_id)
+        if tmpl is None:
+            return None
+        res = sec_service.answer_live_question(tmpl.format(ticker=ticker, period_en=period), knowledge_as_of=cutoff, language="en")
+    else:
+        return None
+
+    cells = list(res.get("cells") or [])
+    if res.get("status") != "VERIFIED" or not cells:
+        return None
+    c0 = cells[0]
+    tv = parse_typed_metric_value(
+        c0.get("value"),
+        value_kind=c0.get("value_kind"),
+        unit=c0.get("unit") or ("%" if metric_id in RATIO_METRICS else default_currency),
+        currency=None if metric_id in RATIO_METRICS else (c0.get("currency") or default_currency),
+        display_hint=c0.get("display_value"),
+        is_ratio_metric=metric_id in RATIO_METRICS,
+    )
+    if tv is None:
+        return None
+    actual_scope = str(c0.get("reporting_scope") or c0.get("scope") or scope).strip().casefold()
+    actual_period = normalize_period_label(c0.get("fiscal_period") or period) or period
+    return _ResolvedOperand(
+        typed_value=tv,
+        period=actual_period,
+        scope=actual_scope,
+        sources=list(res.get("sources") or []),
+        cell={**c0, "fiscal_period": actual_period, "scope": actual_scope},
+    )
+
+
+def execute_variance_analysis(
+    request: VarianceRequest,
+    *,
     vn_provider: Any | None = None,
     sec_service: Any | None = None,
-    knowledge_as_of: str | None = None,
-    language: str = "vi",
-    use_reranker: bool = False,
     clock: Callable[[], date] | None = None,
+    prior_operand_override: _ResolvedOperand | None = None,
+    current_operand_override: _ResolvedOperand | None = None,
 ) -> dict[str, Any]:
-    """Compute exact verified change between two periods and attach ONLY direction/metric/period-verified management explanations."""
+    """Single shared execution path for Chat (VI/EN), HTTP API, and MCP two-period variance analysis."""
     started = time.perf_counter()
-    lang = "en" if language == "en" else "vi"
-    tk = str(ticker).strip().upper()
-    mid = str(metric_id).strip().lower()
-    mkt_norm = "VN_HOSE" if str(market or "").strip().upper() in {"VN", "VN_HOSE", "HOSE"} else "US_SEC"
+    lang = "en" if request.language == "en" else "vi"
+    tk = str(request.ticker).strip().upper()
+    mid = canonical_variance_metric(request.metric_id)
+    mkt_norm = "VN_HOSE" if str(request.market or "").strip().upper() in {"VN", "VN_HOSE", "HOSE"} else "US_SEC"
     today_fn = clock if clock is not None else (lambda: datetime.now(timezone.utc).date())
-    cutoff = str(knowledge_as_of).strip() if knowledge_as_of else today_fn().isoformat()
+    cutoff = str(request.knowledge_as_of).strip() if request.knowledge_as_of else today_fn().isoformat()
+    req_scope = str(request.scope or "consolidated").strip().casefold()
 
-    metric_label = _METRIC_LABELS.get(mid, (mid, mid))[0 if lang == "vi" else 1]
+    if mid not in _METRIC_LABELS:
+        return {
+            "schema": "fisco-variance-explanation-v1",
+            "status": "UNSUPPORTED",
+            "market": mkt_norm,
+            "ticker": tk,
+            "metric_id": mid,
+            "error": f"unsupported_metric:{mid}",
+            "elapsed_ms": int((time.perf_counter() - started) * 1000),
+        }
 
-    # 1. Fetch verified prior & current figures
-    prior_res: dict[str, Any]
-    current_res: dict[str, Any]
-    default_currency = "VND" if mkt_norm == "VN_HOSE" else "USD"
+    p_period = normalize_period_label(request.prior_period)
+    c_period = normalize_period_label(request.current_period)
+    if not p_period or not c_period:
+        msg = (
+            f"Vui lòng nêu rõ hai kỳ cần so sánh cho chỉ tiêu {_METRIC_LABELS[mid][0]} của {tk} (ví dụ: năm 2023 và năm 2024)."
+            if lang == "vi"
+            else f"Please specify both comparison periods for {tk}'s {_METRIC_LABELS[mid][1]} (for example, FY2023 and FY2024)."
+        )
+        return {
+            "schema": "fisco-variance-explanation-v1",
+            "status": "ABSTAIN",
+            "market": mkt_norm,
+            "ticker": tk,
+            "metric_id": mid,
+            "prior_period": p_period,
+            "current_period": c_period,
+            "scope": req_scope,
+            "knowledge_as_of": cutoff,
+            "reason": "missing_comparison_period",
+            "needs_clarification": True,
+            "answer": msg,
+            "cells": [],
+            "sources": [],
+            "elapsed_ms": int((time.perf_counter() - started) * 1000),
+        }
 
-    if mkt_norm == "VN_HOSE":
+    # Pre-check period-kind compatibility BEFORE fetching facts!
+    pk_p, pk_c = classify_period_kind(p_period), classify_period_kind(c_period)
+    if pk_p != "unknown" and pk_c != "unknown" and pk_p != pk_c:
+        msg = (
+            f"Không thể tính biến động do trộn loại kỳ không tương thích ({p_period} [{pk_p}] vs {c_period} [{pk_c}])."
+            if lang == "vi"
+            else f"Cannot compute variance across incompatible period types ({p_period} [{pk_p}] vs {c_period} [{pk_c}])."
+        )
+        return {
+            "schema": "fisco-variance-explanation-v1",
+            "status": "ABSTAIN",
+            "market": mkt_norm,
+            "ticker": tk,
+            "metric_id": mid,
+            "prior_period": p_period,
+            "current_period": c_period,
+            "scope": req_scope,
+            "knowledge_as_of": cutoff,
+            "reason": f"incompatible_period_kind:{pk_p}!={pk_c}",
+            "answer": msg,
+            "cells": [],
+            "sources": [],
+            "elapsed_ms": int((time.perf_counter() - started) * 1000),
+        }
+
+    metric_label = _METRIC_LABELS[mid][0 if lang == "vi" else 1]
+
+    # 1. Resolve BOTH operands directly from MarketProvider NormalizedFact (fallback to stub only if needed)
+    if prior_operand_override is not None and current_operand_override is not None:
+        prior_op, curr_op = prior_operand_override, current_operand_override
+    elif mkt_norm == "VN_HOSE":
         if vn_provider is None:
             return {"schema": "fisco-variance-explanation-v1", "status": "UNAVAILABLE", "error": "vn_provider_unavailable"}
-        tmpl = _VN_Q_TEMPLATES.get(mid)
-        if tmpl is None:
-            return {"schema": "fisco-variance-explanation-v1", "status": "UNSUPPORTED", "error": f"unsupported_metric:{mid}"}
-        prior_res = vn_provider.answer_question(tmpl.format(ticker=tk, period_vi=_period_to_vi(prior_period)), knowledge_as_of=cutoff, language=lang)
-        current_res = vn_provider.answer_question(tmpl.format(ticker=tk, period_vi=_period_to_vi(current_period)), knowledge_as_of=cutoff, language=lang)
+        if hasattr(vn_provider, "retrieve_financial_facts"):
+            prior_op = _resolve_vn_operand_from_provider(
+                vn_provider,
+                ticker=tk,
+                metric_id=mid,
+                period=p_period,
+                scope=req_scope,
+                cutoff=cutoff,
+                revision_policy=request.revision_policy,
+                selected_source_id=request.selected_source_id,
+                language=lang,
+            )
+            curr_op = _resolve_vn_operand_from_provider(
+                vn_provider,
+                ticker=tk,
+                metric_id=mid,
+                period=c_period,
+                scope=req_scope,
+                cutoff=cutoff,
+                revision_policy=request.revision_policy,
+                selected_source_id=request.selected_source_id,
+                language=lang,
+            )
+        else:
+            prior_op = _resolve_operand_via_stub_fallback(
+                market=mkt_norm, ticker=tk, metric_id=mid, period=p_period, scope=req_scope, cutoff=cutoff, language=lang, vn_provider=vn_provider, sec_service=None
+            )
+            curr_op = _resolve_operand_via_stub_fallback(
+                market=mkt_norm, ticker=tk, metric_id=mid, period=c_period, scope=req_scope, cutoff=cutoff, language=lang, vn_provider=vn_provider, sec_service=None
+            )
     else:
         if sec_service is None:
             return {"schema": "fisco-variance-explanation-v1", "status": "UNAVAILABLE", "error": "sec_service_unavailable"}
-        tmpl = _US_Q_TEMPLATES.get(mid)
-        if tmpl is None:
-            return {"schema": "fisco-variance-explanation-v1", "status": "UNSUPPORTED", "error": f"unsupported_metric:{mid}"}
-        prior_res = sec_service.answer_live_question(tmpl.format(ticker=tk, period_en=prior_period), knowledge_as_of=cutoff, language="en")
-        current_res = sec_service.answer_live_question(tmpl.format(ticker=tk, period_en=current_period), knowledge_as_of=cutoff, language="en")
+        if hasattr(sec_service, "resolve_issuer") and hasattr(sec_service, "_load_company_facts"):
+            prior_op = _resolve_sec_operand_from_provider(
+                sec_service,
+                ticker=tk,
+                metric_id=mid,
+                period=p_period,
+                scope=req_scope,
+                cutoff=cutoff,
+                revision_policy=request.revision_policy,
+                language=lang,
+            )
+            curr_op = _resolve_sec_operand_from_provider(
+                sec_service,
+                ticker=tk,
+                metric_id=mid,
+                period=c_period,
+                scope=req_scope,
+                cutoff=cutoff,
+                revision_policy=request.revision_policy,
+                language=lang,
+            )
+        else:
+            prior_op = _resolve_operand_via_stub_fallback(
+                market=mkt_norm, ticker=tk, metric_id=mid, period=p_period, scope=req_scope, cutoff=cutoff, language=lang, vn_provider=None, sec_service=sec_service
+            )
+            curr_op = _resolve_operand_via_stub_fallback(
+                market=mkt_norm, ticker=tk, metric_id=mid, period=c_period, scope=req_scope, cutoff=cutoff, language=lang, vn_provider=None, sec_service=sec_service
+            )
 
-    p_cells = list(prior_res.get("cells") or [])
-    c_cells = list(current_res.get("cells") or [])
-    if prior_res.get("status") != "VERIFIED" or current_res.get("status") != "VERIFIED" or not p_cells or not c_cells:
+    if prior_op is None or curr_op is None:
+        msg = (
+            f"Không đủ hai số liệu đã xác minh cho chỉ tiêu {metric_label} của {tk} ({p_period} và {c_period}, phạm vi {req_scope}) tính đến {cutoff}."
+            if lang == "vi"
+            else f"Could not verify both {p_period} and {c_period} operands for {tk}'s {metric_label} (scope={req_scope}) as of {cutoff}."
+        )
         return {
             "schema": "fisco-variance-explanation-v1",
             "status": "ABSTAIN",
             "market": mkt_norm,
             "ticker": tk,
             "metric_id": mid,
-            "prior_period": prior_period,
-            "current_period": current_period,
+            "prior_period": p_period,
+            "current_period": c_period,
+            "scope": req_scope,
             "knowledge_as_of": cutoff,
             "reason": "missing_verified_endpoint_values",
-            "prior_status": prior_res.get("status"),
-            "current_status": current_res.get("status"),
+            "prior_status": "VERIFIED" if prior_op is not None else "ABSTAIN",
+            "current_status": "VERIFIED" if curr_op is not None else "ABSTAIN",
+            "answer": msg,
+            "cells": [],
+            "sources": [],
             "elapsed_ms": int((time.perf_counter() - started) * 1000),
         }
 
-    p0, c0 = p_cells[0], c_cells[0]
-    p_typed = parse_typed_metric_value(
-        p0.get("value"),
-        value_kind=p0.get("value_kind"),
-        unit=p0.get("unit") or ("%" if mid in RATIO_METRICS else default_currency),
-        currency=None if mid in RATIO_METRICS else (p0.get("currency") or default_currency),
-        display_hint=p0.get("display_value"),
-        is_ratio_metric=mid in RATIO_METRICS,
+    # 2. Enforce strict operand comparability BEFORE subtracting (currency, period-kind, scope!)
+    comp_ok, comp_reason = validate_operand_comparability(
+        prior_val=prior_op.typed_value,
+        current_val=curr_op.typed_value,
+        prior_period=prior_op.period,
+        current_period=curr_op.period,
+        prior_scope=prior_op.scope,
+        current_scope=curr_op.scope,
     )
-    c_typed = parse_typed_metric_value(
-        c0.get("value"),
-        value_kind=c0.get("value_kind"),
-        unit=c0.get("unit") or ("%" if mid in RATIO_METRICS else default_currency),
-        currency=None if mid in RATIO_METRICS else (c0.get("currency") or default_currency),
-        display_hint=c0.get("display_value"),
-        is_ratio_metric=mid in RATIO_METRICS,
-    )
-    if p_typed is None or c_typed is None:
+    if not comp_ok:
+        msg = (
+            f"Bị chặn trước phép trừ do hai toán hạng không tương thích ({comp_reason})."
+            if lang == "vi"
+            else f"Blocked before subtraction due to incompatible operands ({comp_reason})."
+        )
         return {
             "schema": "fisco-variance-explanation-v1",
             "status": "ABSTAIN",
             "market": mkt_norm,
             "ticker": tk,
             "metric_id": mid,
-            "reason": "unparseable_endpoint_values",
+            "prior_period": prior_op.period,
+            "current_period": curr_op.period,
+            "scope": req_scope,
+            "knowledge_as_of": cutoff,
+            "reason": comp_reason,
+            "answer": msg,
+            "cells": [],
+            "sources": [],
             "elapsed_ms": int((time.perf_counter() - started) * 1000),
         }
 
-    change = _compute_change(p_typed, c_typed, language=lang)
+    # 3. Exact Decimal subtraction & unified source list with unique citation IDs
+    change = _compute_change(prior_op.typed_value, curr_op.typed_value, language=lang)
+    src_prefix = "vn_src" if mkt_norm == "VN_HOSE" else "sec_src"
     sources: list[dict[str, Any]] = []
     prior_src_ids: list[int] = []
     current_src_ids: list[int] = []
-    for s in prior_res.get("sources") or []:
-        sources.append({**s, "citation": len(sources) + 1, "role": "prior_value", "market": mkt_norm})
-        prior_src_ids.append(len(sources))
-    for s in current_res.get("sources") or []:
-        sources.append({**s, "citation": len(sources) + 1, "role": "current_value", "market": mkt_norm})
-        current_src_ids.append(len(sources))
+    for s in prior_op.sources:
+        cid_num = len(sources) + 1
+        sources.append({**s, "id": f"{src_prefix}_{cid_num}", "citation": cid_num, "role": "prior_value", "market": mkt_norm})
+        prior_src_ids.append(cid_num)
+    for s in curr_op.sources:
+        cid_num = len(sources) + 1
+        sources.append({**s, "id": f"{src_prefix}_{cid_num}", "citation": cid_num, "role": "current_value", "market": mkt_norm})
+        current_src_ids.append(cid_num)
 
-    # 2. Search & strictly verify management explanation passages
+    # 4. Search & verify management explanation passages (only when requested)
     verified_explanations: list[dict[str, Any]] = []
     rejected_candidates: list[dict[str, Any]] = []
 
-    if mkt_norm == "VN_HOSE" and vn_provider is not None and hasattr(vn_provider, "cache"):
-        # Inspect the current period's official cached PDF for verbatim management discussion
-        cur_srcs = list(current_res.get("sources") or [])
-        sid = str(cur_srcs[0].get("source_id") or "").strip() if cur_srcs else ""
-        ver = vn_provider.cache.get_version_by_source_id(sid) if sid else None
-        pdf_path = vn_provider.cache.cached_pdf_path(ver) if ver is not None else None
-        if ver is not None and pdf_path is not None and pdf_path.is_file():
-            dir_word = "tăng trưởng nguyên nhân đóng góp" if change["direction"] == "increase" else "giảm nguyên nhân biến động"
-            expl_query = f"{metric_label} {current_period} {dir_word} {tk}"
-            hits = search_and_verify_vn_narrative(
-                pdf_path,
-                cache=vn_provider.cache,
-                content_sha256=ver.content_sha256,
-                question=expl_query,
-                top_k=4,
-                mode="hybrid",
-                use_reranker=use_reranker,
-            )
-            for h in hits:
+    if request.require_explanation:
+        if mkt_norm == "VN_HOSE" and vn_provider is not None and hasattr(vn_provider, "cache"):
+            sid = request.selected_source_id or (str(curr_op.sources[0].get("source_id") or "").strip() if curr_op.sources else "")
+            ver = vn_provider.cache.get_version_by_source_id(sid) if sid else None
+            pdf_path = vn_provider.cache.cached_pdf_path(ver) if ver is not None else None
+            if ver is not None and pdf_path is not None and pdf_path.is_file():
+                dir_word = "tăng trưởng nguyên nhân đóng góp" if change["direction"] == "increase" else "giảm nguyên nhân biến động"
+                expl_query = f"{metric_label} {curr_op.period} {dir_word} {tk}"
+                hits = search_and_verify_vn_narrative(
+                    pdf_path,
+                    cache=vn_provider.cache,
+                    content_sha256=ver.content_sha256,
+                    question=expl_query,
+                    top_k=4,
+                    mode="hybrid",
+                    use_reranker=request.use_reranker,
+                )
+                for h in hits:
+                    ok_exp, checks, reason = verify_management_explanation_passage(
+                        h.quoted_span,
+                        metric_id=mid,
+                        direction=change["direction"],
+                        current_period=curr_op.period,
+                    )
+                    if ok_exp:
+                        cit_num = len(sources) + 1
+                        sources.append(
+                            {
+                                "id": f"vn_src_{cit_num}",
+                                "citation": cit_num,
+                                "role": "management_explanation",
+                                "market": "VN_HOSE",
+                                "source_id": ver.source_id,
+                                "content_sha256": f"sha256:{ver.content_sha256}",
+                                "page": h.page_1based,
+                                "period": curr_op.period,
+                                "scope": curr_op.scope,
+                                "quoted_span": h.quoted_span,
+                                "retrieval_mode": h.retrieval_mode,
+                            }
+                        )
+                        verified_explanations.append(
+                            {
+                                "citation": cit_num,
+                                "page": h.page_1based,
+                                "quoted_span": h.quoted_span,
+                                "checks": checks,
+                            }
+                        )
+                    else:
+                        rejected_candidates.append(
+                            {"page": h.page_1based, "reason": reason, "checks": checks, "preview": h.quoted_span[:120]}
+                        )
+        elif mkt_norm == "US_SEC" and sec_service is not None:
+            candidate_passages: list[tuple[str, dict[str, Any]]] = []
+            if mid in {"gross_margin", "operating_margin"} and hasattr(sec_service, "explain_margin_change"):
+                try:
+                    mb = sec_service.explain_margin_change(
+                        issuer=tk,
+                        metric_id=mid,
+                        period_label=curr_op.period,
+                        knowledge_as_of=cutoff,
+                        language=lang,
+                    )
+                    for drv in mb.get("drivers") or []:
+                        span = str(drv.get("quoted_span") or drv.get("quote") or drv.get("text") or "").strip()
+                        if span:
+                            candidate_passages.append((span, drv))
+                    prim = mb.get("primary_evidence") or {}
+                    if prim.get("quoted_span"):
+                        candidate_passages.append((str(prim["quoted_span"]), prim))
+                except Exception:
+                    pass
+            for span, src_meta in candidate_passages:
                 ok_exp, checks, reason = verify_management_explanation_passage(
-                    h.quoted_span,
+                    span,
                     metric_id=mid,
                     direction=change["direction"],
-                    current_period=current_period,
+                    current_period=curr_op.period,
                 )
                 if ok_exp:
                     cit_num = len(sources) + 1
                     sources.append(
                         {
+                            **src_meta,
+                            "id": f"sec_src_{cit_num}",
                             "citation": cit_num,
                             "role": "management_explanation",
-                            "market": "VN_HOSE",
-                            "source_id": ver.source_id,
-                            "content_sha256": f"sha256:{ver.content_sha256}",
-                            "page": h.page_1based,
-                            "quoted_span": h.quoted_span,
-                            "retrieval_mode": h.retrieval_mode,
+                            "market": "US_SEC",
+                            "quoted_span": span,
                         }
                     )
-                    verified_explanations.append(
-                        {
-                            "citation": cit_num,
-                            "page": h.page_1based,
-                            "quoted_span": h.quoted_span,
-                            "checks": checks,
-                        }
-                    )
+                    verified_explanations.append({"citation": cit_num, "quoted_span": span, "checks": checks})
                 else:
-                    rejected_candidates.append(
-                        {"page": h.page_1based, "reason": reason, "checks": checks, "preview": h.quoted_span[:120]}
-                    )
-    elif mkt_norm == "US_SEC" and sec_service is not None:
-        # Try SEC's built-in margin bridge for margin metrics, then verify each driver passage
-        candidate_passages: list[tuple[str, dict[str, Any]]] = []
-        if mid in {"gross_margin", "operating_margin"} and hasattr(sec_service, "explain_margin_change"):
-            try:
-                mb = sec_service.explain_margin_change(
-                    issuer=tk,
-                    metric_id=mid,
-                    period_label=current_period,
-                    knowledge_as_of=cutoff,
-                    language=lang,
-                )
-                for drv in mb.get("drivers") or []:
-                    span = str(drv.get("quoted_span") or drv.get("quote") or drv.get("text") or "").strip()
-                    if span:
-                        candidate_passages.append((span, drv))
-                prim = mb.get("primary_evidence") or {}
-                if prim.get("quoted_span"):
-                    candidate_passages.append((str(prim["quoted_span"]), prim))
-            except Exception:
-                pass
-        for span, src_meta in candidate_passages:
-            ok_exp, checks, reason = verify_management_explanation_passage(
-                span,
-                metric_id=mid,
-                direction=change["direction"],
-                current_period=current_period,
-            )
-            if ok_exp:
-                cit_num = len(sources) + 1
-                sources.append({**src_meta, "citation": cit_num, "role": "management_explanation", "market": "US_SEC", "quoted_span": span})
-                verified_explanations.append({"citation": cit_num, "quoted_span": span, "checks": checks})
-            else:
-                rejected_candidates.append({"reason": reason, "checks": checks, "preview": span[:120]})
+                    rejected_candidates.append({"reason": reason, "checks": checks, "preview": span[:120]})
 
-    # 3. Strict PARTIAL vs VERIFIED gating
-    if verified_explanations:
+    # 5. Status gating: change-only verified operands -> VERIFIED; change+explain without verified driver -> PARTIAL
+    if not request.require_explanation:
+        overall_status = "VERIFIED"
+        explanation_status = "not_requested"
+    elif verified_explanations:
         overall_status = "VERIFIED"
         explanation_status = "verified"
     else:
@@ -410,24 +1141,29 @@ def explain_metric_change(
     chg_txt = change["delta_display"]
     if change.get("pct_change_display"):
         chg_txt = f"{chg_txt} ({change['pct_change_display']})"
-    elif change.get("delta_bps") is not None:
-        sign_bps = "+" if change["delta_bps"] > 0 else ""
-        chg_txt = f"{chg_txt} ({sign_bps}{change['delta_bps']} bps)"
+    elif change.get("pct_change_unavailable_reason") == "prior_period_zero":
+        chg_txt = f"{chg_txt} ({'kỳ gốc = 0, không tính %' if lang == 'vi' else 'prior period = 0, % N/A'})"
+    elif change.get("delta_bps_display"):
+        chg_txt = f"{chg_txt} ({change['delta_bps_display']})"
+
+    if not request.require_explanation:
+        expl_col = "Không yêu cầu" if lang == "vi" else "Not requested"
+    elif verified_explanations:
+        expl_col = "Đã xác minh" if lang == "vi" else "Verified"
+    else:
+        expl_col = (
+            "Chưa xác minh được đoạn giải thích khớp kỳ & chiều biến động (PARTIAL)"
+            if lang == "vi"
+            else "No period+direction-matched disclosure verified (PARTIAL)"
+        )
 
     md_lines = [
-        f"| Doanh nghiệp | Chỉ tiêu | {prior_period} | {current_period} | Biến động | Giải thích |"
+        f"| Doanh nghiệp | Chỉ tiêu | {prior_op.period} | {curr_op.period} | Biến động | Giải thích |"
         if lang == "vi"
-        else f"| Issuer | Metric | {prior_period} | {current_period} | Change | Explanation |",
+        else f"| Issuer | Metric | {prior_op.period} | {curr_op.period} | Change | Explanation |",
         "|---|---|---:|---:|---|---|",
-        (
-            f"| **{tk}** ({mkt_norm}) | {metric_label} | {p_typed.format_display(language=lang)} | "
-            f"{c_typed.format_display(language=lang)} | **{chg_txt}** | "
-            f"{'Đã xác minh' if verified_explanations else 'Chưa xác minh được đoạn giải thích khớp kỳ & chiều biến động (PARTIAL)'} |"
-            if lang == "vi"
-            else f"| **{tk}** ({mkt_norm}) | {metric_label} | {p_typed.format_display(language=lang)} | "
-            f"{c_typed.format_display(language=lang)} | **{chg_txt}** | "
-            f"{'Verified' if verified_explanations else 'No period+direction-matched disclosure verified (PARTIAL)'} |"
-        ),
+        f"| **{tk}** ({mkt_norm}) | {metric_label} | {prior_op.typed_value.format_display(language=lang)} | "
+        f"{curr_op.typed_value.format_display(language=lang)} | **{chg_txt}** | {expl_col} |",
     ]
     if verified_explanations:
         md_lines.append("")
@@ -435,23 +1171,67 @@ def explain_metric_change(
             pg_str = f" (trang {ve['page']})" if ve.get("page") else ""
             md_lines.append(f"- [Source {ve['citation']}]{pg_str}: “{ve['quoted_span']}”")
 
+    prior_cell_out = {**prior_op.cell, "role": "prior_value", "citations": prior_src_ids}
+    curr_cell_out = {**curr_op.cell, "role": "current_value", "citations": current_src_ids}
+
     return {
         "schema": "fisco-variance-explanation-v1",
         "status": overall_status,
         "explanation_status": explanation_status,
+        "require_explanation": request.require_explanation,
         "market": mkt_norm,
         "ticker": tk,
         "metric_id": mid,
         "metric_label": metric_label,
-        "prior_period": prior_period,
-        "current_period": current_period,
+        "prior_period": prior_op.period,
+        "current_period": curr_op.period,
+        "scope": curr_op.scope,
+        "revision_policy": request.revision_policy,
+        "selected_source_id": request.selected_source_id,
         "knowledge_as_of": cutoff,
-        "prior_value": {**p_typed.to_dict(language=lang), "citations": prior_src_ids},
-        "current_value": {**c_typed.to_dict(language=lang), "citations": current_src_ids},
+        "prior_value": {**prior_op.typed_value.to_dict(language=lang), "period": prior_op.period, "scope": prior_op.scope, "citations": prior_src_ids},
+        "current_value": {**curr_op.typed_value.to_dict(language=lang), "period": curr_op.period, "scope": curr_op.scope, "citations": current_src_ids},
         "change": change,
+        "cells": [prior_cell_out, curr_cell_out],
         "management_explanations": verified_explanations,
         "rejected_explanation_candidates": rejected_candidates[:5],
         "sources": sources,
         "answer": "\n".join(md_lines),
         "elapsed_ms": int((time.perf_counter() - started) * 1000),
     }
+
+
+def explain_metric_change(
+    *,
+    ticker: str,
+    metric_id: str,
+    prior_period: str = "FY2023",
+    current_period: str = "FY2024",
+    market: str = "VN_HOSE",
+    scope: str = "consolidated",
+    revision_policy: str = "latest_known_by_cutoff",
+    selected_source_id: str | None = None,
+    require_explanation: bool = True,
+    vn_provider: Any | None = None,
+    sec_service: Any | None = None,
+    knowledge_as_of: str | None = None,
+    language: str = "vi",
+    use_reranker: bool = False,
+    clock: Callable[[], date] | None = None,
+) -> dict[str, Any]:
+    """Backward-compatible entry point delegating to the unified `execute_variance_analysis` engine."""
+    req = VarianceRequest(
+        market=market,
+        ticker=ticker,
+        metric_id=metric_id,
+        prior_period=prior_period,
+        current_period=current_period,
+        scope=scope,
+        knowledge_as_of=knowledge_as_of,
+        revision_policy=revision_policy,
+        selected_source_id=selected_source_id,
+        require_explanation=require_explanation,
+        language=language,
+        use_reranker=use_reranker,
+    )
+    return execute_variance_analysis(req, vn_provider=vn_provider, sec_service=sec_service, clock=clock)

@@ -1428,6 +1428,43 @@ class LiveSecService:
                 plan=plan.to_canonical_dict(),
             ))
 
+        # PR2: Route explicit two-period single-issuer variance questions BEFORE single-period lookup!
+        if len(resolved_by_ticker) == 1 and plan.operation not in {
+            "margin_bridge",
+            "filing_diff",
+            "peer_grid",
+            "disclosure_credit_facility",
+            "topic_brief",
+        }:
+            from src.runtime.variance_explainer import (
+                VarianceRequest,
+                execute_variance_analysis,
+                parse_two_period_variance_question,
+            )
+
+            default_m = plan.metrics[0] if getattr(plan, "metrics", None) else None
+            var_intent = parse_two_period_variance_question(question, default_metric=default_m)
+            if var_intent is not None and var_intent.metric_id is not None:
+                sole_match = next(iter(resolved_by_ticker.values()))
+                return _finish(
+                    execute_variance_analysis(
+                        VarianceRequest(
+                            market="US_SEC",
+                            ticker=sole_match.ticker,
+                            metric_id=var_intent.metric_id,
+                            prior_period=var_intent.prior_period,
+                            current_period=var_intent.current_period,
+                            scope=var_intent.scope,
+                            knowledge_as_of=cutoff.isoformat(),
+                            revision_policy="latest_known_by_cutoff",
+                            selected_source_id=selected_source_id,
+                            require_explanation=var_intent.require_explanation,
+                            language=out_lang,
+                        ),
+                        sec_service=self,
+                    )
+                )
+
         def withheld(reason: str, en: str, vi: str) -> dict[str, Any]:
             return self._abstain_result(
                 question=question, status="ABSTAIN", cutoff=cutoff, freshness_outcome=reason,
