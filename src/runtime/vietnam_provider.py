@@ -1517,9 +1517,13 @@ class VietnamVasProvider:
         """Tier-3: Vietnamese SQLite FTS5 + ALCE verbatim citation QA on real cached PDFs."""
         if not self.enable_pdf_extraction:
             return None
-        from src.ingestion.vn_narrative_index import search_and_verify_vn_narrative
+        from src.ingestion.vn_narrative_index import (
+            get_vn_narrative_index_progress,
+            search_and_verify_vn_narrative,
+        )
 
         versions = self._eligible_cached_versions(issuer, cutoff_iso=cutoff_iso, pinned_ver=pinned_ver)
+        incomplete_progress: tuple[VnDocumentVersion, dict[str, Any]] | None = None
         for ver in reversed(versions):
             pdf_path = self.cache.cached_pdf_path(ver)
             if pdf_path is None:
@@ -1535,43 +1539,64 @@ class VietnamVasProvider:
                 use_reranker=self.use_narrative_reranker,
             )
             if not hits:
+                prog = get_vn_narrative_index_progress(pdf_path, cache=self.cache, content_sha256=ver.content_sha256)
+                if prog.get("status") == "in_progress" and prog.get("pending_ocr_pages"):
+                    incomplete_progress = (ver, prog)
                 continue
             ev = self.cache.get_event(ver.event_id)
             sources = []
             quote_lines = []
             for idx, h in enumerate(hits, 1):
                 local_pdf_url = f"/api/vn/pdf/{ver.source_id}.pdf#page={h.page_1based}"
-                sources.append(
-                    {
-                        "id": f"vn_src_{idx}",
-                        "citation": idx,
-                        "company": issuer.name,
-                        "ticker": issuer.ticker,
-                        "issuer_id": issuer.issuer_id,
-                        "market": self.market,
-                        "filing_id": ver.version_id,
-                        "source_id": ver.source_id,
-                        "form": ev.document_kind if ev else "annual_report",
-                        "filed": (ev.published_on_vn if ev else None) or "",
-                        "period": f"FY{(ev.period_end or '2024')[:4]}" if ev else "FY2024",
-                        "scope": ev.scope if ev else "consolidated",
-                        "page": h.page_1based,
-                        "page_index0": h.page_1based - 1,
-                        "section": "Báo cáo thường niên / Thuyết minh BCTC",
-                        "quoted_span": h.quoted_span,
-                        "chunk_id": h.chunk_id,
-                        "retrieval_mode": h.retrieval_mode,
-                        "fts_rank": h.fts_rank,
-                        "dense_rank": h.dense_rank,
-                        "dense_score": h.dense_score,
-                        "rrf_score": h.rrf_score,
-                        "extraction_method": f"{h.retrieval_mode}_alce_verbatim",
-                        "url": f"{ver.pdf_url}#page={h.page_1based}" if ver.pdf_url else None,
-                        "local_url": local_pdf_url,
-                        "local_pdf_url": local_pdf_url,
-                        "content_sha256": f"sha256:{ver.content_sha256}",
-                    }
+                crop_url = (
+                    f"/api/vn/crop?source_id={ver.source_id}&page={h.page_1based}"
+                    f"&bbox={h.bbox[0]:.2f},{h.bbox[1]:.2f},{h.bbox[2]:.2f},{h.bbox[3]:.2f}"
+                    if h.bbox is not None
+                    else None
                 )
+                src_entry: dict[str, Any] = {
+                    "id": f"vn_src_{idx}",
+                    "citation": idx,
+                    "company": issuer.name,
+                    "ticker": issuer.ticker,
+                    "issuer_id": issuer.issuer_id,
+                    "market": self.market,
+                    "filing_id": ver.version_id,
+                    "source_id": ver.source_id,
+                    "form": ev.document_kind if ev else "annual_report",
+                    "filed": (ev.published_on_vn if ev else None) or "",
+                    "period": f"FY{(ev.period_end or '2024')[:4]}" if ev else "FY2024",
+                    "scope": ev.scope if ev else "consolidated",
+                    "page": h.page_1based,
+                    "page_index0": h.page_1based - 1,
+                    "section": "Báo cáo thường niên / Thuyết minh BCTC",
+                    "quoted_span": h.quoted_span,
+                    "chunk_id": h.chunk_id,
+                    "retrieval_mode": h.retrieval_mode,
+                    "text_source": h.text_source,
+                    "rotation": h.rotation,
+                    "fts_rank": h.fts_rank,
+                    "dense_rank": h.dense_rank,
+                    "dense_score": h.dense_score,
+                    "rrf_score": h.rrf_score,
+                    "reranker_invoked": h.reranker_invoked,
+                    "extraction_method": (
+                        f"paddle_ocr_{h.retrieval_mode}_alce_verbatim"
+                        if h.text_source == "paddle_ocr"
+                        else f"{h.retrieval_mode}_alce_verbatim"
+                    ),
+                    "url": f"{ver.pdf_url}#page={h.page_1based}" if ver.pdf_url else None,
+                    "local_url": local_pdf_url,
+                    "local_pdf_url": local_pdf_url,
+                    "content_sha256": f"sha256:{ver.content_sha256}",
+                }
+                if h.bbox is not None:
+                    src_entry["bbox"] = list(h.bbox)
+                    src_entry["ocr_bboxes"] = [list(b) for b in h.ocr_bboxes]
+                    src_entry["ocr_confidence"] = h.ocr_confidence
+                    src_entry["ocr_model_fingerprint"] = h.ocr_model_fingerprint
+                    src_entry["crop_image_url"] = crop_url
+                sources.append(src_entry)
                 quote_lines.append(f"- Trang {h.page_1based} [Source {idx}]: “{h.quoted_span}”")
             ans = (
                 f"Trích dẫn nguyên văn đã xác minh (ALCE) từ hồ sơ {issuer.name} ({issuer.ticker}):\n" + "\n".join(quote_lines)
@@ -1584,6 +1609,7 @@ class VietnamVasProvider:
                 "provider": self.provider_id,
                 "tier": "tier3_fts5_alce_narrative",
                 "retrieval_mode": hits[0].retrieval_mode,
+                "reranker_invoked": any(h.reranker_invoked for h in hits),
                 "knowledge_as_of": cutoff_iso,
                 "answer": ans,
                 "cells": [],
@@ -1591,6 +1617,42 @@ class VietnamVasProvider:
                 "verification": {"disposition": "VERIFIED", "reason_codes": ["vn_tier3_hybrid_alce_verified"]},
                 "elapsed_ms": int((time.perf_counter() - started) * 1000),
             }
+        # PR4: If a scanned/garbled PDF still has pending OCR pages, warn transparently instead of claiming absence!
+        if incomplete_progress is not None:
+            ver, prog = incomplete_progress
+            pend_n = len(prog.get("pending_ocr_pages") or [])
+            tot_n = int(prog.get("total_pages") or 0)
+            q_low = strip_vietnamese_diacritics(question).casefold()
+            looks_narrative = any(
+                kw in q_low
+                for kw in (
+                    "thuyet minh", "trai phieu", "kiem toan", "cong bo", "giai thich", "thong tu",
+                    "no xau", "ben lien quan", "co tuc", "rui ro", "bond", "audit", "disclosure", "note",
+                )
+            )
+            if looks_narrative:
+                msg = (
+                    f"Thuyết minh trong hồ sơ scan {ver.source_id} của {issuer.ticker} chưa được đọc OCR đầy đủ "
+                    f"(còn {pend_n}/{tot_n} trang đang chờ xử lý), nên chưa thể kết luận thông tin này vắng mặt."
+                    if out_lang == "vi"
+                    else f"Narrative disclosures in scanned filing {ver.source_id} for {issuer.ticker} are not yet fully OCR-indexed "
+                    f"({pend_n}/{tot_n} pages pending), so absence cannot be concluded."
+                )
+                return {
+                    "status": "ABSTAIN",
+                    "market": self.market,
+                    "provider": self.provider_id,
+                    "tier": "tier3_fts5_alce_narrative",
+                    "incomplete_narrative_index": True,
+                    "pending_ocr_pages_count": pend_n,
+                    "total_pages": tot_n,
+                    "knowledge_as_of": cutoff_iso,
+                    "answer": msg,
+                    "cells": [],
+                    "sources": [],
+                    "verification": {"disposition": "ABSTAIN", "reason_codes": ["vn_narrative_ocr_incomplete"]},
+                    "elapsed_ms": int((time.perf_counter() - started) * 1000),
+                }
         return None
 
     def _try_peer_comparison(

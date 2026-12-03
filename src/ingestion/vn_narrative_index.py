@@ -36,14 +36,305 @@ from typing import Any, Protocol, Sequence, runtime_checkable
 
 import numpy as np
 
-from src.ingestion.vn_pdf_parser import normalize_ws, strip_vietnamese_diacritics
+from src.ingestion.vn_pdf_parser import VnOcrPageResult, normalize_ws, strip_vietnamese_diacritics
 from src.ingestion.vn_pdf_store import VnPilotCache
 
 VN_CHUNKER_VERSION = "vn-chunker-v2"
+VN_OCR_PAGE_SCHEMA = "fisco-vn-ocr-page-v1"
+VN_PROGRESS_SCHEMA = "fisco-vn-narrative-progress-v1"
 VN_EMBED_MODEL_ID = "intfloat/multilingual-e5-small"
 VN_RERANKER_MODEL_ID = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
 VN_RRF_K = 60
 PURE_DENSE_MIN_COSINE = 0.82
+
+_GARBLED_ACROBAT_RE = re.compile(
+    r"[A-Za-z][~'$<>][A-Za-z]|c<;1|d\(>i|l,l'|U'O'|I\$p|t\$|q[A-Za-z]*;|[A-Za-z]\$|[A-Za-z]~[A-Za-z]"
+)
+
+
+def detect_garbled_native_text(raw_text: str) -> bool:
+    """Detect broken embedded Acrobat OCR text layers (e.g. 'ThLI'O'ng m<;1i', 'Y ki~n', 'trung thl,l'c')."""
+    if not raw_text or len(raw_text.strip()) < 25:
+        return False
+    hits = len(_GARBLED_ACROBAT_RE.findall(raw_text))
+    words = max(1, len(raw_text.split()))
+    return hits >= 3 and (hits / words) >= 0.03
+
+
+def _ocr_pages_dir(cache: VnPilotCache, content_sha256: str) -> Path:
+    d = cache.root / "ocr_pages" / content_sha256[:24]
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _ocr_page_json_path(cache: VnPilotCache, content_sha256: str, page_1based: int) -> Path:
+    return _ocr_pages_dir(cache, content_sha256) / f"page_{page_1based:04d}.json"
+
+
+def _ocr_progress_path(cache: VnPilotCache, content_sha256: str) -> Path:
+    return _ocr_pages_dir(cache, content_sha256) / "progress.json"
+
+
+def save_vn_ocr_page_json(
+    page_res: VnOcrPageResult,
+    *,
+    cache: VnPilotCache,
+    content_sha256: str,
+) -> Path:
+    """Persist one `VnOcrPageResult` atomically to JSON with SHA-256, rotation, boxes, confidence, and model version."""
+    out_path = _ocr_page_json_path(cache, content_sha256, page_res.page_1based)
+    ordered_boxes = sorted(page_res.boxes, key=lambda b: (round(b.bbox_pdf[1] / 8.0), b.bbox_pdf[0]))
+    raw_text = normalize_ws(" ".join(b.text.strip() for b in ordered_boxes if b.text.strip()))
+    mean_conf = (
+        round(sum(float(b.confidence) for b in ordered_boxes) / len(ordered_boxes), 4)
+        if ordered_boxes
+        else 0.0
+    )
+    payload = {
+        "schema": VN_OCR_PAGE_SCHEMA,
+        "content_sha256": content_sha256,
+        "page_1based": page_res.page_1based,
+        "rotation": int(page_res.rotation),
+        "source_kind": "paddle_ocr",
+        "raw_text": raw_text,
+        "page_width_pt": round(float(page_res.page_width_pt), 2),
+        "page_height_pt": round(float(page_res.page_height_pt), 2),
+        "image_width": int(page_res.image_width),
+        "image_height": int(page_res.image_height),
+        "dpi": float(page_res.dpi),
+        "engine_id": page_res.engine_id,
+        "model_fingerprint": page_res.model_fingerprint,
+        "mean_confidence": mean_conf,
+        "boxes": [b.to_dict() for b in ordered_boxes],
+    }
+    tmp = out_path.with_name(f".{out_path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, out_path)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+    return out_path
+
+
+def load_vn_ocr_page_json(
+    cache: VnPilotCache,
+    content_sha256: str,
+    page_1based: int,
+    *,
+    expected_model_fingerprint: str | None = None,
+) -> dict[str, Any] | None:
+    p = _ocr_page_json_path(cache, content_sha256, page_1based)
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if data.get("content_sha256") != content_sha256:
+        return None
+    if expected_model_fingerprint and data.get("model_fingerprint") not in {expected_model_fingerprint, ""}:
+        return None
+    return data
+
+
+def _load_all_persisted_ocr_pages(cache: VnPilotCache | None, content_sha256: str) -> dict[int, dict[str, Any]]:
+    if cache is None:
+        return {}
+    d = cache.root / "ocr_pages" / content_sha256[:24]
+    if not d.is_dir():
+        return {}
+    out: dict[int, dict[str, Any]] = {}
+    for p in sorted(d.glob("page_*.json")):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if data.get("content_sha256") == content_sha256 and data.get("page_1based"):
+                out[int(data["page_1based"])] = data
+        except Exception:
+            continue
+    return out
+
+
+def _ocr_inventory_fingerprint(ocr_pages: dict[int, dict[str, Any]]) -> str:
+    if not ocr_pages:
+        return "native"
+    parts = [f"{pg}:{ocr_pages[pg].get('model_fingerprint', '')}" for pg in sorted(ocr_pages)]
+    return "ocr_" + hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:12]
+
+
+def get_vn_narrative_index_progress(
+    pdf_path: Path,
+    *,
+    cache: VnPilotCache,
+    content_sha256: str,
+) -> dict[str, Any]:
+    """Report per-page narrative indexing progress (`complete` vs `in_progress` with pending scanned/garbled pages)."""
+    prog_path = _ocr_progress_path(cache, content_sha256)
+    ocr_pages = _load_all_persisted_ocr_pages(cache, content_sha256)
+    if prog_path.is_file():
+        try:
+            saved = json.loads(prog_path.read_text(encoding="utf-8"))
+            if saved.get("content_sha256") == content_sha256:
+                return saved
+        except Exception:
+            pass
+
+    import pypdfium2 as pdfium
+
+    native_clean: list[int] = []
+    ocr_done: list[int] = []
+    pending_ocr: list[int] = []
+    pdf = pdfium.PdfDocument(str(pdf_path))
+    try:
+        total = len(pdf)
+        for idx0 in range(total):
+            p1 = idx0 + 1
+            if p1 in ocr_pages:
+                ocr_done.append(p1)
+                continue
+            raw = pdf[idx0].get_textpage().get_text_bounded() or ""
+            clean = _clean_page_chrome(raw)
+            if len(clean) >= 30 and not detect_garbled_native_text(raw):
+                native_clean.append(p1)
+            else:
+                pending_ocr.append(p1)
+    finally:
+        pdf.close()
+
+    return {
+        "schema": VN_PROGRESS_SCHEMA,
+        "content_sha256": content_sha256,
+        "total_pages": total,
+        "native_clean_pages": native_clean,
+        "ocr_completed_pages": sorted(ocr_done),
+        "pending_ocr_pages": sorted(pending_ocr),
+        "status": "complete" if not pending_ocr else "in_progress",
+    }
+
+
+def index_vn_pdf_narrative_with_ocr(
+    pdf_path: Path,
+    *,
+    cache: VnPilotCache,
+    content_sha256: str,
+    ocr_engine: Any | None = None,
+    pages_1based: Sequence[int] | None = None,
+    max_ocr_pages: int | None = None,
+    rebuild_index: bool = True,
+    embedder: VnDenseEmbedder | None = None,
+) -> dict[str, Any]:
+    """Resumable per-page OCR ingestion into FTS5 + dense narrative index (reuses valid persisted OCR JSONs)."""
+    import pypdfium2 as pdfium
+    import time as _time
+
+    t0 = _time.perf_counter()
+    model_fp = str(getattr(ocr_engine, "model_fingerprint", "") or "")
+    native_clean: list[int] = []
+    ocr_completed: list[int] = []
+    pending_all: list[int] = []
+    newly_ocred: list[int] = []
+    reused_ocr: list[int] = []
+    target_set = {int(p) for p in pages_1based} if pages_1based is not None else None
+
+    pdf = pdfium.PdfDocument(str(pdf_path))
+    try:
+        total = len(pdf)
+        for idx0 in range(total):
+            p1 = idx0 + 1
+            existing = load_vn_ocr_page_json(
+                cache, content_sha256, p1, expected_model_fingerprint=model_fp or None
+            )
+            if existing is not None:
+                ocr_completed.append(p1)
+                reused_ocr.append(p1)
+                continue
+            raw = pdf[idx0].get_textpage().get_text_bounded() or ""
+            clean = _clean_page_chrome(raw)
+            if len(clean) >= 30 and not detect_garbled_native_text(raw):
+                native_clean.append(p1)
+            else:
+                pending_all.append(p1)
+    finally:
+        pdf.close()
+
+    to_run = [p for p in pending_all if target_set is None or p in target_set]
+    if max_ocr_pages is not None:
+        to_run = to_run[: max(0, int(max_ocr_pages))]
+
+    if ocr_engine is not None:
+        for p1 in to_run:
+            page_res: VnOcrPageResult = ocr_engine.read_page(pdf_path, page_1based=p1)
+            save_vn_ocr_page_json(page_res, cache=cache, content_sha256=content_sha256)
+            ocr_completed.append(p1)
+            newly_ocred.append(p1)
+            pending_all.remove(p1)
+            # Persist progress after every page so interruption resumes cleanly!
+            _write_progress_manifest(
+                cache=cache,
+                content_sha256=content_sha256,
+                total_pages=total,
+                native_clean=native_clean,
+                ocr_completed=ocr_completed,
+                pending_ocr=pending_all,
+                model_fingerprint=model_fp,
+            )
+
+    progress = _write_progress_manifest(
+        cache=cache,
+        content_sha256=content_sha256,
+        total_pages=total,
+        native_clean=native_clean,
+        ocr_completed=ocr_completed,
+        pending_ocr=pending_all,
+        model_fingerprint=model_fp,
+    )
+
+    chunk_count = 0
+    if rebuild_index:
+        _, chunks = ensure_vn_fts_index(pdf_path, cache=cache, content_sha256=content_sha256)
+        chunk_count = len(chunks)
+        active_emb = embedder if embedder is not None else get_default_vn_embedder(local_files_only=True)
+        if active_emb is not None and chunks:
+            ensure_vn_dense_index(chunks, cache=cache, content_sha256=content_sha256, embedder=active_emb)
+
+    return {
+        **progress,
+        "newly_ocred_pages": newly_ocred,
+        "reused_ocr_pages": reused_ocr,
+        "chunk_count": chunk_count,
+        "elapsed_ms": round((_time.perf_counter() - t0) * 1000.0, 2),
+    }
+
+
+def _write_progress_manifest(
+    *,
+    cache: VnPilotCache,
+    content_sha256: str,
+    total_pages: int,
+    native_clean: list[int],
+    ocr_completed: list[int],
+    pending_ocr: list[int],
+    model_fingerprint: str,
+) -> dict[str, Any]:
+    prog = {
+        "schema": VN_PROGRESS_SCHEMA,
+        "content_sha256": content_sha256,
+        "total_pages": total_pages,
+        "native_clean_pages": sorted(set(native_clean)),
+        "ocr_completed_pages": sorted(set(ocr_completed)),
+        "pending_ocr_pages": sorted(set(pending_ocr)),
+        "model_fingerprint": model_fingerprint,
+        "status": "complete" if not pending_ocr else "in_progress",
+    }
+    p = _ocr_progress_path(cache, content_sha256)
+    tmp = p.with_name(f".{p.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(json.dumps(prog, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, p)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+    return prog
 
 
 class VnCrossEncoderReranker:
@@ -151,6 +442,8 @@ _VN_DOMAIN_SYNONYMS: dict[str, tuple[str, ...]] = {
     "ty gia": ("ngoai te", "hoi doai"),
     "du an xanh": ("tin dung xanh", "moi truong", "nang luong tai tao"),
     "tin dung xanh": ("moi truong", "nang luong tai tao", "ben vung"),
+    "kiem toan": ("kim toan", "kim ton", "trung thc", "y kin"),
+    "y kien": ("y kin", "theo y kin"),
 }
 
 # Hard financial instruments that MUST literally appear in the PDF to avoid false dense-similarity matches!
@@ -173,6 +466,12 @@ class VnNarrativeChunk:
     text_folded: str
     page_width: float | None = None
     page_height: float | None = None
+    text_source: str = "native_clean"  # "native_clean" | "paddle_ocr"
+    rotation: int = 0
+    ocr_bboxes: tuple[tuple[float, float, float, float], ...] = ()
+    ocr_box_texts: tuple[str, ...] = ()
+    ocr_confidence: float | None = None
+    ocr_model_fingerprint: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -183,6 +482,11 @@ class VnNarrativeChunk:
             "text_folded": self.text_folded,
             "page_width": self.page_width,
             "page_height": self.page_height,
+            "text_source": self.text_source,
+            "rotation": self.rotation,
+            "ocr_bboxes": [list(b) for b in self.ocr_bboxes],
+            "ocr_confidence": self.ocr_confidence,
+            "ocr_model_fingerprint": self.ocr_model_fingerprint,
         }
 
 
@@ -202,6 +506,13 @@ class VnNarrativeHit:
     dense_score: float | None = None
     rrf_score: float | None = None
     rerank_score: float | None = None
+    text_source: str = "native_clean"
+    bbox: tuple[float, float, float, float] | None = None
+    ocr_bboxes: tuple[tuple[float, float, float, float], ...] = ()
+    ocr_confidence: float | None = None
+    ocr_model_fingerprint: str | None = None
+    rotation: int = 0
+    reranker_invoked: bool = False
 
 
 @runtime_checkable
@@ -309,6 +620,27 @@ def _split_vietnamese_sentences(text: str) -> list[str]:
     return out
 
 
+def _match_span_ocr_bboxes(
+    span: str,
+    chunk: VnNarrativeChunk,
+) -> tuple[tuple[float, float, float, float] | None, tuple[tuple[float, float, float, float], ...]]:
+    """Link a verified verbatim span on an OCR chunk back to the matching OCR region bboxes on the original image."""
+    if not chunk.ocr_bboxes:
+        return None, ()
+    span_f = strip_vietnamese_diacritics(normalize_ws(span[:-3] if span.endswith("...") else span)).casefold()
+    matched: list[tuple[float, float, float, float]] = []
+    for bt, bb in zip(chunk.ocr_box_texts, chunk.ocr_bboxes):
+        bt_f = strip_vietnamese_diacritics(normalize_ws(bt)).casefold()
+        if len(bt_f) >= 3 and (bt_f in span_f or any(w in span_f for w in bt_f.split() if len(w) >= 5)):
+            matched.append(bb)
+    chosen = tuple(matched) if matched else chunk.ocr_bboxes
+    x0 = min(b[0] for b in chosen)
+    y0 = min(b[1] for b in chosen)
+    x1 = max(b[2] for b in chosen)
+    y1 = max(b[3] for b in chosen)
+    return (round(x0, 2), round(y0, 2), round(x1, 2), round(y1, 2)), chosen
+
+
 def chunk_vn_pdf_pages(
     pdf_path: Path,
     *,
@@ -316,18 +648,39 @@ def chunk_vn_pdf_pages(
     target_words: int = 160,
     max_words: int = 230,
     overlap_sentences: int = 1,
+    ocr_pages: dict[int, dict[str, Any]] | None = None,
 ) -> list[VnNarrativeChunk]:
-    """Split all digital pages of a Vietnam PDF into overlapping verbatim-safe semantic chunks."""
+    """Split digital + persisted OCR pages of a Vietnam PDF into overlapping verbatim-safe semantic chunks."""
     import pypdfium2 as pdfium
 
+    ocr_map = ocr_pages or {}
     chunks: list[VnNarrativeChunk] = []
     pdf = pdfium.PdfDocument(str(pdf_path))
     try:
         for idx0 in range(len(pdf)):
+            p1 = idx0 + 1
             page = pdf[idx0]
             w_pt, h_pt = page.get_size()
-            raw = page.get_textpage().get_text_bounded() or ""
-            clean = _clean_page_chrome(raw)
+            ocr_rec = ocr_map.get(p1)
+            if ocr_rec is not None:
+                clean = _clean_page_chrome(str(ocr_rec.get("raw_text") or ""))
+                text_source = "paddle_ocr"
+                rotation = int(ocr_rec.get("rotation", 0))
+                page_boxes = ocr_rec.get("boxes") or []
+                ocr_conf = float(ocr_rec.get("mean_confidence", 0.0)) if ocr_rec.get("mean_confidence") is not None else None
+                ocr_fp = str(ocr_rec.get("model_fingerprint") or "") or None
+            else:
+                raw = page.get_textpage().get_text_bounded() or ""
+                # PR4: Never index broken Acrobat OCR text layers as clean native text; wait for PaddleOCR!
+                if detect_garbled_native_text(raw):
+                    continue
+                clean = _clean_page_chrome(raw)
+                text_source = "native_clean"
+                rotation = 0
+                page_boxes = []
+                ocr_conf = None
+                ocr_fp = None
+
             if len(clean) < 30 or clean.count("...") >= 3:
                 continue
 
@@ -365,15 +718,34 @@ def chunk_vn_pdf_pages(
             _flush(cur_sents)
 
             for c_idx, c_text in enumerate(page_chunks_text):
+                c_folded = strip_vietnamese_diacritics(c_text).casefold()
+                c_bboxes: list[tuple[float, float, float, float]] = []
+                c_btexts: list[str] = []
+                if page_boxes:
+                    for bx in page_boxes:
+                        bt = str(bx.get("text") or "").strip()
+                        bb = bx.get("bbox_pdf")
+                        if not bt or not isinstance(bb, (list, tuple)) or len(bb) != 4:
+                            continue
+                        bt_f = strip_vietnamese_diacritics(normalize_ws(bt)).casefold()
+                        if bt_f in c_folded:
+                            c_bboxes.append((float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3])))
+                            c_btexts.append(bt)
                 chunks.append(
                     VnNarrativeChunk(
-                        chunk_id=f"vn_chk:{content_sha256[:12]}:p{idx0 + 1}:c{c_idx}",
-                        page_1based=idx0 + 1,
+                        chunk_id=f"vn_chk:{content_sha256[:12]}:p{p1}:c{c_idx}",
+                        page_1based=p1,
                         chunk_index=c_idx,
                         text_orig=c_text,
-                        text_folded=strip_vietnamese_diacritics(c_text).casefold(),
+                        text_folded=c_folded,
                         page_width=round(float(w_pt), 2),
                         page_height=round(float(h_pt), 2),
+                        text_source=text_source,
+                        rotation=rotation,
+                        ocr_bboxes=tuple(c_bboxes),
+                        ocr_box_texts=tuple(c_btexts),
+                        ocr_confidence=ocr_conf,
+                        ocr_model_fingerprint=ocr_fp,
                     )
                 )
     finally:
@@ -387,10 +759,14 @@ def ensure_vn_fts_index(
     cache: VnPilotCache,
     content_sha256: str,
 ) -> tuple[Path, list[VnNarrativeChunk]]:
-    """Build or reuse a persistent chunk-level SQLite FTS5 index for a digital Vietnam PDF."""
+    """Build or reuse a persistent chunk-level SQLite FTS5 index merging digital + persisted OCR pages."""
     fts_dir = cache.root / "fts"
     fts_dir.mkdir(parents=True, exist_ok=True)
-    db_path = fts_dir / f"{content_sha256[:20]}_{VN_CHUNKER_VERSION}.sqlite"
+    ocr_pages = _load_all_persisted_ocr_pages(cache, content_sha256)
+    ocr_fp = _ocr_inventory_fingerprint(ocr_pages)
+    suffix = f"{VN_CHUNKER_VERSION}" if ocr_fp == "native" else f"{VN_CHUNKER_VERSION}_{ocr_fp}"
+    db_path = fts_dir / f"{content_sha256[:20]}_{suffix}.sqlite"
+    meta_path = fts_dir / f"{content_sha256[:20]}_{suffix}_meta.json"
     if db_path.is_file():
         conn = sqlite3.connect(str(db_path))
         try:
@@ -399,21 +775,36 @@ def ensure_vn_fts_index(
             ).fetchall()
         finally:
             conn.close()
-        chunks = [
-            VnNarrativeChunk(
-                chunk_id=str(r[0]),
-                page_1based=int(r[1]),
-                chunk_index=int(r[2]),
-                page_width=float(r[3]) if r[3] is not None else None,
-                page_height=float(r[4]) if r[4] is not None else None,
-                text_orig=str(r[5]),
-                text_folded=str(r[6]),
+        meta_map: dict[str, Any] = {}
+        if meta_path.is_file():
+            try:
+                meta_map = json.loads(meta_path.read_text(encoding="utf-8"))
+            except Exception:
+                meta_map = {}
+        chunks = []
+        for r in rows:
+            cid = str(r[0])
+            cm = meta_map.get(cid) or {}
+            chunks.append(
+                VnNarrativeChunk(
+                    chunk_id=cid,
+                    page_1based=int(r[1]),
+                    chunk_index=int(r[2]),
+                    page_width=float(r[3]) if r[3] is not None else None,
+                    page_height=float(r[4]) if r[4] is not None else None,
+                    text_orig=str(r[5]),
+                    text_folded=str(r[6]),
+                    text_source=str(cm.get("text_source") or "native_clean"),
+                    rotation=int(cm.get("rotation", 0)),
+                    ocr_bboxes=tuple(tuple(float(x) for x in b) for b in (cm.get("ocr_bboxes") or ())),
+                    ocr_box_texts=tuple(str(t) for t in (cm.get("ocr_box_texts") or ())),
+                    ocr_confidence=float(cm["ocr_confidence"]) if cm.get("ocr_confidence") is not None else None,
+                    ocr_model_fingerprint=cm.get("ocr_model_fingerprint"),
+                )
             )
-            for r in rows
-        ]
         return db_path, chunks
 
-    chunks = chunk_vn_pdf_pages(pdf_path, content_sha256=content_sha256)
+    chunks = chunk_vn_pdf_pages(pdf_path, content_sha256=content_sha256, ocr_pages=ocr_pages)
     tmp_path = fts_dir / f".{content_sha256[:20]}.{uuid.uuid4().hex}.sqlite"
     try:
         conn = sqlite3.connect(str(tmp_path))
@@ -446,6 +837,27 @@ def ensure_vn_fts_index(
     finally:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
+    # Persist OCR chunk metadata separately (non-breaking companion JSON)
+    if any(c.text_source != "native_clean" for c in chunks):
+        meta_payload = {
+            c.chunk_id: {
+                "text_source": c.text_source,
+                "rotation": c.rotation,
+                "ocr_bboxes": [list(b) for b in c.ocr_bboxes],
+                "ocr_box_texts": list(c.ocr_box_texts),
+                "ocr_confidence": c.ocr_confidence,
+                "ocr_model_fingerprint": c.ocr_model_fingerprint,
+            }
+            for c in chunks
+            if c.text_source != "native_clean"
+        }
+        tmp_m = meta_path.with_name(f".{meta_path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            tmp_m.write_text(json.dumps(meta_payload, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp_m, meta_path)
+        finally:
+            if tmp_m.exists():
+                tmp_m.unlink(missing_ok=True)
     return db_path, chunks
 
 
@@ -456,12 +868,16 @@ def ensure_vn_dense_index(
     content_sha256: str,
     embedder: VnDenseEmbedder,
 ) -> tuple[np.ndarray, list[str]]:
-    """Build or load cached L2-normalized dense chunk vectors keyed by `(pdf_sha256, chunker, model_id)`."""
+    """Build or load cached L2-normalized dense chunk vectors keyed by `(pdf_sha256, chunker, ocr_fp, model_id)`."""
     vec_dir = cache.root / "vectors"
     vec_dir.mkdir(parents=True, exist_ok=True)
-    vec_key = hashlib.sha256(
-        f"{content_sha256}|{VN_CHUNKER_VERSION}|{embedder.model_id}".encode("utf-8")
-    ).hexdigest()[:24]
+    ocr_fp = _ocr_inventory_fingerprint(_load_all_persisted_ocr_pages(cache, content_sha256))
+    key_str = (
+        f"{content_sha256}|{VN_CHUNKER_VERSION}|{embedder.model_id}"
+        if ocr_fp == "native"
+        else f"{content_sha256}|{VN_CHUNKER_VERSION}|{ocr_fp}|{embedder.model_id}"
+    )
+    vec_key = hashlib.sha256(key_str.encode("utf-8")).hexdigest()[:24]
     npz_path = vec_dir / f"{vec_key}.npz"
     if npz_path.is_file():
         with np.load(str(npz_path), allow_pickle=False) as data:
@@ -679,7 +1095,11 @@ def search_and_verify_vn_narrative(
         matched_phrases = [p for p in phrases if p in c_folded]
         matched_toks = tuple(t for t in tokens if re.search(rf"\b{re.escape(t)}\b", c_folded))
         audit_syn = any("kiem toan" in p for p in phrases) and (
-            "y kien cua kiem toan" in c_folded or "theo y kien cua chung toi" in c_folded
+            "y kien cua kiem toan" in c_folded
+            or "theo y kien cua chung toi" in c_folded
+            or "kim toan" in c_folded
+            or "kim ton" in c_folded
+            or "theo y kin" in c_folded
         )
 
         lex_ok = bool(matched_phrases or audit_syn or len(matched_toks) >= min_lex_tokens)
@@ -717,6 +1137,7 @@ def search_and_verify_vn_narrative(
             bonus += 0.015 * (d_sim - 0.80)
 
         final_score = round(rrf + bonus, 5)
+        span_bbox, span_ocr_bboxes = _match_span_ocr_bboxes(span, chunk)
         hit_obj = VnNarrativeHit(
             page_1based=chunk.page_1based,
             quoted_span=span,
@@ -731,6 +1152,13 @@ def search_and_verify_vn_narrative(
             dense_rank=r_den,
             dense_score=round(d_sim, 4) if d_sim is not None else None,
             rrf_score=round(rrf, 5),
+            text_source=chunk.text_source,
+            bbox=span_bbox,
+            ocr_bboxes=span_ocr_bboxes,
+            ocr_confidence=chunk.ocr_confidence,
+            ocr_model_fingerprint=chunk.ocr_model_fingerprint,
+            rotation=chunk.rotation,
+            reranker_invoked=False,
         )
         scored_hits.append(hit_obj)
         if audit_syn:
@@ -767,6 +1195,13 @@ def search_and_verify_vn_narrative(
                         dense_score=h.dense_score,
                         rrf_score=h.rrf_score,
                         rerank_score=round(float(rs), 4),
+                        text_source=h.text_source,
+                        bbox=h.bbox,
+                        ocr_bboxes=h.ocr_bboxes,
+                        ocr_confidence=h.ocr_confidence,
+                        ocr_model_fingerprint=h.ocr_model_fingerprint,
+                        rotation=h.rotation,
+                        reranker_invoked=True,
                     )
                 )
             scored_hits = reranked
