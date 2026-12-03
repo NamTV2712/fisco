@@ -105,8 +105,105 @@ _DECREASE_CUES: tuple[str, ...] = (
 )
 _CAUSAL_CUES: tuple[str, ...] = (
     "do ", "nho ", "chu yeu", "dong gop", "tu mang", "den tu", "nguyen nhan", "thuc day", "bien dong",
+    "duoc thuc day boi", "dong luc dan dat", "phan lon tu", "tac dong tu",
     "due to", "driven by", "primarily", "because", "offset by", "reflecting", "attributed to", "resulted from",
+    "fueled by", "led by", "supported by",
 )
+
+_COREF_START_CUES: tuple[str, ...] = (
+    "thanh cong nay", "su tang truong nay", "ket qua nay", "dieu nay", "muc tang nay",
+    "muc giam nay", "bien dong nay", "da tang nay", "xu huong nay",
+    "this increase", "this growth", "this decline", "this decrease", "this improvement",
+    "this expansion", "this compression", "the increase", "the decrease", "the decline",
+    "the growth", "these gains", "it was driven", "this was driven",
+)
+
+_COMPETING_METRIC_CUES: dict[str, tuple[str, ...]] = {
+    "revenue": ("chi phi", "gia von", "tien thue", "khau hao", "operating expense", "cost of", "sg&a", "rent expense"),
+    "gross_margin": ("chi phi ban hang", "chi phi quan ly", "sg&a", "tax rate", "interest expense"),
+    "operating_margin": ("tax rate", "income tax", "thue tndn"),
+    "net_income": (),
+    "pretax_income": (),
+    "nii": ("chi phi hoat dong", "operating expense"),
+    "toi": ("chi phi hoat dong", "operating expense"),
+    "cir": (),
+}
+
+_CONSOLIDATED_SCOPE_CUES: tuple[str, ...] = (
+    "tap doan", "toan tap doan", "hop nhat", "tong doanh thu", "tong thu nhap", "cong ty va cac cong ty con",
+    "consolidated", "company-wide", "total revenue", "total net sales", "overall gross margin",
+    "group revenue", "our gross margin", "our revenue", "operating margin", "gross margin",
+)
+
+_SEGMENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("Made by FPT", re.compile(r"made\s+by\s+fpt", re.I)),
+    ("Dịch vụ CNTT trong nước", re.compile(r"dich\s+vu\s+cntt\s+(?:cho\s+thi\s+truong\s+)?trong\s+nuoc", re.I)),
+    ("Dịch vụ CNTT nước ngoài", re.compile(r"dich\s+vu\s+cntt\s+(?:cho\s+thi\s+truong\s+)?nuoc\s+ngoai", re.I)),
+    ("Dịch vụ Viễn thông", re.compile(r"linh\s+vuc\s+dich\s+vu\s+vien\s+thong", re.I)),
+    ("Khối Công nghệ", re.compile(r"^\s*khoi\s+cong\s+nghe\b", re.I)),
+    ("Segment", re.compile(r"\b(?:segment|division|product\s+line|business\s+unit)\b", re.I)),
+)
+
+
+def _split_clauses(text: str) -> list[str]:
+    """Split text into sentences/clauses without breaking Vietnamese dot-thousands or decimals."""
+    norm = normalize_ws(text)
+    if not norm:
+        return []
+    # Split on sentence-ending punctuation followed by space + uppercase/digit/Vietnamese letter, or semicolons
+    parts = re.split(r"(?<=[.!?])\s+(?=[A-ZĐÁÀẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬÉÈẺẼẸÊẾỀỂỄỆÍÌỈĨỊÓÒỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÚÙỦŨỤƯỨỪỬỮỰÝỲỶỸỴ0-9])|;\s+", norm)
+    return [p.strip() for p in parts if p and p.strip()]
+
+
+def _extract_subperiod_tags(folded_text: str) -> set[str]:
+    tags: set[str] = set()
+    for m in re.finditer(r"\b(?:quy|q)\s*([1-4])\b", folded_text):
+        tags.add(f"Q{m.group(1)}")
+    if re.search(r"\b(?:9\s*thang|9m)\b", folded_text):
+        tags.add("9M")
+    if re.search(r"\b(?:6\s*thang|ban\s+nien|h1|6m)\b", folded_text):
+        tags.add("H1")
+    return tags
+
+
+def _detect_segment_label(folded_text: str, heading_folded: str = "") -> str | None:
+    combined = f"{heading_folded} {folded_text}".strip()
+    for label, pat in _SEGMENT_PATTERNS:
+        if pat.search(combined):
+            return label
+    m_mang = re.search(r"(?:mang|linh\s+vuc)\s+([a-z0-9\s]{3,32}?)(?:[.,;]|dat|tang|giam|ghi\s+nhan)", folded_text)
+    if m_mang:
+        return m_mang.group(1).strip().title()
+    return None
+
+
+def _is_segment_only_scope(folded_clause: str, *, heading_folded: str = "", metric_id: str) -> tuple[bool, str | None]:
+    """Return `(is_segment_only, segment_label)` when a clause describes a single segment instead of consolidated group."""
+    # Remove executive biography titles ("Tổng giám đốc FPT IS, Tập đoàn FPT") so they never spoof consolidated scope
+    cleaned = re.sub(r"(?:tong\s+giam\s+doc|chu\s+tich|pho\s+tong\s+giam\s+doc)[^.\n]{0,60}tap\s+doan\s+\w+", " ", folded_clause)
+    seg_label = _detect_segment_label(cleaned, heading_folded)
+    if seg_label is None:
+        return False, None
+
+    # Explicit segment-subject patterns directly qualifying revenue/profit -> ALWAYS segment-only!
+    if re.search(
+        r"(?:doanh\s+thu(?:\s+va\s+\w+)?\s+(?:cua\s+)?(?:linh\s+vuc|mang|khoi|he\s+sinh\s+thai)|"
+        r"(?:linh\s+vuc|he\s+sinh\s+thai\s+san\s+pham|made\s+by\s+fpt)\b[^.]{0,60}\b(?:doanh\s+thu|ghi\s+nhan|dat\s+lan\s+luot|tang\s+truong))",
+        cleaned,
+    ):
+        return True, seg_label
+
+    # Explicit consolidated/group subject overrides a supporting segment mention
+    # (e.g., "Tập đoàn duy trì đà tăng trưởng doanh thu 19,4% ... được thúc đẩy bởi cả ba khối")
+    has_group_subject = any(
+        cue in cleaned
+        for cue in ("tap doan", "toan tap doan", "hop nhat", "tong doanh thu", "consolidated", "company-wide", "group revenue")
+    )
+    if has_group_subject:
+        return False, seg_label
+    if seg_label == "Segment" and any(cue in cleaned for cue in ("gross margin", "operating margin", "net revenue", "total revenue")):
+        return False, None
+    return True, seg_label
 
 _CHANGE_INTENT_RE = re.compile(
     r"(thay\s+doi|bien\s+dong|tang\s+giam|tang\s+hay\s+giam|tang\s+bao\s+nhieu|giam\s+bao\s+nhieu|"
@@ -334,38 +431,144 @@ def verify_management_explanation_passage(
     metric_id: str,
     direction: str,  # "increase" | "decrease" | "unchanged"
     current_period: str,
-) -> tuple[bool, dict[str, bool], str]:
-    """Verify whether a verbatim disclosure passage supports metric + direction + period + causal driver."""
-    folded = _fold(passage_text)
-    if len(folded) < 20:
-        return False, {"metric": False, "direction": False, "period": False, "causal": False}, "passage_too_short"
+    target_scope: str = "consolidated",
+    heading_context: str = "",
+    preceding_sentence: str = "",
+) -> tuple[bool, dict[str, Any], str]:
+    """Clause-level verification of a verbatim disclosure passage for metric, scope, period, direction, and causal driver.
+
+    PR3 invariants:
+    - Evaluates bindings INSIDE the same clause (or an explicit coreference-linked pair with the immediately
+      preceding sentence / section heading). Unrelated adjacent sentences such as
+      "Doanh thu đi ngang. Chi phí tăng do tiền thuê tăng." MUST be rejected!
+    - Enforces sub-period granularity: a Q1 passage NEVER verifies a Q4 or FY change of the same year.
+    - Distinguishes consolidated-scope explanations from segment-level context (`segment_only:<label>`).
+    """
+    folded_full = _fold(passage_text)
+    heading_folded = _fold(heading_context)
+    if len(folded_full) < 20:
+        return (
+            False,
+            {"metric": False, "direction": False, "period": False, "causal": False, "clause_bound": False, "scope": False},
+            "passage_too_short",
+        )
 
     topic_cues = _METRIC_TOPIC_CUES.get(metric_id, (metric_id,))
-    metric_ok = any(c in folded for c in topic_cues)
+    competing_cues = _COMPETING_METRIC_CUES.get(metric_id, ())
 
-    has_inc = any(c in folded for c in _INCREASE_CUES)
-    has_dec = any(c in folded for c in _DECREASE_CUES)
-    if direction == "increase":
-        direction_ok = has_inc
-    elif direction == "decrease":
-        direction_ok = has_dec
+    # 1. Period & sub-period granularity check (Q1 != Q4, Q1 != FY!)
+    norm_p = normalize_period_label(current_period) or current_period
+    yr = _extract_year_token(norm_p)
+    p_kind = classify_period_kind(norm_p)
+    target_sub = None
+    if p_kind == "quarter":
+        target_sub = norm_p[:2]  # Q1..Q4
+    elif p_kind == "ytd_9m":
+        target_sub = "9M"
+    elif p_kind == "half_year":
+        target_sub = "H1"
+
+    context_for_period = f"{heading_folded} {_fold(preceding_sentence)} {folded_full}".strip()
+    year_ok = (yr in context_for_period) if yr else True
+    found_subs = _extract_subperiod_tags(folded_full)
+    subperiod_ok = True
+    if target_sub is not None:
+        # Target is a specific quarter / 9M / H1 -> passage MUST mention that exact sub-period and NOT only another quarter!
+        if found_subs and target_sub not in found_subs:
+            subperiod_ok = False
+        elif not found_subs and target_sub not in _extract_subperiod_tags(context_for_period):
+            subperiod_ok = False
     else:
-        direction_ok = ("khong doi" in folded) or ("on dinh" in folded) or ("unchanged" in folded) or ("flat" in folded)
+        # Target is full-year FYxxxx -> reject passages exclusively about a single quarter (e.g. "Quý 1 năm 2024" without full year)
+        if found_subs:
+            without_sub_yr = re.sub(r"\b(?:quy\s*[1-4]|q[1-4]|9\s*thang|6\s*thang|ban\s+nien)\s*(?:dau\s*)?(?:nam|fy)?\s*20\d{2}\b", " ", folded_full)
+            if not re.search(rf"\b(?:ca\s+nam|nam\s+{yr}|fy\s*{yr}|full\s+year)\b", without_sub_yr):
+                subperiod_ok = False
+    period_ok = bool(year_ok and subperiod_ok)
 
-    yr = _extract_year_token(current_period)
-    period_ok = (yr in folded) if yr else True
-    causal_ok = any(c in folded for c in _CAUSAL_CUES)
+    # 2. Build candidate evaluation units: individual clauses + explicit coreference pairs (prev + curr)
+    raw_clauses = _split_clauses(passage_text)
+    if preceding_sentence and preceding_sentence.strip():
+        all_clauses = [preceding_sentence.strip(), *raw_clauses]
+        start_idx = 1
+    else:
+        all_clauses = raw_clauses
+        start_idx = 0
 
-    checks = {
-        "metric": metric_ok,
-        "direction": direction_ok,
+    eval_units: list[tuple[str, bool]] = []  # (folded_unit, used_coref)
+    for idx in range(start_idx, len(all_clauses)):
+        cur_f = _fold(all_clauses[idx])
+        eval_units.append((cur_f, False))
+        if idx > 0:
+            starts_coref = any(cur_f.startswith(c) or f" {c} " in f" {cur_f[:60]} " for c in _COREF_START_CUES)
+            if starts_coref:
+                prev_f = _fold(all_clauses[idx - 1])
+                eval_units.append((f"{prev_f} {cur_f}", True))
+
+    def _dir_matches(txt: str) -> bool:
+        has_inc = any(c in txt for c in _INCREASE_CUES)
+        has_dec = any(c in txt for c in _DECREASE_CUES)
+        has_flat = ("di ngang" in txt) or ("khong doi" in txt) or ("on dinh" in txt) or ("unchanged" in txt) or ("flat" in txt)
+        if direction == "increase":
+            return has_inc and not (has_flat and not has_inc)
+        if direction == "decrease":
+            return has_dec and not (has_flat and not has_dec)
+        return has_flat
+
+    best_checks: dict[str, bool] = {
+        "metric": False,
+        "direction": False,
         "period": period_ok,
-        "causal": causal_ok,
+        "causal": False,
+        "clause_bound": False,
+        "scope": True,
     }
-    if all(checks.values()):
-        return True, checks, "verified"
-    failed = [k for k, v in checks.items() if not v]
-    return False, checks, "unmatched:" + ",".join(failed)
+    best_score = -1
+    segment_match_info: tuple[dict[str, bool], str] | None = None
+
+    for unit_f, _used_coref in eval_units:
+        # Check if metric appears in this clause (or heading if clause has explicit coref)
+        m_in_unit = any(c in unit_f for c in topic_cues)
+        m_in_heading = bool(heading_folded) and any(c in heading_folded for c in topic_cues) and any(
+            c in unit_f[:60] for c in _COREF_START_CUES
+        )
+        m_ok = bool(m_in_unit or m_in_heading)
+        d_ok = _dir_matches(unit_f)
+        c_ok = any(c in unit_f for c in _CAUSAL_CUES)
+
+        # Reject when a competing metric owns the clause and target metric is absent
+        if not m_ok and any(cc in unit_f for cc in competing_cues):
+            continue
+
+        clause_bound = bool(m_ok and d_ok and c_ok)
+        is_seg_only, seg_label = _is_segment_only_scope(unit_f, heading_folded=heading_folded, metric_id=metric_id)
+        scope_ok = not (target_scope == "consolidated" and is_seg_only)
+
+        cur_checks: dict[str, bool] = {
+            "metric": m_ok,
+            "direction": d_ok,
+            "period": period_ok,
+            "causal": c_ok,
+            "clause_bound": clause_bound,
+            "scope": scope_ok,
+        }
+        sc_val = int(m_ok) + int(d_ok) + int(c_ok) + int(period_ok) + int(scope_ok) + (2 if clause_bound else 0)
+        if sc_val > best_score:
+            best_score = sc_val
+            best_checks = cur_checks
+
+        if clause_bound and period_ok and scope_ok:
+            return True, cur_checks, "verified"
+        if clause_bound and period_ok and is_seg_only and segment_match_info is None:
+            segment_match_info = (cur_checks, f"segment_only:{seg_label or 'segment'}")
+
+    if segment_match_info is not None:
+        return False, segment_match_info[0], segment_match_info[1]
+
+    if not period_ok:
+        return False, best_checks, "unmatched:period" if year_ok else "unmatched:period"
+    failed = [k for k in ("metric", "direction", "period", "causal", "clause_bound", "scope") if not best_checks.get(k)]
+    return False, best_checks, "unmatched:" + ",".join(failed or ["clause_bound"])
 
 
 def validate_operand_comparability(
@@ -973,6 +1176,21 @@ def execute_variance_analysis(
             "reason": "missing_verified_endpoint_values",
             "prior_status": "VERIFIED" if prior_op is not None else "ABSTAIN",
             "current_status": "VERIFIED" if curr_op is not None else "ABSTAIN",
+            "parts": {
+                "operands": {
+                    "status": "ABSTAIN",
+                    "prior_status": "VERIFIED" if prior_op is not None else "ABSTAIN",
+                    "current_status": "VERIFIED" if curr_op is not None else "ABSTAIN",
+                    "sources": [],
+                },
+                "calculation": {"status": "ABSTAIN", "sources": []},
+                "explanation": {
+                    "status": "NOT_REQUESTED" if not request.require_explanation else "ABSTAIN",
+                    "scope": req_scope,
+                    "sources": [],
+                    "segment_contexts": [],
+                },
+            },
             "answer": msg,
             "cells": [],
             "sources": [],
@@ -1005,6 +1223,16 @@ def execute_variance_analysis(
             "scope": req_scope,
             "knowledge_as_of": cutoff,
             "reason": comp_reason,
+            "parts": {
+                "operands": {"status": "ABSTAIN", "reason": comp_reason, "sources": []},
+                "calculation": {"status": "ABSTAIN", "reason": comp_reason, "sources": []},
+                "explanation": {
+                    "status": "NOT_REQUESTED" if not request.require_explanation else "ABSTAIN",
+                    "scope": req_scope,
+                    "sources": [],
+                    "segment_contexts": [],
+                },
+            },
             "answer": msg,
             "cells": [],
             "sources": [],
@@ -1026,8 +1254,9 @@ def execute_variance_analysis(
         sources.append({**s, "id": f"{src_prefix}_{cid_num}", "citation": cid_num, "role": "current_value", "market": mkt_norm})
         current_src_ids.append(cid_num)
 
-    # 4. Search & verify management explanation passages (only when requested)
+    # 4. Search & strictly verify management explanation passages (consolidated vs labeled segment context!)
     verified_explanations: list[dict[str, Any]] = []
+    segment_contexts: list[dict[str, Any]] = []
     rejected_candidates: list[dict[str, Any]] = []
 
     if request.require_explanation:
@@ -1036,25 +1265,49 @@ def execute_variance_analysis(
             ver = vn_provider.cache.get_version_by_source_id(sid) if sid else None
             pdf_path = vn_provider.cache.cached_pdf_path(ver) if ver is not None else None
             if ver is not None and pdf_path is not None and pdf_path.is_file():
-                dir_word = "tăng trưởng nguyên nhân đóng góp" if change["direction"] == "increase" else "giảm nguyên nhân biến động"
-                expl_query = f"{metric_label} {curr_op.period} {dir_word} {tk}"
+                from src.ingestion.vn_narrative_index import ensure_vn_fts_index
+
+                dir_word = (
+                    "tăng trưởng động lực thúc đẩy đóng góp khối"
+                    if change["direction"] == "increase"
+                    else "giảm nguyên nhân biến động ảnh hưởng"
+                )
+                scope_word = "tập đoàn hợp nhất" if curr_op.scope == "consolidated" else "công ty mẹ"
+                expl_query = f"{metric_label} {scope_word} {curr_op.period} {dir_word} {tk}"
                 hits = search_and_verify_vn_narrative(
                     pdf_path,
                     cache=vn_provider.cache,
                     content_sha256=ver.content_sha256,
                     question=expl_query,
-                    top_k=4,
+                    top_k=6,
                     mode="hybrid",
                     use_reranker=request.use_reranker,
                 )
+                _, all_chunks = ensure_vn_fts_index(pdf_path, cache=vn_provider.cache, content_sha256=ver.content_sha256)
+                chunk_map = {c.chunk_id: c.text_orig for c in all_chunks}
+
                 for h in hits:
+                    # Use full verbatim chunk text so coreference across consecutive sentences is preserved!
+                    full_text = chunk_map.get(h.chunk_id, h.quoted_span)
                     ok_exp, checks, reason = verify_management_explanation_passage(
-                        h.quoted_span,
+                        full_text,
                         metric_id=mid,
                         direction=change["direction"],
                         current_period=curr_op.period,
+                        target_scope=curr_op.scope,
                     )
+                    # Pick tightest verbatim quote that passes (prefer h.quoted_span if it passes on its own, else full_text slice)
+                    quote_to_cite = h.quoted_span
                     if ok_exp:
+                        span_ok, _, _ = verify_management_explanation_passage(
+                            h.quoted_span,
+                            metric_id=mid,
+                            direction=change["direction"],
+                            current_period=curr_op.period,
+                            target_scope=curr_op.scope,
+                        )
+                        if not span_ok:
+                            quote_to_cite = full_text[:520].strip() + ("..." if len(full_text) > 520 else "")
                         cit_num = len(sources) + 1
                         sources.append(
                             {
@@ -1067,7 +1320,7 @@ def execute_variance_analysis(
                                 "page": h.page_1based,
                                 "period": curr_op.period,
                                 "scope": curr_op.scope,
-                                "quoted_span": h.quoted_span,
+                                "quoted_span": quote_to_cite,
                                 "retrieval_mode": h.retrieval_mode,
                             }
                         )
@@ -1075,7 +1328,37 @@ def execute_variance_analysis(
                             {
                                 "citation": cit_num,
                                 "page": h.page_1based,
-                                "quoted_span": h.quoted_span,
+                                "scope": curr_op.scope,
+                                "quoted_span": quote_to_cite,
+                                "checks": checks,
+                            }
+                        )
+                    elif reason.startswith("segment_only:"):
+                        seg_label = reason.split(":", 1)[1] or "Segment"
+                        cit_num = len(sources) + 1
+                        seg_quote = h.quoted_span if len(h.quoted_span) >= 80 else full_text[:360].strip()
+                        sources.append(
+                            {
+                                "id": f"vn_src_{cit_num}",
+                                "citation": cit_num,
+                                "role": "segment_context",
+                                "segment_label": seg_label,
+                                "market": "VN_HOSE",
+                                "source_id": ver.source_id,
+                                "content_sha256": f"sha256:{ver.content_sha256}",
+                                "page": h.page_1based,
+                                "period": curr_op.period,
+                                "scope": f"segment:{seg_label}",
+                                "quoted_span": seg_quote,
+                                "retrieval_mode": h.retrieval_mode,
+                            }
+                        )
+                        segment_contexts.append(
+                            {
+                                "citation": cit_num,
+                                "page": h.page_1based,
+                                "segment_label": seg_label,
+                                "quoted_span": seg_quote,
                                 "checks": checks,
                             }
                         )
@@ -1109,6 +1392,7 @@ def execute_variance_analysis(
                     metric_id=mid,
                     direction=change["direction"],
                     current_period=curr_op.period,
+                    target_scope=curr_op.scope,
                 )
                 if ok_exp:
                     cit_num = len(sources) + 1
@@ -1123,21 +1407,62 @@ def execute_variance_analysis(
                         }
                     )
                     verified_explanations.append({"citation": cit_num, "quoted_span": span, "checks": checks})
+                elif reason.startswith("segment_only:"):
+                    seg_label = reason.split(":", 1)[1] or "Segment"
+                    cit_num = len(sources) + 1
+                    sources.append(
+                        {
+                            **src_meta,
+                            "id": f"sec_src_{cit_num}",
+                            "citation": cit_num,
+                            "role": "segment_context",
+                            "segment_label": seg_label,
+                            "market": "US_SEC",
+                            "quoted_span": span,
+                        }
+                    )
+                    segment_contexts.append({"citation": cit_num, "segment_label": seg_label, "quoted_span": span, "checks": checks})
                 else:
                     rejected_candidates.append({"reason": reason, "checks": checks, "preview": span[:120]})
 
-    # 5. Status gating: change-only verified operands -> VERIFIED; change+explain without verified driver -> PARTIAL
+    # 5. Strict part-level & overall status gating (segment_contexts NEVER promote PARTIAL -> VERIFIED!)
     if not request.require_explanation:
         overall_status = "VERIFIED"
         explanation_status = "not_requested"
+        expl_part_status = "NOT_REQUESTED"
     elif verified_explanations:
         overall_status = "VERIFIED"
         explanation_status = "verified"
+        expl_part_status = "VERIFIED"
     else:
         overall_status = "PARTIAL"
         explanation_status = "withheld_unmatched"
+        expl_part_status = "ABSTAIN"
 
-    # Build clean side-by-side comparison markdown
+    operand_sources = [s for s in sources if s.get("role") in {"prior_value", "current_value"}]
+    explanation_sources = [s for s in sources if s.get("role") == "management_explanation"]
+    parts_payload = {
+        "operands": {
+            "status": "VERIFIED",
+            "prior_citations": prior_src_ids,
+            "current_citations": current_src_ids,
+            "sources": operand_sources,
+        },
+        "calculation": {
+            "status": "VERIFIED",
+            "direction": change["direction"],
+            "delta_display": change["delta_display"],
+            "sources": operand_sources,
+        },
+        "explanation": {
+            "status": expl_part_status,
+            "scope": curr_op.scope,
+            "sources": explanation_sources,
+            "segment_contexts": segment_contexts,
+        },
+    }
+
+    # Build clean side-by-side comparison markdown with clickable sources & labeled segment context
     chg_txt = change["delta_display"]
     if change.get("pct_change_display"):
         chg_txt = f"{chg_txt} ({change['pct_change_display']})"
@@ -1149,27 +1474,46 @@ def execute_variance_analysis(
     if not request.require_explanation:
         expl_col = "Không yêu cầu" if lang == "vi" else "Not requested"
     elif verified_explanations:
-        expl_col = "Đã xác minh" if lang == "vi" else "Verified"
+        expl_col = f"Đã xác minh ({curr_op.scope})" if lang == "vi" else f"Verified ({curr_op.scope})"
     else:
         expl_col = (
-            "Chưa xác minh được đoạn giải thích khớp kỳ & chiều biến động (PARTIAL)"
+            f"Thiếu giải thích khớp phạm vi {curr_op.scope} (PARTIAL)"
             if lang == "vi"
-            else "No period+direction-matched disclosure verified (PARTIAL)"
+            else f"No {curr_op.scope}-scope explanation verified (PARTIAL)"
         )
 
+    p_cits_str = " ".join(f"[Source {i}]" for i in prior_src_ids)
+    c_cits_str = " ".join(f"[Source {i}]" for i in current_src_ids)
     md_lines = [
         f"| Doanh nghiệp | Chỉ tiêu | {prior_op.period} | {curr_op.period} | Biến động | Giải thích |"
         if lang == "vi"
         else f"| Issuer | Metric | {prior_op.period} | {curr_op.period} | Change | Explanation |",
         "|---|---|---:|---:|---|---|",
-        f"| **{tk}** ({mkt_norm}) | {metric_label} | {prior_op.typed_value.format_display(language=lang)} | "
-        f"{curr_op.typed_value.format_display(language=lang)} | **{chg_txt}** | {expl_col} |",
+        f"| **{tk}** ({mkt_norm}) | {metric_label} | {prior_op.typed_value.format_display(language=lang)} {p_cits_str} | "
+        f"{curr_op.typed_value.format_display(language=lang)} {c_cits_str} | **{chg_txt}** | {expl_col} |",
     ]
     if verified_explanations:
         md_lines.append("")
+        md_lines.append(
+            f"**Giải thích đã xác minh (phạm vi {curr_op.scope}):**"
+            if lang == "vi"
+            else f"**Verified management explanation ({curr_op.scope} scope):**"
+        )
         for ve in verified_explanations[:2]:
             pg_str = f" (trang {ve['page']})" if ve.get("page") else ""
             md_lines.append(f"- [Source {ve['citation']}]{pg_str}: “{ve['quoted_span']}”")
+    if segment_contexts:
+        md_lines.append("")
+        md_lines.append(
+            "**Bối cảnh theo mảng (không thay thế giải thích hợp nhất):**"
+            if lang == "vi"
+            else "**Segment context (labeled; does not verify consolidated scope):**"
+        )
+        for sc_ctx in segment_contexts[:2]:
+            pg_str = f" (trang {sc_ctx['page']})" if sc_ctx.get("page") else ""
+            md_lines.append(
+                f"- **[{sc_ctx['segment_label']}]** [Source {sc_ctx['citation']}]{pg_str}: “{sc_ctx['quoted_span']}”"
+            )
 
     prior_cell_out = {**prior_op.cell, "role": "prior_value", "citations": prior_src_ids}
     curr_cell_out = {**curr_op.cell, "role": "current_value", "citations": current_src_ids}
@@ -1192,8 +1536,10 @@ def execute_variance_analysis(
         "prior_value": {**prior_op.typed_value.to_dict(language=lang), "period": prior_op.period, "scope": prior_op.scope, "citations": prior_src_ids},
         "current_value": {**curr_op.typed_value.to_dict(language=lang), "period": curr_op.period, "scope": curr_op.scope, "citations": current_src_ids},
         "change": change,
+        "parts": parts_payload,
         "cells": [prior_cell_out, curr_cell_out],
         "management_explanations": verified_explanations,
+        "segment_contexts": segment_contexts,
         "rejected_explanation_candidates": rejected_candidates[:5],
         "sources": sources,
         "answer": "\n".join(md_lines),
