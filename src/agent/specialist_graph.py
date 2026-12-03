@@ -187,10 +187,12 @@ class SpecialistResearchGraph:
         ticker_by_company: dict[str, str] | None = None,
         retriever_concurrency_safe: bool | None = None,
         use_evidence_policy: bool = True,
+        enable_margin_variance_reader: bool = True,
     ):
         if max_correction_passes not in (0, 1):
             raise ValueError("The release policy supports zero or one correction pass")
         self.router = router or ComplexityRouter()
+        self.enable_margin_variance_reader = enable_margin_variance_reader
         self.retriever = retriever
         self.sec_client = sec_client
         self.inline_energy_fact = inline_energy_fact
@@ -349,6 +351,83 @@ class SpecialistResearchGraph:
         evidence_ids = set(state.get("evidence_ids", ()))
         evidence_ids.update(record.evidence_id for record in snapshot.evidence_records)
         status = _execution_status(state.get("status", "ABSTAIN"), runtime.verification)
+        final_answer = state.get("answer", "")
+        citation_eids = tuple(
+            runtime.preferred_evidence_by_chunk_id[chunk["chunk_id"]]
+            for chunk in report_chunks
+        )
+
+        # PR5: Frozen-filing SEC margin-change & conditional applicability reader (shared PR2-PR3 math & clause verifier)
+        if status != "VERIFIED" and self.enable_margin_variance_reader and self.retriever is not None:
+            from src.runtime.sec_frozen_variance import (
+                detect_sec_margin_variance_question,
+                try_answer_frozen_sec_margin_variance,
+            )
+
+            mv_spec = detect_sec_margin_variance_question(question)
+            if mv_spec is not None:
+                cand_chunks: list[dict[str, Any]] = list(report_chunks)
+                # Always also query the active retriever with a focused income-statement/MD&A query scoped to the company
+                doc_ids: list[str] | None = None
+                cmap = getattr(self.router, "corpus_map", None)
+                if cmap is not None:
+                    q_norm = re.sub(r"[^a-z0-9]", "", question.casefold())
+                    comp_lows = [re.sub(r"[^a-z0-9]", "", c.casefold()) for c in (requirements.companies or ())]
+                    raw_docs = getattr(cmap, "documents", ()) or ()
+                    doc_iter = raw_docs.keys() if isinstance(raw_docs, dict) else (
+                        getattr(d, "document_id", None) or getattr(d, "doc_name", None) or str(d)
+                        for d in raw_docs
+                    )
+                    matched_docs: list[str] = []
+                    for did in doc_iter:
+                        did_s = str(did)
+                        did_prefix = re.sub(r"[^a-z0-9]", "", did_s.split("_")[0].casefold())
+                        did_norm = re.sub(r"[^a-z0-9]", "", did_s.casefold())
+                        if (
+                            any(cl and cl in did_norm for cl in comp_lows)
+                            or (len(did_prefix) >= 2 and did_prefix in q_norm)
+                        ):
+                            matched_docs.append(did_s)
+                    if matched_docs:
+                        doc_ids = matched_docs
+                queries_to_run = [
+                    (
+                        f"{' '.join(requirements.companies)} Consolidated Statements of Income "
+                        f"{'Gross profit Net sales Cost of sales' if mv_spec.metric_id == 'gross_margin' else 'Operating income margin Results of Operations SG&A'} "
+                        f"{mv_spec.target_year} {mv_spec.prior_year}"
+                    ).strip()
+                ]
+                if mv_spec.require_explanation:
+                    queries_to_run.append(
+                        f"{' '.join(requirements.companies)} Results of Operations Operating Expenses Percent of net sales "
+                        f"{'Gross margin' if mv_spec.metric_id == 'gross_margin' else 'Operating income margin'} SG&A {mv_spec.target_year} {mv_spec.prior_year}"
+                    )
+                seen_cids = {c.get("chunk_id") for c in cand_chunks if c.get("chunk_id")}
+                for sq in queries_to_run:
+                    try:
+                        fetched = self.retriever.retrieve(sq, top_k=10, document_ids=doc_ids)
+                    except TypeError:
+                        fetched = self.retriever.retrieve(sq, top_k=10)
+                    for fc in fetched or []:
+                        cid_fc = fc.get("chunk_id")
+                        if cid_fc and cid_fc in seen_cids:
+                            continue
+                        if cid_fc:
+                            seen_cids.add(cid_fc)
+                        cand_chunks.append(fc)
+
+                mv_res = try_answer_frozen_sec_margin_variance(question, cand_chunks)
+                if mv_res is not None and mv_res.get("status") == "VERIFIED" and mv_res.get("sources"):
+                    status = "VERIFIED"
+                    final_answer = str(mv_res["answer"])
+                    mv_cids = tuple(
+                        str(s.get("chunk_id") or s.get("id"))
+                        for s in mv_res["sources"]
+                        if s.get("chunk_id") or s.get("id")
+                    )
+                    evidence_ids.update(mv_cids)
+                    citation_eids = mv_cids
+
         return SpecialistExecution(
             request_id=request_id,
             question=question,
@@ -360,13 +439,10 @@ class SpecialistResearchGraph:
             specialist_results=tuple(state.get("specialist_results", ())),
             usage=usage,
             evidence_ids=tuple(sorted(evidence_ids)),
-            citation_evidence_ids=tuple(
-                runtime.preferred_evidence_by_chunk_id[chunk["chunk_id"]]
-                for chunk in report_chunks
-            ),
+            citation_evidence_ids=citation_eids,
             candidate_decisions=runtime.candidate_decisions,
             filing_assignments=tuple(state.get("filing_assignments", ())),
-            answer=state.get("answer", ""),
+            answer=final_answer,
             generation=runtime.generation,
             coverage=runtime.coverage,
             decision=runtime.decision,

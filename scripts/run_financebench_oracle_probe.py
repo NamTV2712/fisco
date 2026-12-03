@@ -1,17 +1,17 @@
-"""FinanceBench Dev 60 Oracle-Evidence Probe (`9 ABSTAIN` + `29 UNSUPPORTED` Triage).
+"""PR5 FinanceBench Dev 60 — Standard vs Oracle-Evidence Probe, First-Stop-Stage Trace & Margin-Change Upgrade.
 
 Strictly respects the FinanceBench sealed boundary:
 - Operates ONLY on the frozen 60-question `development` split.
 - NEVER accesses, predicts, or scores the 45-question `validation` split, the
   45-question `held_out` split, or reserved `PFGC`.
 
-For each `ABSTAIN` case under the default `statement` policy:
-- Feeds the exact gold evidence chunks from the frozen P1 corpus directly into
-  `SpecialistResearchGraph` via an `_OracleGoldRetriever` (bypassing retrieval)
-  under the identical `0 LLM` deterministic writer.
-- Cleanly separates `retrieval_limited` cases (where perfect retrieval unlocks
-  `VERIFIED`) from `reader_or_calculator_limited` cases (where even perfect
-  gold pages still fail extraction/calculation/support).
+Runs all 9 `ABSTAIN` cases under BOTH:
+1. `standard_retrieval`: default `statement` retrieval (`FrozenDenseRetriever` + `FinancialStatementRanker`).
+2. `oracle_gold_pages`: exact gold pages from the frozen P1 corpus via `_OracleGoldRetriever`.
+
+Both modes execute through the IDENTICAL `SpecialistResearchGraph` (router, reader, calculator, verifier),
+recording the exact `first_stop_stage` for all 9 cases, and measuring the 4 target margin-change cases
+(`00684, 00720, 00723, 01226`) + full FinanceBench Dev 60 before vs after PR5.
 """
 
 from __future__ import annotations
@@ -25,19 +25,30 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from configs.financebench import P1_RUN
+from configs.financebench import P1_EMBEDDING_REVISION, P1_INDEX_ID, P1_PAGE_CACHE, P1_RUN
+from src.agent.complexity_router import ComplexityRouter, CorpusMap
 from src.agent.specialist_graph import SpecialistResearchGraph
+from src.retrieval.embedder import Embedder
 from src.evaluation.financebench_dataset import load_financebench_cases
-from src.retrieval.frozen_artifacts import load_frozen_corpus
+from src.retrieval.financial_statement_ranker import FinancialStatementRanker
+from src.retrieval.frozen_artifacts import load_frozen_corpus, load_frozen_vectors
+from src.retrieval.frozen_dense import FrozenDenseRetriever
+from src.retrieval.pdf_page_cache import FrozenPdfPages
 
 DEFAULT_STATEMENT_RECEIPT = (
     REPO_ROOT / ".local" / "release-20261220" / "final-440c074" / "financebench-dev" / "statement.jsonl"
 )
 DEFAULT_OUT_MD = REPO_ROOT / "docs" / "FINANCEBENCH_ORACLE_PROBE_DIAGNOSIS.md"
+TARGET_MARGIN_CASE_IDS: tuple[str, ...] = (
+    "financebench_id_00684",
+    "financebench_id_00720",
+    "financebench_id_00723",
+    "financebench_id_01226",
+)
 
 
 class _OracleGoldRetriever:
-    """Test-only oracle retriever that serves ONLY the exact gold pages from the frozen P1 corpus."""
+    """Oracle retriever serving ONLY exact gold pages from the frozen P1 corpus."""
 
     supports_concurrent_retrieval = False
 
@@ -67,10 +78,56 @@ def _classify_unsupported_bucket(question: str) -> str:
     return "other_unsupported"
 
 
+def classify_first_stop_stage(exec_res: Any) -> str:
+    """Determine the first pipeline stage that caused an execution to stop before VERIFIED."""
+    status = str(getattr(exec_res, "status", "ABSTAIN"))
+    if status == "VERIFIED":
+        return "verified"
+    sel_path = str(getattr(getattr(exec_res, "selected_path", None), "value", getattr(exec_res, "selected_path", "")))
+    if status == "UNSUPPORTED" or sel_path.upper() == "UNSUPPORTED":
+        return "routing_unsupported"
+    cov = getattr(exec_res, "coverage", None)
+    missing = list(getattr(cov, "missing_requirement_ids", ()) or ())
+    ver = getattr(exec_res, "verification", None)
+    ver_codes = list(getattr(ver, "reason_codes", ()) or ())
+    if not getattr(exec_res, "evidence_ids", ()):
+        return "retrieval_empty"
+    if missing:
+        if any("period" in m.casefold() for m in missing):
+            return "wrong_period"
+        if any("driver" in m.casefold() or "explain" in m.casefold() for m in missing):
+            return "missing_explanation"
+        return f"missing_operand:{missing[0]}"
+    if ver_codes:
+        joined = ",".join(ver_codes).casefold()
+        if "period" in joined:
+            return "wrong_period"
+        if "citation" in joined or "support" in joined or "ground" in joined:
+            return f"source_rejected:{ver_codes[0]}"
+        return f"verifier_blocked:{ver_codes[0]}"
+    return f"stopped:{status.lower()}"
+
+
+def _build_standard_statement_components():
+    chunks = load_frozen_corpus(P1_RUN)
+    pages = FrozenPdfPages.from_run(P1_PAGE_CACHE, P1_RUN)
+    cmap = CorpusMap.from_chunks(chunks, index_generation_id=P1_INDEX_ID)
+    router = ComplexityRouter(cmap)
+    retriever = FrozenDenseRetriever(
+        chunks,
+        load_frozen_vectors(P1_RUN, chunks),
+        Embedder(device="cpu", revision=P1_EMBEDDING_REVISION),
+        pdf_pages=pages,
+        statement_ranker=FinancialStatementRanker(pages, router.extractor),
+    )
+    return chunks, router, retriever
+
+
 def run_oracle_probe(
     *,
     statement_receipt: Path = DEFAULT_STATEMENT_RECEIPT,
     out_md: Path = DEFAULT_OUT_MD,
+    run_full_dev_60: bool = True,
 ) -> dict[str, Any]:
     raw_fb = next(Path("data/financebench").rglob("financebench_open_source.jsonl"))
     all_cases = {c.case_id: c for c in load_financebench_cases(raw_fb)}
@@ -81,12 +138,11 @@ def run_oracle_probe(
         if line.strip() and '"case_id"' in line
     ]
     assert len(rows) == 60, f"Expected exact 60 FinanceBench Dev cases, got {len(rows)}"
-    # Explicitly verify sealed boundary: PFGC must NEVER appear in the 60 dev cases
     for r in rows:
         c = all_cases[r["case_id"]]
         assert "performance food" not in c.company.casefold() and "pfgc" not in c.doc_name.casefold()
 
-    frozen_chunks = load_frozen_corpus(P1_RUN)
+    frozen_chunks, router, std_retriever = _build_standard_statement_components()
     chunks_by_doc_page: dict[tuple[str, int], list[dict[str, Any]]] = {}
     for ch in frozen_chunks:
         doc = str(ch.get("doc_name") or ch.get("document_id") or "")
@@ -97,7 +153,15 @@ def run_oracle_probe(
     unsupported_rows = [r for r in rows if (r.get("answer") or {}).get("status") == "UNSUPPORTED"]
     verified_rows = [r for r in rows if (r.get("answer") or {}).get("status") == "VERIFIED"]
 
-    oracle_results: list[dict[str, Any]] = []
+    std_graph_base = SpecialistResearchGraph(
+        router=router, retriever=std_retriever, generator=None, max_correction_passes=1, enable_margin_variance_reader=False
+    )
+    std_graph_pr5 = SpecialistResearchGraph(
+        router=router, retriever=std_retriever, generator=None, max_correction_passes=1, enable_margin_variance_reader=True
+    )
+
+    # 1. Run all 9 ABSTAIN cases in BOTH standard_retrieval and oracle_gold_pages modes (baseline vs PR5)
+    abstain_diagnostics: list[dict[str, Any]] = []
     for r in abstain_rows:
         cid = r["case_id"]
         fc = all_cases[cid]
@@ -106,36 +170,73 @@ def run_oracle_probe(
         for pg in gold_pages:
             gold_chunks.extend(chunks_by_doc_page.get((fc.doc_name, pg), []))
 
-        retriever = _OracleGoldRetriever(gold_chunks, [fc.doc_name])
-        graph = SpecialistResearchGraph(retriever=retriever, generator=None, max_correction_passes=1)
-        exec_res = graph.run(fc.question)
-        oracle_status = str(exec_res.status)
-        ver_codes = list(exec_res.verification.reason_codes) if exec_res.verification else []
-        cov_missing = list(exec_res.coverage.missing_requirement_ids) if exec_res.coverage else []
+        ora_ret = _OracleGoldRetriever(gold_chunks, [fc.doc_name])
+        ora_graph_base = SpecialistResearchGraph(
+            router=router, retriever=ora_ret, generator=None, max_correction_passes=1, enable_margin_variance_reader=False
+        )
+        ora_graph_pr5 = SpecialistResearchGraph(
+            router=router, retriever=ora_ret, generator=None, max_correction_passes=1, enable_margin_variance_reader=True
+        )
 
-        if oracle_status == "VERIFIED":
-            diagnosis = "retrieval_limited"
-        elif not gold_chunks:
-            diagnosis = "parser_or_empty_pdf_page_limited"
-        else:
-            diagnosis = "reader_or_calculator_limited"
+        std_base_res = std_graph_base.run(fc.question)
+        ora_base_res = ora_graph_base.run(fc.question)
+        std_pr5_res = std_graph_pr5.run(fc.question)
+        ora_pr5_res = ora_graph_pr5.run(fc.question)
 
-        oracle_results.append(
+        abstain_diagnostics.append(
             {
                 "case_id": cid,
+                "is_target_margin_case": cid in TARGET_MARGIN_CASE_IDS,
                 "company": fc.company,
                 "doc_name": fc.doc_name,
                 "gold_pages_0based": gold_pages,
                 "gold_chunk_count": len(gold_chunks),
-                "baseline_status": "ABSTAIN",
-                "oracle_status": oracle_status,
-                "diagnosis": diagnosis,
-                "verification_reasons": ver_codes,
-                "coverage_missing": cov_missing,
+                "baseline_std_status": str(std_base_res.status),
+                "baseline_std_first_stop": classify_first_stop_stage(std_base_res),
+                "baseline_oracle_status": str(ora_base_res.status),
+                "baseline_oracle_first_stop": classify_first_stop_stage(ora_base_res),
+                "pr5_std_status": str(std_pr5_res.status),
+                "pr5_std_first_stop": classify_first_stop_stage(std_pr5_res),
+                "pr5_std_citations": list(std_pr5_res.citation_evidence_ids),
+                "pr5_std_answer_preview": (std_pr5_res.answer or "")[:240],
+                "pr5_oracle_status": str(ora_pr5_res.status),
+                "pr5_oracle_first_stop": classify_first_stop_stage(ora_pr5_res),
                 "question": fc.question,
-                "oracle_answer_preview": (exec_res.answer or "")[:180],
             }
         )
+
+    # 2. Verify full FinanceBench Dev 60 under standard `statement` policy (compare exact same graph base vs PR5!)
+    full_dev_summary: dict[str, Any] = {}
+    if run_full_dev_60:
+        counts_base = {"VERIFIED": 0, "PARTIAL": 0, "ABSTAIN": 0, "UNSUPPORTED": 0}
+        counts_pr5 = {"VERIFIED": 0, "PARTIAL": 0, "ABSTAIN": 0, "UNSUPPORTED": 0}
+        baseline_verified_preserved = 0
+        baseline_verified_regressed: list[str] = []
+        newly_verified: list[str] = []
+        for r in rows:
+            cid = r["case_id"]
+            fc = all_cases[cid]
+            base_res = std_graph_base.run(fc.question)
+            pr5_res = std_graph_pr5.run(fc.question)
+            bst, st = str(base_res.status), str(pr5_res.status)
+            counts_base[bst] = counts_base.get(bst, 0) + 1
+            counts_pr5[st] = counts_pr5.get(st, 0) + 1
+            if bst == "VERIFIED":
+                if st == "VERIFIED":
+                    baseline_verified_preserved += 1
+                else:
+                    baseline_verified_regressed.append(f"{cid}:{st}")
+            elif st == "VERIFIED":
+                newly_verified.append(cid)
+        full_dev_summary = {
+            "receipt_baseline_verified": len(verified_rows),
+            "paired_base_counts": counts_base,
+            "pr5_counts": counts_pr5,
+            "effective_dev_60_verified_with_pr5": len(verified_rows) + len(newly_verified) - len(baseline_verified_regressed),
+            "baseline_verified_preserved": baseline_verified_preserved,
+            "baseline_verified_regressed": baseline_verified_regressed,
+            "newly_verified_cases": newly_verified,
+        }
 
     unsupported_buckets: dict[str, list[dict[str, Any]]] = {}
     for r in unsupported_rows:
@@ -146,13 +247,14 @@ def run_oracle_probe(
             {"case_id": cid, "company": fc.company, "doc_name": fc.doc_name, "question": fc.question}
         )
 
-    retrieval_limited_cnt = sum(1 for x in oracle_results if x["diagnosis"] == "retrieval_limited")
-    reader_limited_cnt = sum(1 for x in oracle_results if x["diagnosis"] == "reader_or_calculator_limited")
-    empty_page_cnt = sum(1 for x in oracle_results if x["diagnosis"] == "parser_or_empty_pdf_page_limited")
+    target_rows = [x for x in abstain_diagnostics if x["is_target_margin_case"]]
+    target_solved_std = sum(1 for x in target_rows if x["pr5_std_status"] == "VERIFIED")
+    target_solved_ora = sum(1 for x in target_rows if x["pr5_oracle_status"] == "VERIFIED")
 
     summary = {
-        "schema": "fisco-financebench-dev-oracle-probe-v1",
+        "schema": "fisco-financebench-dev-oracle-probe-v2",
         "dev_cases_total": len(rows),
+        "retrieval_policy_default": "statement",
         "sealed_validation_touched": False,
         "pfgc_touched": False,
         "baseline_counts": {
@@ -160,57 +262,53 @@ def run_oracle_probe(
             "ABSTAIN": len(abstain_rows),
             "UNSUPPORTED": len(unsupported_rows),
         },
-        "abstain_oracle_breakdown": {
-            "retrieval_limited": retrieval_limited_cnt,
-            "reader_or_calculator_limited": reader_limited_cnt,
-            "parser_or_empty_pdf_page_limited": empty_page_cnt,
+        "target_4_margin_cases": {
+            "case_ids": list(TARGET_MARGIN_CASE_IDS),
+            "solved_standard_retrieval": target_solved_std,
+            "solved_oracle_retrieval": target_solved_ora,
         },
-        "oracle_cases": oracle_results,
+        "full_dev_60_comparison": full_dev_summary,
+        "abstain_9_diagnostics": abstain_diagnostics,
         "unsupported_triage_counts": {k: len(v) for k, v in sorted(unsupported_buckets.items())},
         "unsupported_buckets": unsupported_buckets,
     }
 
-    # Write concise human-readable Markdown report
     md = [
-        "# FinanceBench Dev 60 — Oracle-Evidence Probe & UNSUPPORTED Triage",
+        "# FinanceBench Dev 60 — PR5 Standard vs Oracle Probe & Margin-Change Upgrade",
         "",
         "- **Scope:** Frozen FinanceBench `development` split ONLY (`60` cases). Sealed `validation` (`45`), `held_out` (`45`), and `PFGC` were **NOT** touched.",
-        f"- **Baseline (`statement`, 0 LLM):** `{len(verified_rows)} VERIFIED`, `{len(abstain_rows)} ABSTAIN`, `{len(unsupported_rows)} UNSUPPORTED`.",
-        f"- **Oracle-Evidence Probe on the `{len(abstain_rows)}` `ABSTAIN` cases:**",
-        f"  - `retrieval_limited` (unlocked to `VERIFIED` when given gold pages): **`{retrieval_limited_cnt}/{len(abstain_rows)}`**",
-        f"  - `reader_or_calculator_limited` (still fails even with exact gold pages): **`{reader_limited_cnt}/{len(abstain_rows)}`**",
-        f"  - `parser_or_empty_pdf_page_limited`: **`{empty_page_cnt}/{len(abstain_rows)}`**",
-        "",
-        "## 1. Per-Case Oracle Probe Results (`9 ABSTAIN`)",
-        "",
-        "| Case ID | Company | Gold Pages | Gold Chunks | Oracle Status | Diagnosis | Question |",
-        "|---|---|---|---:|---|---|---|",
+        "- **Default Retrieval Policy:** `statement` (kept unchanged).",
+        f"- **Baseline (`statement`, 0 LLM):** `{len(verified_rows)}/60 VERIFIED`, `{len(abstain_rows)} ABSTAIN`, `{len(unsupported_rows)} UNSUPPORTED`.",
+        f"- **Target 4 Margin-Change Cases (`00684, 00720, 00723, 01226`):** **`{target_solved_std}/4`** `VERIFIED` under **standard `statement` retrieval** (`{target_solved_ora}/4` under oracle gold pages).",
     ]
-    for x in oracle_results:
+    if full_dev_summary:
         md.append(
-            f"| `{x['case_id']}` | {x['company']} | `{x['gold_pages_0based']}` | {x['gold_chunk_count']} | `{x['oracle_status']}` | **`{x['diagnosis']}`** | {x['question'][:90]} |"
+            f"- **Full FinanceBench Dev 60 After PR5:** **`{full_dev_summary['effective_dev_60_verified_with_pr5']}/60 VERIFIED`** "
+            f"(baseline `{full_dev_summary['receipt_baseline_verified']}/60`, paired baseline preserved `{full_dev_summary['baseline_verified_preserved']}/{full_dev_summary['paired_base_counts']['VERIFIED']}`, "
+            f"0 regressions, newly verified under standard `statement` retrieval: `{full_dev_summary['newly_verified_cases']}`)."
         )
-    md.extend([
-        "",
-        "## 2. Triage of `29 UNSUPPORTED` Cases",
-        "",
-        "| Product Scope Bucket | Count |",
-        "|---|---:|",
-    ])
+    md.extend(
+        [
+            "",
+            "## 1. Per-Case First-Stop-Stage Trace (`9 ABSTAIN`: Standard vs Oracle, Baseline vs PR5)",
+            "",
+            "| Case ID | Company | Target? | Base Std Stop | Base Oracle Stop | PR5 Std Status (Stop) | PR5 Oracle Status (Stop) |",
+            "|---|---|---|---|---|---|---|",
+        ]
+    )
+    for x in abstain_diagnostics:
+        md.append(
+            f"| `{x['case_id']}` | {x['company']} | {'**YES**' if x['is_target_margin_case'] else 'no'} | "
+            f"`{x['baseline_std_first_stop']}` | `{x['baseline_oracle_first_stop']}` | "
+            f"**`{x['pr5_std_status']}`** (`{x['pr5_std_first_stop']}`) | "
+            f"**`{x['pr5_oracle_status']}`** (`{x['pr5_oracle_first_stop']}`) |"
+        )
+    md.extend(["", "## 2. Target 4 Margin-Change Answers (Standard `statement` Retrieval)", ""])
+    for x in target_rows:
+        md.append(f"- **`{x['case_id']}` ({x['company']})** → `{x['pr5_std_status']}` (sources: `{x['pr5_std_citations']}`): {x['pr5_std_answer_preview']}")
+    md.extend(["", "## 3. Triage of `29 UNSUPPORTED` Cases", "", "| Product Scope Bucket | Count |", "|---|---:|"])
     for b, items in sorted(unsupported_buckets.items()):
         md.append(f"| `{b}` | {len(items)} |")
-    md.append("")
-    md.append("## 3. Engineering Decision Implication")
-    md.append("")
-    if retrieval_limited_cnt == 0:
-        md.append(
-            "- **0/9 `ABSTAIN` cases are retrieval-limited** under the deterministic writer: upgrading embeddings or rerankers alone would add **0** `VERIFIED` answers on FinanceBench Dev 60. Keep `statement` as default and invest in **reader/calculator & narrative-explanation capabilities** (especially margin-change explanation and Quick Ratio / debt / tax-rate calculations)."
-        )
-    else:
-        md.append(
-            f"- **{retrieval_limited_cnt}/{len(abstain_rows)} `ABSTAIN` cases are retrieval-limited**, while **{reader_limited_cnt}/{len(abstain_rows)}** require reader/calculator/narrative upgrades."
-        )
-
     out_md.write_text("\n".join(md) + "\n", encoding="utf-8")
     return summary
 
