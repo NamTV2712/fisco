@@ -1097,10 +1097,11 @@ def search_and_verify_vn_narrative(
         audit_syn = any("kiem toan" in p for p in phrases) and (
             "y kien cua kiem toan" in c_folded
             or "theo y kien cua chung toi" in c_folded
-            or "kim toan" in c_folded
-            or "kim ton" in c_folded
             or "theo y kin" in c_folded
+            or "y kin ca kim toan" in c_folded
+            or "kin ca kim toan" in c_folded
         )
+        has_audit_word = any("kiem toan" in p for p in matched_phrases) or ("kim toan" in c_folded) or ("kim ton" in c_folded)
 
         lex_ok = bool(matched_phrases or audit_syn or len(matched_toks) >= min_lex_tokens)
         # Allow pure semantic (synonym) match ONLY when dense cosine is strictly above high-confidence floor!
@@ -1109,8 +1110,7 @@ def search_and_verify_vn_narrative(
             continue
         # If query explicitly asks for audit opinion, require audit-opinion evidence (not generic BCTC title!)
         if any("kiem toan" in p for p in phrases):
-            has_audit_phrase = any("kiem toan" in p for p in matched_phrases)
-            if not (has_audit_phrase or audit_syn):
+            if not (has_audit_word or audit_syn):
                 continue
 
         span, span_toks, span_phrases = _select_best_verbatim_span(
