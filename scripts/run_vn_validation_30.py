@@ -1,24 +1,30 @@
-"""Vietnam `validation_reserved` 30-Case Unseen-Issuer Evaluation & End-to-End Chat Reranker Ablation.
+"""Vietnam `validation_reserved` 30-Case Evaluation, Baseline Freezer & Independent Variance Adjudicator.
 
-Evaluates FiSco on 6 HOSE issuers strictly disjoint from `dev_regression` (9 issuers)
+Evaluates FiSco on the 6 HOSE issuers strictly disjoint from `dev_regression` (9 issuers)
 and `sealed_test_reserved` (6 issuers), per `docs/VN_EVAL_SPLIT_MANIFEST.json`:
 - Corporate: MSN, GAS, DGC
 - Banking: MBB, BID
 - Securities: HCM
 
-Measures BOTH:
-1. End-to-end primary metrics via `adjudicate_vn_case` + `score_primary_metrics()`
-   (12 numeric/ratio + 12 comparison/variance/narrative + 6 adversarial traps).
-2. Paired end-to-end Chat ablation: `use_narrative_reranker=False` vs `use_narrative_reranker=True`
-   (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`).
+Disclosure: These 6 `validation_reserved` issuers were used for diagnosis and bugfixing;
+`sealed_test_reserved` (SAB, REE, FRT, CTG, VPB, VND) remains 100% untouched.
+
+Supports:
+1. `--freeze-baseline <path>`: record raw runtime outputs, PDF SHA-256 hashes, git commit,
+   retrieval config, and adjudicator version BEFORE modifying runtime code.
+2. `--score-frozen <path>`: re-score frozen raw outputs with the independent adjudicator.
+3. Default live run: evaluate both `use_reranker=False` and `use_reranker=True` across
+   `chat_end_to_end` (natural Vietnamese user questions) and `direct_variance` channels.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
-import math
+import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +32,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from src.evaluation.independent_adjudicator import adjudicate_vn_case
+from src.evaluation.independent_adjudicator import (
+    ADJUDICATOR_VERSION,
+    VnCaseAdjudication,
+    adjudicate_vn_case,
+    adjudicate_vn_variance_case,
+)
 from src.evaluation.primary_metrics import ScoredCase, score_primary_metrics
 from src.ingestion.vn_pdf_store import DEFAULT_VN_CACHE_ROOT, VnPilotCache
 from src.runtime.variance_explainer import explain_metric_change
@@ -36,11 +47,38 @@ DEFAULT_VAL_SUITE = REPO_ROOT / "tests" / "fixtures" / "vn_validation_30_suite.j
 SPLIT_MANIFEST_PATH = REPO_ROOT / "docs" / "VN_EVAL_SPLIT_MANIFEST.json"
 
 
-def _evaluate_arm(
+def _git_head_short() -> str:
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(REPO_ROOT),
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        return out.strip()
+    except Exception:
+        return "unknown"
+
+
+def _assert_split_hygiene(cases: list[dict[str, Any]]) -> tuple[set[str], set[str]]:
+    manifest = json.loads(SPLIT_MANIFEST_PATH.read_text(encoding="utf-8"))
+    val_issuers = {tk for grp in manifest["splits"]["validation_reserved"]["issuers"].values() for tk in grp}
+    sealed_issuers = {tk for grp in manifest["splits"]["sealed_test_reserved"]["issuers"].values() for tk in grp}
+    for c in cases:
+        for tk in str(c.get("issuer") or "").split(","):
+            t = tk.strip().upper()
+            assert t not in sealed_issuers, f"Sealed test issuer {t} must NEVER appear in validation suite!"
+            assert t in val_issuers, f"Unexpected non-validation issuer {t}"
+    return val_issuers, sealed_issuers
+
+
+def _collect_raw_arm(
     cases: list[dict[str, Any]],
     *,
     cache: VnPilotCache,
     use_reranker: bool,
+    channel: str,  # "direct_variance" | "chat_end_to_end"
+    language: str = "vi",
 ) -> dict[str, Any]:
     prov = VietnamVasProvider(
         cache=cache,
@@ -48,21 +86,11 @@ def _evaluate_arm(
         auto_fetch_hose=False,
         use_narrative_reranker=use_reranker,
     )
-    scored_cases: list[ScoredCase] = []
-    by_category: dict[str, dict[str, int]] = {}
-    by_issuer: dict[str, dict[str, int]] = {}
-    latencies_ms: list[float] = []
-    reopenable_verified = 0
-    total_verified = 0
-    details: list[dict[str, Any]] = []
-
+    raw_cases: list[dict[str, Any]] = []
     for case in cases:
         cid = case["id"]
-        cat = str(case.get("category") or "numeric")
-        iss = str(case.get("issuer") or "")
         t0 = time.perf_counter()
-
-        if case.get("eval_mode") == "variance_explain":
+        if case.get("eval_mode") == "variance_explain" and channel == "direct_variance":
             res = explain_metric_change(
                 ticker=case["variance_ticker"],
                 metric_id=case["variance_metric_id"],
@@ -71,84 +99,130 @@ def _evaluate_arm(
                 market="VN_HOSE",
                 vn_provider=prov,
                 knowledge_as_of=case["cutoff"],
-                language="vi",
+                language=language,
                 use_reranker=use_reranker,
             )
-            dt_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            latencies_ms.append(dt_ms)
-            # Score variance case cleanly: exact delta & verified prior/current values + zero false explanation
-            exp_delta = str(case.get("expected_delta_raw") or "")
-            got_delta = str((res.get("change") or {}).get("delta_raw") or "")
-            got_status = str(res.get("status") or "ABSTAIN")
-            val_ok = (got_status in {"VERIFIED", "PARTIAL"}) and (got_delta == exp_delta)
-            reopen_ok = val_ok and len(res.get("sources") or []) >= 2
-            # Build strict ScoredCase via primary_metrics
-            from src.evaluation.primary_metrics import CitationAdjudication, ClaimAdjudication, NumericChecks
-
-            released = got_status in {"VERIFIED", "PARTIAL"}
-            sc = ScoredCase(
-                case_id=cid,
-                answerable=True,
-                released=released,
-                answer_exact=val_ok if released else None,
-                numeric_applicable=True,
-                numeric_checks=NumericChecks(
-                    values=val_ok,
-                    company=val_ok,
-                    metric=val_ok,
-                    period=val_ok,
-                    currency=val_ok,
-                    scale=val_ok,
-                    reporting_basis=reopen_ok,
-                    calculation=val_ok,
-                ) if released else None,
-                claims=(
-                    ClaimAdjudication(
-                        claim_id=f"{cid}:variance",
-                        supported_by_context=val_ok,
-                        supported_by_citation_set=reopen_ok,
-                        citations=tuple(
-                            CitationAdjudication(citation_id=f"src{i}", supports_claim=reopen_ok)
-                            for i in range(1, max(2, len(res.get("sources") or []) + 1))
-                        ),
-                    ),
-                ) if released else None,
-            )
-            passed = val_ok and reopen_ok
-            reason = "ok" if passed else f"variance_fail:status={got_status},delta={got_delta}!={exp_delta}"
         else:
-            res = prov.answer_question(case["question"], knowledge_as_of=case["cutoff"], language="vi")
-            dt_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            latencies_ms.append(dt_ms)
-            adj = adjudicate_vn_case(case, res, cache=cache, verify_pdf_io=True)
-            sc = adj.scored_case
-            passed = adj.passed
-            reopen_ok = adj.reopenable
-            reason = adj.reason
-            got_status = str(res.get("status") or "ABSTAIN")
+            q = case.get("question_en") if (language == "en" and case.get("question_en")) else case["question"]
+            res = prov.answer_question(q, knowledge_as_of=case["cutoff"], language=language)
+        dt_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        raw_cases.append({"id": cid, "elapsed_ms": dt_ms, "result": res})
+    return {
+        "channel": channel,
+        "language": language,
+        "use_reranker": use_reranker,
+        "cases": raw_cases,
+    }
 
+
+def score_raw_arm(
+    cases: list[dict[str, Any]],
+    raw_arm: dict[str, Any],
+    *,
+    cache: VnPilotCache | None = None,
+    verify_pdf_io: bool = True,
+) -> dict[str, Any]:
+    """Score one collected arm using independent adjudication and the 4-question scorecard."""
+    raw_by_id = {row["id"]: row for row in raw_arm["cases"]}
+    scored_cases: list[ScoredCase] = []
+    by_category: dict[str, dict[str, int]] = {}
+    by_issuer: dict[str, dict[str, int]] = {}
+    latencies_ms: list[float] = []
+
+    reopenable_released = 0
+    total_released = 0
+    num_ok_count = 0
+    num_den_count = 0
+    num_unjudged = 0
+    complete_ok_count = 0
+    complete_den_count = 0
+    complete_unjudged = 0
+    src_supporting = 0
+    src_total = 0
+    partial_numeric_ok_incomplete = 0
+    details: list[dict[str, Any]] = []
+
+    for case in cases:
+        cid = case["id"]
+        cat = str(case.get("category") or "numeric")
+        iss = str(case.get("issuer") or "")
+        row = raw_by_id.get(cid) or {"elapsed_ms": 0.0, "result": {"status": "ABSTAIN"}}
+        res = row["result"]
+        dt_ms = float(row.get("elapsed_ms", 0.0))
+        latencies_ms.append(dt_ms)
+
+        if case.get("eval_mode") == "variance_explain":
+            adj: VnCaseAdjudication = adjudicate_vn_variance_case(
+                case, res, cache=cache, verify_pdf_io=verify_pdf_io
+            )
+        else:
+            adj = adjudicate_vn_case(case, res, cache=cache, verify_pdf_io=verify_pdf_io)
+
+        sc = adj.scored_case
         scored_cases.append(sc)
+        got_status = str(res.get("status") or "ABSTAIN")
+
         if sc.released:
-            total_verified += 1
-            if reopen_ok:
-                reopenable_verified += 1
+            total_released += 1
+            if adj.reopenable:
+                reopenable_released += 1
+
+        # 4-question scorecard accounting
+        if sc.answerable:
+            if adj.unjudged:
+                complete_unjudged += 1
+                if sc.numeric_applicable or case.get("eval_mode") == "variance_explain":
+                    num_unjudged += 1
+            else:
+                complete_den_count += 1
+                q_comp = (
+                    adj.question_complete
+                    if adj.question_complete is not None
+                    else bool(adj.passed and got_status == "VERIFIED")
+                )
+                if q_comp:
+                    complete_ok_count += 1
+
+                if sc.numeric_applicable:
+                    num_den_count += 1
+                    n_ok = (
+                        adj.numeric_correct
+                        if adj.numeric_correct is not None
+                        else bool(sc.numeric_checks is not None and sc.numeric_checks.exact)
+                    )
+                    if n_ok:
+                        num_ok_count += 1
+                    if got_status == "PARTIAL" and n_ok and not q_comp:
+                        partial_numeric_ok_incomplete += 1
+
+        if sc.claims:
+            for cl in sc.claims:
+                for cit in cl.citations:
+                    src_total += 1
+                    if cit.supports_claim:
+                        src_supporting += 1
 
         for bucket, key in ((by_category, cat), (by_issuer, iss)):
             st = bucket.setdefault(key, {"passed": 0, "total": 0})
             st["total"] += 1
-            if passed:
+            if adj.passed:
                 st["passed"] += 1
 
-        details.append({
-            "id": cid,
-            "category": cat,
-            "issuer": iss,
-            "got_status": got_status,
-            "passed": passed,
-            "reopenable": reopen_ok,
-            "reason": reason,
-            "elapsed_ms": dt_ms,
-        })
+        details.append(
+            {
+                "id": cid,
+                "category": cat,
+                "issuer": iss,
+                "got_status": got_status,
+                "passed": adj.passed,
+                "unjudged": adj.unjudged,
+                "numeric_correct": adj.numeric_correct,
+                "question_complete": adj.question_complete,
+                "reopenable": adj.reopenable,
+                "reason": adj.reason,
+                "elapsed_ms": dt_ms,
+            }
+        )
 
     pm = score_primary_metrics(scored_cases)
     risk = pm["primary"]["incorrect_or_unsupported_release_risk"]
@@ -156,15 +230,49 @@ def _evaluate_arm(
     upper95 = round(1.0 - (0.05 ** (1.0 / rn)), 4) if (rn > 0 and rk == 0) else None
     ls = sorted(latencies_ms)
     return {
-        "use_reranker": use_reranker,
+        "channel": raw_arm.get("channel"),
+        "language": raw_arm.get("language", "vi"),
+        "use_reranker": bool(raw_arm.get("use_reranker")),
+        "adjudicator_version": ADJUDICATOR_VERSION,
         "total_cases": len(cases),
         "passed_total": sum(1 for d in details if d["passed"]),
+        "scorecard_four_questions": {
+            "1_numeric_correct": {
+                "numerator": num_ok_count,
+                "denominator": num_den_count,
+                "unjudged": num_unjudged,
+                "rate": round(num_ok_count / num_den_count, 4) if num_den_count else None,
+            },
+            "2_question_complete": {
+                "numerator": complete_ok_count,
+                "denominator": complete_den_count,
+                "unjudged": complete_unjudged,
+                "rate": round(complete_ok_count / complete_den_count, 4) if complete_den_count else None,
+                "partial_numeric_ok_missing_explanation": partial_numeric_ok_incomplete,
+            },
+            "3_sources_reopenable": {
+                "numerator": reopenable_released,
+                "denominator": total_released,
+                "rate": round(reopenable_released / total_released, 4) if total_released else None,
+            },
+            "4_sources_supporting_claim": {
+                "numerator": src_supporting,
+                "denominator": src_total,
+                "rate": round(src_supporting / src_total, 4) if src_total else None,
+            },
+            "release_risk_on_released": {
+                "numerator": rk,
+                "denominator": rn,
+                "rate": round(rk / rn, 4) if rn else None,
+                "one_sided_95_upper_bound": upper95,
+            },
+        },
         "primary": pm["primary"],
         "diagnostics": pm["diagnostics"],
         "release_risk_one_sided_95_upper_bound": upper95,
-        "reopenable_verified": reopenable_verified,
-        "total_verified": total_verified,
-        "reopenable_rate": round(reopenable_verified / max(1, total_verified), 4),
+        "reopenable_verified": reopenable_released,
+        "total_verified": total_released,
+        "reopenable_rate": round(reopenable_released / max(1, total_released), 4),
         "p50_latency_ms": round(ls[len(ls) // 2], 2) if ls else 0.0,
         "p95_latency_ms": round(ls[int(0.95 * (len(ls) - 1))], 2) if ls else 0.0,
         "by_category": by_category,
@@ -173,38 +281,130 @@ def _evaluate_arm(
     }
 
 
-def run_vn_validation_30(*, suite_path: Path = DEFAULT_VAL_SUITE, cache_root: Path = DEFAULT_VN_CACHE_ROOT) -> dict[str, Any]:
-    manifest = json.loads(SPLIT_MANIFEST_PATH.read_text(encoding="utf-8"))
-    val_issuers = {tk for grp in manifest["splits"]["validation_reserved"]["issuers"].values() for tk in grp}
-    sealed_issuers = {tk for grp in manifest["splits"]["sealed_test_reserved"]["issuers"].values() for tk in grp}
-
+def freeze_validation_baseline(
+    *,
+    suite_path: Path = DEFAULT_VAL_SUITE,
+    cache_root: Path = DEFAULT_VN_CACHE_ROOT,
+    out_path: Path | None = None,
+) -> dict[str, Any]:
+    """Capture raw outputs, PDF hashes, retrieval config, and adjudicator version for before/after comparison."""
     suite = json.loads(suite_path.read_text(encoding="utf-8"))
-    cases: list[dict[str, Any]] = list(suite["cases"])
-    # Assert strict split hygiene: ZERO sealed_test_reserved issuers touched!
-    for c in cases:
-        for tk in str(c.get("issuer") or "").split(","):
-            t = tk.strip().upper()
-            assert t not in sealed_issuers, f"Sealed test issuer {t} must NEVER appear in validation suite!"
-            assert t in val_issuers, f"Unexpected non-validation issuer {t}"
-
+    cases = list(suite["cases"])
+    val_issuers, _ = _assert_split_hygiene(cases)
     cache = VnPilotCache(root=cache_root)
-    arm_no_rerank = _evaluate_arm(cases, cache=cache, use_reranker=False)
-    arm_rerank = _evaluate_arm(cases, cache=cache, use_reranker=True)
 
+    pdf_hashes = {
+        v.source_id: v.content_sha256
+        for v in cache._versions.values()
+        if v.issuer in val_issuers
+    }
+    snapshot = {
+        "schema": "fisco-vn-validation-30-frozen-raw-v1",
+        "captured_at_utc": datetime.now(timezone.utc).isoformat(),
+        "git_commit": _git_head_short(),
+        "suite_schema": suite.get("schema"),
+        "adjudicator_version": ADJUDICATOR_VERSION,
+        "split": "validation_reserved",
+        "sealed_test_touched": False,
+        "validation_usage_disclosure": "The 6 validation_reserved issuers (BID, DGC, GAS, HCM, MBB, MSN) were used for diagnosis and bugfixing.",
+        "retrieval_config": {
+            "narrative_embedder": "intfloat/multilingual-e5-small",
+            "narrative_reranker": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+            "default_use_reranker": False,
+        },
+        "pdf_sha256_by_source_id": pdf_hashes,
+        "arms": {
+            "direct_variance_no_rerank": _collect_raw_arm(cases, cache=cache, use_reranker=False, channel="direct_variance"),
+            "direct_variance_with_reranker": _collect_raw_arm(cases, cache=cache, use_reranker=True, channel="direct_variance"),
+            "chat_end_to_end_vi_no_rerank": _collect_raw_arm(cases, cache=cache, use_reranker=False, channel="chat_end_to_end", language="vi"),
+            "chat_end_to_end_en_no_rerank": _collect_raw_arm(cases, cache=cache, use_reranker=False, channel="chat_end_to_end", language="en"),
+        },
+    }
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+    return snapshot
+
+
+def score_frozen_snapshot(
+    snapshot_path: Path,
+    *,
+    suite_path: Path = DEFAULT_VAL_SUITE,
+    cache_root: Path = DEFAULT_VN_CACHE_ROOT,
+    verify_pdf_io: bool = True,
+) -> dict[str, Any]:
+    suite = json.loads(suite_path.read_text(encoding="utf-8"))
+    cases = list(suite["cases"])
+    val_issuers, _ = _assert_split_hygiene(cases)
+    snap = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    cache = VnPilotCache(root=cache_root) if verify_pdf_io else None
+    scored_arms = {
+        name: score_raw_arm(cases, arm, cache=cache, verify_pdf_io=verify_pdf_io)
+        for name, arm in snap["arms"].items()
+    }
     return {
-        "schema": "fisco-vn-validation-30-report-v1",
+        "schema": "fisco-vn-validation-30-scored-snapshot-v1",
+        "source_commit": snap.get("git_commit"),
+        "adjudicator_version": ADJUDICATOR_VERSION,
         "split": "validation_reserved",
         "sealed_test_touched": False,
         "distinct_issuers": len(val_issuers),
         "validation_issuers": sorted(val_issuers),
-        "arm_hybrid_no_rerank": arm_no_rerank,
-        "arm_hybrid_with_reranker": arm_rerank,
+        "validation_usage_disclosure": snap.get("validation_usage_disclosure"),
+        "pdf_sha256_by_source_id": snap.get("pdf_sha256_by_source_id"),
+        "scored_arms": scored_arms,
+    }
+
+
+def run_vn_validation_30(
+    *,
+    suite_path: Path = DEFAULT_VAL_SUITE,
+    cache_root: Path = DEFAULT_VN_CACHE_ROOT,
+) -> dict[str, Any]:
+    suite = json.loads(suite_path.read_text(encoding="utf-8"))
+    cases = list(suite["cases"])
+    val_issuers, _ = _assert_split_hygiene(cases)
+    cache = VnPilotCache(root=cache_root)
+
+    raw_no_rr = _collect_raw_arm(cases, cache=cache, use_reranker=False, channel="direct_variance")
+    raw_rr = _collect_raw_arm(cases, cache=cache, use_reranker=True, channel="direct_variance")
+    raw_chat_vi = _collect_raw_arm(cases, cache=cache, use_reranker=False, channel="chat_end_to_end", language="vi")
+    raw_chat_en = _collect_raw_arm(cases, cache=cache, use_reranker=False, channel="chat_end_to_end", language="en")
+
+    return {
+        "schema": "fisco-vn-validation-30-report-v2",
+        "git_commit": _git_head_short(),
+        "adjudicator_version": ADJUDICATOR_VERSION,
+        "split": "validation_reserved",
+        "sealed_test_touched": False,
+        "distinct_issuers": len(val_issuers),
+        "validation_issuers": sorted(val_issuers),
+        "validation_usage_disclosure": "The 6 validation_reserved issuers (BID, DGC, GAS, HCM, MBB, MSN) were used for diagnosis and bugfixing.",
+        "arm_hybrid_no_rerank": score_raw_arm(cases, raw_no_rr, cache=cache, verify_pdf_io=True),
+        "arm_hybrid_with_reranker": score_raw_arm(cases, raw_rr, cache=cache, verify_pdf_io=True),
+        "arm_chat_vi_no_rerank": score_raw_arm(cases, raw_chat_vi, cache=cache, verify_pdf_io=True),
+        "arm_chat_en_no_rerank": score_raw_arm(cases, raw_chat_en, cache=cache, verify_pdf_io=True),
     }
 
 
 if __name__ == "__main__":
-    report = run_vn_validation_30()
-    out_path = DEFAULT_VN_CACHE_ROOT / "vn_validation_30_scorecard.json"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--freeze-baseline", type=Path, default=None)
+    ap.add_argument("--score-frozen", type=Path, default=None)
+    args = ap.parse_args()
+
+    if args.freeze_baseline is not None:
+        snap = freeze_validation_baseline(out_path=args.freeze_baseline)
+        scored = score_frozen_snapshot(args.freeze_baseline)
+        score_out = args.freeze_baseline.with_name(args.freeze_baseline.stem + "_scored.json")
+        score_out.write_text(json.dumps(scored, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(json.dumps(scored, ensure_ascii=False, indent=2))
+    elif args.score_frozen is not None:
+        scored = score_frozen_snapshot(args.score_frozen)
+        print(json.dumps(scored, ensure_ascii=False, indent=2))
+    else:
+        report = run_vn_validation_30()
+        out_path = DEFAULT_VN_CACHE_ROOT / "vn_validation_30_scorecard.json"
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(json.dumps(report, ensure_ascii=False, indent=2))

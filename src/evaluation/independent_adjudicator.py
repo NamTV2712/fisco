@@ -21,6 +21,8 @@ from src.evaluation.primary_metrics import (
     RetrievalAdjudication,
     ScoredCase,
 )
+
+ADJUDICATOR_VERSION = "fisco-independent-adjudicator-v2"
 from src.ingestion.vn_pdf_parser import normalize_ws, strip_vietnamese_diacritics
 
 _NEGATION_AUDIT_CUES: tuple[str, ...] = (
@@ -269,6 +271,10 @@ class VnCaseAdjudication:
     reopenable: bool
     reopen_notes: tuple[str, ...]
     scored_case: ScoredCase
+    numeric_correct: bool | None = None
+    question_complete: bool | None = None
+    sources_supporting: int = 0
+    sources_total: int = 0
 
 
 def adjudicate_vn_case(
@@ -753,3 +759,422 @@ def count_independent_sec_supporting_citations(
         else:
             reasons.append(f"src{idx}:{reason}")
     return supported, reasons
+
+
+def _bbox_matches_gold(got_bbox: Any, gold_bbox: Any, *, center_tol_pt: float = 20.0) -> bool:
+    """Check whether a cited PDF cell bbox aligns with the gold cell column/row bbox."""
+    if not isinstance(got_bbox, (list, tuple)) or len(got_bbox) != 4:
+        return False
+    if not isinstance(gold_bbox, (list, tuple)) or len(gold_bbox) != 4:
+        return False
+    try:
+        gx0, gy0, gx1, gy1 = (float(v) for v in got_bbox)
+        ex0, ey0, ex1, ey1 = (float(v) for v in gold_bbox)
+    except Exception:
+        return False
+    if gx1 <= gx0 or gy1 <= gy0 or ex1 <= ex0 or ey1 <= ey0:
+        return False
+    # IoU or center proximity (strict enough to reject adjacent year column ~80-110pt away!)
+    ix0, iy0 = max(gx0, ex0), max(gy0, ey0)
+    ix1, iy1 = min(gx1, ex1), min(gy1, ey1)
+    inter = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
+    area_g = (gx1 - gx0) * (gy1 - gy0)
+    area_e = (ex1 - ex0) * (ey1 - ey0)
+    union = area_g + area_e - inter
+    if union > 0 and (inter / union) >= 0.25:
+        return True
+    gcx, gcy = (gx0 + gx1) / 2.0, (gy0 + gy1) / 2.0
+    ecx, ecy = (ex0 + ex1) / 2.0, (ey0 + ey1) / 2.0
+    return abs(gcx - ecx) <= center_tol_pt and abs(gcy - ecy) <= center_tol_pt
+
+
+def _digits_only(text: Any) -> str:
+    return re.sub(r"\D", "", str(text or ""))
+
+
+def _extract_variance_operands_from_result(
+    result: dict[str, Any],
+    *,
+    prior_period: str,
+    current_period: str,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
+    """Extract `(prior_obj, current_obj, change_obj)` from either `explain_metric_change` or Chat output."""
+    pv = result.get("prior_value")
+    cv = result.get("current_value")
+    chg = result.get("change")
+    if isinstance(pv, dict) and isinstance(cv, dict) and isinstance(chg, dict):
+        return pv, cv, chg
+
+    # Support Chat-style payload embedding `variance` dict or `cells` list
+    if isinstance(result.get("variance"), dict):
+        v = result["variance"]
+        if isinstance(v.get("prior_value"), dict) and isinstance(v.get("current_value"), dict):
+            return v.get("prior_value"), v.get("current_value"), v.get("change")
+
+    cells = list(result.get("cells") or [])
+    p_cell = None
+    c_cell = None
+    for cell in cells:
+        fp = _norm_period(cell.get("fiscal_period") or cell.get("period"))
+        role = str(cell.get("role") or "").strip().casefold()
+        if role == "prior_value" or (p_cell is None and fp == _norm_period(prior_period)):
+            p_cell = {
+                "raw_value": cell.get("value"),
+                "value_kind": cell.get("value_kind"),
+                "unit": cell.get("unit"),
+                "currency": cell.get("currency"),
+                "period": cell.get("fiscal_period") or cell.get("period"),
+                "scope": cell.get("scope"),
+            }
+        elif role == "current_value" or (c_cell is None and fp == _norm_period(current_period)):
+            c_cell = {
+                "raw_value": cell.get("value"),
+                "value_kind": cell.get("value_kind"),
+                "unit": cell.get("unit"),
+                "currency": cell.get("currency"),
+                "period": cell.get("fiscal_period") or cell.get("period"),
+                "scope": cell.get("scope"),
+            }
+    return p_cell, c_cell, (chg if isinstance(chg, dict) else None)
+
+
+def adjudicate_vn_variance_case(
+    case: dict[str, Any],
+    result: dict[str, Any],
+    *,
+    cache: Any | None = None,
+    verify_pdf_io: bool = True,
+    ocr_engine: Any | None = None,
+) -> VnCaseAdjudication:
+    """Strictly and independently adjudicate a two-period VN variance (+ optional explanation) case.
+
+    Enforces PR1 invariants:
+    - Independently verifies BOTH prior and current operands (value, period, unit, scope), NOT just delta.
+    - Independently verifies EVERY source for SHA-256, page, period, scope, cell column bbox, and crop content.
+      Right delta with empty sources, compensating wrong operands, or right-page wrong-column/period/scope MUST fail.
+    - Separates `numeric_correct` from `question_complete` so honest `PARTIAL` (exact numbers + explicit missing
+      explanation) scores 100% on numeric accuracy & 0 release risk while transparently reporting incomplete question.
+    """
+    cid = str(case["id"])
+    exp_prior_raw = case.get("expected_prior_value")
+    exp_curr_raw = case.get("expected_current_value")
+    exp_delta_raw = case.get("expected_delta_raw")
+    exp_unit = _norm_unit(case.get("expected_unit"))
+    exp_scope = str(case.get("expected_scope") or "consolidated").strip().casefold()
+    exp_p_prior = _norm_period(case.get("expected_period_prior") or case.get("prior_period") or "FY2023")
+    exp_p_curr = _norm_period(case.get("expected_period_current") or case.get("current_period") or "FY2024")
+    require_explanation = bool(case.get("require_explanation", True))
+    exp_expl_avail = case.get("expected_explanation_available")
+
+    # Missing independent gold operand labels -> UNJUDGED
+    if exp_prior_raw is None or exp_curr_raw is None or exp_delta_raw is None:
+        sc = ScoredCase(case_id=cid, answerable=True, released=False, answer_exact=None, numeric_applicable=True)
+        return VnCaseAdjudication(
+            case_id=cid,
+            passed=False,
+            unjudged=True,
+            reason="missing_independent_variance_gold",
+            reopenable=False,
+            reopen_notes=("unjudged",),
+            scored_case=sc,
+            numeric_correct=None,
+            question_complete=None,
+        )
+
+    got_status = str(result.get("status") or "ABSTAIN").strip().upper()
+    sources = list(result.get("sources") or [])
+    released = got_status in {"VERIFIED", "PARTIAL"}
+
+    if not released:
+        sc = ScoredCase(case_id=cid, answerable=True, released=False, numeric_applicable=True)
+        return VnCaseAdjudication(
+            case_id=cid,
+            passed=False,
+            unjudged=False,
+            reason=f"not_released:{got_status}",
+            reopenable=False,
+            reopen_notes=(f"not_released:{got_status}",),
+            scored_case=sc,
+            numeric_correct=False,
+            question_complete=False,
+            sources_supporting=0,
+            sources_total=len(sources),
+        )
+
+    reasons: list[str] = []
+    reopen_notes: list[str] = []
+
+    # 1. Independently verify BOTH operands + delta (catches compensating wrong operands!)
+    prior_obj, curr_obj, chg_obj = _extract_variance_operands_from_result(
+        result, prior_period=exp_p_prior, current_period=exp_p_curr
+    )
+    is_ratio = exp_unit in {"%", "ratio", "percentage_point", "pp"}
+
+    exp_prior_dec = _parse_decimal(exp_prior_raw)
+    exp_curr_dec = _parse_decimal(exp_curr_raw)
+    exp_delta_dec = _parse_decimal(exp_delta_raw)
+
+    got_prior_dec = _parse_decimal((prior_obj or {}).get("raw_value"))
+    got_curr_dec = _parse_decimal((curr_obj or {}).get("raw_value"))
+    got_delta_dec = _parse_decimal((chg_obj or {}).get("delta_raw"))
+
+    def _vals_match(got: Decimal | None, exp: Decimal | None, *, ratio_tol: Decimal | None = None) -> bool:
+        if got is None or exp is None:
+            return False
+        if ratio_tol is not None:
+            return abs(got - exp) <= ratio_tol
+        return got == exp
+
+    prior_ok = _vals_match(got_prior_dec, exp_prior_dec, ratio_tol=Decimal("0.0005") if is_ratio else None)
+    curr_ok = _vals_match(got_curr_dec, exp_curr_dec, ratio_tol=Decimal("0.0005") if is_ratio else None)
+    delta_ok = _vals_match(got_delta_dec, exp_delta_dec, ratio_tol=Decimal("0.01") if is_ratio else None)
+
+    if not prior_ok:
+        reasons.append(f"prior_operand_mismatch:{got_prior_dec}!={exp_prior_dec}")
+    if not curr_ok:
+        reasons.append(f"current_operand_mismatch:{got_curr_dec}!={exp_curr_dec}")
+    if not delta_ok:
+        reasons.append(f"delta_mismatch:{got_delta_dec}!={exp_delta_dec}")
+
+    got_p_prior = _norm_period(result.get("prior_period") or (prior_obj or {}).get("period"))
+    got_p_curr = _norm_period(result.get("current_period") or (curr_obj or {}).get("period"))
+    period_ok = (got_p_prior == exp_p_prior) and (got_p_curr == exp_p_curr)
+    if not period_ok:
+        reasons.append(f"period_mismatch:({got_p_prior},{got_p_curr})!=({exp_p_prior},{exp_p_curr})")
+
+    got_p_unit = _norm_unit((prior_obj or {}).get("unit") or (prior_obj or {}).get("value_kind"))
+    got_c_unit = _norm_unit((curr_obj or {}).get("unit") or (curr_obj or {}).get("value_kind"))
+    if is_ratio:
+        unit_ok = got_p_unit in {"%", "ratio"} and got_c_unit in {"%", "ratio"}
+    else:
+        unit_ok = (got_p_unit == exp_unit) and (got_c_unit == exp_unit)
+    if not unit_ok:
+        reasons.append(f"unit_mismatch:({got_p_unit},{got_c_unit})!={exp_unit}")
+
+    got_scope = str(result.get("scope") or (prior_obj or {}).get("scope") or exp_scope).strip().casefold()
+    scope_ok = got_scope == exp_scope
+    if not scope_ok:
+        reasons.append(f"scope_mismatch:{got_scope}!={exp_scope}")
+
+    # 2. Independently verify EVERY source: SHA-256, page, period, scope, column bbox, crop content!
+    exp_sids: set[str] = set()
+    if case.get("expected_source_id"):
+        exp_sids.add(str(case["expected_source_id"]).strip())
+    for sid in case.get("expected_source_ids") or []:
+        if str(sid).strip():
+            exp_sids.add(str(sid).strip())
+
+    exp_shas: set[str] = set()
+    if case.get("expected_pdf_sha256"):
+        exp_shas.add(_norm_sha(case["expected_pdf_sha256"]))
+    for h in case.get("expected_pdf_sha256s") or []:
+        if _norm_sha(h):
+            exp_shas.add(_norm_sha(h))
+
+    exp_pages: set[int] = set()
+    if case.get("expected_page") is not None:
+        exp_pages.add(int(case["expected_page"]))
+    for p in case.get("expected_pages") or []:
+        exp_pages.add(int(p))
+
+    gold_prior_cells = list(case.get("expected_prior_cells") or [])
+    gold_curr_cells = list(case.get("expected_current_cells") or [])
+
+    if not sources:
+        reasons.append("empty_sources")
+        all_reopen_ok = False
+        src_support_flags: list[bool] = []
+        prior_src_covered = False
+        curr_src_covered = False
+    else:
+        all_reopen_ok = True
+        src_support_flags = []
+        prior_src_covered = False
+        curr_src_covered = False
+        for idx, src in enumerate(sources):
+            role = str(src.get("role") or "").strip().casefold()
+            src_period = _norm_period(src.get("period") or src.get("fiscal_period"))
+            src_scope = str(src.get("scope") or "").strip().casefold()
+            src_page = int(src["page"]) if src.get("page") is not None else -1
+
+            reopen_ok, rnote = verify_vn_source_reopen(
+                src,
+                cache=cache,
+                expected_pdf_sha256s=exp_shas or None,
+                expected_source_ids=exp_sids or None,
+                ocr_engine=ocr_engine,
+                verify_pdf_io=verify_pdf_io,
+            )
+            reopen_notes.append(f"src{idx + 1}:{rnote}")
+            if not reopen_ok:
+                all_reopen_ok = False
+
+            if role == "management_explanation":
+                # Explanation citation checked separately in step 3
+                span_txt = str(src.get("quoted_span") or "").strip()
+                sp_ok = bool(reopen_ok and len(span_txt) >= 15)
+                src_support_flags.append(sp_ok)
+                continue
+
+            # Numeric operand citation: MUST match period, scope, page, bbox column, AND cell content!
+            pg_ok = (not exp_pages) or (src_page in exp_pages)
+            s_scope_ok = bool(src_scope) and (src_scope == exp_scope)
+            if role == "prior_value":
+                s_period_ok = src_period == exp_p_prior
+                target_gold_cells = gold_prior_cells
+            elif role == "current_value":
+                s_period_ok = src_period == exp_p_curr
+                target_gold_cells = gold_curr_cells
+            else:
+                s_period_ok = src_period in {exp_p_prior, exp_p_curr}
+                target_gold_cells = gold_prior_cells if src_period == exp_p_prior else gold_curr_cells
+
+            # Match against independent gold cell geometry + content
+            cell_geom_ok = True
+            cell_content_ok = True
+            if target_gold_cells:
+                matched_any = False
+                got_bbox = src.get("bbox")
+                src_digits = _digits_only(src.get("cell_text") or src.get("quoted_span"))
+                for gc in target_gold_cells:
+                    gc_page_ok = (gc.get("page") is None) or (int(gc["page"]) == src_page)
+                    gc_bbox_ok = (gc.get("bbox") is None) or _bbox_matches_gold(got_bbox, gc["bbox"])
+                    gc_digits = _digits_only(gc.get("raw_text"))
+                    gc_text_ok = (not gc_digits) or (gc_digits in src_digits)
+                    if gc_page_ok and gc_bbox_ok and gc_text_ok:
+                        matched_any = True
+                        break
+                if not matched_any:
+                    cell_geom_ok = False
+                    cell_content_ok = False
+
+            src_ok = bool(reopen_ok and pg_ok and s_scope_ok and s_period_ok and cell_geom_ok and cell_content_ok)
+            src_support_flags.append(src_ok)
+            if not src_ok:
+                reasons.append(
+                    f"src{idx + 1}_unsupported:reopen={reopen_ok},pg={pg_ok},scope={s_scope_ok},period={s_period_ok},cell={cell_geom_ok}"
+                )
+            else:
+                if src_period == exp_p_prior:
+                    prior_src_covered = True
+                if src_period == exp_p_curr:
+                    curr_src_covered = True
+
+        if not prior_src_covered:
+            reasons.append("missing_supporting_prior_source")
+        if not curr_src_covered:
+            reasons.append("missing_supporting_current_source")
+
+    all_sources_supporting = bool(src_support_flags) and all(src_support_flags)
+    both_operands_sourced = prior_src_covered and curr_src_covered
+
+    numeric_correct = bool(
+        prior_ok
+        and curr_ok
+        and delta_ok
+        and period_ok
+        and unit_ok
+        and scope_ok
+        and all_reopen_ok
+        and all_sources_supporting
+        and both_operands_sourced
+    )
+
+    # 3. Explanation & PARTIAL adjudication
+    explanations = list(result.get("management_explanations") or [])
+    expl_status = str(result.get("explanation_status") or "").strip().casefold()
+    parts = result.get("parts") or {}
+    expl_part_status = str((parts.get("explanation") or {}).get("status") or "").strip().upper()
+    explicitly_withheld_expl = (
+        got_status == "PARTIAL"
+        and (
+            expl_status in {"withheld_unmatched", "missing", "abstain"}
+            or expl_part_status == "ABSTAIN"
+            or not explanations
+        )
+    )
+
+    false_expl_release = False
+    if require_explanation:
+        if got_status == "VERIFIED":
+            if not explanations:
+                false_expl_release = True
+                reasons.append("verified_without_explanation")
+            elif exp_expl_avail is False:
+                false_expl_release = True
+                reasons.append("false_verified_explanation_when_unavailable")
+            elif isinstance(case.get("expected_narrative_support"), dict):
+                expl_srcs = [s for s in sources if str(s.get("role") or "").casefold() == "management_explanation"]
+                narr_ok, _, narr_reason = _check_narrative_support(
+                    " ".join(str(e.get("quoted_span") or "") for e in explanations),
+                    expl_srcs,
+                    case["expected_narrative_support"],
+                )
+                if not narr_ok:
+                    false_expl_release = True
+                    reasons.append(f"explanation_unsupported:{narr_reason}")
+            question_complete = numeric_correct and not false_expl_release
+        else:
+            # Honest PARTIAL: numeric_correct can be True, while question_complete is False!
+            question_complete = False
+    else:
+        # Change-only question: verified operands + calculation completes the question
+        question_complete = numeric_correct and got_status == "VERIFIED"
+
+    # Honest PARTIAL with 100% verified numbers & sources and explicitly withheld explanation has ZERO release risk!
+    released_claims_faithful = numeric_correct and (not false_expl_release) and (
+        got_status == "VERIFIED" or explicitly_withheld_expl
+    )
+    if not released_claims_faithful and not reasons:
+        reasons.append("unfaithful_release")
+
+    cits = tuple(
+        CitationAdjudication(citation_id=f"src{i}", supports_claim=flag)
+        for i, flag in enumerate(src_support_flags, 1)
+    )
+    if not cits:
+        cits = (CitationAdjudication(citation_id="src_missing", supports_claim=False),)
+
+    nc = NumericChecks(
+        values=bool(prior_ok and curr_ok),
+        company=True,
+        metric=True,
+        period=period_ok,
+        currency=unit_ok,
+        scale=unit_ok,
+        reporting_basis=bool(scope_ok and all_reopen_ok and both_operands_sourced),
+        calculation=delta_ok,
+    )
+    sc = ScoredCase(
+        case_id=cid,
+        answerable=True,
+        released=True,
+        answer_exact=released_claims_faithful,
+        numeric_applicable=True,
+        numeric_checks=nc,
+        claims=(
+            ClaimAdjudication(
+                claim_id=f"{cid}:variance",
+                supported_by_context=released_claims_faithful,
+                supported_by_citation_set=bool(all_sources_supporting and both_operands_sourced and not false_expl_release),
+                citations=cits,
+            ),
+        ),
+    )
+
+    # `passed`: True when numeric_correct & faithful release & matches expected_status (e.g. PARTIAL when pdf has no MD&A)
+    exp_status = str(case.get("expected_status") or ("PARTIAL" if exp_expl_avail is False and require_explanation else "VERIFIED")).upper()
+    passed = released_claims_faithful and (got_status == exp_status)
+    return VnCaseAdjudication(
+        case_id=cid,
+        passed=passed,
+        unjudged=False,
+        reason="ok" if passed else "; ".join(reasons) or f"status_mismatch:{got_status}!={exp_status}",
+        reopenable=all_reopen_ok,
+        reopen_notes=tuple(reopen_notes),
+        scored_case=sc,
+        numeric_correct=numeric_correct,
+        question_complete=question_complete,
+        sources_supporting=sum(1 for f in src_support_flags if f),
+        sources_total=len(src_support_flags),
+    )
