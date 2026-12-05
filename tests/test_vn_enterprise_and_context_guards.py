@@ -11,8 +11,6 @@ from typing import Any
 
 import pytest
 
-from src.enterprise.pilot_api import PILOT_SUPPORTED_MARKETS, _require_pilot_market
-from src.enterprise.pilot_worker import PilotWorker
 from src.ingestion.vn_pdf_parser import VnOcrBox, VnOcrPageResult
 from src.ingestion.vn_sector_ocr_extractors import (
     _detect_scanned_unit,
@@ -94,6 +92,10 @@ def test_scanned_banking_extractor_refuses_blank_header_without_provenance() -> 
 
 
 def test_enterprise_pilot_market_guard_accepts_us_sec_and_vn_hose_only() -> None:
+    pytest.importorskip("authlib")
+    pytest.importorskip("starlette")
+    from src.enterprise.pilot_api import PILOT_SUPPORTED_MARKETS, _require_pilot_market
+
     assert "US_SEC" in PILOT_SUPPORTED_MARKETS
     assert "VN_HOSE" in PILOT_SUPPORTED_MARKETS
     assert _require_pilot_market(None) == "US_SEC"
@@ -105,6 +107,9 @@ def test_enterprise_pilot_market_guard_accepts_us_sec_and_vn_hose_only() -> None
 
 
 def test_enterprise_pilot_worker_executes_vn_query_with_pdf_version_audit() -> None:
+    pytest.importorskip("psycopg")
+    from src.enterprise.pilot_worker import PilotWorker
+
     audit_calls: list[tuple[str, str, str, str, str]] = []
 
     class _FakeStore:
