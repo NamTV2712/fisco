@@ -30,6 +30,10 @@ def linked_locations(case: dict[str, Any], pages: FrozenPdfPages) -> list[dict[s
             continue
         doc, page = source["document"], source["page"]
         physical = pages.get(doc, page - 1) if doc and isinstance(page, int) and page >= 1 else None
+        if doc and isinstance(page, int) and source.get("pdf_extraction"):
+            recovery = pages.cover_recovery(doc, page - 1)
+            if recovery and recovery.method == source.get("pdf_extraction") and recovery.pdf_sha256 == source.get("pdf_sha256"):
+                physical = recovery.text
         raw_value = _fold(source.get("value") or "")
         body = _fold(physical or "")
         start = body.find(raw_value) if raw_value else -1
@@ -44,6 +48,7 @@ def linked_locations(case: dict[str, Any], pages: FrozenPdfPages) -> list[dict[s
             "quote_offsets_in_whitespace_normalized_page": span or ([start, start + len(raw_value)] if located else None),
             "physical_page_available": physical is not None,
             "printed_value_or_span_found": located,
+            "pdf_bbox": source.get("pdf_bbox"), "pdf_extraction": source.get("pdf_extraction"),
         })
     return locations
 

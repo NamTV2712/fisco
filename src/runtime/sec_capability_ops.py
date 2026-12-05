@@ -974,8 +974,13 @@ def run_capability_operation(
 
     context.register_plan()
     valid = proposal.get("status") == "VERIFIED" and bool(proposal.get("cells"))
-    status = ResponseDisposition.VERIFIED if valid else ResponseDisposition.ABSTAIN
+    incomplete_assessment = valid and match.direction_query == "liquidity_assessment"
+    status = ResponseDisposition.ABSTAIN
+    if valid:
+        status = ResponseDisposition.PARTIAL if incomplete_assessment else ResponseDisposition.VERIFIED
     answer = proposal["answer"] if valid else INSUFFICIENT_EVIDENCE_ANSWER
+    if incomplete_assessment:
+        answer += "\nThe cited evidence supports the quick ratio. An assessment of overall liquidity remains open."
 
     citation_ids: list[str] = []
     claims: list[ClaimAssessment] = []
@@ -1070,7 +1075,7 @@ def run_capability_operation(
                     supporting_evidence_ids=linked_ids,
                 )
             )
-        reason = f"verified:{match.operation_id}"
+        reason = "operand_missing:liquidity_assessment_basis" if incomplete_assessment else f"verified:{match.operation_id}"
     else:
         stop_cat = proposal.get("stop_category", TraceStopCategory.OPERAND_MISSING)
         reason = proposal.get("reason") or f"{stop_cat.value}:{match.operation_id}"

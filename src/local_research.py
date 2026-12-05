@@ -67,6 +67,9 @@ def _source(record: EvidenceRecord, citation: int | None) -> dict[str, Any]:
         result["table_column_header"] = record.table_column_header
     if record.page_text_span is not None:
         result["page_text_span"] = record.page_text_span
+    if record.pdf_bbox is not None:
+        result["pdf_bbox"] = record.pdf_bbox
+        result["pdf_extraction"] = record.pdf_extraction
     if isinstance(xbrl, InlineXbrlProvenance):
         result["inline_identity_sha256"] = xbrl.inline_identity_sha256
         result["dimensions"] = [{"axis": axis, "member": member} for axis, member in xbrl.dimensions]

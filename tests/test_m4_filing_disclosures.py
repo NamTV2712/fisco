@@ -12,7 +12,7 @@ from src.decision.models import QuestionRequirements
 from src.ledger.evidence_ledger import EvidenceLedger
 from src.research.filing_scope import FilingScope
 from src.retrieval.vn_causal_passage import asks_for_cause, extract_dynamic_vn_terms
-from src.runtime.sec_disclosure_reader import run_disclosure_operation
+from src.runtime.sec_disclosure_reader import _PassageRef, _passages_support_required_text, _securities_cover, run_disclosure_operation
 from src.runtime.variance_explainer import (
     VarianceRequest,
     _ResolvedOperand,
@@ -119,6 +119,19 @@ def test_m4_section_12b_positive_and_blank_cover_negative() -> None:
     assert evidence.raw_value.endswith("1.500% Notes due 2031 MMM31 New York Stock Exchange")
     assert evidence.page_text_span is not None
     assert "Common Stock" not in ans
+
+    whole = evidence.raw_value or ""
+    truncated = _PassageRef("3M_2023Q2_10Q", 0, {}, whole.split("1.500% Notes due 2031")[0], "cover")
+    assert not _passages_support_required_text([truncated], ["1.500% Notes due 2031 MMM31"])
+    section = (
+        "Securities registered pursuant to Section 12(b) of the Act: "
+        "Title of each class Trading Symbol(s) Name of each exchange on which registered "
+        "Common Shares (par value $0.20 per Share) EX New York Stock Exchange "
+    )
+    ending = "Securities registered pursuant to Section 12(g) of the Act: None"
+    assert _securities_cover(section + ending)[2]
+    assert not _securities_cover(section + "Subordinated securities SERIES1 New York Stock Exchange " + ending)[2]
+    assert _securities_cover(section) is None
 
     wrong_quarter = _StubContext(retriever=_StubSecRetriever({("3M_2023Q3_10Q", 0): cover}))
     _, wrong_ver = run_disclosure_operation(
@@ -243,6 +256,13 @@ def test_m4_item3_legal_proceedings_and_item5_dividend_policy() -> None:
         aliases=("pepsico",),
         company_name="PepsiCo",
     )
+    unqualified = p_item3.replace("Management believes that the final outcome will not have a material adverse effect on our financial condition.", "")
+    missing = _StubContext(retriever=_StubSecRetriever({("PEPSICO_2022_10K", 0): p_cover, ("PEPSICO_2022_10K", 25): unqualified}))
+    _, missing_verification = run_disclosure_operation(
+        m, question=q, context=missing, scope=_scope_for(("PEPSICO_2022_10K",)),
+        aliases=("pepsico",), company_name="PepsiCo",
+    )
+    assert missing_verification.disposition == ResponseDisposition.ABSTAIN
     assert ver.disposition == ResponseDisposition.VERIFIED
     assert ans.startswith("No.")
 

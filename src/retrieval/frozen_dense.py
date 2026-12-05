@@ -68,12 +68,16 @@ class FrozenDenseRetriever:
         for rank, cid in enumerate(sorted(self._position_by_chunk_id)):
             self._tie_order[self._position_by_chunk_id[cid]] = rank
         self._page_chunks = {}
+        self._document_metadata: dict[str, dict[str, Any]] = {}
         statement_keys = {
             (doc, page) for doc, pages in pdf_pages.statements.items() for page, _ in pages
         } if pdf_pages else set()
         self._statement_chunks: dict[tuple[str, int], dict[str, Any]] = {}
         for chunk in chunks:
             key = chunk["document_id"], chunk.get("page_number")
+            previous_doc = self._document_metadata.get(key[0])
+            if previous_doc is None or chunk["chunk_id"] < previous_doc["chunk_id"]:
+                self._document_metadata[key[0]] = chunk
             self._page_chunks.setdefault(key, []).append(chunk)
             if key in statement_keys:
                 previous = self._statement_chunks.get(key)
@@ -86,6 +90,12 @@ class FrozenDenseRetriever:
 
     def get_document_sha256(self, document: str) -> str | None:
         return self.pdf_pages.pdf_sha256.get(document) if self.pdf_pages is not None else None
+
+    def get_document_metadata(self, document: str):
+        return self._document_metadata.get(document)
+
+    def get_cover_recovery(self, document: str, page_number: int):
+        return self.pdf_pages.cover_recovery(document, page_number) if self.pdf_pages is not None else None
 
     def get_note_pages(self, document: str) -> tuple[int, ...]:
         return self.pdf_pages.note_pages.get(document, ()) if self.pdf_pages is not None else ()

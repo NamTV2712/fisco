@@ -490,12 +490,14 @@ def detect_capability_operation(question: str) -> CapabilityMatch | None:
 
     # 2. Quick ratio (single period or 2-period comparison)
     if _QUICK_RATIO_RE.search(text):
+        assessment = "liquidity_assessment" if re.search(r"\b(?:healthy|adequate|sufficient|liquidity profile)\b", text, re.I) else None
         if quarter is not None and q_year is not None:
             return CapabilityMatch(
                 operation_id="quick_ratio",
                 periods=(f"Q{quarter} FY{q_year}",),
                 quarter=quarter,
                 fiscal_year=q_year,
+                direction_query=assessment,
                 formula_variant=CAPABILITY_REGISTRY["quick_ratio"].formula_variant,
             )
         if len(periods) == 2:
@@ -511,6 +513,7 @@ def detect_capability_operation(question: str) -> CapabilityMatch | None:
                 operation_id="quick_ratio",
                 periods=periods,
                 fiscal_year=int(periods[0][2:]),
+                direction_query=assessment,
                 formula_variant=CAPABILITY_REGISTRY["quick_ratio"].formula_variant,
             )
 

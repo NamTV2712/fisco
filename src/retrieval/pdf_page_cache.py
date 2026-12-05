@@ -14,16 +14,19 @@ from src.decision.statement_columns import statement_period_kind
 from src.ingestion.financial_note_tables import FinancialNoteTable, note_table_page, read_note_tables
 from src.ingestion.period_identity import PeriodKind
 from src.ingestion.segment_note_tables import read_segment_note_tables, segment_note_page
+from src.retrieval.frozen_page_recovery import RecoveredCover, recover_cover
 
 
 class FrozenPdfPages:
     def __init__(
         self, path: Path, *, expected_sha256: str, documents: frozenset[str] | None = None,
         pdf_sha256: dict[str, str] | None = None,
+        pdf_directory: Path | None = None,
     ):
         self.path = path
         self.pdf_sha256 = {doc: value for doc, value in (pdf_sha256 or {}).items()
                            if documents is None or doc in documents}
+        self.pdf_directory = pdf_directory
         self._locations: dict[tuple[str, int], tuple[int, int, bytes]] = {}
         page_numbers: dict[str, list[int]] = defaultdict(list)
         statements: dict[str, list[tuple[int, PeriodKind]]] = defaultdict(list)
@@ -63,12 +66,13 @@ class FrozenPdfPages:
         }
         self._cached_read = lru_cache(maxsize=64)(self._read_page)
         self._cached_notes = lru_cache(maxsize=128)(self._read_note_tables)
+        self._cached_cover = lru_cache(maxsize=24)(self._recover_cover)
 
     @classmethod
     def from_run(cls, path: Path, run_directory: Path, *, documents: frozenset[str] | None = None) -> FrozenPdfPages:
         manifest = json.loads((run_directory / "run_manifest.json").read_text(encoding="utf-8"))
         return cls(path, expected_sha256=manifest["extracted_page_cache_sha256"], documents=documents,
-                   pdf_sha256=manifest.get("pdf_sha256"))
+                   pdf_sha256=manifest.get("pdf_sha256"), pdf_directory=run_directory / "pdfs")
 
     def monetary_declaration(self, document: str) -> MonetaryDeclaration | None:
         return self._monetary_declarations.get(document)
@@ -87,6 +91,15 @@ class FrozenPdfPages:
     def _read_note_tables(self, document: str, page_number: int) -> tuple[FinancialNoteTable, ...]:
         text = self.get(document, page_number) or ""
         return read_note_tables(document, page_number, text) + read_segment_note_tables(document, page_number, text)
+
+    def cover_recovery(self, document: str, page_number: int) -> RecoveredCover | None:
+        return self._cached_cover(document, page_number)
+
+    def _recover_cover(self, document: str, page_number: int) -> RecoveredCover | None:
+        digest = self.pdf_sha256.get(document)
+        if self.pdf_directory is None or not digest or not re.fullmatch(r"[A-Za-z0-9_.-]+", document):
+            return None
+        return recover_cover(self.pdf_directory / f"{document}.pdf", page_number, digest)
 
     def _read_page(self, key: tuple[str, int]) -> str:
         offset, length, expected = self._locations[key]
