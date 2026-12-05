@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
@@ -14,7 +15,7 @@ from src.ingestion.period_identity import PeriodKind
 
 
 class FrozenPdfPages:
-    def __init__(self, path: Path, *, expected_sha256: str):
+    def __init__(self, path: Path, *, expected_sha256: str, documents: frozenset[str] | None = None):
         self.path = path
         self._locations: dict[tuple[str, int], tuple[int, int, bytes]] = {}
         page_numbers: dict[str, list[int]] = defaultdict(list)
@@ -25,6 +26,11 @@ class FrozenPdfPages:
         with path.open("rb") as stream:
             for line in stream:
                 sha256.update(line)
+                if documents is not None:
+                    name = re.search(rb'"doc_name"\s*:\s*("[^"]+")', line)
+                    if name is None or json.loads(name[1]) not in documents:
+                        offset += len(line)
+                        continue
                 row = json.loads(line)
                 key = row["doc_name"], row["page_number"]
                 if key in self._locations:
@@ -47,9 +53,9 @@ class FrozenPdfPages:
         self._cached_read = lru_cache(maxsize=64)(self._read_page)
 
     @classmethod
-    def from_run(cls, path: Path, run_directory: Path) -> FrozenPdfPages:
+    def from_run(cls, path: Path, run_directory: Path, *, documents: frozenset[str] | None = None) -> FrozenPdfPages:
         manifest = json.loads((run_directory / "run_manifest.json").read_text(encoding="utf-8"))
-        return cls(path, expected_sha256=manifest["extracted_page_cache_sha256"])
+        return cls(path, expected_sha256=manifest["extracted_page_cache_sha256"], documents=documents)
 
     def monetary_declaration(self, document: str) -> MonetaryDeclaration | None:
         return self._monetary_declarations.get(document)

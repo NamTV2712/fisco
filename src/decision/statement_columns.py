@@ -287,6 +287,11 @@ def _statement_lines(text: str):
             yield normalized
 
 
+def statement_child_rows(text: str) -> str:
+    """Normalize spacing and PDF dot leaders while retaining each printed row boundary."""
+    return "\n".join(_DOT_LEADER.sub(" ", line).strip().casefold() for line in _statement_lines(text))
+
+
 def _statement_heading(lines):
     top = list(islice(lines, 16))
     for index, line in enumerate(top):
@@ -314,6 +319,65 @@ def statement_period_kind(text: str) -> PeriodKind | None:
     if heading is None or _GUARANTOR_SCOPE.search(" ".join(lines[:heading[0] + 1])):
         return None
     return heading[1]
+
+
+def _registrant_matches(name: str, aliases: tuple[str, ...]) -> bool:
+    def tokens(value: str) -> str:
+        return " ".join(re.findall(r"[a-z0-9]+", value.casefold()))
+
+    normalized = tokens(name)
+    base = re.sub(r"(?: (?:inc|incorporated|corp|corporation|company|plc|ltd|limited))+$", "", normalized)
+    return bool(normalized and any(tokens(alias) in {normalized, base} for alias in aliases))
+
+
+def issuer_names_balance_sheet(text: str, aliases: tuple[str, ...]) -> bool:
+    """Match the registrant printed immediately above a consolidated balance sheet."""
+    lines = list(islice(_statement_lines(text), 16))
+    heading = _statement_heading(lines)
+    if heading is None or heading[1] != PeriodKind.INSTANT:
+        return False
+    preamble = " ".join(lines[:heading[0] + 1])
+    if _GUARANTOR_SCOPE.search(preamble):
+        return False
+    for pattern, replacement in _OCR_FINANCIAL_TITLE_SPLITS:
+        preamble = pattern.sub(replacement, preamble)
+    title = re.search(r"\b(?:condensed )?consolidated (?:balance sheets?|statements? of financial position)$",
+                      preamble, re.I)
+    if title is None:
+        return False
+    name = re.sub(r"^table of contents\s+", "", preamble[:title.start()].strip(), flags=re.I)
+    name = re.sub(r"\s+and (?:its )?subsidiaries$", "", name, flags=re.I)
+    return _registrant_matches(name, aliases)
+
+
+def item8_statement_date(cover: str, page: str, aliases: tuple[str, ...]) -> date | None:
+    """Bind an unnamed Item 8 statement to the registrant and year end printed on the 10-K cover."""
+    lines = list(islice(_statement_lines(page), 16))
+    heading = _statement_heading(lines)
+    if heading is None:
+        return None
+    preamble = " ".join(lines[:heading[0]])
+    if not re.fullmatch(
+        r"(?:table of contents )?(?:part ii )?(?:item 8[.]? )?item 8[.]? financial statements and supplementary data",
+        preamble, re.I,
+    ) or not _FINANCIAL_TITLE.fullmatch(heading[2]):
+        return None
+    header = list(islice(_statement_lines(cover), 90))
+    if not any(line.upper() == "FORM 10-K" for line in header):
+        return None
+    file_number = next((i for i, line in enumerate(header)
+                        if re.fullmatch(r"commission file (?:number|no\.?)\s*:?\s*\d+-\d+", line, re.I)), None)
+    if file_number is None:
+        return None
+    name = next((line for line in header[file_number + 1:] if line.strip("_- ")), "")
+    match = re.search(rf"\bfor the fiscal year ended\s+{_MONTH_DAY},?\s+((?:19|20)\d{{2}})\b",
+                      " ".join(header[:file_number]), re.I)
+    if not match or not _registrant_matches(name, aliases):
+        return None
+    try:
+        return date(int(match[3]), _MONTH_NUMBERS[match[1].casefold()], int(match[2]))
+    except ValueError:
+        return None
 
 
 def statement_report_date(metadata: Mapping[str, object]) -> date | None:
@@ -353,7 +417,8 @@ def _parse_dates(header: list[str], years: list[int]) -> list[date | None]:
         partial = list(_PARTIAL_DATE.finditer(joined))
         if len(partial) == len(years):
             pairs = [(match[1], match[2]) for match in partial]
-        elif len(partial) == 1:
+        elif partial and len({(m[1].casefold(), m[2]) for m in partial}) == 1:
+            # A shared date can appear both in a table caption and above each year.
             pairs = [(partial[0][1], partial[0][2])] * len(years)
         elif partial and len(years) % len(partial) == 0:
             pairs = [(match[1], match[2]) for match in partial for _ in range(len(years) // len(partial))]
@@ -606,16 +671,12 @@ def parse_statement_columns(
     form = form.upper().replace("-", "").removesuffix("/A")
     if form not in {"10K", "10Q", "20F", "40F"} or (form == "10Q") != (quarter is not None):
         return StatementParse(False)
-    lines = list(_statement_lines(text))
-    physical_rows: list[int] = []
-    if scoped_balance_sheet:
-        # Overprinted PDF text can duplicate each line without adding another cell.
-        lines = []
-        for page_row, raw in enumerate(text.splitlines()):
-            normalized = " ".join(raw.replace("\ufffd", " ").split())
-            if normalized and (not lines or lines[-1] != normalized):
-                lines.append(normalized)
-                physical_rows.append(page_row)
+    lines, physical_rows = [], []
+    for page_row, raw in enumerate(text.splitlines()):
+        normalized = " ".join(raw.replace("\ufffd", " ").split())
+        if normalized and not (scoped_balance_sheet and lines and lines[-1] == normalized):
+            lines.append(normalized)
+            physical_rows.append(page_row)
     heading = _statement_heading(lines)
     if heading is None:
         return StatementParse(False)
@@ -758,7 +819,7 @@ def parse_statement_columns(
                 value_kind = "percent" if percent else "currency_per_share" if metric == "earnings_per_share" else "amount"
                 results.append(StatementValue(
                     metric, period.label, amount, "%" if percent else currency, scale if value_kind == "amount" else "units",
-                    body[row_index], top, period, physical_rows[source_row] if scoped_balance_sheet else source_row,
+                    body[row_index], top, period, physical_rows[source_row],
                     column, value_kind, cell, restated,
                     table_title=title_text,
                     row_label=row_label,

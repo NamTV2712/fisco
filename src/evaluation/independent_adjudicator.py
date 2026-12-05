@@ -21,6 +21,7 @@ from src.evaluation.primary_metrics import (
     RetrievalAdjudication,
     ScoredCase,
 )
+from src.evaluation.visible_vn import visible_vn_answer_matches
 
 ADJUDICATOR_VERSION = "fisco-independent-adjudicator-v2"
 from src.ingestion.vn_pdf_parser import normalize_ws, strip_vietnamese_diacritics
@@ -284,6 +285,7 @@ def adjudicate_vn_case(
     cache: Any | None = None,
     verify_pdf_io: bool = True,
     ocr_engine: Any | None = None,
+    check_visible: bool = False,
 ) -> VnCaseAdjudication:
     """Strictly and independently adjudicate one Vietnam evaluation case into a `ScoredCase`."""
     cid = str(case["id"])
@@ -329,7 +331,7 @@ def adjudicate_vn_case(
 
     # Unanswerable / Trap case
     if not answerable:
-        if released:
+        if released or (check_visible and not visible_vn_answer_matches(case, result)):
             cits = tuple(
                 CitationAdjudication(citation_id=f"src{idx}", supports_claim=False)
                 for idx, _ in enumerate(sources or [{}], 1)
@@ -586,6 +588,11 @@ def adjudicate_vn_case(
 
     # Adjudicate narrative support & polarity if specified
     narrative_ok = True
+    if check_visible and not visible_vn_answer_matches(case, result):
+        reasons.append("displayed_claim_differs_from_evidence")
+        if numeric_applicable:
+            val_ok = False
+        src_support_flags = [False] * len(src_support_flags)
     if has_narrative and exp_narrative is not None:
         narr_ok, per_src_narr, narr_reason = _check_narrative_support(answer_text, sources, exp_narrative)
         narrative_ok = narr_ok
@@ -845,6 +852,7 @@ def adjudicate_vn_variance_case(
     cache: Any | None = None,
     verify_pdf_io: bool = True,
     ocr_engine: Any | None = None,
+    check_visible: bool = False,
 ) -> VnCaseAdjudication:
     """Strictly and independently adjudicate a two-period VN variance (+ optional explanation) case.
 
@@ -1067,6 +1075,11 @@ def adjudicate_vn_variance_case(
 
     all_sources_supporting = bool(src_support_flags) and all(src_support_flags)
     both_operands_sourced = prior_src_covered and curr_src_covered
+    if check_visible and not visible_vn_answer_matches(case, result):
+        reasons.append("displayed_variance_differs_from_evidence")
+        delta_ok = False
+        src_support_flags = [False] * len(src_support_flags)
+        all_sources_supporting = False
 
     numeric_correct = bool(
         prior_ok

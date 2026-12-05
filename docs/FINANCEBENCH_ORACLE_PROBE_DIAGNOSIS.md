@@ -2,9 +2,9 @@
 
 - **Scope:** Frozen FinanceBench `development` split ONLY (`60` cases). Sealed `validation` (`45`), `held_out` (`45`), and `PFGC` were **NOT** touched.
 - **Default Retrieval Policy:** `statement` (kept unchanged).
-- **Baseline (`statement`, 0 LLM):** `22/60 VERIFIED`, `9 ABSTAIN`, `29 UNSUPPORTED`.
+- Historical receipt counted 22/60 VERIFIED, 9 ABSTAIN and 29 UNSUPPORTED. These are release statuses.
 - **Target 4 Margin-Change Cases (`00684, 00720, 00723, 01226`):** **`4/4`** `VERIFIED` under **standard `statement` retrieval** (`4/4` under oracle gold pages).
-- **Full FinanceBench Dev 60 After PR5:** **`26/60 VERIFIED`** (baseline `22/60`, paired baseline preserved `12/12`, 0 regressions, newly verified under standard `statement` retrieval: `['financebench_id_00684', 'financebench_id_00720', 'financebench_id_00723', 'financebench_id_01226']`).
+- Paired run on 60 development questions: 12 baseline releases, 16 candidate releases, 16 independently graded correct with linked evidence. Previously released cases withheld: [].
 
 ## 1. Per-Case First-Stop-Stage Trace (`9 ABSTAIN`: Standard vs Oracle, Baseline vs PR5)
 
@@ -22,11 +22,13 @@
 
 ## 2. Target 4 Margin-Change Answers (Standard `statement` Retrieval)
 
-- **`financebench_id_00684` (Amcor)** → `VERIFIED` (sources: `['financebench_bd538fc4adec_p0049_c000', 'financebench_bd538fc4adec_p0049_c000']`): **No.** Gross margin declined from **19.39%** in FY2022 [Source 1] to **18.54%** in FY2023 [Source 2] (**-0.84 pp (-84 bps)**) (down from 21.24% in FY2021).
-- **`financebench_id_00720` (American Express)** → `VERIFIED` (sources: `['financebench_c27c055ea429_p0095_c000']`): Gross margin is **not** a useful or reported metric for this company because its Consolidated Statements of Income follow a financial-services structure reporting `non-interest revenues`, `interest income`, `interest expense`, `discount rev
-- **`financebench_id_00723` (American Express)** → `VERIFIED` (sources: `['financebench_528b50a98a89_p0024_c000', 'financebench_528b50a98a89_p0024_c000']`): **Yes.** Operating margin improved from **5.06%** in FY2021 [Source 1] to **5.87%** in FY2022 [Source 2] (**+0.81 pp (+81 bps)**).
-- **`financebench_id_01226` (3M)** → `VERIFIED` (sources: `['financebench_c941f8b20c94_p0026_c001', 'financebench_c941f8b20c94_p0026_c001', 'financebench_c941f8b20c94_p0026_c001', 'financebench_c941f8b20c94_p0026_c000']`): Operating margin changed from **20.80%** in FY2021 [Source 1] to **19.10%** in FY2022 [Source 2] (**-1.70 pp (-170 bps)**).
-Component bridge (% of net sales): Cost of sales: 53.2% -> 56.2% (+3.0 pp); SG&A: 20.4% -> 26.5% (+6.1 pp); R&D: 5.6
+- **`financebench_id_00684` (Amcor)** → `VERIFIED` (sources: `['AMCOR_2023_10K p.50 financebench_bd538fc4adec_p0049_c000 row 6 col 1', 'AMCOR_2023_10K p.50 financebench_bd538fc4adec_p0049_c000 row 6 col 0']`): **No.** Gross margin changed from 19.39% in FY2022 [Source 1] to 18.54% in FY2023 [Source 2] (-0.84 pp, -84 bps).
+- **`financebench_id_00720` (American Express)** → `VERIFIED` (sources: `['AMERICANEXPRESS_2022_10K p.96 financebench_c27c055ea429_p0095_c000', 'AMERICANEXPRESS_2022_10K p.96 financebench_c27c055ea429_p0095_c001', 'AMERICANEXPRESS_2022_10K p.96 financebench_c27c055ea429_p0095_c001']`): Gross margin is not reported on this financial institution's income statement. It reports Discount revenue [Source 1] Total expenses [Source 2] Pretax income [Source 3].
+- **`financebench_id_00723` (American Express)** → `VERIFIED` (sources: `['AMERICANEXPRESS_2022_10K p.96 financebench_c27c055ea429_p0095_c000', 'AMERICANEXPRESS_2022_10K p.96 financebench_c27c055ea429_p0095_c001', 'AMERICANEXPRESS_2022_10K p.96 financebench_c27c055ea429_p0095_c001']`): Operating margin is not reported on this financial institution's income statement. It reports Discount revenue [Source 1] Total expenses [Source 2] Pretax income [Source 3].
+- **`financebench_id_01226` (3M)** → `VERIFIED` (sources: `['3M_2022_10K p.27 financebench_c941f8b20c94_p0026_c000 row 22 col 1', '3M_2022_10K p.27 financebench_c941f8b20c94_p0026_c000 row 22 col 0', '3M_2022_10K p.27 financebench_c941f8b20c94_p0026_c000 row 12 col 1', '3M_2022_10K p.27 financebench_c941f8b20c94_p0026_c000 row 14 col 1', '3M_2022_10K p.27 financebench_c941f8b20c94_p0026_c000', '3M_2022_10K p.27 financebench_c941f8b20c94_p0026_c001']`): Operating margin changed from 20.80% in FY2021 [Source 1] to 19.10% in FY2022 [Source 2] (-1.70 pp, -170 bps).
+Cost of sales: +3.0 pp [Source 3].
+SG&A: +6.1 pp [Source 4].
+Management disclosure [Source 5]: “Cost of sales, measured as a perc
 
 ## 3. Triage of `29 UNSUPPORTED` Cases
 

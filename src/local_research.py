@@ -31,6 +31,7 @@ def _source(record: EvidenceRecord, citation: int | None) -> dict[str, Any]:
         "citation": citation,
         "company": record.company,
         "document": record.document_id,
+        "chunk_id": record.chunk_id,
         "type": record.source_type,
         "form": record.form_type,
         "page": record.page,
@@ -107,6 +108,7 @@ def public_result(result: SpecialistExecution) -> dict[str, Any]:
     entities = {item.entity_id: item.canonical_name for item in requirements.entities} if requirements else {}
     metrics = {item.metric_id: item.display_name for item in requirements.metrics} if requirements else {}
     numbers = {item: index for index, item in enumerate(result.citation_evidence_ids, 1)}
+    used_markers = {n for c in (result.verification.claims if result.verification else ()) for n in c.citations}
     evidence_records = snapshot.evidence_records
     for fact in evidence_records:
         citation = numbers.get(fact.evidence_id)
@@ -129,7 +131,11 @@ def public_result(result: SpecialistExecution) -> dict[str, Any]:
                 and page.period_identity.end == fact.period_identity.end
                 and page.period_identity.start in {None, fact.period_identity.start}
             ):
-                numbers.setdefault(page.evidence_id, citation)
+                page_marker = numbers.get(page.evidence_id)
+                if page_marker in used_markers and citation not in used_markers:
+                    numbers[fact.evidence_id] = page_marker
+                elif page_marker not in used_markers:
+                    numbers[page.evidence_id] = citation
     primary = [record for record in snapshot.evidence_records if record.source_type != EvidenceSourceType.DERIVED_FACT]
     primary.sort(key=lambda record: (
         numbers.get(record.evidence_id, float("inf")),

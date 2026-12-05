@@ -8,7 +8,7 @@ import time
 import uuid
 from collections import defaultdict
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from functools import wraps
 from typing import Annotated, Any, Literal, TypedDict
 
@@ -63,6 +63,10 @@ from src.ledger.models import (
 from src.policy.candidate_gate import CandidateEvidenceGate
 from src.policy.evidence_policy import EvidencePolicyDecision
 from src.research.planner import ResearchPlan, ResearchTask
+from src.research.filing_scope import FilingScope, ScopedFilingRetriever
+from src.retrieval.filing_sections import FilingSectionIndex
+from src.runtime.sec_frozen_variance import detect_sec_margin_variance_question, try_answer_frozen_sec_margin_variance
+from src.verification.frozen_margin import verify_frozen_margin
 from src.verification.atomic_claim_verifier import AtomicClaimVerifier
 from src.verification.claim_verifier import ClaimLevelVerifier
 from src.verification.models import ClaimAssessment, ResponseDisposition, VerificationResult
@@ -188,11 +192,13 @@ class SpecialistResearchGraph:
         retriever_concurrency_safe: bool | None = None,
         use_evidence_policy: bool = True,
         enable_margin_variance_reader: bool = True,
+        use_filing_sections: bool = False,
     ):
         if max_correction_passes not in (0, 1):
             raise ValueError("The release policy supports zero or one correction pass")
         self.router = router or ComplexityRouter()
         self.enable_margin_variance_reader = enable_margin_variance_reader
+        self.filing_sections = FilingSectionIndex(retriever.chunks) if use_filing_sections and hasattr(retriever, "chunks") else None
         self.retriever = retriever
         self.sec_client = sec_client
         self.inline_energy_fact = inline_energy_fact
@@ -233,6 +239,8 @@ class SpecialistResearchGraph:
         ledger: EvidenceLedger | None = None,
         on_progress: Callable[[ResearchProgress], None] | None = None,
         force_research: bool = False,
+        pinned_document: str | None = None,
+        published_by: date | None = None,
         on_stage_trace: Callable[[StageTrace], None] | None = None,
     ) -> SpecialistExecution:
         request_id = request_id or f"request-{uuid.uuid4().hex}"
@@ -274,15 +282,23 @@ class SpecialistResearchGraph:
         revisions = requested_revision_policies(question)
         if on_progress:
             on_progress(ResearchProgress.IDENTIFYING_REQUIREMENTS)
+        active_retriever = self.retriever
+        bounded = pinned_document is not None or published_by is not None
+        if active_retriever is not None and self.router.corpus_map is not None and (
+                bounded or self.enable_margin_variance_reader and detect_sec_margin_variance_question(question)):
+            scope = FilingScope.resolve(question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by)
+            active_retriever = ScopedFilingRetriever(active_retriever, scope)
+        elif bounded:
+            active_retriever = None
         runtime = SpecialistRuntime(
             request_id=request_id,
             ledger=ledger or EvidenceLedger(request_id=request_id),
             budget=route.budget,
             requirements=requirements,
             plan=route.research_plan,
-            retriever=self.retriever,
-            sec_client=self.sec_client,
-            inline_energy_fact=self.inline_energy_fact,
+            retriever=active_retriever,
+            sec_client=None if bounded else self.sec_client,
+            inline_energy_fact=None if bounded else self.inline_energy_fact,
             ticker_by_company=self.ticker_by_company,
             generator=self.generator,
             decision_layer=EvidenceDecisionLayer(extractor=self.router.extractor),
@@ -357,76 +373,8 @@ class SpecialistResearchGraph:
             for chunk in report_chunks
         )
 
-        # PR5: Frozen-filing SEC margin-change & conditional applicability reader (shared PR2-PR3 math & clause verifier)
-        if status != "VERIFIED" and self.enable_margin_variance_reader and self.retriever is not None:
-            from src.runtime.sec_frozen_variance import (
-                detect_sec_margin_variance_question,
-                try_answer_frozen_sec_margin_variance,
-            )
-
-            mv_spec = detect_sec_margin_variance_question(question)
-            if mv_spec is not None:
-                cand_chunks: list[dict[str, Any]] = list(report_chunks)
-                # Always also query the active retriever with a focused income-statement/MD&A query scoped to the company
-                doc_ids: list[str] | None = None
-                cmap = getattr(self.router, "corpus_map", None)
-                if cmap is not None:
-                    q_norm = re.sub(r"[^a-z0-9]", "", question.casefold())
-                    comp_lows = [re.sub(r"[^a-z0-9]", "", c.casefold()) for c in (requirements.companies or ())]
-                    raw_docs = getattr(cmap, "documents", ()) or ()
-                    doc_iter = raw_docs.keys() if isinstance(raw_docs, dict) else (
-                        getattr(d, "document_id", None) or getattr(d, "doc_name", None) or str(d)
-                        for d in raw_docs
-                    )
-                    matched_docs: list[str] = []
-                    for did in doc_iter:
-                        did_s = str(did)
-                        did_prefix = re.sub(r"[^a-z0-9]", "", did_s.split("_")[0].casefold())
-                        did_norm = re.sub(r"[^a-z0-9]", "", did_s.casefold())
-                        if (
-                            any(cl and cl in did_norm for cl in comp_lows)
-                            or (len(did_prefix) >= 2 and did_prefix in q_norm)
-                        ):
-                            matched_docs.append(did_s)
-                    if matched_docs:
-                        doc_ids = matched_docs
-                queries_to_run = [
-                    (
-                        f"{' '.join(requirements.companies)} Consolidated Statements of Income "
-                        f"{'Gross profit Net sales Cost of sales' if mv_spec.metric_id == 'gross_margin' else 'Operating income margin Results of Operations SG&A'} "
-                        f"{mv_spec.target_year} {mv_spec.prior_year}"
-                    ).strip()
-                ]
-                if mv_spec.require_explanation:
-                    queries_to_run.append(
-                        f"{' '.join(requirements.companies)} Results of Operations Operating Expenses Percent of net sales "
-                        f"{'Gross margin' if mv_spec.metric_id == 'gross_margin' else 'Operating income margin'} SG&A {mv_spec.target_year} {mv_spec.prior_year}"
-                    )
-                seen_cids = {c.get("chunk_id") for c in cand_chunks if c.get("chunk_id")}
-                for sq in queries_to_run:
-                    try:
-                        fetched = self.retriever.retrieve(sq, top_k=10, document_ids=doc_ids)
-                    except TypeError:
-                        fetched = self.retriever.retrieve(sq, top_k=10)
-                    for fc in fetched or []:
-                        cid_fc = fc.get("chunk_id")
-                        if cid_fc and cid_fc in seen_cids:
-                            continue
-                        if cid_fc:
-                            seen_cids.add(cid_fc)
-                        cand_chunks.append(fc)
-
-                mv_res = try_answer_frozen_sec_margin_variance(question, cand_chunks)
-                if mv_res is not None and mv_res.get("status") == "VERIFIED" and mv_res.get("sources"):
-                    status = "VERIFIED"
-                    final_answer = str(mv_res["answer"])
-                    mv_cids = tuple(
-                        str(s.get("chunk_id") or s.get("id"))
-                        for s in mv_res["sources"]
-                        if s.get("chunk_id") or s.get("id")
-                    )
-                    evidence_ids.update(mv_cids)
-                    citation_eids = mv_cids
+        if runtime.margin_citations is not None:
+            citation_eids = runtime.margin_citations
 
         return SpecialistExecution(
             request_id=request_id,
@@ -886,7 +834,9 @@ class SpecialistResearchGraph:
         answer = state.get("answer", "")
         chunks = _ordered_report_chunks(context)
         verifier = context.verifier
-        if isinstance(verifier, AtomicClaimVerifier):
+        if isinstance(context.retriever, ScopedFilingRetriever) and detect_sec_margin_variance_question(state["question"]):
+            answer, verification = self._verify_margin(state["question"], context)
+        elif isinstance(verifier, AtomicClaimVerifier):
             release = verify_and_release(
                 verifier, state["question"], answer, chunks, context.requirements,
                 can_correct=lambda: self.max_correction_passes == 1 and context.budget_tracker.can_start(tools=0),
@@ -903,7 +853,7 @@ class SpecialistResearchGraph:
             context.emit_progress(ResearchProgress.CALCULATIONS_VERIFIED)
         context.emit_progress(ResearchProgress.CLAIM_CHECKS_COMPLETE)
         generation = state.get("generation")
-        if generation is not None:
+        if generation is not None and context.margin_citations is None:
             context.generation = generation.model_copy(update={"answer": answer})
         result = SpecialistTaskResult(
             worker_id="claim_verifier",
@@ -927,6 +877,44 @@ class SpecialistResearchGraph:
             "status": verification.disposition.value,
             "answer": answer,
         }
+
+    def _verify_margin(self, question, context):
+        retriever = context.retriever
+        scope = retriever.scope
+        spec = detect_sec_margin_variance_question(question)
+        budget = context.budget_tracker
+        pool = {cid: ch for cid, ch in context.source_chunks.items() if scope.contains(ch)}
+        queries = [
+            f"{scope.entity} Consolidated Statements of Income Net sales Gross profit Operating income {spec.target_year} {spec.prior_year}",
+            f"{scope.entity} Results of Operations Operating Expenses Percent of net sales SG&A {spec.target_year} {spec.prior_year}",
+        ]
+        proposal = try_answer_frozen_sec_margin_variance(question, list(pool.values()), scope=scope)
+        for idx, query in enumerate(queries if spec.require_explanation else queries[:1]):
+            if proposal["status"] == "VERIFIED" or not scope.documents:
+                break
+            top_k = min(10, budget.remaining_candidates())
+            if not top_k or not budget.can_start(retrieval=True):
+                break
+            budget.charge(retrieval=True)
+            if idx == 0 and self.filing_sections:
+                found = self.filing_sections.retrieve(scope, spec, top_k=top_k)
+            else:
+                found = retriever.retrieve(query, top_k=top_k)
+            siblings = getattr(retriever, "get_page_chunks", None)
+            if callable(siblings):
+                # A retrieved statement heading and its continued rows form one
+                # parent page. Charge its original children against the same budget.
+                expanded = []
+                for item in found:
+                    if re.search(r"consolidated statements? of (?:income|operations|earnings)", item["text"], re.I):
+                        expanded.extend(siblings(item.get("document_id") or item["doc_name"], item["page_number"]))
+                found = list({ch["chunk_id"]: ch for ch in [*expanded, *found]}.values())[:top_k]
+            for ch in found:
+                if scope.contains(ch) and ch["chunk_id"] not in pool:
+                    pool[ch["chunk_id"]] = ch
+                    budget.candidate_chunks += 1
+            proposal = try_answer_frozen_sec_margin_variance(question, list(pool.values()), scope=scope)
+        return verify_frozen_margin(context, proposal, pool.values(), scope)
 
     def _record_verification(
         self, verification: VerificationResult, context: SpecialistRuntime, version: str,
@@ -1008,18 +996,27 @@ class SpecialistResearchGraph:
         verification: VerificationResult,
         runtime: SpecialistRuntime,
     ) -> VerificationResult:
-        def ledger_ids(chunk_ids: tuple[str, ...]) -> tuple[str, ...]:
-            return tuple(sorted({
-                ledger_id for chunk_id in chunk_ids
-                if (ledger_id := runtime.preferred_evidence_by_chunk_id.get(chunk_id)
-                    or runtime.evidence_id_by_chunk_id.get(chunk_id)) is not None
-            }))
+        cells_by_chunk = defaultdict(list)
+        for record in runtime.ledger.snapshot().evidence_records:
+            if record.table_row is not None and record.table_column is not None and record.metric_id:
+                cells_by_chunk[record.chunk_id].append(record)
+
+        def ledger_ids(chunk_ids, requirement_ids):
+            found = set()
+            for chunk_id in chunk_ids:
+                cells = [r.evidence_id for r in cells_by_chunk[chunk_id]
+                         if set(requirement_ids).intersection(r.requirement_ids)]
+                if cells:
+                    found.update(cells)
+                elif base := runtime.preferred_evidence_by_chunk_id.get(chunk_id) or runtime.evidence_id_by_chunk_id.get(chunk_id):
+                    found.add(base)
+            return tuple(sorted(found))
 
         linked_claims: list[ClaimAssessment] = []
         for claim in verification.claims:
             linked_claims.append(claim.model_copy(update={
-                "evidence_ids": ledger_ids(claim.evidence_ids),
-                "supporting_evidence_ids": ledger_ids(claim.supporting_evidence_ids),
+                "evidence_ids": ledger_ids(claim.evidence_ids, claim.requirement_ids),
+                "supporting_evidence_ids": ledger_ids(claim.supporting_evidence_ids, claim.requirement_ids),
             }))
         return verification.model_copy(update={"claims": tuple(linked_claims)})
 
@@ -1177,6 +1174,15 @@ def _approved_report_input(runtime: SpecialistRuntime) -> GroundedReportInput:
         chunk_id = chunk["chunk_id"]
         preferred = runtime.preferred_evidence_by_chunk_id.get(chunk_id)
         records = records_by_chunk.get(chunk_id, ())
+        # A single approved cell is the precise landing point for this source marker.
+        facts = facts_by_chunk[chunk_id]
+        if facts and all(f.table_row is not None and f.table_column is not None for f in facts):
+            slots = {(f.metric_id, f.period, f.table_row, f.table_column) for f in facts}
+            if len(slots) == 1:
+                cell = next((r for r in records if (r.metric_id, r.fiscal_period, r.table_row, r.table_column)
+                             in slots), None)
+                if cell is not None:
+                    preferred = runtime.preferred_evidence_by_chunk_id[chunk_id] = cell.evidence_id
         if preferred is not None and any(record.evidence_id == preferred for record in records):
             ordered_records = tuple(sorted(records, key=lambda record: (record.evidence_id != preferred, record.evidence_id)))
             sources.append(ApprovedSource(dict(chunk), ordered_records, tuple(facts_by_chunk[chunk_id])))

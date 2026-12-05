@@ -22,6 +22,8 @@ class _QuestionGraph(Protocol):
         force_research: bool = False,
         on_progress: Callable[[ResearchProgress], None] | None = None,
         on_stage_trace: Callable[[StageTrace], None] | None = None,
+        pinned_document: str | None = None,
+        published_by: date | None = None,
     ) -> SpecialistExecution: ...
 
 
@@ -68,6 +70,8 @@ def answer_question(
     language: str = "auto",
     mode: str = "auto",
     translator: _QuestionTranslator | None = None,
+    pinned_document: str | None = None,
+    published_by: date | None = None,
     on_progress: Callable[[ResearchProgress], None] | None = None,
     on_stage_trace: Callable[[StageTrace], None] | None = None,
 ) -> SpecialistExecution:
@@ -95,11 +99,17 @@ def answer_question(
             )
         graph_question = translator.translate(_normalize_vietnamese_dates(question), target_language="en")
 
+    bounds = {}
+    if pinned_document is not None:
+        bounds["pinned_document"] = pinned_document
+    if published_by is not None:
+        bounds["published_by"] = published_by
     execution = graph.run(
         graph_question,
         force_research=mode == "research",
         on_progress=on_progress,
         on_stage_trace=on_stage_trace,
+        **bounds,
     )
     # Lightweight graph doubles are used by integration tests. Production graph
     # runs always return SpecialistExecution and follow the localization path.

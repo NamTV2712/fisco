@@ -25,8 +25,9 @@
       ]
     },
     "validation_reserved": {
-      "status": "reserved_unseen_for_validation",
-      "purpose": "Select OCR rules, chunking strategy, abstention thresholds, and reranker promotion on unseen HOSE issuers.",
+      "status": "development_exposed_previously_opened",
+      "exposure_note": "Opened and iterated on during M0/PR1-PR5 development (30-case EN/VI validation suite). MSN, GAS, DGC, MBB, BID, and HCM are now development-exposed and MUST NOT be reported as unseen blind issuers; unseen generalization remains strictly on sealed_test_reserved.",
+      "purpose": "Previously opened validation split retained as a development-exposed bilingual regression and variance suite.",
       "issuers": {
         "corporate": ["MSN", "GAS", "DGC"],
         "banking": ["MBB", "BID"],

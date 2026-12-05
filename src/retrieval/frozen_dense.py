@@ -14,6 +14,7 @@ from src.decision.filing_disclosures import (
     is_segment_list_question, segment_kind_matches,
 )
 from src.decision.shareholder_votes import SHAREHOLDER_VOTE_METRIC, match_shareholder_proposal
+from src.decision.statement_columns import issuer_names_balance_sheet, item8_statement_date
 from src.ingestion.period_identity import PeriodKind
 from src.retrieval.financial_statement_ranker import STATEMENT_CANDIDATE_POOL, FinancialStatementRanker
 from src.retrieval.pdf_page_cache import FrozenPdfPages
@@ -63,18 +64,44 @@ class FrozenDenseRetriever:
         # Benchmark-only observer; retrieval logic never reads measurements back.
         self.timing_recorder: RetrievalTimingRecorder | None = None
         self._position_by_chunk_id = {row["chunk_id"]: position for position, row in enumerate(chunks)}
+        self._tie_order = np.empty(len(chunks), dtype=np.int64)
+        for rank, cid in enumerate(sorted(self._position_by_chunk_id)):
+            self._tie_order[self._position_by_chunk_id[cid]] = rank
+        self._page_chunks = {}
         statement_keys = {
             (doc, page) for doc, pages in pdf_pages.statements.items() for page, _ in pages
         } if pdf_pages else set()
         self._statement_chunks: dict[tuple[str, int], dict[str, Any]] = {}
         for chunk in chunks:
             key = chunk["document_id"], chunk.get("page_number")
+            self._page_chunks.setdefault(key, []).append(chunk)
             if key in statement_keys:
-                self._statement_chunks.setdefault(key, chunk)
+                previous = self._statement_chunks.get(key)
+                if previous is None or chunk["chunk_id"] < previous["chunk_id"]:
+                    self._statement_chunks[key] = chunk
         self.statement_document_ids = frozenset(doc for doc, _ in self._statement_chunks)
 
     def get_source_page(self, document: str, page_number: int) -> str | None:
         return self.pdf_pages.get(document, page_number) if self.pdf_pages is not None else None
+
+    def get_page_chunks(self, document: str, page_number: int):
+        return sorted(self._page_chunks.get((document, page_number), ()), key=lambda chunk: chunk["chunk_id"])
+
+    def has_issuer_balance_sheet(self, document: str, page_number: int, aliases: tuple[str, ...]) -> bool:
+        """Corroborate indexed metadata with the printed name on the pinned physical page."""
+        parent = self._statement_chunks.get((document, page_number))
+        if not parent or parent.get("doc_name") != document or parent.get("metadata_conflicts"):
+            return False
+        text = self.get_source_page(document, page_number)
+        return bool(text and issuer_names_balance_sheet(text, aliases))
+
+    def get_item8_report_end(self, document: str, page_number: int, aliases: tuple[str, ...]):
+        parent = self._statement_chunks.get((document, page_number))
+        if not parent or parent.get("doc_name") != document or parent.get("metadata_conflicts"):
+            return None
+        cover = self.get_source_page(document, 0)
+        page = self.get_source_page(document, page_number)
+        return item8_statement_date(cover, page, aliases) if cover and page else None
 
     def get_document_unit_declaration(self, document: str):
         return self.pdf_pages.monetary_declaration(document) if self.pdf_pages is not None else None
@@ -198,7 +225,8 @@ class FrozenDenseRetriever:
             pool_size = max(top_k, STATEMENT_CANDIDATE_POOL) if wanted or specialized_lookup else top_k
         sort_started = perf_counter()
         timing["query_analysis_ms"] = (sort_started - analysis_started) * 1000
-        local_order = [int(position) for position in np.argsort(-scores, kind="stable")[:pool_size]
+        ties = self._tie_order if positions is None else self._tie_order[positions]
+        local_order = [int(position) for position in np.lexsort((ties, -scores))[:pool_size]
                        if np.isfinite(scores[position])]
         order = local_order if positions is None else [int(positions[position]) for position in local_order]
         dense_scores = dict(zip(order, scores[local_order], strict=True))

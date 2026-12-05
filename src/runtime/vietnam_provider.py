@@ -26,6 +26,7 @@ from src.ingestion.vn_pdf_parser import (
     classify_pdf_pages,
     extract_vn_hr_fact_from_text,
     normalize_ws,
+    ocr_box_id,
     search_vn_pdf_passages,
     strip_vietnamese_diacritics,
     verify_vas_six_equations,
@@ -241,6 +242,8 @@ _VAS_CELL_TO_METRIC: dict[tuple[str, str], str] = {
     ("B02", "10"): "revenue",
     ("B02", "11"): "cost_of_revenue",
     ("B02", "20"): "gross_profit",
+    ("B02", "23"): "interest_expense",
+    ("B02", "25"): "selling_expenses",
     ("B02", "30"): "operating_income",
     ("B02", "50"): "pretax_income",
     ("B02", "60"): "net_income",
@@ -293,6 +296,8 @@ _VN_METRIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("operating_margin", re.compile(r"biên\s+lợi\s+nhuận\s+hoạt\s+động|operating\s+margin", re.I)),
     ("net_margin", re.compile(r"biên\s+lợi\s+nhuận\s+(?:ròng|sau\s+thuế)|net\s+(?:profit\s+)?margin", re.I)),
     ("gross_profit", re.compile(r"lợi\s+nhuận\s+gộp|gross\s+profit", re.I)),
+    ("interest_expense", re.compile(r"chi\s+phí\s+lãi\s+vay|interest\s+expense", re.I)),
+    ("selling_expenses", re.compile(r"chi\s+phí\s+bán\s+hàng|selling\s+expenses?", re.I)),
     ("cost_of_revenue", re.compile(r"giá\s+vốn\s+hàng\s+bán|giá\s+vốn|cost\s+of\s+(?:goods\s+sold|revenue)|\bcogs\b", re.I)),
     ("revenue_deductions", re.compile(r"các\s+khoản\s+giảm\s+trừ\s+doanh\s+thu|giảm\s+trừ\s+doanh\s+thu|revenue\s+deductions", re.I)),
     ("operating_income", re.compile(r"lợi\s+nhuận\s+thuần\s+từ\s+hoạt\s+động\s+kinh\s+doanh|lợi\s+nhuận\s+hoạt\s+động|operating\s+income", re.I)),
@@ -302,14 +307,14 @@ _VN_METRIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("total_liabilities_and_equity", re.compile(r"tổng\s+(?:cộng\s+)?nguồn\s+vốn|tổng\s+(?:cộng\s+)?nợ\s+phải\s+trả\s+và\s+vốn\s+chủ\s+sở\s+hữu|total\s+liabilities\s+and\s+equity", re.I)),
     ("total_liabilities", re.compile(r"tổng\s+(?:cộng\s+)?nợ\s+phải\s+trả|nợ\s+phải\s+trả|total\s+liabilities|\bliabilities\b", re.I)),
     ("total_assets", re.compile(r"tổng\s+(?:cộng\s+)?tài\s+sản|total\s+assets", re.I)),
-    ("total_equity", re.compile(r"vốn\s+chủ\s+sở\s+hữu|\bvcsh\b|total\s+equity", re.I)),
+    ("total_equity", re.compile(r"vốn\s+chủ\s+sở\s+hữu|\bvcsh\b|\b(?:total\s+)?equity\b", re.I)),
     ("operating_cash_flow", re.compile(r"lưu\s+chuyển\s+tiền\s+(?:thuần\s+)?từ\s+hoạt\s+động\s+kinh\s+doanh|dòng\s+tiền\s+hoạt\s+động|operating\s+cash\s+flow", re.I)),
 )
 
 _NARROW_HR_ROLE_RE = re.compile(
     r"lương\s+cơ\s+bản|theo\s+chức\s+danh|theo\s+vị\s+trí|vị\s+trí\s+cụ\s+thể|"
     r"kỹ\s+sư|chuyên\s+viên|trưởng\s+phòng|giám\s+đốc\s+chi\s+nhánh|giao\s+dịch\s+viên|"
-    r"base\s+salary\s+(?:for|of)\s+(?:a|an|the)?\s*(?:software|branch|role|position|specific)",
+    r"\bbase\s+salary\b|\brole-specific\s+(?:pay|income)\b",
     re.I,
 )
 
@@ -318,7 +323,7 @@ _VN_NOTE_TOPIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("related_party", re.compile(r"bên\s+liên\s+quan|giao\s+dịch\s+với\s+các\s+bên\s+liên\s+quan|related[- ]part", re.I)),
     ("project_inventory", re.compile(r"hàng\s+tồn\s+kho\s+theo\s+dự\s+án|chi\s+phí\s+sản\s+xuất\s+kinh\s+doanh\s+dở\s+dang|project\s+inventor", re.I)),
     ("auditor_opinion", re.compile(r"ý\s+kiến\s+(?:của\s+)?kiểm\s+toán|vấn\s+đề\s+cần\s+nhấn\s+mạnh|ngoại\s+trừ|auditor.?s?\s+opinion", re.I)),
-    ("accounting_regime_change", re.compile(r"thông\s+tư\s+99|\btt99\b|thông\s+tư\s+43|\btt43\b|chuyển\s+đổi\s+chế\s+độ\s+kế\s+toán", re.I)),
+    ("accounting_regime_change", re.compile(r"(?:thông\s+tư|circular)\s+(?:99|43)\b|\btt(?:99|43)\b|chuyển\s+đổi\s+chế\s+độ\s+kế\s+toán", re.I)),
 )
 
 
@@ -363,6 +368,9 @@ def _extract_vn_requested_scope(question: str) -> str | None:
 
 
 def _extract_vn_requested_period(question: str) -> str | None:
+    comparative = re.search(r"\b(?:cột|column)\s+(?:so sánh\s+|comparative\s+)?(?:năm\s+|FY\s*)?(20\d{2})\b", question, re.I)
+    if comparative:
+        return f"FY{comparative.group(1)}"
     m_d = re.search(r"(?:ngày|tại\s+ngày|đến\s+ngày)?\s*(30|31)\s*/\s*(0?6|0?9|12)\s*/\s*(20\d{2})", question, re.I)
     if m_d:
         mo, yr = int(m_d.group(2)), m_d.group(3)
@@ -774,7 +782,7 @@ class VietnamVasProvider:
             # both KPMG/PwC (positive) and EY (parenthesized negative) layouts so shared Chat & Excel
             # formulas `(revenue - cost_of_revenue) / revenue` are always exact while `loc.cell_text`
             # preserves the verbatim printed string from the PDF.
-            if metric_id in {"cost_of_revenue", "revenue_deductions", "operating_expenses_bank"}:
+            if metric_id in {"cost_of_revenue", "revenue_deductions", "operating_expenses_bank", "interest_expense", "selling_expenses"}:
                 val = abs(val)
             unit_mult = int(Decimal(rec.unit_multiplier))
             loc = SourceLocator(
@@ -789,6 +797,8 @@ class VietnamVasProvider:
                 page_height=rec.page_height,
                 rotation=rec.rotation,
                 bbox=rec.bbox,
+                table_row=rec.table_row,
+                table_column=rec.table_col,
                 row_label=rec.row_label,
                 column_header=rec.column_header,
                 cell_text=rec.raw_text,
@@ -961,11 +971,12 @@ class VietnamVasProvider:
                     matched = True
             elif ticker == "HCM":
                 # Guard against city mentions ("TP. HCM", "TP HCM", "tại HCM") while matching company/ticker references
-                if re.search(
-                    r"\bhsc\b|chung\s+khoan\s+(?:tp\.?\s*)?hcm\b|(?:ma|co\s+phieu|cua)\s+hcm\b|\bhcm\s+(?:nam|quy|fy20)",
-                    folded,
-                ) and not re.search(r"(?:tp\.?|thanh\s+pho|tai|o)\s+hcm\b", folded):
-                    matched = True
+                issuer_context = re.search(
+                    r"\bhsc\b|chung\s+khoan\s+(?:tp\.?\s*)?hcm\b|(?:ma|co\s+phieu|cua)\s+hcm\b"
+                    r"|\bhcm(?:['’]s\b|\s+(?:nam|quy|fy20|report\w*|disclos\w*))"
+                    r"|\b(?:issuer|ticker|at|of)\s+hcm\b", folded)
+                city_context = re.search(r"(?:tp\.?|thanh\s+pho|tai|o|city of)\s+hcm\b|\bhcm\s+city\b", folded)
+                matched = bool(issuer_context and not city_context)
             elif ticker in {"BID", "GAS", "POW", "REE"}:
                 # Avoid English common words ("bid", "gas", "pow") unless explicit uppercase ticker or company alias
                 if re.search(r"(?<!\w)" + re.escape(ticker) + r"(?!\w)", raw_q):
@@ -1379,16 +1390,14 @@ class VietnamVasProvider:
         cutoff_iso: str,
         pinned_ver: VnDocumentVersion | None = None,
     ) -> list[VnDocumentVersion]:
-        if pinned_ver is not None:
-            return [pinned_ver] if self.cache.cached_pdf_path(pinned_ver) is not None else []
         out: list[VnDocumentVersion] = []
-        for ver in self.cache.versions:
+        for ver in ([pinned_ver] if pinned_ver is not None else self.cache.versions):
             if ver.issuer != issuer.ticker:
                 continue
             ev = self.cache.get_event(ver.event_id)
             if ev is None:
                 continue
-            if ev.source_type == "user_upload" and not ev.published_on_vn:
+            if not ev.published_on_vn and pinned_ver is None:
                 continue
             if ev.published_on_vn and ev.published_on_vn > cutoff_iso:
                 continue
@@ -1521,14 +1530,29 @@ class VietnamVasProvider:
             get_vn_narrative_index_progress,
             search_and_verify_vn_narrative,
         )
+        from src.retrieval.vn_causal_passage import asks_for_cause, find_causal_passage
 
         versions = self._eligible_cached_versions(issuer, cutoff_iso=cutoff_iso, pinned_ver=pinned_ver)
         incomplete_progress: tuple[VnDocumentVersion, dict[str, Any]] | None = None
+        requested_scope = _extract_vn_requested_scope(question)
+        requested_period = _extract_vn_requested_period(question)
         for ver in reversed(versions):
+            event = self.cache.get_event(ver.event_id)
+            if event is None:
+                continue
+            if requested_scope and event.scope != "as_labeled_in_section" and event.scope not in (
+                    {"parent", "separate"} if requested_scope == "parent" else {"group", "consolidated"}):
+                continue
+            year = event.period_end[:4]
+            kind = re.search(r"(?:^|_)(q[1-4]|h[12]|9m)(?:_|$)", event.document_kind, re.I)
+            period = f"{kind[1].upper()} FY{year}" if kind else (f"FY{year}" if event.period_end.endswith("-12-31") else event.period_end)
+            if requested_period and requested_period not in {period, event.period_end}:
+                continue
             pdf_path = self.cache.cached_pdf_path(ver)
             if pdf_path is None:
                 continue
-            hits = search_and_verify_vn_narrative(
+            hits = find_causal_passage(pdf_path, cache=self.cache, content_sha256=ver.content_sha256,
+                                       question=question) if asks_for_cause(question) else search_and_verify_vn_narrative(
                 pdf_path,
                 cache=self.cache,
                 content_sha256=ver.content_sha256,
@@ -1538,6 +1562,11 @@ class VietnamVasProvider:
                 embedder=self.narrative_embedder,
                 use_reranker=self.use_narrative_reranker,
             )
+            if requested_scope and event.scope == "as_labeled_in_section":
+                from src.runtime.variance_explainer import _is_segment_only_scope
+                hits = [h for h in hits if _extract_vn_requested_scope(h.quoted_span) == requested_scope or (
+                    requested_scope == "consolidated" and "Tập đoàn" in h.quoted_span
+                    and not _is_segment_only_scope(strip_vietnamese_diacritics(h.quoted_span).casefold(), metric_id="revenue")[0])]
             if not hits:
                 prog = get_vn_narrative_index_progress(pdf_path, cache=self.cache, content_sha256=ver.content_sha256)
                 if prog.get("status") == "in_progress" and prog.get("pending_ocr_pages"):
@@ -1565,13 +1594,14 @@ class VietnamVasProvider:
                     "source_id": ver.source_id,
                     "form": ev.document_kind if ev else "annual_report",
                     "filed": (ev.published_on_vn if ev else None) or "",
-                    "period": f"FY{(ev.period_end or '2024')[:4]}" if ev else "FY2024",
+                    "period": period,
                     "scope": ev.scope if ev else "consolidated",
                     "page": h.page_1based,
                     "page_index0": h.page_1based - 1,
                     "section": "Báo cáo thường niên / Thuyết minh BCTC",
                     "quoted_span": h.quoted_span,
                     "chunk_id": h.chunk_id,
+                    "locator_precision": "text_boxes" if h.ocr_bboxes else "page",
                     "retrieval_mode": h.retrieval_mode,
                     "text_source": h.text_source,
                     "rotation": h.rotation,
@@ -1593,6 +1623,7 @@ class VietnamVasProvider:
                 if h.bbox is not None:
                     src_entry["bbox"] = list(h.bbox)
                     src_entry["ocr_bboxes"] = [list(b) for b in h.ocr_bboxes]
+                    src_entry["ocr_box_ids"] = [ocr_box_id(ver.content_sha256, h.page_1based, b) for b in h.ocr_bboxes]
                     src_entry["ocr_confidence"] = h.ocr_confidence
                     src_entry["ocr_model_fingerprint"] = h.ocr_model_fingerprint
                     src_entry["crop_image_url"] = crop_url
@@ -1603,8 +1634,10 @@ class VietnamVasProvider:
                 if out_lang == "vi"
                 else f"ALCE-verified verbatim disclosure from {issuer.name} ({issuer.ticker}):\n" + "\n".join(quote_lines)
             )
+            page_only = any(h.text_source != "native_clean" and not h.ocr_bboxes for h in hits)
+            disposition = "PARTIAL" if page_only else "VERIFIED"
             return {
-                "status": "VERIFIED",
+                "status": disposition,
                 "market": self.market,
                 "provider": self.provider_id,
                 "tier": "tier3_fts5_alce_narrative",
@@ -1614,7 +1647,8 @@ class VietnamVasProvider:
                 "answer": ans,
                 "cells": [],
                 "sources": sources,
-                "verification": {"disposition": "VERIFIED", "reason_codes": ["vn_tier3_hybrid_alce_verified"]},
+                "verification": {"disposition": disposition, "reason_codes":
+                    ["ocr_page_only"] if page_only else ["vn_tier3_hybrid_alce_verified"]},
                 "elapsed_ms": int((time.perf_counter() - started) * 1000),
             }
         # PR4: If a scanned/garbled PDF still has pending OCR pages, warn transparently instead of claiming absence!
@@ -1667,18 +1701,24 @@ class VietnamVasProvider:
         started: float,
     ) -> dict[str, Any] | None:
         """Compare a verified metric across 2+ Vietnam issuers using shared CalcNode arithmetic."""
-        if len(issuers) < 2:
+        if not 2 <= len(issuers) <= 4:
             return None
         per_issuer: list[tuple[NormalizedIssuer, dict[str, Any]]] = []
         all_sources: list[dict[str, Any]] = []
         all_cells: list[dict[str, Any]] = []
         for iss in issuers[:4]:
+            scope_phrase = {"consolidated": "hợp nhất", "parent": "công ty mẹ"}.get(req_scope, "")
             sub = self.answer_question(
-                f"{metric_id} {req_period or ''} {iss.ticker}",
+                f"{metric_id} {req_period or ''} {scope_phrase} của {iss.ticker}",
                 knowledge_as_of=cutoff_iso,
                 language=out_lang,
             )
             if sub.get("status") != "VERIFIED" or not sub.get("cells"):
+                return None
+            cell = sub["cells"][0]
+            if any(s.get("ticker") != iss.ticker for s in sub.get("sources", [])):
+                return None
+            if all_cells and any(cell.get(field) != all_cells[0].get(field) for field in ("fiscal_period", "unit", "scope")):
                 return None
             per_issuer.append((iss, sub))
             for s in sub.get("sources") or []:
@@ -1770,6 +1810,19 @@ class VietnamVasProvider:
                     "verification": {"disposition": "ABSTAIN", "reason_codes": ["vn_selected_source_not_found"]},
                     "elapsed_ms": int((time.perf_counter() - started) * 1000),
                 }
+            mentions = self.extract_issuers_from_question(question)
+            event = self.cache.get_event(pinned_ver.event_id)
+            reason = None
+            if any(i.ticker != pinned_ver.issuer for i in mentions):
+                reason = "pinned_issuer_mismatch"
+            elif event and event.published_on_vn and event.published_on_vn > cutoff_iso:
+                reason = "filing_not_yet_published"
+            if reason:
+                return {"status": "ABSTAIN", "market": self.market, "provider": self.provider_id,
+                        "knowledge_as_of": cutoff_iso, "cells": [], "sources": [], "reason": reason,
+                        "answer": ("Hồ sơ đã chọn không khớp doanh nghiệp hoặc ngày chốt của câu hỏi."
+                                   if out_lang == "vi" else "The selected filing does not match the issuer or publication cutoff."),
+                        "verification": {"disposition": "ABSTAIN", "reason_codes": [reason]}}
             issuers = [self.resolve_issuer(pinned_ver.issuer)]
         else:
             issuers = self.extract_issuers_from_question(question)
@@ -1892,6 +1945,7 @@ class VietnamVasProvider:
                 n
                 for n in self._notes
                 if n["issuer"] == issuer.ticker
+                and (pinned_ver is None or n["filing_id"] == pinned_ver.version_id)
                 and n["topic"] == matched_note_topic
                 and (not n["published_on_vn"] or n["published_on_vn"] <= cutoff_iso)
                 and (req_period is None or n["period_label"] == req_period)
@@ -1962,6 +2016,15 @@ class VietnamVasProvider:
                 "elapsed_ms": int((time.perf_counter() - started) * 1000),
             }
 
+        from src.retrieval.vn_causal_passage import asks_for_cause
+        if asks_for_cause(question) and len(set(re.findall(r"\b(?:FY)?(20\d{2})\b", question, re.I))) <= 1:
+            explanation = self._try_tier3_fts_narrative_qa(issuer=issuer, question=question, cutoff_iso=cutoff_iso,
+                pinned_ver=pinned_ver, out_lang=out_lang, started=started)
+            return explanation or {"status":"ABSTAIN", "market":self.market, "provider":self.provider_id,
+                "knowledge_as_of":cutoff_iso, "cells":[], "sources":[],
+                "answer":"Chưa tìm thấy lời giải thích đúng phạm vi." if out_lang=="vi" else "No matching causal disclosure was found.",
+                "verification":{"disposition":"ABSTAIN","reason_codes":["no_matching_causal_disclosure"]}}
+
         # Tier-2 segment / non-code note table check BEFORE generic consolidated revenue when user asks about a specific segment!
         if _VN_SEGMENT_NOTE_CUE_RE.search(question):
             tier2_res = self._try_tier2_note_table_lookup(
@@ -1995,6 +2058,10 @@ class VietnamVasProvider:
             )
             if peer_res is not None:
                 return peer_res
+            return {"status":"ABSTAIN", "market":self.market, "provider":self.provider_id,
+                    "knowledge_as_of":cutoff_iso, "cells":[], "sources":[],
+                    "answer":"Thiếu số liệu cùng kỳ và phạm vi để so sánh." if out_lang=="vi" else "Comparable operands are missing.",
+                    "verification":{"disposition":"ABSTAIN", "reason_codes":["incompatible_or_missing_peer_operand"]}}
 
         if matched_metric is None:
             # Tier-4 Neuro-Symbolic NLU Compiler fallback (Groq) FIRST for free-form paraphrased questions!
@@ -2473,8 +2540,16 @@ class VietnamVasProvider:
             "locator": chosen.locator.to_dict(),
             "calc_tree": leaf.to_dict(),
         }
-        page_str = f", trang {chosen.locator.page}" if chosen.locator.page else ""
-        quote_str = f"\nTrích dẫn gốc: “{chosen.locator.quoted_span}”" if chosen.locator.quoted_span else ""
+        page_label = "trang" if out_lang == "vi" else "page"
+        page_str = f", {page_label} {chosen.locator.page}" if chosen.locator.page else ""
+        quote_str = ""
+        if chosen.locator.quoted_span:
+            if chosen.locator.locator_type == "pdf_table_cell":
+                label = "Ô trong bảng" if out_lang == "vi" else "Table cell"
+                quote_str = f"\n{label}: {chosen.locator.quoted_span}"
+            else:
+                label = "Trích dẫn gốc" if out_lang == "vi" else "Source excerpt"
+                quote_str = f"\n{label}: “{chosen.locator.quoted_span}”"
         if out_lang == "vi":
             ans = (
                 f"{chosen.locator.row_label or chosen.metric_id} của {issuer.name} ({issuer.ticker}) "

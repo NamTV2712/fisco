@@ -45,7 +45,7 @@ PARSER_VERSION = "vn-table-extractor-v1"
 RULES_VERSION = "vas-exact-eq-v1"
 
 # Target VAS codes per statement kind
-B02_TARGET_CODES = ("01", "02", "10", "11", "20", "21", "22", "25", "26", "30", "40", "50", "60")
+B02_TARGET_CODES = ("01", "02", "10", "11", "20", "21", "22", "23", "25", "26", "30", "40", "50", "60")
 B01_TARGET_CODES = ("100", "200", "270", "300", "400", "440")
 
 _FORMATTED_LARGE_NUM_RE = re.compile(r"\(?\s*-?\d{1,3}(?:[.,]\d{3}){2,}\s*\)?")
@@ -56,6 +56,17 @@ _VI_DATE_RE = re.compile(
     re.I,
 )
 _SLASH_DATE_RE = re.compile(r"\b(\d{1,2})[/.\-](\d{1,2})[/.\-](20\d{2})\b")
+
+
+def _balance_column_label(text: str) -> str:
+    """Exclude monetary cells captured below a printed date in the OCR header band."""
+    date_match = _SLASH_DATE_RE.match(text)
+    if date_match:
+        tail = text[date_match.end():].split()
+        if (len(tail) >= 2 and tail[0].upper() in {"VND", "VNĐ"}
+                and all(re.fullmatch(r"\(?-?\d[\d.,]*\)?", s) and not _SLASH_DATE_RE.fullmatch(s) for s in tail[1:])):
+            return date_match[0]
+    return text
 
 
 @dataclass(frozen=True)
@@ -99,6 +110,11 @@ class ExtractedTableDocument:
         cells: list[VnCellOrSpanRecord] = []
         for raw in data.get("cells", []):
             bbox = tuple(float(v) for v in raw["bbox"]) if raw.get("bbox") is not None else None
+            multiplier = str(raw.get("unit_multiplier") or "1")
+            unit = str(raw.get("unit_label") or "VND")
+            if unit == "VND":
+                # Older cached rows stored the currency in the display-unit field.
+                unit = {"1000": "nghìn đồng", "1000000": "triệu đồng", "1000000000": "tỷ đồng"}.get(multiplier, unit)
             cells.append(
                 VnCellOrSpanRecord(
                     record_id=str(raw["record_id"]),
@@ -112,13 +128,15 @@ class ExtractedTableDocument:
                     statement_kind=str(raw["statement_kind"]),
                     table_row=raw.get("table_row"),
                     table_col=raw.get("table_col"),
-                    column_header=raw.get("column_header"),
+                    column_header=(_balance_column_label(raw["column_header"])
+                                   if raw["statement_kind"] == "B01" and raw.get("column_header")
+                                   else raw.get("column_header")),
                     line_code=raw.get("line_code"),
                     row_label=str(raw.get("row_label") or ""),
                     raw_text=str(raw["raw_text"]),
                     decimal_value=raw.get("decimal_value"),
-                    unit_multiplier=str(raw.get("unit_multiplier") or "1"),
-                    unit_label=str(raw.get("unit_label") or "VND"),
+                    unit_multiplier=multiplier,
+                    unit_label=unit,
                     period_kind=str(raw.get("period_kind") or "annual"),
                     period_label=str(raw.get("period_label") or ""),
                     scope=str(raw.get("scope") or "consolidated"),
@@ -226,15 +244,13 @@ def _parse_statement_as_of_date(header_text: str) -> str | None:
 
 
 def _detect_unit_from_header(header_text: str) -> tuple[Decimal, str]:
-    label, mult, _ = detect_vn_table_unit(header_text)
-    if label == "people":
+    currency, multiplier, display_label = detect_vn_table_unit(header_text)
+    if currency == "people":
         # Financial statements B01/B02/B03 are monetary; never misclassify signature text ("Người lập") as headcount
         return Decimal("1"), "VND"
-    if mult != Decimal("1") or label != "VND":
-        return mult, label
-    if re.search(r"\bVND\b", _fold_upper(header_text)):
+    if currency == "VND" and multiplier == 1 and re.search(r"\bVND\b", _fold_upper(header_text)):
         return Decimal("1"), "VND"
-    return mult, label
+    return multiplier, display_label
 
 
 # --- Digital PDF Native Text + BBox Extraction (FPT B02-DN/HN & general B01/B02) ---
@@ -527,6 +543,7 @@ def _infer_scanned_column_headers(
     c1_hdr_text = normalize_ws(" ".join(c1_hdr_parts))
 
     def _resolve_col_date(hdr: str, *, is_closing: bool) -> tuple[str, str, str]:
+        hdr = _balance_column_label(hdr)
         as_of = _parse_statement_as_of_date(hdr)
         if as_of:
             yr = as_of[:4]
@@ -1276,8 +1293,20 @@ def extract_and_verify_pdf_tables(
         rules_version=RULES_VERSION,
     )
 
+    discovery = {"version": 2, "max_probes": max_scanned_probe_pages, "scope": official_scope, "has_ocr": ocr_engine is not None}
+    def reusable(result):
+        if result is None:
+            return False
+        cells = result.get("cells", [])
+        if not cells:
+            return result.get("discovery") == discovery
+        if result.get("discovery", {}).get("scope", official_scope) != official_scope:
+            return False
+        has_native_b02 = any(c["statement_kind"] == "B02" and c["extraction_method"].startswith("native") for c in cells)
+        return not has_native_b02 or result.get("native_codes") == list(B02_TARGET_CODES)
+
     cached = cache.load_extracted_cache(cache_key)
-    if cached is not None:
+    if reusable(cached):
         return ExtractedTableDocument.from_dict(
             cached,
             from_cache=True,
@@ -1288,7 +1317,7 @@ def extract_and_verify_pdf_tables(
     with lock:
         # Double-check cache after acquiring lock (concurrent caller may have just completed!)
         cached = cache.load_extracted_cache(cache_key)
-        if cached is not None:
+        if reusable(cached):
             return ExtractedTableDocument.from_dict(
                 cached,
                 from_cache=True,
@@ -1362,9 +1391,9 @@ def extract_and_verify_pdf_tables(
 
         # Pass 2: run OCR discovery on hybrid statement pages, predominantly scanned PDFs, OR
         # scanned PDFs carrying a garbled embedded OCR layer (e.g. Acrobat OCR artifacts like `ThU'O'ng m~i`).
-        ocr_candidate_pages: list[int] = list(hybrid_statement_pages)
-        if not ocr_candidate_pages and n_pages > 0 and (len(scanned_pages) / n_pages) >= 0.5:
-            ocr_candidate_pages = list(scanned_pages)
+        ocr_candidate_pages: list[int] = []
+        if hybrid_statement_pages or (n_pages > 0 and len(scanned_pages) / n_pages >= 0.5):
+            ocr_candidate_pages = sorted(set(hybrid_statement_pages) | set(scanned_pages))
         elif not all_records and not ocr_candidate_pages and n_pages > 0:
             # Check whether first 20 pages contain garbled embedded OCR artifacts (`~` or `'` inside words)
             garbled_pages: list[int] = []
@@ -1606,5 +1635,5 @@ def extract_and_verify_pdf_tables(
         )
         # Only cache non-empty extractions (or documents that finished without needing an absent OCR engine)
         if all_records or (not ocr_candidate_pages) or (ocr_engine is not None):
-            cache.save_extracted_cache(cache_key, doc.to_dict())
+            cache.save_extracted_cache(cache_key, {**doc.to_dict(), "discovery": discovery, "native_codes": list(B02_TARGET_CODES)})
         return doc

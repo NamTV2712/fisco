@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
+
 import re
 import threading
 import time
@@ -38,7 +40,7 @@ from src.decision.financial_formulas import (
     select_inventory_turnover_cells,
     select_mean_annual_ratio_cells,
 )
-from src.decision.statement_columns import parse_statement_columns, statement_report_date
+from src.decision.statement_columns import parse_statement_columns, statement_child_rows, statement_report_date
 from src.generation.answer_generator import (
     AnswerGenerationResult,
     AnswerGenerator,
@@ -135,7 +137,7 @@ class ChunkRetriever(Protocol):
 
 
 def filing_scope(retriever: ChunkRetriever | None, task: ResearchTask) -> tuple[str, ...]:
-    return tuple(sorted(set(task.target_document_ids))) if getattr(retriever, "supports_document_scope", False) is True else ()
+    return tuple(sorted(set(task.target_document_ids)))
 
 
 def _in_filing_scope(chunk: dict[str, Any], scope: tuple[str, ...]) -> bool:
@@ -240,6 +242,7 @@ class SpecialistRuntime:
     generation: AnswerGenerationResult | None = None
     report_input: GroundedReportInput | None = None
     verification: VerificationResult | None = None
+    margin_citations: tuple[str, ...] | None = None
     correction_passes: int = 0
     candidate_decisions: tuple[EvidencePolicyDecision, ...] = ()
     rejected_chunk_ids: set[str] = field(default_factory=set)
@@ -332,7 +335,7 @@ class FilingResearchWorker:
                 candidate_room = runtime.budget_tracker.remaining_candidates()
                 top_k = min(10, max(1, candidate_room // remaining_queries))
                 try:
-                    filters = {"document_ids": scope} if scope else {}
+                    filters = {"document_ids": scope} if scope and getattr(runtime.retriever, "supports_document_scope", False) else {}
                     found = runtime.retriever.retrieve(grouped_tasks[0].query or "", top_k=top_k, **filters)
                 except Exception as error:  # report an adapter failure without hiding it
                     if isinstance(error, OSError):
@@ -512,7 +515,7 @@ class TableEvidenceWorker:
                     continue
                 runtime.budget_tracker.charge(retrieval=True)
                 try:
-                    filters = {"document_ids": scope} if scope else {}
+                    filters = {"document_ids": scope} if scope and getattr(runtime.retriever, "supports_document_scope", False) else {}
                     found = runtime.retriever.retrieve(query, top_k=top_k, **filters)
                     table_queries[key] = [_chunk_mapping(item) for item in found[:top_k]]
                 except Exception as error:
@@ -1071,6 +1074,19 @@ def _normalize_filing_statements(runtime: SpecialistRuntime) -> tuple[int, int]:
         fiscal_year = int(years[0])
         quarter = re.search(r"(?:19|20)\d{2}Q([1-4])(?:_|$)", document, re.I)
         report_end = statement_report_date(chunk)
+        in_plan = (entity in runtime.requirements.companies and not chunk.get("metadata_conflicts")
+                   and runtime.plan is not None
+                   and any(task.entity_id == entity and document in task.target_document_ids for task in runtime.plan.tasks))
+        cover_end = None
+        get_item8_end = getattr(runtime.retriever, "get_item8_report_end", None)
+        if in_plan and form.upper().replace("-", "") == "10K" and callable(get_item8_end):
+            cover_end = get_item8_end(document, page, catalog.aliases_for(entity))
+        if cover_end is not None and (cover_end.year != fiscal_year or report_end not in (None, cover_end)):
+            inspected[key] = True
+            chunk["normalized_facts"] = ()
+            runtime.ambiguous_statement_rows += 1
+            continue
+        report_end = report_end or cover_end
         xbrl_end = confirmed_year_ends.get((entity, fiscal_year)) if quarter is None else None
         if report_end is not None and xbrl_end is not None and report_end != xbrl_end:
             inspected[key] = True
@@ -1087,10 +1103,18 @@ def _normalize_filing_statements(runtime: SpecialistRuntime) -> tuple[int, int]:
         identified_balance_sheet = (
             runtime.requirements.statement_date is not None or percentage_of_instant_metrics
         ) and filing_identity_matches(chunk)
+        # An IR-hosted PDF can identify its registrant on the statement itself.
+        # Limit that evidence to dated instant cells in a document selected for this issuer.
+        check_heading = getattr(runtime.retriever, "has_issuer_balance_sheet", None)
+        printed_balance_sheet = (
+            in_plan and callable(check_heading) and any(m.metric_id in INSTANT_METRICS for m in runtime.requirements.metrics)
+            and check_heading(document, page, catalog.aliases_for(entity))
+        )
         exact_balance_sheet = (
             runtime.requirements.has_filing_instants and report_end is not None
             or identified_balance_sheet
             or document in trusted_documents
+            or printed_balance_sheet
         )
         statement = parse_statement_columns(
             text, form=form, fiscal_year=fiscal_year, quarter=int(quarter[1]) if quarter else None,
@@ -1109,26 +1133,66 @@ def _normalize_filing_statements(runtime: SpecialistRuntime) -> tuple[int, int]:
             declaration = get_declaration(document) if callable(get_declaration) else None
             statement = parse_revenue_table(text, form=form, fiscal_year=fiscal_year, declaration=declaration)
         inspected[key] = statement.recognized
+        if (re.search(r"\bstatements? of (?:income|cash flows?|operations)\b", runtime.requirements.question, re.I)
+                and "selected financial data" in " ".join(text.lower().split())[:300]):
+            inspected[key] = True
+            chunk["normalized_facts"] = ()
+            continue
         if not statement.recognized:
             continue
-        if filing_identity_matches(chunk) or document in trusted_documents:
+        trusted_source = filing_identity_matches(chunk) or document in trusted_documents or cover_end is not None
+        if trusted_source or printed_balance_sheet:
             chunk["statement_source_verified"] = True
         runtime.ambiguous_statement_rows += len(statement.ambiguous_rows)
-        chunk["normalized_facts"] = tuple(
-            EvidenceFact(
-                evidence_id=chunk_id, entity_id=entity, metric_id=cell.metric_id, period=cell.period,
+        children = getattr(runtime.retriever, "get_page_chunks", None)
+        originals = children(document, page) if callable(children) else []
+        child_rows = [(child, statement_child_rows(child["text"])) for child in originals
+                      if child.get("document_id") == document and child.get("page_number") == page]
+        buckets = defaultdict(list)
+        for cell in statement.values:
+            if cell.restated:
+                continue
+            if printed_balance_sheet and not trusted_source and (
+                cell.period_identity is None or cell.period_identity.end is None
+            ):
+                continue
+            physical_id = chunk_id
+            if originals:
+                # A repeated value in an unrelated row cannot locate the chosen operand.
+                row = r"\s+".join(re.escape(token) for token in cell.row.casefold().split())
+                child = next((c for c, text_rows in child_rows if re.search(rf"^{row}$", text_rows, re.M)), None)
+                if child is None:
+                    continue
+                physical_id = child["chunk_id"]
+                if physical_id not in runtime.source_chunks:
+                    if not runtime.budget_tracker.remaining_candidates():
+                        continue
+                    base = EvidenceRecord.from_source(request_id=runtime.request_id, document_id=document, chunk_id=physical_id,
+                        source_type=EvidenceSourceType.TABLE_EVIDENCE, page=page+1, company=child.get("company"),
+                        source_url=chunk["source_url"], form_type=form, discovered_by=("statement_row_reader",))
+                    saved = runtime.ledger.add_evidence(base)
+                    runtime.evidence_id_by_chunk_id[physical_id] = saved.evidence_id
+                    runtime.preferred_evidence_by_chunk_id[physical_id] = saved.evidence_id
+                    runtime.source_chunks[physical_id] = dict(child, filing_page_checked=True)
+                    runtime.budget_tracker.candidate_chunks += 1
+            buckets[physical_id].append(EvidenceFact(
+                evidence_id=physical_id, entity_id=entity, metric_id=cell.metric_id, period=cell.period,
                 period_identity=cell.period_identity, numeric_value=format(cell.base_amount, "f"),
                 value=(f"{cell.base_amount:,f}%" if cell.value_kind == "percent"
                        else f"{cell.currency} {cell.base_amount:,f}"),
                 raw_value=cell.raw_cell, currency=None if cell.value_kind == "percent" else cell.currency,
                 scale="unit", original_scale=cell.scale, table_row=cell.row_index, table_column=cell.column_index,
-                table_title=cell.table_title, row_label=cell.row_label, row_group=cell.row_group,
+                table_title=cell.table_title, row_label=cell.row_label or cell.row, row_group=cell.row_group,
                 unit_source_page=cell.unit_source_page,
                 filing_accession=chunk.get("accession_number") or chunk.get("accession"),
                 value_kind=cell.value_kind, document_id=document, page_number=page, source_url=chunk["source_url"],
-            )
-            for cell in statement.values if not cell.restated
-        )
+            ))
+        chunk["normalized_facts"] = tuple(buckets.pop(chunk_id, ()))
+        for physical_id, facts in buckets.items():
+            child = runtime.source_chunks[physical_id]
+            child["filing_page_checked"] = True
+            child["statement_source_verified"] = bool(trusted_source or printed_balance_sheet)
+            child["normalized_facts"] = tuple(facts)
     return sum(value is True for value in inspected.values()), runtime.ambiguous_statement_rows
 
 

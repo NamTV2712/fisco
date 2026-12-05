@@ -536,6 +536,8 @@ class ResearchHandler(BaseHTTPRequestHandler):
                         language=language,
                         mode=mode,
                         translator=self.server.translator,
+                        pinned_document=selected_source_id,
+                        published_by=date.fromisoformat(knowledge_as_of) if knowledge_as_of else None,
                         on_progress=self._progress,
                         on_stage_trace=self._log_stage if self.server.stage_traces else None,
                     )
@@ -560,7 +562,7 @@ class ResearchHandler(BaseHTTPRequestHandler):
                     pub = self._source_links(public_result(execution))
                     pub.setdefault("source_mode", "frozen")
                     pub.setdefault("freshness_outcome", "frozen_bundle")
-                    pub.setdefault("knowledge_as_of", getattr(self.server.filing_runtime, "cutoff", None))
+                    pub.setdefault("knowledge_as_of", knowledge_as_of or getattr(self.server.filing_runtime, "cutoff", None))
                     result = {"type": "result", "result": pub}
             except _ClientDisconnectedError:
                 return

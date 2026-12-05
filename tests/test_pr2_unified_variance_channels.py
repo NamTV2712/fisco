@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import pytest
 from decimal import Decimal
 from http.client import HTTPConnection
 from pathlib import Path
@@ -123,7 +124,7 @@ def test_pr2_chat_http_mcp_exact_parity_and_pinned_single_pdf(tmp_path: Path) ->
     cache = VnPilotCache()
     msn_ver = cache.get_version_by_source_id("MSN_FY2024_HOSE_AUDITED")
     if msn_ver is None or cache.cached_pdf_path(msn_ver) is None:
-        return  # Skip live PDF parity only if local cache absent
+        pytest.skip("The local real-PDF parity corpus is unavailable")
 
     vn_prov = VietnamVasProvider(cache=cache, auto_fetch_top50=False, auto_fetch_hose=False)
     sec_svc = LiveSecService(root=tmp_path / "sec", client=FakeSecClient(_base_fixtures()))

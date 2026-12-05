@@ -29,9 +29,10 @@ from configs.financebench import P1_EMBEDDING_REVISION, P1_INDEX_ID, P1_PAGE_CAC
 from src.agent.complexity_router import ComplexityRouter, CorpusMap
 from src.agent.specialist_graph import SpecialistResearchGraph
 from src.retrieval.embedder import Embedder
-from src.evaluation.financebench_dataset import load_financebench_cases
+from src.evaluation.financebench_dataset import FinanceBenchCase
+from src.evaluation.filing_dev import development_inputs, development_vectors, judge_dev_answer
+from src.local_research import public_result
 from src.retrieval.financial_statement_ranker import FinancialStatementRanker
-from src.retrieval.frozen_artifacts import load_frozen_corpus, load_frozen_vectors
 from src.retrieval.frozen_dense import FrozenDenseRetriever
 from src.retrieval.pdf_page_cache import FrozenPdfPages
 
@@ -51,17 +52,16 @@ class _OracleGoldRetriever:
     """Oracle retriever serving ONLY exact gold pages from the frozen P1 corpus."""
 
     supports_concurrent_retrieval = False
+    supports_document_scope = True
 
     def __init__(self, gold_chunks: Sequence[dict[str, Any]], doc_ids: Sequence[str]):
         self._chunks = [dict(c, score=1.0) for c in gold_chunks]
         self.statement_document_ids = tuple(dict.fromkeys(doc_ids))
 
     def retrieve(self, query: str, *, top_k: int = 10, document_ids: Sequence[str] | None = None, **_: Any) -> list[dict[str, Any]]:
-        if document_ids:
+        if document_ids is not None:
             allowed = set(document_ids)
-            filtered = [c for c in self._chunks if c.get("document_id") in allowed or c.get("doc_name") in allowed]
-            if filtered:
-                return filtered[:top_k]
+            return [c for c in self._chunks if (c.get("document_id") or c.get("doc_name")) in allowed][:top_k]
         return self._chunks[:top_k]
 
 
@@ -108,14 +108,14 @@ def classify_first_stop_stage(exec_res: Any) -> str:
     return f"stopped:{status.lower()}"
 
 
-def _build_standard_statement_components():
-    chunks = load_frozen_corpus(P1_RUN)
-    pages = FrozenPdfPages.from_run(P1_PAGE_CACHE, P1_RUN)
+def _build_standard_statement_components(companies):
+    chunks, vectors = development_vectors(companies)
+    pages = FrozenPdfPages.from_run(P1_PAGE_CACHE, P1_RUN, documents=frozenset(c["document_id"] for c in chunks))
     cmap = CorpusMap.from_chunks(chunks, index_generation_id=P1_INDEX_ID)
     router = ComplexityRouter(cmap)
     retriever = FrozenDenseRetriever(
         chunks,
-        load_frozen_vectors(P1_RUN, chunks),
+        vectors,
         Embedder(device="cpu", revision=P1_EMBEDDING_REVISION),
         pdf_pages=pages,
         statement_ranker=FinancialStatementRanker(pages, router.extractor),
@@ -129,20 +129,12 @@ def run_oracle_probe(
     out_md: Path = DEFAULT_OUT_MD,
     run_full_dev_60: bool = True,
 ) -> dict[str, Any]:
-    raw_fb = next(Path("data/financebench").rglob("financebench_open_source.jsonl"))
-    all_cases = {c.case_id: c for c in load_financebench_cases(raw_fb)}
-
-    rows = [
-        json.loads(line)
-        for line in statement_receipt.read_text(encoding="utf-8").splitlines()
-        if line.strip() and '"case_id"' in line
-    ]
-    assert len(rows) == 60, f"Expected exact 60 FinanceBench Dev cases, got {len(rows)}"
-    for r in rows:
-        c = all_cases[r["case_id"]]
-        assert "performance food" not in c.company.casefold() and "pfgc" not in c.doc_name.casefold()
-
-    frozen_chunks, router, std_retriever = _build_standard_statement_components()
+    rows, gold = development_inputs(statement_receipt)
+    all_cases = {cid: FinanceBenchCase(case_id=cid, company=r["company"], question=r["question"],
+        doc_name=r["doc_name"], question_type=r["question_type"], split="development",
+        gold_pages=tuple(sorted({e["evidence_page_num"] for e in r["evidence"]}))) for cid,r in gold.items()}
+    frozen_chunks, router, std_retriever = _build_standard_statement_components({r["company"] for r in gold.values()})
+    source_chunks = {c["chunk_id"]: c for c in frozen_chunks}
     chunks_by_doc_page: dict[tuple[str, int], list[dict[str, Any]]] = {}
     for ch in frozen_chunks:
         doc = str(ch.get("doc_name") or ch.get("document_id") or "")
@@ -197,7 +189,11 @@ def run_oracle_probe(
                 "baseline_oracle_first_stop": classify_first_stop_stage(ora_base_res),
                 "pr5_std_status": str(std_pr5_res.status),
                 "pr5_std_first_stop": classify_first_stop_stage(std_pr5_res),
-                "pr5_std_citations": list(std_pr5_res.citation_evidence_ids),
+                "pr5_std_citations": [
+                    f"{s['document']} p.{s['page']} {s['chunk_id']}"
+                    + (f" row {s['table_row']} col {s['table_column']}" if s.get("table_column") is not None else "")
+                    for s in public_result(std_pr5_res)["sources"] if s.get("citation")
+                ],
                 "pr5_std_answer_preview": (std_pr5_res.answer or "")[:240],
                 "pr5_oracle_status": str(ora_pr5_res.status),
                 "pr5_oracle_first_stop": classify_first_stop_stage(ora_pr5_res),
@@ -213,12 +209,16 @@ def run_oracle_probe(
         baseline_verified_preserved = 0
         baseline_verified_regressed: list[str] = []
         newly_verified: list[str] = []
+        judgments = {}
         for r in rows:
             cid = r["case_id"]
             fc = all_cases[cid]
             base_res = std_graph_base.run(fc.question)
             pr5_res = std_graph_pr5.run(fc.question)
             bst, st = str(base_res.status), str(pr5_res.status)
+            requirements = router.extractor.extract(fc.question)
+            judgments[cid] = judge_dev_answer(gold[cid], public_result(pr5_res),
+                                               requested_scale=requirements.requested_scale, source_chunks=source_chunks)
             counts_base[bst] = counts_base.get(bst, 0) + 1
             counts_pr5[st] = counts_pr5.get(st, 0) + 1
             if bst == "VERIFIED":
@@ -232,7 +232,8 @@ def run_oracle_probe(
             "receipt_baseline_verified": len(verified_rows),
             "paired_base_counts": counts_base,
             "pr5_counts": counts_pr5,
-            "effective_dev_60_verified_with_pr5": len(verified_rows) + len(newly_verified) - len(baseline_verified_regressed),
+            "grounded_correct": sum(v == "grounded_correct" for v in judgments.values()),
+            "independent_judgments": judgments,
             "baseline_verified_preserved": baseline_verified_preserved,
             "baseline_verified_regressed": baseline_verified_regressed,
             "newly_verified_cases": newly_verified,
@@ -278,14 +279,14 @@ def run_oracle_probe(
         "",
         "- **Scope:** Frozen FinanceBench `development` split ONLY (`60` cases). Sealed `validation` (`45`), `held_out` (`45`), and `PFGC` were **NOT** touched.",
         "- **Default Retrieval Policy:** `statement` (kept unchanged).",
-        f"- **Baseline (`statement`, 0 LLM):** `{len(verified_rows)}/60 VERIFIED`, `{len(abstain_rows)} ABSTAIN`, `{len(unsupported_rows)} UNSUPPORTED`.",
+        f"- Historical receipt counted {len(verified_rows)}/60 VERIFIED, {len(abstain_rows)} ABSTAIN and {len(unsupported_rows)} UNSUPPORTED. These are release statuses.",
         f"- **Target 4 Margin-Change Cases (`00684, 00720, 00723, 01226`):** **`{target_solved_std}/4`** `VERIFIED` under **standard `statement` retrieval** (`{target_solved_ora}/4` under oracle gold pages).",
     ]
     if full_dev_summary:
         md.append(
-            f"- **Full FinanceBench Dev 60 After PR5:** **`{full_dev_summary['effective_dev_60_verified_with_pr5']}/60 VERIFIED`** "
-            f"(baseline `{full_dev_summary['receipt_baseline_verified']}/60`, paired baseline preserved `{full_dev_summary['baseline_verified_preserved']}/{full_dev_summary['paired_base_counts']['VERIFIED']}`, "
-            f"0 regressions, newly verified under standard `statement` retrieval: `{full_dev_summary['newly_verified_cases']}`)."
+            f"- Paired run on 60 development questions: {counts_base['VERIFIED']} baseline releases, "
+            f"{counts_pr5['VERIFIED']} candidate releases, {full_dev_summary['grounded_correct']} independently graded correct with linked evidence. "
+            f"Previously released cases withheld: {baseline_verified_regressed}."
         )
     md.extend(
         [

@@ -20,12 +20,16 @@ Supports:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
 import subprocess
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from http.client import HTTPConnection
+from threading import Thread
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -39,6 +43,7 @@ from src.evaluation.independent_adjudicator import (
     adjudicate_vn_variance_case,
 )
 from src.evaluation.primary_metrics import ScoredCase, score_primary_metrics
+from src.evaluation.filing_dev import source_fingerprint
 from src.ingestion.vn_pdf_store import DEFAULT_VN_CACHE_ROOT, VnPilotCache
 from src.runtime.variance_explainer import explain_metric_change
 from src.runtime.vietnam_provider import VietnamVasProvider
@@ -103,7 +108,7 @@ def _collect_raw_arm(
                 use_reranker=use_reranker,
             )
         else:
-            q = case.get("question_en") if (language == "en" and case.get("question_en")) else case["question"]
+            q = case["question_en"] if language == "en" else case["question"]
             res = prov.answer_question(q, knowledge_as_of=case["cutoff"], language=language)
         dt_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         raw_cases.append({"id": cid, "elapsed_ms": dt_ms, "result": res})
@@ -113,6 +118,65 @@ def _collect_raw_arm(
         "use_reranker": use_reranker,
         "cases": raw_cases,
     }
+
+
+def _transport_arms(cases, cache):
+    from scripts.run_local_research import LocalResearchServer
+    from src.agent.specialist_graph import SpecialistResearchGraph
+    from src.mcp.sec_server import FilingScopeSecMcpServer
+    from src.runtime.live_sec import LiveSecService
+
+    provider = VietnamVasProvider(cache=cache)
+    service = LiveSecService(vn_provider=provider)
+    mcp = FilingScopeSecMcpServer(service, vn_provider=provider)
+    arms, parity = {}, []
+    with LocalResearchServer(0, SpecialistResearchGraph(), vn_provider=provider, live_sec_service=service) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        def post(path, payload):
+            conn = HTTPConnection("127.0.0.1", server.server_port, timeout=180)
+            try:
+                conn.request("POST", path, json.dumps(payload).encode(), {"Content-Type": "application/json", "Origin": server.url})
+                res = conn.getresponse()
+                raw = res.read()
+                if res.status != 200:
+                    raise RuntimeError(f"{path} returned {res.status}")
+                if path == "/api/research":
+                    return next(e["result"] for line in raw.splitlines() if (e := json.loads(line))["type"] == "result")
+                return json.loads(raw)
+            finally:
+                conn.close()
+        try:
+            for lang in ("vi", "en"):
+                results = []
+                for case in cases:
+                    question = case["question_en"] if lang == "en" else case["question"]
+                    started = time.perf_counter()
+                    chat = post("/api/research", dict(question=question, source_mode="vn_filings",
+                                language=lang, knowledge_as_of=case["cutoff"]))
+                    results.append(dict(id=case["id"], result=chat, elapsed_ms=(time.perf_counter()-started)*1000))
+                    if case.get("eval_mode") != "variance_explain":
+                        continue
+                    args = dict(ticker=case["variance_ticker"], metric_id=case["variance_metric_id"],
+                                prior_period=case["prior_period"], current_period=case["current_period"],
+                                market="VN_HOSE", language=lang, knowledge_as_of=case["cutoff"])
+                    http = post("/api/variance/explain", args)
+                    buf = io.StringIO()
+                    message = dict(jsonrpc="2.0", id=1, method="tools/call", params=dict(name="explain_metric_change", arguments=args))
+                    mcp.serve_stdio(stdin=io.StringIO(json.dumps(message)+"\n"), stdout=buf)
+                    rpc = json.loads(buf.getvalue())["result"]["structuredContent"]
+                    direct = explain_metric_change(**args, vn_provider=provider)
+                    keys = ("status", "prior_value", "current_value", "change", "parts", "sources")
+                    complete = (all(chat.get(k) for k in keys) and
+                                all(chat[k].get("citations") for k in ("prior_value", "current_value")) and
+                                all(k in chat["parts"] for k in ("operands", "calculation", "explanation")))
+                    parity.append(dict(id=case["id"], language=lang, equal=bool(complete) and
+                                       all(chat[k] == http.get(k) == rpc.get(k) == direct.get(k) for k in keys)))
+                arms[lang] = dict(channel="http_chat", language=lang, use_reranker=False, cases=results)
+        finally:
+            server.shutdown()
+            thread.join()
+    return arms, parity
 
 
 def score_raw_arm(
@@ -150,13 +214,14 @@ def score_raw_arm(
         res = row["result"]
         dt_ms = float(row.get("elapsed_ms", 0.0))
         latencies_ms.append(dt_ms)
+        chat = raw_arm.get("channel") in {"http_chat", "chat_end_to_end"}
 
         if case.get("eval_mode") == "variance_explain":
             adj: VnCaseAdjudication = adjudicate_vn_variance_case(
-                case, res, cache=cache, verify_pdf_io=verify_pdf_io
+                case, res, cache=cache, verify_pdf_io=verify_pdf_io, check_visible=chat
             )
         else:
-            adj = adjudicate_vn_case(case, res, cache=cache, verify_pdf_io=verify_pdf_io)
+            adj = adjudicate_vn_case(case, res, cache=cache, verify_pdf_io=verify_pdf_io, check_visible=chat)
 
         sc = adj.scored_case
         scored_cases.append(sc)
@@ -231,6 +296,7 @@ def score_raw_arm(
     ls = sorted(latencies_ms)
     return {
         "channel": raw_arm.get("channel"),
+        "visible_answer_checked": raw_arm.get("channel") in {"http_chat", "chat_end_to_end"},
         "language": raw_arm.get("language", "vi"),
         "use_reranker": bool(raw_arm.get("use_reranker")),
         "adjudicator_version": ADJUDICATOR_VERSION,
@@ -368,11 +434,15 @@ def run_vn_validation_30(
 
     raw_no_rr = _collect_raw_arm(cases, cache=cache, use_reranker=False, channel="direct_variance")
     raw_rr = _collect_raw_arm(cases, cache=cache, use_reranker=True, channel="direct_variance")
-    raw_chat_vi = _collect_raw_arm(cases, cache=cache, use_reranker=False, channel="chat_end_to_end", language="vi")
-    raw_chat_en = _collect_raw_arm(cases, cache=cache, use_reranker=False, channel="chat_end_to_end", language="en")
+    chat, parity = _transport_arms(cases, cache)
+    raw_chat_vi, raw_chat_en = chat["vi"], chat["en"]
 
     return {
-        "schema": "fisco-vn-validation-30-report-v2",
+        "schema": "fisco-vn-validation-30-report-v3",
+        "source_sha256": source_fingerprint(),
+        "suite_sha256": hashlib.sha256(suite_path.read_bytes()).hexdigest(),
+        "transport_parity": {"passed": sum(r["equal"] for r in parity), "total": len(parity), "cases": parity},
+        "http_chat_cases": {lang: arm["cases"] for lang, arm in chat.items()},
         "git_commit": _git_head_short(),
         "adjudicator_version": ADJUDICATOR_VERSION,
         "split": "validation_reserved",

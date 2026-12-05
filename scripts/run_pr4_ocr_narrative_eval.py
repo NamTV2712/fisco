@@ -3,7 +3,7 @@
 Reports all PR4 metrics on the 12-query diagnostic suite (`6 positive + 6 near-miss traps`):
 - pages_read (total persisted OCR pages across suite filings)
 - page_recall_at_5 (on the 6 positive queries)
-- crop_region_accuracy (valid PNG crop + non-degenerate PDF bbox on returned OCR hits)
+- crop_region_accuracy (overlap with an independently marked PDF line and its quoted text)
 - first_time_ocr_ms (measured when OCRing or from cached test log)
 - cached_query_p50_ms & cached_query_p95_ms
 - reranker_default (False) and exact `reranker_invoked_count`
@@ -34,6 +34,20 @@ DEFAULT_PR4_SUITE = REPO_ROOT / "tests" / "fixtures" / "vn_pr4_ocr_narrative_12.
 
 def _norm(text: str) -> str:
     return strip_vietnamese_diacritics(normalize_ws(text)).casefold()
+
+
+def supports_reference_line(source, reference_lines):
+    """Score individual text boxes in display coordinates, including rotated pages."""
+    for page, ref, phrase in reference_lines:
+        if source.get("page") != page or _norm(phrase) not in _norm(source.get("quoted_span", "")):
+            continue
+        for box in source.get("ocr_bboxes", ()):
+            w = max(0, min(box[2], ref[2]) - max(box[0], ref[0]))
+            h = max(0, min(box[3], ref[3]) - max(box[1], ref[1]))
+            area = (box[2]-box[0]) * (box[3]-box[1]) + (ref[2]-ref[0]) * (ref[3]-ref[1])
+            if area > w*h and w*h / (area-w*h) >= 0.5:
+                return True
+    return False
 
 
 def run_pr4_diagnostic(
@@ -77,6 +91,7 @@ def run_pr4_diagnostic(
     trap_incomplete_warned = 0
     crop_checked = 0
     crop_valid = 0
+    supported_regions = 0
     reranker_invoked_count = 0
     details: list[dict[str, Any]] = []
 
@@ -138,7 +153,9 @@ def run_pr4_diagnostic(
             phrases_ok = all(_norm(p) in ans_norm for p in (case.get("required_phrases") or []))
             page_ok = bool(sources and int(sources[0].get("page", -1)) in exp_pages)
             src_ok = bool(sources and sources[0].get("text_source") == case.get("expected_text_source", "paddle_ocr"))
-            passed = (got_status == "VERIFIED") and page_ok and phrases_ok and src_ok and crop_ok
+            region_ok = bool(sources and supports_reference_line(sources[0], case["reference_lines"]))
+            supported_regions += int(region_ok)
+            passed = (got_status == "VERIFIED") and page_ok and phrases_ok and src_ok and crop_ok and region_ok
             if passed:
                 pos_passed += 1
             details.append(
@@ -152,6 +169,7 @@ def run_pr4_diagnostic(
                     "top5_pages": top5_pages,
                     "recall5_hit": hit_r5,
                     "crop_ok": crop_ok,
+                    "supports_reference_line": region_ok,
                     "passed": passed,
                     "elapsed_ms": dt_ms,
                 }
@@ -161,7 +179,7 @@ def run_pr4_diagnostic(
             inc_warn = bool(res.get("incomplete_narrative_index"))
             if inc_warn:
                 trap_incomplete_warned += 1
-            passed = got_status == case["expected_status"]
+            passed = got_status == case["expected_status"] and (inc_warn or not case.get("expect_incomplete_warning"))
             if passed:
                 trap_passed += 1
             details.append(
@@ -189,7 +207,9 @@ def run_pr4_diagnostic(
         "pages_read_ocr_persisted": total_ocr_pages_read,
         "pages_read_by_filing": pages_read_by_filing,
         "page_recall_at_5": round(pos_recall5_hits / max(1, pos_total), 4),
-        "crop_region_accuracy": round(crop_valid / max(1, crop_checked), 4) if crop_checked else 0.0,
+        "crop_region_accuracy": round(supported_regions / max(1, pos_total), 4),
+        "crop_reopened": f"{crop_valid}/{pos_total}",
+        "crop_supports_gold_line": f"{supported_regions}/{pos_total}",
         "crop_valid": f"{crop_valid}/{crop_checked}",
         "cached_query_p50_ms": round(ls[len(ls) // 2], 2) if ls else 0.0,
         "cached_query_p95_ms": round(ls[int(0.95 * (len(ls) - 1))], 2) if ls else 0.0,

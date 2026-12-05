@@ -9,6 +9,7 @@ import time
 from decimal import Decimal
 from http.client import HTTPConnection
 from pathlib import Path
+from typing import Any
 
 import openpyxl
 import pytest
@@ -257,7 +258,7 @@ def test_selected_source_id_crop_png_and_excel_formula_over_http(tmp_path: Path)
         host = server.url.removeprefix("http://")
         conn = HTTPConnection(host, timeout=15)
         try:
-            # 1. Ask gross margin pinning selected_source_id (even though question mentions FPT!)
+            # A pin cannot supply another named issuer's value.
             conn.request(
                 "POST",
                 "/api/research",
@@ -271,6 +272,13 @@ def test_selected_source_id_crop_png_and_excel_formula_over_http(tmp_path: Path)
             r1 = conn.getresponse()
             lines = [json.loads(ln) for ln in r1.read().decode("utf-8").splitlines() if ln.strip()]
             res = lines[-1]["result"]
+            assert r1.status == 200 and res["status"] == "ABSTAIN" and not res["sources"]
+            conn.request("POST", "/api/research", body=json.dumps({
+                "question":"Biên lợi nhuận gộp hợp nhất năm 2024 trong tài liệu này là bao nhiêu?",
+                "source_mode":"vn_filings", "selected_source_id":up_ver.source_id,
+            }), headers={"Host":host, "Origin":server.url, "Content-Type":"application/json"})
+            r1 = conn.getresponse()
+            res = json.loads(r1.read().splitlines()[-1])["result"]
             assert r1.status == 200 and res["status"] == "VERIFIED"
             assert res["cells"][0]["display_value"] == "37.71%"
             assert res["sources"][0]["page"] == 2

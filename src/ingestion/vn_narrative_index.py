@@ -30,16 +30,17 @@ import re
 import sqlite3
 import threading
 import uuid
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, Sequence, runtime_checkable
 
 import numpy as np
 
-from src.ingestion.vn_pdf_parser import VnOcrPageResult, normalize_ws, strip_vietnamese_diacritics
+from src.ingestion.vn_pdf_parser import VnOcrPageResult, normalize_ws, ocr_box_id, strip_vietnamese_diacritics
 from src.ingestion.vn_pdf_store import VnPilotCache
 
-VN_CHUNKER_VERSION = "vn-chunker-v2"
+VN_CHUNKER_VERSION = "vn-chunker-v3.2"
 VN_OCR_PAGE_SCHEMA = "fisco-vn-ocr-page-v1"
 VN_PROGRESS_SCHEMA = "fisco-vn-narrative-progress-v1"
 VN_EMBED_MODEL_ID = "intfloat/multilingual-e5-small"
@@ -105,7 +106,7 @@ def save_vn_ocr_page_json(
         "engine_id": page_res.engine_id,
         "model_fingerprint": page_res.model_fingerprint,
         "mean_confidence": mean_conf,
-        "boxes": [b.to_dict() for b in ordered_boxes],
+        "boxes": [dict(b.to_dict(), box_id=ocr_box_id(content_sha256, page_res.page_1based, b.bbox_pdf)) for b in ordered_boxes],
     }
     tmp = out_path.with_name(f".{out_path.name}.{uuid.uuid4().hex}.tmp")
     try:
@@ -135,6 +136,9 @@ def load_vn_ocr_page_json(
         return None
     if expected_model_fingerprint and data.get("model_fingerprint") not in {expected_model_fingerprint, ""}:
         return None
+    for box in data.get("boxes", []):
+        if box.get("bbox_pdf"):
+            box.setdefault("box_id", ocr_box_id(content_sha256, page_1based, box["bbox_pdf"]))
     return data
 
 
@@ -158,8 +162,8 @@ def _load_all_persisted_ocr_pages(cache: VnPilotCache | None, content_sha256: st
 def _ocr_inventory_fingerprint(ocr_pages: dict[int, dict[str, Any]]) -> str:
     if not ocr_pages:
         return "native"
-    parts = [f"{pg}:{ocr_pages[pg].get('model_fingerprint', '')}" for pg in sorted(ocr_pages)]
-    return "ocr_" + hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:12]
+    data = json.dumps(ocr_pages, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return "ocr_sections_v1_" + hashlib.sha256(data).hexdigest()[:20]
 
 
 def get_vn_narrative_index_progress(
@@ -470,6 +474,7 @@ class VnNarrativeChunk:
     rotation: int = 0
     ocr_bboxes: tuple[tuple[float, float, float, float], ...] = ()
     ocr_box_texts: tuple[str, ...] = ()
+    ocr_box_ranges: tuple[tuple[int, int], ...] = ()
     ocr_confidence: float | None = None
     ocr_model_fingerprint: str | None = None
 
@@ -590,274 +595,252 @@ def get_default_vn_embedder(*, local_files_only: bool = True) -> VnMultilingualE
 
 
 def _clean_page_chrome(raw_text: str) -> str:
-    """Strip recurring annual-report sidebar/header chrome lines while preserving verbatim body text."""
-    lines = raw_text.splitlines()
-    kept: list[str] = []
-    for ln in lines:
-        s = ln.strip()
-        if not s:
-            continue
-        low = s.casefold()
-        if any(ch in low for ch in _CHROME_PHRASES):
-            continue
-        if re.fullmatch(r"\d{1,3}(?:\s+\d{1,3})?", s):
-            continue
-        kept.append(s)
-    return normalize_ws(" ".join(kept))
+    """Only discard a line consisting entirely of navigation or pagination."""
+    return normalize_ws(" ".join(
+        line for line in raw_text.splitlines()
+        if normalize_ws(line).casefold() not in _CHROME_PHRASES
+        and not re.fullmatch(r"\d{1,3}(?:\s+\d{1,3})?", line.strip())
+    ))
+
+
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-ZÀ-ỸĐ“\"•])")
+_ABBREVIATION = re.compile(r"\b(?:TP|Tp|P|Q|ThS|TS|PGS|GS|Mr|Ms)\.$")
 
 
 def _split_vietnamese_sentences(text: str) -> list[str]:
-    """Split Vietnamese text into sentences without breaking on dot-thousands numbers (e.g. 54.687)."""
-    parts = re.split(
-        r"(?<!\d)[.!?](?=\s+[A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ“\"•])",
-        text,
-    )
-    out: list[str] = []
-    for p in parts:
-        s = p.strip()
-        if len(s) >= 20:
-            out.append(s)
-    return out
+    """Return exact source slices. Decimals and dot-separated thousands stay intact."""
+    start = 0
+    result = []
+    for m in _SENTENCE_BREAK.finditer(text):
+        if _ABBREVIATION.search(text[max(0, m.start()-5):m.start()]):
+            continue
+        result.append(text[start:m.start()])
+        start = m.end()
+    return [s for s in (*result, text[start:]) if s.strip()]
 
 
-def _match_span_ocr_bboxes(
-    span: str,
-    chunk: VnNarrativeChunk,
-) -> tuple[tuple[float, float, float, float] | None, tuple[tuple[float, float, float, float], ...]]:
-    """Link a verified verbatim span on an OCR chunk back to the matching OCR region bboxes on the original image."""
-    if not chunk.ocr_bboxes:
+def _chunk_ranges(text: str, target: int, maximum: int, overlap: int):
+    """Pack bounded sentence/word intervals. Overlap may never exceed the budget."""
+    units = []
+    cursor = 0
+    for sentence in _split_vietnamese_sentences(text):
+        pos = text.index(sentence, cursor)
+        words = list(re.finditer(r"\S+", sentence))
+        for i in range(0, len(words), maximum):
+            end = min(i + maximum, len(words))
+            units.append((pos+words[i].start(), pos+words[end-1].end(), end-i))
+        cursor = pos + len(sentence)
+    i = 0
+    while i < len(units):
+        end, size = i + 1, units[i][2]
+        while end < len(units) and size < target and size + units[end][2] <= maximum:
+            size += units[end][2]
+            end += 1
+        yield units[i][0], units[end-1][1]
+        if end == len(units):
+            break
+        i = max(i+1, end-overlap)
+        while i < end and sum(u[2] for u in units[i:end+1]) > maximum:
+            i += 1
+
+
+def _ocr_offsets(text, boxes):
+    """Map ordered OCR boxes onto the exact normalized page text, including repeated lines."""
+    cursor = 0
+    offsets = []
+    for box in boxes:
+        value = normalize_ws(box.get("text") or "")
+        if not value:
+            continue
+        pos = text.find(value, cursor)
+        if pos < 0:
+            continue
+        cursor = pos + len(value)
+        bounds = box.get("bbox_pdf")
+        if bounds and len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1]:
+            offsets.append((pos, cursor, tuple(float(n) for n in bounds)))
+    return offsets
+
+
+def _ocr_sections(text, offsets):
+    """Split scan text at isolated headings, retaining offsets in the original OCR page."""
+    start = 0
+    body_seen = False
+    for i in range(1, len(offsets) - 1):
+        a, b, box = offsets[i]
+        prev_start, prev_end, previous = offsets[i - 1]
+        next_start, next_end, following = offsets[i + 1]
+        prior_line = text[prev_start:prev_end]
+        body_seen = body_seen or len(prior_line.split()) >= 10
+        line = text[a:b]
+        next_line = text[next_start:next_end]
+        if not body_seen or not 2 <= len(line.split()) <= 16 or len(next_line.split()) < 7:
+            continue
+        numbered = re.match(r"^(?:\d{1,2}[.)]|[IVX]+\.)\s+[^\W\d_]", line)
+        if not (numbered or line[0].isupper()) or line.endswith((".", ",", ";")):
+            continue
+        height = box[3] - box[1]
+        # A heading occupies its own line, aligned to the following paragraph.
+        # Parallel boxes in a financial table must never become section breaks.
+        if (box[1] - previous[3] < height * .4 or following[1] - box[3] < height * .35
+                or abs(box[0] - following[0]) > height * 1.5
+                or not (numbered or line.isupper() or prior_line.endswith((".", "!", "?", ":")))):
+            continue
+        yield start, text[start:a].rstrip()
+        start = a
+        body_seen = False
+    yield start, text[start:]
+
+
+def _match_span_ocr_bboxes(span: str, chunk: VnNarrativeChunk):
+    core = span.removesuffix("...").strip()
+    start = chunk.text_orig.find(core)
+    if not core or start < 0 or chunk.text_orig.find(core, start+1) >= 0:
         return None, ()
-    span_f = strip_vietnamese_diacritics(normalize_ws(span[:-3] if span.endswith("...") else span)).casefold()
-    matched: list[tuple[float, float, float, float]] = []
-    for bt, bb in zip(chunk.ocr_box_texts, chunk.ocr_bboxes):
-        bt_f = strip_vietnamese_diacritics(normalize_ws(bt)).casefold()
-        if len(bt_f) >= 3 and (bt_f in span_f or any(w in span_f for w in bt_f.split() if len(w) >= 5)):
-            matched.append(bb)
-    chosen = tuple(matched) if matched else chunk.ocr_bboxes
-    x0 = min(b[0] for b in chosen)
-    y0 = min(b[1] for b in chosen)
-    x1 = max(b[2] for b in chosen)
-    y1 = max(b[3] for b in chosen)
-    return (round(x0, 2), round(y0, 2), round(x1, 2), round(y1, 2)), chosen
+    end = start + len(core)
+    ranges = chunk.ocr_box_ranges
+    selected, cursor = [], start
+    for (a, b), bbox in zip(ranges, chunk.ocr_bboxes):
+        if a >= end or b <= start:
+            continue
+        if chunk.text_orig[cursor:a].strip():
+            return None, ()
+        selected.append(bbox)
+        cursor = max(b, cursor)
+    if not selected or chunk.text_orig[cursor:end].strip():
+        return None, ()
+    bounds = (min(b[0] for b in selected), min(b[1] for b in selected),
+              max(b[2] for b in selected), max(b[3] for b in selected))
+    return tuple(round(x, 2) for x in bounds), tuple(selected)
+
+
+def _native_sections(raw):
+    """Break parent sections on explicit headings; never overlap a heading boundary."""
+    clean = [s for raw_line in raw.splitlines() if (s := normalize_ws(raw_line))
+             and s.casefold() not in _CHROME_PHRASES and not re.fullmatch(r"\d{1,3}(?:\s+\d{1,3})?", s)]
+    lines = []
+    for i, line in enumerate(clean):
+        is_heading = 2 <= len(line.split()) <= 18 and line.isupper() and not any(ch.isdigit() for ch in line)
+        # A title can wrap onto a short continuation line before body text
+        # resumes. Keep the title on the new side of the section boundary.
+        if i and clean[i-1].endswith((".", "!", "?")) and line[0].isupper() and not re.search(r"[.!?:,;]", line):
+            for end in range(i, min(i+2, len(clean)-1)):
+                if end > i and (clean[end][0].isupper() or len(clean[end].split()) > 6):
+                    break
+                if clean[end+1][0].isupper() and len(" ".join(clean[i:end+1]).split()) <= 23:
+                    is_heading = True
+                    break
+        # Consecutive headings (e.g. the audit addressee and opinion title)
+        # describe the same body. Preserve them together with that paragraph.
+        if is_heading and lines and not all(s.isupper() for s in lines):
+            yield " ".join(lines)
+            lines = []
+        lines.append(line)
+    if lines:
+        yield " ".join(lines)
 
 
 def chunk_vn_pdf_pages(
-    pdf_path: Path,
-    *,
-    content_sha256: str,
-    target_words: int = 160,
-    max_words: int = 230,
-    overlap_sentences: int = 1,
-    ocr_pages: dict[int, dict[str, Any]] | None = None,
+    pdf_path: Path, *, content_sha256: str, target_words: int = 160, max_words: int = 230,
+    overlap_sentences: int = 1, ocr_pages: dict[int, dict[str, Any]] | None = None,
 ) -> list[VnNarrativeChunk]:
-    """Split digital + persisted OCR pages of a Vietnam PDF into overlapping verbatim-safe semantic chunks."""
+    """Create versioned page/section children with exact text and OCR character ranges."""
     import pypdfium2 as pdfium
 
-    ocr_map = ocr_pages or {}
-    chunks: list[VnNarrativeChunk] = []
+    if not 1 <= target_words <= max_words or overlap_sentences < 0:
+        raise ValueError("Require 1 <= target_words <= max_words and nonnegative overlap")
+    chunks = []
     pdf = pdfium.PdfDocument(str(pdf_path))
     try:
-        for idx0 in range(len(pdf)):
-            p1 = idx0 + 1
-            page = pdf[idx0]
-            w_pt, h_pt = page.get_size()
-            ocr_rec = ocr_map.get(p1)
-            if ocr_rec is not None:
-                clean = _clean_page_chrome(str(ocr_rec.get("raw_text") or ""))
-                text_source = "paddle_ocr"
-                rotation = int(ocr_rec.get("rotation", 0))
-                page_boxes = ocr_rec.get("boxes") or []
-                ocr_conf = float(ocr_rec.get("mean_confidence", 0.0)) if ocr_rec.get("mean_confidence") is not None else None
-                ocr_fp = str(ocr_rec.get("model_fingerprint") or "") or None
-            else:
-                raw = page.get_textpage().get_text_bounded() or ""
-                # PR4: Never index broken Acrobat OCR text layers as clean native text; wait for PaddleOCR!
-                if detect_garbled_native_text(raw):
-                    continue
-                clean = _clean_page_chrome(raw)
-                text_source = "native_clean"
-                rotation = 0
-                page_boxes = []
-                ocr_conf = None
-                ocr_fp = None
-
-            if len(clean) < 30 or clean.count("...") >= 3:
-                continue
-
-            sentences = _split_vietnamese_sentences(clean)
-            if not sentences:
-                sentences = [clean]
-
-            # Pack sentences into overlapping chunks while preserving exact verbatim substrings
-            page_chunks_text: list[str] = []
-            cur_sents: list[str] = []
-            cur_words = 0
-
-            def _flush(sents: list[str]) -> None:
-                if not sents:
-                    return
-                joined = normalize_ws(". ".join(s.rstrip(".") for s in sents))
-                # If raw page already contains the exact slice from first..last sentence, use exact slice for ALCE!
-                first_idx = clean.find(sents[0])
-                last_idx = clean.rfind(sents[-1])
-                if first_idx != -1 and last_idx != -1 and last_idx >= first_idx:
-                    exact = clean[first_idx : last_idx + len(sents[-1])].strip()
-                    if len(exact) <= len(joined) + 40:
-                        joined = exact
-                if len(joined) >= 25:
-                    page_chunks_text.append(joined)
-
-            for sent in sentences:
-                w_cnt = len(sent.split())
-                if cur_sents and (cur_words + w_cnt > max_words or (cur_words >= target_words and w_cnt >= 15)):
-                    _flush(cur_sents)
-                    cur_sents = cur_sents[-overlap_sentences:] if overlap_sentences > 0 else []
-                    cur_words = sum(len(s.split()) for s in cur_sents)
-                cur_sents.append(sent)
-                cur_words += w_cnt
-            _flush(cur_sents)
-
-            for c_idx, c_text in enumerate(page_chunks_text):
-                c_folded = strip_vietnamese_diacritics(c_text).casefold()
-                c_bboxes: list[tuple[float, float, float, float]] = []
-                c_btexts: list[str] = []
-                if page_boxes:
-                    for bx in page_boxes:
-                        bt = str(bx.get("text") or "").strip()
-                        bb = bx.get("bbox_pdf")
-                        if not bt or not isinstance(bb, (list, tuple)) or len(bb) != 4:
-                            continue
-                        bt_f = strip_vietnamese_diacritics(normalize_ws(bt)).casefold()
-                        if bt_f in c_folded:
-                            c_bboxes.append((float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3])))
-                            c_btexts.append(bt)
-                chunks.append(
-                    VnNarrativeChunk(
-                        chunk_id=f"vn_chk:{content_sha256[:12]}:p{p1}:c{c_idx}",
-                        page_1based=p1,
-                        chunk_index=c_idx,
-                        text_orig=c_text,
-                        text_folded=c_folded,
-                        page_width=round(float(w_pt), 2),
-                        page_height=round(float(h_pt), 2),
-                        text_source=text_source,
-                        rotation=rotation,
-                        ocr_bboxes=tuple(c_bboxes),
-                        ocr_box_texts=tuple(c_btexts),
-                        ocr_confidence=ocr_conf,
-                        ocr_model_fingerprint=ocr_fp,
-                    )
-                )
+        for idx in range(len(pdf)):
+            page = pdf[idx]
+            try:
+                width, height = page.get_size()
+                rec = (ocr_pages or {}).get(idx+1)
+                if rec is None:
+                    textpage = page.get_textpage()
+                    try:
+                        raw = textpage.get_text_bounded() or ""
+                    finally:
+                        textpage.close()
+                    if detect_garbled_native_text(raw):
+                        continue
+                    sections = ((0, section) for section in _native_sections(raw))
+                    offsets = []
+                else:
+                    text = normalize_ws(rec.get("raw_text") or "")
+                    offsets = _ocr_offsets(text, rec.get("boxes", ()))
+                    sections = _ocr_sections(text, offsets)
+                page_version = _ocr_inventory_fingerprint({idx+1: rec}) if rec is not None else "native"
+                chunk_idx = 0
+                for section_idx, (page_offset, text) in enumerate(sections):
+                    if len(text) < 25:
+                        continue
+                    for a, b in _chunk_ranges(text, target_words, max_words, overlap_sentences):
+                        body = text[a:b]
+                        a, b = page_offset + a, page_offset + b
+                        linked = [(max(a,x)-a, min(b,y)-a, box) for x,y,box in offsets if x < b and y > a]
+                        cid = f"vn_chk:{content_sha256[:12]}:{VN_CHUNKER_VERSION}:{page_version}:p{idx+1}:s{section_idx}:{a}-{b}"
+                        chunks.append(VnNarrativeChunk(
+                            chunk_id=cid, page_1based=idx+1, chunk_index=chunk_idx, text_orig=body,
+                            text_folded=strip_vietnamese_diacritics(body).casefold(),
+                            page_width=round(width, 2), page_height=round(height, 2),
+                            text_source="paddle_ocr" if rec is not None else "native_clean",
+                            rotation=int(rec.get("rotation", 0)) if rec else 0,
+                            ocr_bboxes=tuple(box for _,_,box in linked),
+                            ocr_box_texts=tuple(body[x:y] for x,y,_ in linked),
+                            ocr_box_ranges=tuple((x,y) for x,y,_ in linked),
+                            ocr_confidence=rec.get("mean_confidence") if rec else None,
+                            ocr_model_fingerprint=rec.get("model_fingerprint") if rec else None))
+                        chunk_idx += 1
+            finally:
+                page.close()
     finally:
         pdf.close()
     return chunks
 
 
-def ensure_vn_fts_index(
-    pdf_path: Path,
-    *,
-    cache: VnPilotCache,
-    content_sha256: str,
-) -> tuple[Path, list[VnNarrativeChunk]]:
-    """Build or reuse a persistent chunk-level SQLite FTS5 index merging digital + persisted OCR pages."""
+def ensure_vn_fts_index(pdf_path: Path, *, cache: VnPilotCache, content_sha256: str) -> tuple[Path, list[VnNarrativeChunk]]:
+    """Publish text and its geometry together as a single immutable SQLite database."""
     fts_dir = cache.root / "fts"
     fts_dir.mkdir(parents=True, exist_ok=True)
-    ocr_pages = _load_all_persisted_ocr_pages(cache, content_sha256)
-    ocr_fp = _ocr_inventory_fingerprint(ocr_pages)
-    suffix = f"{VN_CHUNKER_VERSION}" if ocr_fp == "native" else f"{VN_CHUNKER_VERSION}_{ocr_fp}"
-    db_path = fts_dir / f"{content_sha256[:20]}_{suffix}.sqlite"
-    meta_path = fts_dir / f"{content_sha256[:20]}_{suffix}_meta.json"
+    pages = _load_all_persisted_ocr_pages(cache, content_sha256)
+    db_path = fts_dir / f"{content_sha256[:20]}_{VN_CHUNKER_VERSION}_{_ocr_inventory_fingerprint(pages)}.sqlite"
     if db_path.is_file():
-        conn = sqlite3.connect(str(db_path))
-        try:
-            rows = conn.execute(
-                "SELECT chunk_id, page_1based, chunk_index, page_width, page_height, text_orig, text_folded FROM vn_chunks_fts"
-            ).fetchall()
-        finally:
-            conn.close()
-        meta_map: dict[str, Any] = {}
-        if meta_path.is_file():
-            try:
-                meta_map = json.loads(meta_path.read_text(encoding="utf-8"))
-            except Exception:
-                meta_map = {}
-        chunks = []
-        for r in rows:
-            cid = str(r[0])
-            cm = meta_map.get(cid) or {}
-            chunks.append(
-                VnNarrativeChunk(
-                    chunk_id=cid,
-                    page_1based=int(r[1]),
-                    chunk_index=int(r[2]),
-                    page_width=float(r[3]) if r[3] is not None else None,
-                    page_height=float(r[4]) if r[4] is not None else None,
-                    text_orig=str(r[5]),
-                    text_folded=str(r[6]),
-                    text_source=str(cm.get("text_source") or "native_clean"),
-                    rotation=int(cm.get("rotation", 0)),
-                    ocr_bboxes=tuple(tuple(float(x) for x in b) for b in (cm.get("ocr_bboxes") or ())),
-                    ocr_box_texts=tuple(str(t) for t in (cm.get("ocr_box_texts") or ())),
-                    ocr_confidence=float(cm["ocr_confidence"]) if cm.get("ocr_confidence") is not None else None,
-                    ocr_model_fingerprint=cm.get("ocr_model_fingerprint"),
-                )
-            )
+        with closing(sqlite3.connect(str(db_path))) as conn:
+            rows = conn.execute("SELECT chunk_id, page_1based, chunk_index, text_orig, text_folded, metadata "
+                                "FROM vn_chunks_fts ORDER BY rowid")
+            chunks = []
+            for cid, page, index, text, folded, metadata in rows:
+                data = json.loads(metadata)
+                for key in ("ocr_bboxes", "ocr_box_ranges"):
+                    data[key] = tuple(tuple(row) for row in data.get(key, ()))
+                data["ocr_box_texts"] = tuple(data.get("ocr_box_texts", ()))
+                chunks.append(VnNarrativeChunk(cid, int(page), int(index), text, folded, **data))
         return db_path, chunks
-
-    chunks = chunk_vn_pdf_pages(pdf_path, content_sha256=content_sha256, ocr_pages=ocr_pages)
-    tmp_path = fts_dir / f".{content_sha256[:20]}.{uuid.uuid4().hex}.sqlite"
+    chunks = chunk_vn_pdf_pages(pdf_path, content_sha256=content_sha256, ocr_pages=pages)
+    temp = fts_dir / f".{uuid.uuid4().hex}.sqlite"
     try:
-        conn = sqlite3.connect(str(tmp_path))
-        try:
-            conn.execute(
-                """
-                CREATE VIRTUAL TABLE vn_chunks_fts USING fts5(
-                    chunk_id UNINDEXED,
-                    page_1based UNINDEXED,
-                    chunk_index UNINDEXED,
-                    page_width UNINDEXED,
-                    page_height UNINDEXED,
-                    text_orig,
-                    text_folded,
-                    tokenize='unicode61'
-                )
-                """
-            )
-            conn.executemany(
-                "INSERT INTO vn_chunks_fts (chunk_id, page_1based, chunk_index, page_width, page_height, text_orig, text_folded) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                [
-                    (c.chunk_id, c.page_1based, c.chunk_index, c.page_width, c.page_height, c.text_orig, c.text_folded)
-                    for c in chunks
-                ],
-            )
+        with closing(sqlite3.connect(str(temp))) as conn:
+            conn.execute("CREATE VIRTUAL TABLE vn_chunks_fts USING fts5(chunk_id UNINDEXED, page_1based UNINDEXED, "
+                         "chunk_index UNINDEXED, text_orig, text_folded, metadata UNINDEXED, tokenize='unicode61')")
+            for c in chunks:
+                meta = dict(page_width=c.page_width, page_height=c.page_height, text_source=c.text_source,
+                            rotation=c.rotation, ocr_bboxes=c.ocr_bboxes, ocr_box_ranges=c.ocr_box_ranges,
+                            ocr_box_texts=c.ocr_box_texts, ocr_confidence=c.ocr_confidence,
+                            ocr_model_fingerprint=c.ocr_model_fingerprint)
+                conn.execute("INSERT INTO vn_chunks_fts VALUES (?, ?, ?, ?, ?, ?)",
+                             (c.chunk_id,c.page_1based,c.chunk_index,c.text_orig,c.text_folded,json.dumps(meta,ensure_ascii=False)))
             conn.commit()
-        finally:
-            conn.close()
-        os.replace(tmp_path, db_path)
-    finally:
-        if tmp_path.exists():
-            tmp_path.unlink(missing_ok=True)
-    # Persist OCR chunk metadata separately (non-breaking companion JSON)
-    if any(c.text_source != "native_clean" for c in chunks):
-        meta_payload = {
-            c.chunk_id: {
-                "text_source": c.text_source,
-                "rotation": c.rotation,
-                "ocr_bboxes": [list(b) for b in c.ocr_bboxes],
-                "ocr_box_texts": list(c.ocr_box_texts),
-                "ocr_confidence": c.ocr_confidence,
-                "ocr_model_fingerprint": c.ocr_model_fingerprint,
-            }
-            for c in chunks
-            if c.text_source != "native_clean"
-        }
-        tmp_m = meta_path.with_name(f".{meta_path.name}.{uuid.uuid4().hex}.tmp")
         try:
-            tmp_m.write_text(json.dumps(meta_payload, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp_m, meta_path)
-        finally:
-            if tmp_m.exists():
-                tmp_m.unlink(missing_ok=True)
+            os.link(temp, db_path)
+        except FileExistsError:
+            pass  # A concurrent builder already published this exact inventory.
+        except PermissionError:
+            if not db_path.is_file():
+                os.replace(temp, db_path)
+    finally:
+        temp.unlink(missing_ok=True)
     return db_path, chunks
 
 
@@ -871,22 +854,20 @@ def ensure_vn_dense_index(
     """Build or load cached L2-normalized dense chunk vectors keyed by `(pdf_sha256, chunker, ocr_fp, model_id)`."""
     vec_dir = cache.root / "vectors"
     vec_dir.mkdir(parents=True, exist_ok=True)
-    ocr_fp = _ocr_inventory_fingerprint(_load_all_persisted_ocr_pages(cache, content_sha256))
-    key_str = (
-        f"{content_sha256}|{VN_CHUNKER_VERSION}|{embedder.model_id}"
-        if ocr_fp == "native"
-        else f"{content_sha256}|{VN_CHUNKER_VERSION}|{ocr_fp}|{embedder.model_id}"
-    )
+    chunk_ids = [c.chunk_id for c in chunks]
+    contents = hashlib.sha256()
+    for c in chunks:
+        contents.update(json.dumps([c.chunk_id, c.text_orig], ensure_ascii=False).encode("utf-8"))
+    key_str = f"{content_sha256}|{VN_CHUNKER_VERSION}|{contents.hexdigest()}|{embedder.model_id}"
     vec_key = hashlib.sha256(key_str.encode("utf-8")).hexdigest()[:24]
     npz_path = vec_dir / f"{vec_key}.npz"
     if npz_path.is_file():
         with np.load(str(npz_path), allow_pickle=False) as data:
             vectors = np.asarray(data["vectors"], dtype=np.float32)
-            chunk_ids = json.loads(str(data["chunk_ids_json"]))
-        if len(chunk_ids) == len(chunks) and vectors.shape[0] == len(chunks):
+            stored_ids = json.loads(str(data["chunk_ids_json"]))
+        if stored_ids == chunk_ids and vectors.shape[0] == len(chunks):
             return vectors, chunk_ids
 
-    chunk_ids = [c.chunk_id for c in chunks]
     vectors = embedder.embed_passages([c.text_orig for c in chunks])
     tmp_path = vec_dir / f".{vec_key}.{uuid.uuid4().hex}.npz"
     try:
@@ -901,7 +882,7 @@ def ensure_vn_dense_index(
 
 def _extract_query_anchors(question: str) -> tuple[list[str], list[str]]:
     """Return `(folded_tokens, priority_phrases)` from a Vietnamese or English narrative question."""
-    q_folded = strip_vietnamese_diacritics(normalize_ws(question)).casefold()
+    q_folded = _fold_narrative_query(question)
     phrases = [p for p in _PRIORITY_PHRASES if p in q_folded]
     raw_tokens = re.findall(r"[a-z0-9]{2,}", q_folded)
     tokens: list[str] = []
@@ -913,6 +894,18 @@ def _extract_query_anchors(question: str) -> tuple[list[str], list[str]]:
         if t not in tokens:
             tokens.append(t)
     return tokens, phrases
+
+
+def _fold_narrative_query(question: str) -> str:
+    folded = strip_vietnamese_diacritics(normalize_ws(question)).casefold()
+    for pattern, equivalent in (
+        (r"\bauditor(?:'s|s')?\s+opinion\b|\baudit opinion\b", "y kien kiem toan"),
+        (r"\bcircular\s+99\b", "thong tu 99"),
+        (r"\bbonds?\b", "trai phieu"),
+        (r"\brelated part(?:y|ies)\b", "ben lien quan"),
+    ):
+        folded = re.sub(pattern, equivalent, folded)
+    return folded
 
 
 def _select_best_verbatim_span(
@@ -999,7 +992,7 @@ def search_and_verify_vn_narrative(
     chunk_by_id = {c.chunk_id: c for c in chunks}
 
     # Hard financial-instrument presence gate (prevents dense similarity hallucinating absent items like "trái phiếu"!)
-    q_folded = strip_vietnamese_diacritics(normalize_ws(question)).casefold()
+    q_folded = _fold_narrative_query(question)
     required_hard_terms = [ht for ht in _HARD_PRESENCE_TERMS if ht in q_folded]
     for hard_term in required_hard_terms:
         if not any(hard_term in c.text_folded for c in chunks):
@@ -1023,7 +1016,7 @@ def search_and_verify_vn_narrative(
                 SELECT chunk_id, bm25(vn_chunks_fts) AS rank
                 FROM vn_chunks_fts
                 WHERE vn_chunks_fts MATCH ?
-                ORDER BY rank ASC
+                ORDER BY rank ASC, chunk_id ASC
                 LIMIT 25
                 """,
                 (fts_query,),
@@ -1052,7 +1045,8 @@ def search_and_verify_vn_narrative(
                     q_vec = active_embedder.embed_query(question)
                     sims = vectors @ q_vec
                     top_n = min(25, len(cid_order))
-                    top_indices = np.argsort(-sims)[:top_n]
+                    lexical_ties = [fts_ranks.get(cid, len(cid_order) + 1) for cid in cid_order]
+                    top_indices = np.lexsort((np.asarray(cid_order), lexical_ties, -sims))[:top_n]
                     for rank_idx, arr_idx in enumerate(top_indices, 1):
                         cid = cid_order[int(arr_idx)]
                         dense_ranks[cid] = rank_idx
@@ -1077,7 +1071,7 @@ def search_and_verify_vn_narrative(
     asks_audit_opinion = any("y kien" in p and "kiem toan" in p for p in phrases)
     min_lex_tokens = 1 if phrases else min(2, len(tokens))
 
-    for cid in candidate_ids:
+    for cid in sorted(candidate_ids):
         chunk = chunk_by_id.get(cid)
         if chunk is None:
             continue

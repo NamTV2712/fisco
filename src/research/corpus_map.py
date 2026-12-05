@@ -43,6 +43,7 @@ class CorpusDocument(BaseModel):
     form_types: tuple[str, ...] = ()
     accessions: tuple[str, ...] = ()
     filing_periods: tuple[str, ...] = ()
+    publication_dates: tuple[str, ...] = ()
     sections: tuple[str, ...] = ()
     table_ids: tuple[str, ...] = ()
     chunk_count: int = Field(ge=1)
@@ -55,6 +56,8 @@ class CorpusDocument(BaseModel):
         data = handler(self)
         if not self.accessions:
             data.pop("accessions", None)
+        if not self.publication_dates:
+            data.pop("publication_dates", None)
         return data
 
 
@@ -108,6 +111,7 @@ class CorpusMap(BaseModel):
                 "form_types": set(),
                 "accessions": set(),
                 "filing_periods": set(),
+                "publication_dates": set(),
                 "sections": set(),
                 "table_ids": set(),
                 "conflicts": set(),
@@ -156,6 +160,7 @@ class CorpusMap(BaseModel):
                 ("form_types", forms),
                 ("accessions", accessions),
                 ("filing_periods", periods),
+                ("publication_dates", _values(row.get("filing_date") or row.get("published_at"))),
                 ("sections", sections),
                 ("table_ids", table_ids),
             ):
@@ -222,6 +227,7 @@ class CorpusMap(BaseModel):
                 form_types=tuple(sorted(record["form_types"], key=str.casefold)),
                 accessions=tuple(sorted(record["accessions"])),
                 filing_periods=tuple(sorted(record["filing_periods"], key=str.casefold)),
+                publication_dates=tuple(sorted(record["publication_dates"])),
                 sections=tuple(sorted(record["sections"], key=str.casefold)),
                 table_ids=tuple(sorted(record["table_ids"], key=str.casefold)),
                 chunk_count=record["chunk_count"],

@@ -494,6 +494,11 @@ def verify_vas_six_equations(
 # --- Pluggable OCR Engine Protocol, Bounded Cell Re-OCR & 50-Cell Evaluator ---
 
 
+def ocr_box_id(content_sha256: str, page: int, bbox: Sequence[float]) -> str:
+    coordinates = ",".join(f"{point:.2f}" for point in bbox)
+    return f"{content_sha256}:p{page}:{coordinates}"
+
+
 @dataclass(frozen=True)
 class VnOcrBox:
     """Single OCR-detected text region in both rendered image pixels and canonical top-left PDF points."""

@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Sequence
 
+from src.ingestion.statement_blocks import SourceLine, statement_rows
+from src.research.filing_scope import FilingScope
 from src.runtime.value_contract import TypedMetricValue
 from src.runtime.variance_explainer import (
     _compute_change,
@@ -82,372 +84,168 @@ def detect_sec_margin_variance_question(question: str) -> SecMarginQuestionSpec 
     )
 
 
-def _parse_us_num(token: str) -> Decimal | None:
-    s = token.strip().replace("$", "").replace("%", "").replace(",", "").strip()
-    if not s or s in {"-", "—", "–"}:
-        return None
-    neg = False
-    if s.startswith("(") and s.endswith(")"):
-        neg = True
-        s = s[1:-1].strip()
-    try:
-        d = Decimal(s)
-        return -abs(d) if neg else d
-    except Exception:
-        return None
+def _source(line, number: int, role: str, **extra: Any) -> dict[str, Any]:
+    return dict(line.locator(), id=f"sec_frozen_src_{number}", citation=number, role=role,
+                market="US_SEC", doc_name=line.locator()["document_id"], **extra)
 
 
-def _extract_year_columns(text: str) -> list[int]:
-    """Find ordered fiscal-year header columns like `2023 2022 2021` or `2022 2021`."""
-    for line in text.splitlines():
-        yrs = [int(y) for y in re.findall(r"\b(20[12]\d)\b", line)]
-        # Distinct consecutive years (e.g. [2023, 2022, 2021] or [2022, 2021])
-        dedup: list[int] = []
-        for y in yrs:
-            if y not in dedup:
-                dedup.append(y)
-        if len(dedup) >= 2 and all(abs(a - b) == 1 for a, b in zip(dedup, dedup[1:])):
-            return dedup
-    return []
-
-
-def _extract_row_values(text: str, label_re: re.Pattern[str], years: list[int]) -> dict[int, Decimal]:
-    """Extract numeric values aligned to `years` from a matching statement/MD&A table row."""
-    if not years:
-        return {}
-    num_re = re.compile(r"\(\s*\d[\d,]*(?:\.\d+)?\s*\)|-?\d[\d,]*(?:\.\d+)?")
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        m = label_re.search(line)
-        if not m:
-            continue
-        tail = line[m.end() :]
-        nums = [_parse_us_num(tok) for tok in num_re.findall(tail)]
-        nums = [n for n in nums if n is not None]
-        if len(nums) >= len(years):
-            return {yr: nums[i] for i, yr in enumerate(years)}
-    return {}
-
-
-def _is_financial_institution_income_stmt(text: str, *, metric_id: str) -> tuple[bool, list[str]]:
-    """Detect financial-services Consolidated Statements of Income lacking COGS/Gross Profit or Operating Income."""
-    low = text.casefold()
-    is_stmt = ("consolidated statements of income" in low) or ("statements of income" in low) or ("statements of earnings" in low)
-    if not is_stmt:
-        return False, []
-    fin_cues = [
-        cue
-        for cue in (
-            "non-interest revenues",
-            "interest income",
-            "interest expense",
-            "discount revenue",
-            "provisions for credit losses",
-            "provision for credit losses",
-            "net interest income",
-            "pretax income",
-            "total expenses",
-        )
-        if cue in low
-    ]
-    if len(fin_cues) < 2:
-        return False, []
-    if metric_id == "gross_margin":
-        has_gross = ("gross profit" in low) or ("cost of sales" in low) or ("cost of goods sold" in low)
-        return (not has_gross), fin_cues
-    has_op_inc = ("operating income" in low) or ("income from operations" in low)
-    return (not has_op_inc), fin_cues
-
-
-def _chunk_source_dict(chunk: dict[str, Any], citation: int, *, role: str, quoted_span: str) -> dict[str, Any]:
-    doc = str(chunk.get("doc_name") or chunk.get("document_id") or "")
-    pg = chunk.get("page_number")
-    return {
-        "id": f"sec_frozen_src_{citation}",
-        "citation": citation,
-        "role": role,
-        "market": "US_SEC",
-        "document_id": doc,
-        "doc_name": doc,
-        "chunk_id": str(chunk.get("chunk_id") or ""),
-        "page": int(pg) if pg is not None else None,
-        "quoted_span": quoted_span,
-    }
+def _drivers(chunks, spec, change, bridge):
+    """Bind a causal clause either to the margin itself or to a measured bridge component."""
+    drivers = []
+    for chunk in chunks:
+        text = " ".join(chunk["text"].split())
+        sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z])", text)
+        for i, sentence in enumerate(sentences):
+            if len(sentence) < 30:
+                continue
+            # Layout extraction can put a table before the first MD&A sentence.
+            start = re.search(r"(?:Cost of sales|SG&A), measured as a percent", sentence, re.I)
+            first = sentence[start.start():] if start else sentence
+            following = sentences[i + 1] if i + 1 < len(sentences) else ""
+            for span in (first, first + " " + following if following else first):
+                if len(span) > 1800:
+                    continue
+                ok, checks, _ = verify_management_explanation_passage(
+                    span, metric_id=spec.metric_id, direction=change["direction"],
+                    current_period=f"FY{spec.target_year}", target_scope="consolidated")
+                component = next((name for name in bridge if re.match(re.escape(name) + r"\b", first, re.I)), None)
+                if not ok and component:
+                    row, delta = bridge[component]
+                    direction = "increased" if delta > 0 else "decreased"
+                    ok = (delta != 0 and chunk["page_number"] == row.line.chunk["page_number"]
+                          and re.search(rf"measured as a percent of sales, {direction} in {spec.target_year}\b", first, re.I)
+                          and re.match(r"(?:Increases?|Decreases?|SG&A|Cost of sales) (?:were |was )?(?:primarily |largely )?(?:due to|impacted by|driven by)", following, re.I)
+                          and span.endswith(following) and following.endswith((".", "!", "?")))
+                if ok and not any(span in s or s in span for _, s, _ in drivers):
+                    drivers.append((chunk, span, checks))
+                    break
+            if len(drivers) == 2:
+                return drivers
+    return drivers
 
 
 def try_answer_frozen_sec_margin_variance(
-    question: str,
-    chunks: Sequence[dict[str, Any]],
+    question: str, chunks: Sequence[dict[str, Any]], *, scope: FilingScope | None = None,
 ) -> dict[str, Any] | None:
-    """Attempt verified zero-LLM margin-profile / margin-driver resolution on retrieved frozen SEC chunks.
-
-    Returns a structured dict with `status` (`VERIFIED` | `PARTIAL` | `ABSTAIN`), `first_stop_stage`,
-    `answer`, `sources`, `prior_value`, `current_value`, `change`, and `parts` — or `None` if the
-    question is not a margin-variance query.
-    """
     spec = detect_sec_margin_variance_question(question)
     if spec is None:
         return None
-    if not chunks:
-        return {
-            "status": "ABSTAIN",
-            "first_stop_stage": "no_retrieved_chunks",
-            "reason": "no_retrieved_chunks",
-            "answer": "",
-            "sources": [],
-        }
-
-    # Combine chunks by (doc_name, page_number) so multi-chunk income statements (like Amex p.95 c0+c1) are evaluated together!
-    grouped_pages: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    scope = scope if scope is not None else FilingScope.from_candidates(question, chunks)
+    groups: dict[tuple[str, int], list[dict[str, Any]]] = {}
     for ch in chunks:
-        key = (str(ch.get("doc_name") or ch.get("document_id") or ""), int(ch.get("page_number", -1)))
-        grouped_pages.setdefault(key, []).append(ch)
-
-    # 1. CONDITIONAL APPLICABILITY GATE FIRST!
-    if spec.has_applicability_condition:
-        for (_doc, _pg), pg_chunks in grouped_pages.items():
-            combined_txt = "\n".join(str(c.get("text") or "") for c in pg_chunks)
-            not_app, cues = _is_financial_institution_income_stmt(combined_txt, metric_id=spec.metric_id)
-            if not_app:
-                snippet = " ".join(combined_txt.split())[:320]
-                src = _chunk_source_dict(pg_chunks[0], 1, role="applicability_evidence", quoted_span=snippet)
-                metric_name = "Gross margin" if spec.metric_id == "gross_margin" else "Operating margin"
-                missing_lines = (
-                    "`Cost of sales` or `Gross profit`"
-                    if spec.metric_id == "gross_margin"
-                    else "`Operating income`"
-                )
-                present_lines = ", ".join(f"`{c}`" for c in cues[:4])
-                ans = (
-                    f"{metric_name} is **not** a useful or reported metric for this company because its "
-                    f"Consolidated Statements of Income follow a financial-services structure reporting "
-                    f"{present_lines} rather than {missing_lines} [Source 1]."
-                )
-                return {
-                    "schema": "fisco-sec-frozen-variance-v1",
-                    "status": "VERIFIED",
-                    "first_stop_stage": "verified",
-                    "conditional_metric_applicable": False,
-                    "metric_id": spec.metric_id,
-                    "prior_period": f"FY{spec.prior_year}",
-                    "current_period": f"FY{spec.target_year}",
-                    "answer": ans,
-                    "sources": [src],
-                    "parts": {
-                        "applicability_gate": {"status": "VERIFIED", "applicable": False, "sources": [src]},
-                        "operands": {"status": "NOT_APPLICABLE", "sources": []},
-                        "calculation": {"status": "NOT_APPLICABLE", "sources": []},
-                        "explanation": {"status": "VERIFIED", "sources": [src]},
-                    },
-                }
-
-    # 2. Extract exact prior & current margins from retrieved statement or MD&A table
-    prior_tv: TypedMetricValue | None = None
-    curr_tv: TypedMetricValue | None = None
-    stmt_chunk: dict[str, Any] | None = None
-    stmt_quote: str = ""
-    extra_year_note = ""
-    bridge_lines: list[str] = []
-
-    # Path A: Direct ratio table (e.g., 3M MD&A `Operating income margin 19.1 % 20.8 %`)
-    direct_re = (
-        re.compile(r"gross\s+(?:profit\s+)?margin", re.I)
-        if spec.metric_id == "gross_margin"
-        else re.compile(r"operating\s+(?:income\s+)?margin", re.I)
-    )
-    for (_doc, _pg), pg_chunks in grouped_pages.items():
-        combined_txt = "\n".join(str(c.get("text") or "") for c in pg_chunks)
-        years = _extract_year_columns(combined_txt)
-        if spec.target_year in years and spec.prior_year in years:
-            row_vals = _extract_row_values(combined_txt, direct_re, years)
-            if spec.target_year in row_vals and spec.prior_year in row_vals:
-                p_v, c_v = row_vals[spec.prior_year], row_vals[spec.target_year]
-                if Decimal("0") < abs(c_v) <= Decimal("100") and Decimal("0") < abs(p_v) <= Decimal("100"):
-                    prior_tv = TypedMetricValue(raw_value=p_v, value_kind="percent", unit="%")
-                    curr_tv = TypedMetricValue(raw_value=c_v, value_kind="percent", unit="%")
-                    stmt_chunk = pg_chunks[0]
-                    stmt_quote = " ".join(combined_txt.split())[:360]
-                    # Also capture component % of net sales bridge rows on the same table (if present)
-                    for comp_label, comp_re in (
-                        ("Cost of sales", re.compile(r"cost\s+of\s+sales", re.I)),
-                        ("SG&A", re.compile(r"selling,\s+general\s+and\s+administrative|sg&a", re.I)),
-                        ("R&D", re.compile(r"research,\s+development", re.I)),
-                        ("Gain on business divestitures", re.compile(r"gain\s+on\s+business\s+divestitures", re.I)),
-                        ("Goodwill impairment", re.compile(r"goodwill\s+impairment", re.I)),
-                    ):
-                        cv = _extract_row_values(combined_txt, comp_re, years)
-                        if spec.target_year in cv and spec.prior_year in cv:
-                            d_comp = cv[spec.target_year] - cv[spec.prior_year]
-                            sign = "+" if d_comp > 0 else ""
-                            bridge_lines.append(
-                                f"{comp_label}: {cv[spec.prior_year]}% -> {cv[spec.target_year]}% ({sign}{d_comp} pp)"
-                            )
-                    break
-
-    # Path B: Component lines on Consolidated Statements of Income (`Net sales` + `Gross profit`/`Operating income`)
-    if prior_tv is None or curr_tv is None:
-        rev_re = re.compile(r"^(?:net\s+sales|total\s+(?:net\s+)?(?:revenues?|sales)|revenues?)\b", re.I)
-        num_re = (
-            re.compile(r"^gross\s+profit\b", re.I)
-            if spec.metric_id == "gross_margin"
-            else re.compile(r"^(?:operating\s+income|income\s+from\s+operations)\b", re.I)
-        )
-        for (_doc, _pg), pg_chunks in grouped_pages.items():
-            combined_txt = "\n".join(str(c.get("text") or "") for c in pg_chunks)
-            years = _extract_year_columns(combined_txt)
-            if spec.target_year in years and spec.prior_year in years:
-                rev_vals = _extract_row_values(combined_txt, rev_re, years)
-                num_vals = _extract_row_values(combined_txt, num_re, years)
-                if (
-                    spec.target_year in rev_vals
-                    and spec.prior_year in rev_vals
-                    and spec.target_year in num_vals
-                    and spec.prior_year in num_vals
-                    and rev_vals[spec.target_year] != 0
-                    and rev_vals[spec.prior_year] != 0
-                ):
-                    p_ratio = num_vals[spec.prior_year] / rev_vals[spec.prior_year]
-                    c_ratio = num_vals[spec.target_year] / rev_vals[spec.target_year]
-                    prior_tv = TypedMetricValue(raw_value=p_ratio, value_kind="ratio", unit="%")
-                    curr_tv = TypedMetricValue(raw_value=c_ratio, value_kind="ratio", unit="%")
-                    stmt_chunk = pg_chunks[0]
-                    stmt_quote = " ".join(combined_txt.split())[:360]
-                    prev2 = spec.prior_year - 1
-                    if prev2 in rev_vals and prev2 in num_vals and rev_vals[prev2] != 0:
-                        r2 = TypedMetricValue(raw_value=num_vals[prev2] / rev_vals[prev2], value_kind="ratio", unit="%")
-                        extra_year_note = f" (down from {r2.format_display(language='en')} in FY{prev2})" if c_ratio < p_ratio else f" (compared to {r2.format_display(language='en')} in FY{prev2})"
-                    break
-
-    if prior_tv is None or curr_tv is None or stmt_chunk is None:
-        return {
-            "status": "ABSTAIN",
-            "first_stop_stage": "missing_operand",
-            "reason": "missing_verified_margin_operands",
-            "answer": "",
-            "sources": [],
-        }
-
-    # 3. Compute exact change via shared PR2 `_compute_change`
-    change = _compute_change(prior_tv, curr_tv, language="en")
-    src_prior = _chunk_source_dict(stmt_chunk, 1, role="prior_value", quoted_span=stmt_quote)
-    src_curr = _chunk_source_dict(stmt_chunk, 2, role="current_value", quoted_span=stmt_quote)
-    sources = [src_prior, src_curr]
-
-    metric_label = "Gross margin" if spec.metric_id == "gross_margin" else "Operating margin"
-    p_disp = prior_tv.format_display(language="en")
-    c_disp = curr_tv.format_display(language="en")
-    d_disp = f"{change['delta_display']} ({change['delta_bps_display']})"
-
-    # 4. If profile-trend question (no causal driver required) -> VERIFIED!
-    if not spec.require_explanation:
-        improving = change["direction"] == "increase"
-        verdict = "Yes" if improving else "No"
-        verb = "improved" if improving else ("declined" if change["direction"] == "decrease" else "remained unchanged")
-        ans = (
-            f"**{verdict}.** {metric_label} {verb} from **{p_disp}** in FY{spec.prior_year} [Source 1] "
-            f"to **{c_disp}** in FY{spec.target_year} [Source 2] (**{d_disp}**){extra_year_note}."
-        )
-        return {
-            "schema": "fisco-sec-frozen-variance-v1",
-            "status": "VERIFIED",
-            "first_stop_stage": "verified",
-            "conditional_metric_applicable": True,
-            "metric_id": spec.metric_id,
-            "prior_period": f"FY{spec.prior_year}",
-            "current_period": f"FY{spec.target_year}",
-            "prior_value": prior_tv.to_dict(language="en"),
-            "current_value": curr_tv.to_dict(language="en"),
-            "change": change,
-            "sources": sources,
-            "answer": ans,
-            "parts": {
-                "applicability_gate": {"status": "VERIFIED", "applicable": True, "sources": [src_prior]},
-                "operands": {"status": "VERIFIED", "sources": [src_prior, src_curr]},
-                "calculation": {"status": "VERIFIED", "sources": [src_prior, src_curr]},
-                "explanation": {"status": "NOT_REQUESTED", "sources": []},
-            },
-        }
-
-    # 5. Change-driver question: verify MD&A narrative drivers via shared PR3 clause verifier + table bridge!
-    verified_drivers: list[dict[str, Any]] = []
-    for ch in chunks:
-        txt = " ".join(str(ch.get("text") or "").split())
-        if len(txt) < 40:
+        if scope.contains(ch) and ch.get("chunk_id") and isinstance(ch.get("page_number"), int):
+            doc = ch.get("document_id") or ch["doc_name"]
+            groups.setdefault((doc, ch["page_number"]), []).append(ch)
+    stop = {"status": "ABSTAIN", "first_stop_stage": "missing_operand" if groups else "no_scoped_evidence",
+            "answer": "", "sources": []}
+    if not scope.documents:
+        return dict(stop, first_stop_stage="no_eligible_filing" if scope.entity else "unresolved_issuer")
+    if re.search(r"\b(?:Q[1-4]|H[12]|quarters?|quarterly|segments?|divisions?|parent.only|subsidiary)\b", question, re.I):
+        return dict(stop, first_stop_stage="unsupported_period_or_scope")
+    # Prefer the requested year's own filing. A later permitted filing can supply
+    # a comparative value only when its actual column headers identify both years.
+    pages = sorted(groups, key=lambda k: (f"_{spec.target_year}_" not in k[0], k))
+    metric = "Gross margin" if spec.metric_id == "gross_margin" else "Operating margin"
+    base = {"schema": "fisco-sec-frozen-variance-v2", "metric_id": spec.metric_id,
+            "prior_period": f"FY{spec.prior_year}", "current_period": f"FY{spec.target_year}"}
+    for doc, page in pages:
+        lines, rows = statement_rows(groups[doc, page])
+        rows = [r for r in rows if spec.prior_year in r.years and spec.target_year in r.years]
+        if not rows:
             continue
-        ok_exp, checks, _reason = verify_management_explanation_passage(
-            txt,
-            metric_id=spec.metric_id,
-            direction=change["direction"],
-            current_period=f"FY{spec.target_year}",
-            target_scope="consolidated",
-        )
-        # Also accept explicit MD&A SG&A/Cost-of-sales driver paragraphs on the exact same page as the margin bridge table!
-        same_page_driver = (
-            ch.get("page_number") == stmt_chunk.get("page_number")
-            and bool(bridge_lines)
-            and any(k in txt.casefold() for k in ("sg&a", "cost of sales", "litigation", "impairment", "divestiture", "primarily related"))
-            and str(spec.target_year) in txt
-        )
-        if ok_exp or same_page_driver:
-            cit_num = len(sources) + 1
-            span = txt[:420].strip() + ("..." if len(txt) > 420 else "")
-            src_d = _chunk_source_dict(ch, cit_num, role="management_explanation", quoted_span=span)
-            sources.append(src_d)
-            verified_drivers.append({"citation": cit_num, "quoted_span": span, "checks": checks})
-            if len(verified_drivers) >= 2:
+        by_label = {}
+        for r in rows:
+            by_label.setdefault(r.label.casefold(), []).append(r)
+        # Repeated labels such as "Basic" in an EPS table cannot identify an
+        # operand. They do not invalidate other unambiguous statement rows.
+        labels = {key: matches[0] for key, matches in by_label.items() if len(matches) == 1}
+        direct = ("gross margin", "gross profit margin") if spec.metric_id == "gross_margin" else ("operating margin", "operating income margin")
+        num_labels = ("gross profit",) if spec.metric_id == "gross_margin" else ("operating income", "income from operations")
+        numerator = next((labels[k] for k in num_labels if k in labels), None)
+        row = next((labels[k] for k in direct if k in labels), None)
+        heading = next((l for l in lines if re.fullmatch(r"(?:consolidated )?statements? of (?:earnings|income|operations)", l.text, re.I)), None)
+        if spec.has_applicability_condition and heading and not row and not numerator:
+            cues = [labels[k] for k in ("discount revenue", "total expenses", "pretax income") if k in labels]
+            if (len(cues) == 3 and all(r.header.text == cues[0].header.text for r in cues)
+                    and any("interest" in l.text.lower() for l in lines)
+                    and not any(re.search(r"cost of (sales|goods sold)|gross profit" if spec.metric_id == "gross_margin"
+                                          else r"operating income|income from operations", l.text, re.I) for l in lines)):
+                srcs = [_source(r.line, i, "applicability_evidence", header=r.header.locator())
+                        for i, r in enumerate(cues, 1)]
+                refs = " ".join(f"{r.label} [Source {i}]" for i, r in enumerate(cues, 1))
+                answer = f"{metric} is not reported on this financial institution's income statement. It reports {refs}."
+                return dict(base, status="VERIFIED", first_stop_stage="verified", conditional_metric_applicable=False,
+                            answer=answer, sources=srcs, parts={
+                                "applicability_gate": {"status": "VERIFIED", "applicable": False, "sources": srcs},
+                                "operands": {"status": "NOT_APPLICABLE", "sources": []},
+                                "calculation": {"status": "NOT_APPLICABLE", "sources": []},
+                                "explanation": {"status": "VERIFIED", "sources": srcs}})
+        revenue = next((labels[k] for k in ("net sales", "total revenues", "total revenue", "revenues", "revenue", "total net sales") if k in labels), None)
+        if row and ("%" in row.line.text or "percent" in row.header.text.lower()):
+            operand_rows = [row]
+        elif heading and numerator and revenue and numerator.header == revenue.header:
+            operand_rows = [numerator, revenue]
+        else:
+            continue
+        srcs, operands = [], []
+        for i, (role, year) in enumerate((("prior_value", spec.prior_year), ("current_value", spec.target_year)), 1):
+            cells = [r.cell(year) for r in operand_rows]
+            if any(c is None for c in cells):
                 break
-
-    if verified_drivers:
-        lines = [
-            f"{metric_label} changed from **{p_disp}** in FY{spec.prior_year} [Source 1] to **{c_disp}** in FY{spec.target_year} [Source 2] (**{d_disp}**).",
-        ]
-        if bridge_lines:
-            lines.append("Component bridge (% of net sales): " + "; ".join(bridge_lines) + " [Source 1].")
-        for vd in verified_drivers:
-            lines.append(f"- Management disclosure [Source {vd['citation']}]: “{vd['quoted_span']}”")
-        return {
-            "schema": "fisco-sec-frozen-variance-v1",
-            "status": "VERIFIED",
-            "first_stop_stage": "verified",
-            "conditional_metric_applicable": True,
-            "metric_id": spec.metric_id,
-            "prior_period": f"FY{spec.prior_year}",
-            "current_period": f"FY{spec.target_year}",
-            "prior_value": prior_tv.to_dict(language="en"),
-            "current_value": curr_tv.to_dict(language="en"),
-            "change": change,
-            "management_explanations": verified_drivers,
-            "sources": sources,
-            "answer": "\n".join(lines),
-            "parts": {
-                "applicability_gate": {"status": "VERIFIED", "applicable": True, "sources": [src_prior]},
-                "operands": {"status": "VERIFIED", "sources": [src_prior, src_curr]},
-                "calculation": {"status": "VERIFIED", "sources": [src_prior, src_curr]},
-                "explanation": {"status": "VERIFIED", "sources": [s for s in sources if s["role"] == "management_explanation"]},
-            },
-        }
-
-    # Honest PARTIAL when numbers verified but no driver passage found
-    return {
-        "schema": "fisco-sec-frozen-variance-v1",
-        "status": "PARTIAL",
-        "first_stop_stage": "missing_explanation",
-        "conditional_metric_applicable": True,
-        "metric_id": spec.metric_id,
-        "prior_period": f"FY{spec.prior_year}",
-        "current_period": f"FY{spec.target_year}",
-        "prior_value": prior_tv.to_dict(language="en"),
-        "current_value": curr_tv.to_dict(language="en"),
-        "change": change,
-        "management_explanations": [],
-        "sources": sources,
-        "answer": f"{metric_label} changed from **{p_disp}** in FY{spec.prior_year} [Source 1] to **{c_disp}** in FY{spec.target_year} [Source 2] (**{d_disp}**), but no verified management explanation passage was found in the retrieved pages (PARTIAL).",
-        "parts": {
-            "applicability_gate": {"status": "VERIFIED", "applicable": True, "sources": [src_prior]},
-            "operands": {"status": "VERIFIED", "sources": [src_prior, src_curr]},
-            "calculation": {"status": "VERIFIED", "sources": [src_prior, src_curr]},
-            "explanation": {"status": "ABSTAIN", "sources": []},
-        },
-    }
+            value = Decimal(cells[0]["value"])
+            kind = "percent"
+            if len(cells) == 2:
+                divisor = Decimal(cells[1]["value"])
+                if not divisor:
+                    break
+                value, kind = value / divisor, "ratio"
+            operands.append(TypedMetricValue(raw_value=value, value_kind=kind, unit="%"))
+            srcs.append(_source(operand_rows[0].line, i, role, cells=cells))
+        if len(operands) != 2:
+            continue
+        prior, current = operands
+        change = _compute_change(prior, current, language="en")
+        answer = (f"{metric} changed from {prior.format_display(language='en')} in FY{spec.prior_year} [Source 1] "
+                  f"to {current.format_display(language='en')} in FY{spec.target_year} [Source 2] "
+                  f"({change['delta_display']}, {change['delta_bps_display']}).")
+        parts = {k: {"status": "VERIFIED", "sources": list(srcs)} for k in ("operands", "calculation")}
+        parts["applicability_gate"] = {"status": "VERIFIED", "applicable": True, "sources": [srcs[0]]}
+        drivers = []
+        if spec.require_explanation:
+            components = {}
+            for r in rows:
+                if not row or row.header != r.header:
+                    continue
+                name = "SG&A" if "(sg&a)" in r.label.lower() else r.label
+                if name.lower() not in {"cost of sales", "sg&a", "gain on business divestitures"}:
+                    continue
+                a, b = r.cell(spec.prior_year), r.cell(spec.target_year)
+                if a and b:
+                    delta = Decimal(b["value"]) - Decimal(a["value"])
+                    components[name] = (r, delta)
+                    n = len(srcs) + 1
+                    srcs.append(_source(r.line, n, "bridge_component", cells=[a, b]))
+                    answer += f"\n{name}: {delta:+} pp [Source {n}]."
+            candidates = [ch for key in pages if key[0] == doc for ch in sorted(groups[key], key=lambda c: c["chunk_id"])]
+            for ch, span, checks in _drivers(candidates, spec, change, components):
+                n = len(srcs) + 1
+                source = _source(SourceLine(ch, 0, span), n, "management_explanation")
+                source.pop("line_index")  # the verbatim span may cross extracted layout lines
+                srcs.append(source)
+                drivers.append({"citation": n, "quoted_span": span, "checks": checks})
+                answer += f'\nManagement disclosure [Source {n}]: “{span}”'
+        else:
+            wants_decrease = bool(re.search(r"\b(?:declining|deteriorating|shrinking)\b", question, re.I))
+            agrees = change["direction"] == ("decrease" if wants_decrease else "increase")
+            answer = ("**Yes.** " if agrees else "**No.** ") + answer
+        complete = not spec.require_explanation or bool(drivers)
+        if not complete:
+            answer += " No supported management explanation was found."
+        parts["explanation"] = {"status": ("VERIFIED" if drivers else "ABSTAIN") if spec.require_explanation else "NOT_REQUESTED",
+                                "sources": [s for s in srcs if s["role"] == "management_explanation"]}
+        return dict(base, status="VERIFIED" if complete else "PARTIAL",
+                    first_stop_stage="verified" if complete else "missing_explanation",
+                    prior_value=prior.to_dict(language="en"), current_value=current.to_dict(language="en"),
+                    conditional_metric_applicable=True, change=change, sources=srcs, parts=parts,
+                    management_explanations=drivers, answer=answer)
+    return stop
