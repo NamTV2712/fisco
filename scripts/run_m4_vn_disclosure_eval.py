@@ -51,8 +51,10 @@ def run_2x2_vn_disclosure_eval(
         lp = REPO_ROOT / doc["local_path"]
         exists = lp.is_file()
         actual_sha = f"sha256:{_sha256_file(lp)}" if exists else None
-        # Update BID full hash in runtime copy if needed while recording exact hash
-        expanded_docs.append({**doc, "local_path": str(lp), "exists": exists, "verified_sha256": actual_sha})
+        expanded_docs.append({
+            **doc, "local_path": str(lp), "exists": exists, "verified_sha256": actual_sha,
+            "hash_matches": bool(actual_sha and actual_sha == doc.get("content_sha256")),
+        })
 
     cache = VnPilotCache(root=cache_root)
     prov = VietnamVasProvider(cache=cache, auto_fetch_top50=False, auto_fetch_hose=False, use_narrative_reranker=False)

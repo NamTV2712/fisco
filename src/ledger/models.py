@@ -151,6 +151,8 @@ class EvidenceRecord(BaseModel):
     section: str | None = None
     section_path: str | None = None
     page: int | None = Field(default=None, ge=0)
+    pdf_sha256: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    page_text_span: tuple[int, int] | None = None
     table_id: str | None = None
     metric: str | None = None
     metric_id: str | None = None
@@ -270,6 +272,10 @@ class EvidenceRecord(BaseModel):
             raise ValueError("a table cell requires both row and column")
         if self.table_row is not None and self.source_type != EvidenceSourceType.TABLE_EVIDENCE:
             raise ValueError("table cell coordinates require table evidence")
+        if self.page_text_span is not None and (
+            self.page is None or not 0 <= self.page_text_span[0] < self.page_text_span[1]
+        ):
+            raise ValueError("a text span requires a physical page and ordered offsets")
         return self
 
 
@@ -285,7 +291,7 @@ def _evidence_identity(record: EvidenceRecord | Mapping[str, Any]) -> dict[str, 
         provenance = record.get("xbrl_provenance")
     if provenance is not None:
         identity["xbrl_provenance"] = provenance
-    for field in _CELL_ID_FIELDS:
+    for field in (*_CELL_ID_FIELDS, "pdf_sha256", "page_text_span"):
         value = record.get(field) if isinstance(record, Mapping) else getattr(record, field)
         if value is not None:
             identity[field] = value

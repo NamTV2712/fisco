@@ -1304,8 +1304,14 @@ def execute_variance_analysis(
                     cd_path = Path(str(cd.get("local_path") or ""))
                     if not cd_path.is_file():
                         continue
-                    raw_sha = str(cd.get("content_sha256") or "").removeprefix("sha256:")
-                    if not raw_sha:
+                    raw_sha = str(cd.get("content_sha256") or "").removeprefix("sha256:").lower()
+                    from src.ingestion.vn_pdf_store import sha256_hex_file
+
+                    if not re.fullmatch(r"[0-9a-f]{64}", raw_sha) or sha256_hex_file(cd_path) != raw_sha:
+                        rejected_candidates.append({
+                            "source_id": cd.get("doc_id") or cd.get("source_id"),
+                            "reason": "companion_pdf_hash_mismatch",
+                        })
                         continue
                     candidate_docs.append(
                         {

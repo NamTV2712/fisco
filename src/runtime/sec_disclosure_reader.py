@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Literal, Sequence
 
@@ -46,35 +46,29 @@ class _PassageRef:
 
 
 def _pick_chunk_containing(chunks: Sequence[dict[str, Any]], anchor: str) -> dict[str, Any] | None:
-    if not chunks:
-        return None
     folded = " ".join(anchor.casefold().split())
-    for ch in chunks:
-        if folded and folded in " ".join(ch.get("text", "").casefold().split()):
-            return ch
-    words = [w for w in re.findall(r"[a-z0-9]+", folded) if len(w) >= 4]
-    if words:
-        best = max(chunks, key=lambda c: sum(1 for w in words if w in c.get("text", "").casefold()))
-        if any(w in best.get("text", "").casefold() for w in words):
-            return best
-    return chunks[0]
+    return next(
+        (ch for ch in chunks if folded and folded in " ".join(ch.get("text", "").casefold().split())), None,
+    )
+
+
+def _document_form(document: str) -> str | None:
+    match = re.search(r"(?:^|[_ ])(10-?[KQ]|8-?K|EARNINGS)(?=[_ .-]|$)", document, re.I)
+    return match[1].replace("-", "").casefold() if match else None
 
 
 def _select_docs_for_period(scope: FilingScope, *, fiscal_year: int | None, quarter: int | None, prefer_forms: tuple[str, ...]) -> tuple[str, ...]:
-    docs = list(scope.documents)
-    if prefer_forms:
-        matched_form = [d for d in docs if any(re.search(p, d, re.I) for p in prefer_forms)]
-        if matched_form:
-            docs = matched_form
-    if quarter is not None and fiscal_year is not None:
-        q_match = [d for d in docs if re.search(rf"{fiscal_year}Q{quarter}\b", d, re.I)]
-        if q_match:
-            docs = q_match
-    elif fiscal_year is not None:
-        y_match = [d for d in docs if re.search(rf"(?:^|_){fiscal_year}(?:_|Q|$)", d, re.I)]
-        if y_match:
-            docs = y_match
-    return tuple(docs)
+    forms = {form.casefold() for form in prefer_forms}
+    period = None
+    if fiscal_year is not None:
+        suffix = rf"[_-]?Q{quarter}" if quarter else r"(?:[_-]?Q[1-4])?"
+        period = re.compile(rf"(?:^|[_ ])(?:FY)?{fiscal_year}{suffix}(?=[_ .-]|$)", re.I)
+    return tuple(doc for doc in scope.documents if (not forms or _document_form(doc) in forms)
+                 and (period is None or period.search(doc)))
+
+
+def _disclosure_candidates(retriever, scope, docs, query):
+    return _candidate_pages(retriever, replace(scope, documents=docs), query) if docs else []
 
 
 def _read_registered_debt_securities(
@@ -124,14 +118,14 @@ def _read_registered_debt_securities(
                 return {
                     "status": "VERIFIED",
                     "operation": "registered_debt_securities",
-                    "passages": [_PassageRef(doc, pg, ch, table_block[:320], "Section 12(b) Registered Securities")],
+                    "passages": [_PassageRef(doc, pg, ch, table_block.strip(), "Section 12(b) Registered Securities")],
                     "answer": f"{company_name} lists the following registered debt securities under Section 12(b): {joined}. [Source 1]",
                 }
             if re.search(r"\bcommon\s+stock\b", table_block, re.I) and not re.search(r"\b(?:notes\s+due|debentures|bonds)\b", table_block, re.I):
                 return {
                     "status": "VERIFIED",
                     "operation": "registered_debt_securities",
-                    "passages": [_PassageRef(doc, pg, ch, table_block[:320], "Section 12(b) Registered Securities")],
+                    "passages": [_PassageRef(doc, pg, ch, table_block.strip(), "Section 12(b) Registered Securities")],
                     "answer": "There are none [Source 1]",
                 }
     return {"status": "ABSTAIN", "stop_category": TraceStopCategory.OPERAND_MISSING, "reason": "operand_missing:section_12b_table_unavailable"}
@@ -146,7 +140,7 @@ def _read_geographic_regions(
 ) -> dict[str, Any]:
     docs = _select_docs_for_period(scope, fiscal_year=match.fiscal_year, quarter=None, prefer_forms=("10K",))
     query = f"{company_name} geographic operations geographic regions segments primarily operates in"
-    pages = _candidate_pages(retriever, scope, query, prefer_form="10-K")
+    pages = _disclosure_candidates(retriever, scope, docs, query)
     get_page = getattr(retriever, "get_source_page", None)
     get_chunks = getattr(retriever, "get_page_chunks", None)
     if not callable(get_page):
@@ -181,7 +175,7 @@ def _read_geographic_regions(
                         "answer": f"{formatted} [Source 1]",
                     }
 
-    # Pass 2: Look for Item 1 Business operating divisions / geographies list (including continuation page)
+    # An explicit list of geographic divisions can also appear in the Item 1 narrative.
     for doc, pg, rep_chunk in pages:
         if docs and doc not in docs:
             continue
@@ -189,35 +183,19 @@ def _read_geographic_regions(
         if not text or not _page_belongs_to_issuer(retriever, doc, pg, text, aliases, rep_chunk):
             continue
         flat = " ".join(text.split())
-        if re.search(r"\bitem\s+1\.\s*business\b", flat, re.I) or re.search(r"\bdivisions\b.{0,120}\b(?:north america|latin america|europe|africa|asia pacific)\b", flat, re.I):
-            next_text = get_page(doc, pg + 1) or ""
-            next_flat = " ".join(next_text.split())
-            geo_re = re.compile(
-                r"\b(?:North America|Latin America|Europe|Africa|Middle East|South Asia|Asia Pacific|Australia|New Zealand|China|United States)\b"
-            )
-            found_p1 = list(dict.fromkeys(geo_re.findall(flat)))
-            found_p2 = list(dict.fromkeys(geo_re.findall(next_flat))) if next_flat and not re.search(r"\bitem\s+1a\.", next_flat[:200], re.I) else []
-            found = list(dict.fromkeys([*found_p1, *found_p2]))
-            if len(found) >= 4:
-                page_chunks = get_chunks(doc, pg) if callable(get_chunks) else [rep_chunk]
-                ch1 = _pick_chunk_containing(page_chunks, found_p1[0] if found_p1 else found[0])
-                if ch1 is None:
-                    continue
-                passages = [_PassageRef(doc, pg, ch1, flat[:300], "Item 1 Business Geographies")]
-                refs = "[Source 1]"
-                if found_p2 and any(r not in found_p1 for r in found_p2):
-                    next_chunks = get_chunks(doc, pg + 1) if callable(get_chunks) else []
-                    ch2 = _pick_chunk_containing(next_chunks, found_p2[0]) if next_chunks else None
-                    if ch2 is not None and scope.contains(ch2):
-                        passages.append(_PassageRef(doc, pg + 1, ch2, next_flat[:300], "Item 1 Business Geographies (cont.)"))
-                        refs = "[Source 1] [Source 2]"
-                formatted = ", ".join(found[:-1]) + f", and {found[-1]}"
-                return {
-                    "status": "VERIFIED",
-                    "operation": "geographic_regions_disclosure",
-                    "passages": passages,
-                    "answer": f"{company_name} primarily operates in {formatted}. {refs}",
-                }
+        for evidence in re.finditer(r"\b(?:geographic regions|geographic divisions|operating divisions)\b[^.]{15,500}\.", flat, re.I):
+            quote = evidence[0]
+            regions = list(dict.fromkeys(re.findall(
+                r"\b(?:North America|Latin America|Europe|Africa|Middle East|South Asia|Asia Pacific|Australia|New Zealand|China|United States)\b",
+                quote,
+            )))
+            page_chunks = get_chunks(doc, pg) if callable(get_chunks) else [rep_chunk]
+            ch = _pick_chunk_containing(page_chunks, quote[:40])
+            if ch is not None and len(regions) >= 2:
+                formatted = ", ".join(regions[:-1]) + f" and {regions[-1]}"
+                return {"status": "VERIFIED", "operation": "geographic_regions_disclosure",
+                        "passages": [_PassageRef(doc, pg, ch, quote, "Item 1 Business Geographies")],
+                        "answer": f"{formatted} [Source 1]"}
     return {"status": "ABSTAIN", "stop_category": TraceStopCategory.OPERAND_MISSING, "reason": "operand_missing:geographic_disclosure_not_found"}
 
 
@@ -291,7 +269,7 @@ def _read_management_guidance(
                     "calc_unit": "pp",
                     "calc_inputs": (format(old_v, "f"), format(new_v, "f")),
                     "passages": [
-                        _PassageRef(doc, pg, ch, f"previously {old_v:g} percent", "Prior Management Guidance"),
+                        _PassageRef(doc, pg, ch, m.group(0).split("(previously", 1)[-1].rstrip(")"), "Prior Management Guidance"),
                         _PassageRef(doc, pg, ch, m.group(0), "Revised Management Guidance"),
                     ],
                     "answer": (
@@ -375,7 +353,7 @@ def _read_legal_proceedings(
 ) -> dict[str, Any]:
     docs = _select_docs_for_period(scope, fiscal_year=match.fiscal_year, quarter=None, prefer_forms=("10K",))
     query = f"{company_name} Item 3 Legal Proceedings litigation material adverse effect"
-    pages = _candidate_pages(retriever, scope, query, prefer_form="10-K")
+    pages = _disclosure_candidates(retriever, scope, docs, query)
     get_page = getattr(retriever, "get_source_page", None)
     get_chunks = getattr(retriever, "get_page_chunks", None)
     if not callable(get_page):
@@ -406,16 +384,23 @@ def _read_legal_proceedings(
             continue
         body = m_item3.group(1).strip()
         page_chunks = get_chunks(doc, pg) if callable(get_chunks) else [rep_chunk]
-        ch = _pick_chunk_containing(page_chunks, "Item 3. Legal Proceedings")
+        no_material = re.search(
+            r"[^.!?]*(?:\bwill\s+not\s+have\s+a\s+material\s+adverse\s+effect\b|\bno\s+material\s+pending\s+legal\s+proceedings\b)[^.!?]*[.!?]?",
+            body, re.I,
+        )
+        yes_material = re.search(r"[^.!?]*\bis\s+(?:a|subject to a)\s+material\s+legal\s+proceeding\b[^.!?]*[.!?]?", body, re.I)
+        if bool(no_material) == bool(yes_material):
+            continue
+        quote = (no_material or yes_material)[0].strip()
+        ch = _pick_chunk_containing(page_chunks, quote[:45])
         if ch is None:
             continue
-        no_material = bool(re.search(r"\bwill\s+not\s+have\s+a\s+material\s+adverse\s+effect\b|\bno\s+material\s+pending\s+legal\s+proceedings\b", body, re.I))
         prefix = "No." if no_material else "Yes."
         return {
             "status": "VERIFIED",
             "operation": "legal_proceedings_disclosure",
-            "passages": [_PassageRef(doc, pg, ch, body[:300], "Item 3. Legal Proceedings")],
-            "answer": f"{prefix} Under Item 3 (Legal Proceedings), {company_name} disclosed: \"{body[:260]}\" [Source 1]",
+            "passages": [_PassageRef(doc, pg, ch, quote, "Item 3. Legal Proceedings")],
+            "answer": f"{prefix} Under Item 3 (Legal Proceedings), {company_name} disclosed: \"{quote}\" [Source 1]",
         }
     return {"status": "ABSTAIN", "stop_category": TraceStopCategory.OPERAND_MISSING, "reason": "operand_missing:item3_legal_proceedings_not_found"}
 
@@ -431,7 +416,7 @@ def _read_dividend_policy(
     yr = target[2:]
     docs = _select_docs_for_period(scope, fiscal_year=match.fiscal_year, quarter=None, prefer_forms=("10K",))
     query = f"{company_name} Dividend Policy paid dividends common shareholders per share {yr}"
-    pages = _candidate_pages(retriever, scope, query, prefer_form="10-K")
+    pages = _disclosure_candidates(retriever, scope, docs, query)
     get_page = getattr(retriever, "get_source_page", None)
     get_chunks = getattr(retriever, "get_page_chunks", None)
     if not callable(get_page):
@@ -476,7 +461,7 @@ def _read_acquisitions(
 ) -> dict[str, Any]:
     docs = _select_docs_for_period(scope, fiscal_year=match.fiscal_year, quarter=None, prefer_forms=("10K",))
     query = f"{company_name} Note Acquisitions and Divestitures completed acquisition equity interest purchase consideration"
-    pages = _candidate_pages(retriever, scope, query, prefer_form="10-K")
+    pages = _disclosure_candidates(retriever, scope, docs, query)
     get_page = getattr(retriever, "get_source_page", None)
     get_chunks = getattr(retriever, "get_page_chunks", None)
     if not callable(get_page):
@@ -491,7 +476,7 @@ def _read_acquisitions(
         flat = " ".join(text.split())
         m_note = re.search(r"(Note\s+\d+\s*[-–—]\s*Acquisitions[^.]{0,80}?)\s+(Year\s+ended.{40,420}?\.)", flat, re.I)
         if m_note:
-            quote = (m_note.group(1) + ": " + m_note.group(2)).strip()
+            quote = m_note.group(0)
             # Completeness check: if multiple fiscal years were requested, require all requested years to be covered.
             if len(match.periods) > 1 and not all(p[2:] in quote for p in match.periods):
                 continue
@@ -516,7 +501,7 @@ def _read_business_industry(
 ) -> dict[str, Any]:
     docs = _select_docs_for_period(scope, fiscal_year=match.fiscal_year, quarter=None, prefer_forms=("10K",))
     query = f"{company_name} Item 1 Business global leader developing producing industry"
-    pages = _candidate_pages(retriever, scope, query, prefer_form="10-K")
+    pages = _disclosure_candidates(retriever, scope, docs, query)
     get_page = getattr(retriever, "get_source_page", None)
     get_chunks = getattr(retriever, "get_page_chunks", None)
     if not callable(get_page):
@@ -560,6 +545,11 @@ def run_disclosure_operation(
     company_name: str,
 ) -> tuple[str, VerificationResult]:
     """Execute one M4 SEC filing disclosure reader and record verified claims in the request ledger."""
+    forms = tuple(form.replace("-", "") for form in re.findall(r"\b(?:10-?[KQ]|8-?K)\b", question, re.I))
+    if forms:
+        scope = replace(scope, documents=_select_docs_for_period(
+            scope, fiscal_year=match.fiscal_year, quarter=match.quarter, prefer_forms=forms,
+        ))
     if not scope.documents:
         proposal: dict[str, Any] = {
             "status": "ABSTAIN",
@@ -590,22 +580,37 @@ def run_disclosure_operation(
         }
 
     context.register_plan()
-    valid = proposal.get("status") == "VERIFIED" and bool(proposal.get("passages"))
+    passages: list[_PassageRef] = proposal.get("passages", [])
+    locations: list[tuple[tuple[int, int], str | None]] = []
+    for p in passages:
+        get_page = getattr(context.retriever, "get_source_page", None)
+        body = " ".join((get_page(p.document_id, p.page) or "").split()) if callable(get_page) else ""
+        quote = " ".join(p.quoted_span.split())
+        offset = body.find(quote) if quote else -1
+        if (offset < 0 or not scope.contains(p.chunk)
+                or (p.chunk.get("document_id") or p.chunk.get("doc_name")) != p.document_id
+                or p.chunk.get("page_number") != p.page):
+            break
+        chunk_id = p.chunk["chunk_id"] if quote in " ".join(p.chunk["text"].split()) else None
+        locations.append(((offset, offset + len(quote)), chunk_id))
+    valid = proposal.get("status") == "VERIFIED" and bool(passages) and len(locations) == len(passages)
     status = ResponseDisposition.VERIFIED if valid else ResponseDisposition.ABSTAIN
     answer = proposal["answer"] if valid else INSUFFICIENT_EVIDENCE_ANSWER
 
     citation_ids: list[str] = []
     claims: list[ClaimAssessment] = []
     if valid:
-        passages: list[_PassageRef] = proposal["passages"]
-        for p_idx, p in enumerate(passages):
+        get_sha = getattr(context.retriever, "get_document_sha256", None)
+        for p_idx, (p, (span, chunk_id)) in enumerate(zip(passages, locations, strict=True)):
             ch = p.chunk
             rec = EvidenceRecord.from_source(
                 request_id=context.request_id,
                 source_type=EvidenceSourceType.TEXT_EVIDENCE,
                 document_id=p.document_id,
-                chunk_id=ch["chunk_id"],
+                chunk_id=chunk_id,
                 page=p.page + 1,
+                pdf_sha256=get_sha(p.document_id) if callable(get_sha) else None,
+                page_text_span=span,
                 form_type=ch.get("doc_type"),
                 section=p.section_label,
                 filing_date=ch.get("filing_date"),
@@ -669,7 +674,7 @@ def run_disclosure_operation(
         reason = f"verified:{match.operation_id}"
     else:
         stop_cat = proposal.get("stop_category", TraceStopCategory.OPERAND_MISSING)
-        reason = proposal.get("reason") or f"{stop_cat.value}:{match.operation_id}"
+        reason = proposal.get("reason") or f"{stop_cat.value}:exact_disclosure_span_not_found"
 
     verification = VerificationResult(
         disposition=status,

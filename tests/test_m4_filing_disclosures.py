@@ -96,6 +96,7 @@ def test_m4_section_12b_positive_and_blank_cover_negative() -> None:
         "Common Stock, Par Value $.01 Per Share MMM New York Stock Exchange\n"
         "1.500% Notes due 2026 MMM26 New York Stock Exchange\n"
         "1.750% Notes due 2030 MMM30 New York Stock Exchange\n"
+        "1.500% Notes due 2031 MMM31 New York Stock Exchange\n"
         "Indicate by check mark whether the registrant..."
     )
     ctx = _StubContext(retriever=_StubSecRetriever({("3M_2023Q2_10Q", 0): cover}))
@@ -113,7 +114,19 @@ def test_m4_section_12b_positive_and_blank_cover_negative() -> None:
     assert ver.disposition == ResponseDisposition.VERIFIED
     assert "1.500% Notes due 2026" in ans
     assert "1.750% Notes due 2030" in ans
+    assert "1.500% Notes due 2031" in ans
+    evidence, = ctx.ledger.snapshot().evidence_records
+    assert evidence.raw_value.endswith("1.500% Notes due 2031 MMM31 New York Stock Exchange")
+    assert evidence.page_text_span is not None
     assert "Common Stock" not in ans
+
+    wrong_quarter = _StubContext(retriever=_StubSecRetriever({("3M_2023Q3_10Q", 0): cover}))
+    _, wrong_ver = run_disclosure_operation(
+        match, question=q, context=wrong_quarter, scope=_scope_for(("3M_2023Q3_10Q",)),
+        aliases=("3m",), company_name="3M",
+    )
+    assert wrong_ver.disposition == ResponseDisposition.ABSTAIN
+    assert not wrong_quarter.retriever.retrieved_queries
 
     # Negative control: blank/image cover page must abstain fail-closed
     ctx_blank = _StubContext(retriever=_StubSecRetriever({("AXP_2022_10K", 0): "   "}))
@@ -314,7 +327,7 @@ def test_m4_companion_disclosures_respect_cutoff_and_document_pin(tmp_path: Path
             "scope": "consolidated",
             "published_date": "2025-04-25",
             "local_path": str(dummy_pdf),
-            "content_sha256": "sha256:deadbeef",
+            "content_sha256": "sha256:" + "0" * 64,
         }
     ]
     prior = _ResolvedOperand(
@@ -379,3 +392,19 @@ def test_m4_companion_disclosures_respect_cutoff_and_document_pin(tmp_path: Path
         companion_disclosures=companion,
     )
     assert res_pin["status"] == "PARTIAL"
+
+    bad_hash = execute_variance_analysis(
+        VarianceRequest(
+            market="VN_HOSE", ticker="MSN", metric_id="revenue", prior_period="FY2023",
+            current_period="FY2024", scope="consolidated", knowledge_as_of="2025-12-31",
+            require_explanation=True,
+        ),
+        vn_provider=_StubProv(),
+        prior_operand_override=prior,
+        current_operand_override=curr,
+        companion_disclosures=companion,
+    )
+    assert bad_hash["status"] == "PARTIAL"
+    assert bad_hash["rejected_explanation_candidates"] == [
+        {"source_id": "VN_DOC:TEST_AR_2024", "reason": "companion_pdf_hash_mismatch"},
+    ]

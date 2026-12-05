@@ -1,5 +1,7 @@
 # M6 — Final Qualification & Milestone Comparison (M0 → M6)
 
+See [the M7 erratum](m7_source_integrity.md) for the issuer breakdown, evidence audit, and isolated replay of these archived results.
+
 ## 1. Executive Release Decision
 
 - **Default serving architecture:** Offline deterministic FiSco (`statement` index default; hosted Groq challenger closed in M5 after 37/80 calls / $0.01725 yielded 0 strict gains and 2 off-page releases).

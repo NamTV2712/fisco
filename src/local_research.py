@@ -60,6 +60,10 @@ def _source(record: EvidenceRecord, citation: int | None) -> dict[str, Any]:
         if record.period_identity and record.period_identity.end else None,
         "facts_url": _public_url(xbrl.company_facts_url) if xbrl else None,
     }
+    if record.pdf_sha256 is not None:
+        result["pdf_sha256"] = record.pdf_sha256
+    if record.page_text_span is not None:
+        result["page_text_span"] = record.page_text_span
     if isinstance(xbrl, InlineXbrlProvenance):
         result["inline_identity_sha256"] = xbrl.inline_identity_sha256
         result["dimensions"] = [{"axis": axis, "member": member} for axis, member in xbrl.dimensions]

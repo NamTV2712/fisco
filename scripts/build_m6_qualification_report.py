@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from src.evaluation.replay_comparison import claim_linked_zero_based_pages
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCORECARDS = REPO_ROOT / "docs" / "scorecards"
 MILESTONES = REPO_ROOT / ".local" / "milestones"
@@ -64,7 +66,7 @@ def main() -> int:
     for c in m6_cases_list:
         cid = c["id"]
         c0 = m0_cases[cid]
-        comp = c.get("company") or "Unknown"
+        comp = c["issuer"]
         by_issuer[comp]["total"] += 1
         if c0.get("judgment") == "grounded_correct":
             by_issuer[comp]["m0_strict"] += 1
@@ -96,7 +98,7 @@ def main() -> int:
             if c.get("status") == "VERIFIED" and c.get("judgment") == "unjudged":
                 failure_buckets["verified_but_unjudged_by_frozen_numeric_grader"] += 1
             elif c.get("status") == "VERIFIED" and c.get("judgment") == "content_mismatch":
-                failure_buckets["verified_coarse_rounding_or_gold_format_mismatch"] += 1
+                failure_buckets["verified_content_mismatch"] += 1
             elif c.get("status") == "UNSUPPORTED":
                 failure_buckets["operation_unsupported_remaining"] += 1
             elif c.get("status") == "ABSTAIN":
@@ -105,15 +107,16 @@ def main() -> int:
                 failure_buckets[f"other:{c.get('status')}/{c.get('judgment')}"] += 1
 
     # Extract product regression summary numbers cleanly
-    pilot_passed = 120 if pilot120.get("release_gate_passed") else 0
-    pilot_total = 120
+    pilot_total = pilot120.get("total_cases")
+    pilot_failed = pilot120.get("failed_cases")
+    pilot_passed = pilot_total - len(pilot_failed) if isinstance(pilot_total, int) and isinstance(pilot_failed, list) else None
     parity_by_type = (parity50.get("arm_hybrid_no_rerank") or parity50.get("summary") or {}).get("by_pdf_type") or {}
     if parity_by_type:
         parity_passed = sum(int(v.get("passed", 0)) for v in parity_by_type.values())
         parity_total = sum(int(v.get("total", 0)) for v in parity_by_type.values())
     else:
-        parity_passed = int(parity50.get("locked_case_count") or 0)
-        parity_total = int(parity50.get("total_real_pdf_cases") or 0)
+        parity_passed = None
+        parity_total = parity50.get("total_real_pdf_cases")
     ocr_pos = str(ocr12.get("positive_passed") or "0/0").split("/")
     ocr_trap = str(ocr12.get("trap_passed") or "0/0").split("/")
     ocr_passed = int(ocr_pos[0]) + int(ocr_trap[0])
@@ -207,8 +210,7 @@ def main() -> int:
             "rationale": (
                 "Offline FiSco improved SEC FinanceBench Dev from 19/60 strict (22/60 VERIFIED) to "
                 f"{strict_score}/60 strict ({verified_score}/60 VERIFIED, +19 newly verified answers with 0 regressions across all 19 M0 passes). "
-                "The frozen numeric grader leaves 11 newly verified qualitative/ratio/disclosure answers `unjudged` and flags 5 coarse-rounding/bullet-format "
-                "cases (`content_mismatch`: 3 baseline rounding + MSFT debt `$2.5bn` vs `-$2,544M` + 3M Section 12(b) `-1.500%` bullet artifact). "
+                f"The frozen grader leaves {unjudged_score} releases unjudged and flags {mismatch_score} content mismatches. "
                 "Under the roadmap gate, the strict frozen-grader score is 25/60 (< 30/60), so sealed splits remain strictly UNTOUCHED and unopened."
             ),
         },
@@ -292,9 +294,9 @@ def main() -> int:
     md += [
         "",
         f"- **Strict gains (+{len(gains_strict)}):** " + ", ".join(f"`{g['id']}` ({g['company']})" for g in gains_strict),
-        f"- **Strict losses ({len(losses_strict)}):** none",
+        f"- **Strict losses ({len(losses_strict)}):** " + (", ".join(g["id"] for g in losses_strict) or "none"),
         f"- **Verified gains (+{len(gains_verified)}):** " + ", ".join(f"`{g['id']}` ({g['company']}, `{g['m6_judgment']}`)" for g in gains_verified),
-        f"- **Verified losses ({len(losses_verified)}):** none",
+        f"- **Verified losses ({len(losses_verified)}):** " + (", ".join(g["id"] for g in losses_verified) or "none"),
         "",
         "## 5. Remaining Failure Breakdown (Next Engineering Cycle)",
         "",
@@ -314,9 +316,10 @@ def main() -> int:
     for c in m6_cases_list:
         cid = c["id"]
         c0 = m0_cases[cid]
-        pages_str = ", ".join(f"{doc}:{pg}" for doc, pg in (c.get("cited_pages") or [])) or "—"
+        pages = claim_linked_zero_based_pages({**c, "verification": {"claims": c["claims"]}})
+        pages_str = ", ".join(f"{doc}:{pg}" for doc, pg in sorted(pages)) or "—"
         md.append(
-            f"| `{cid}` | {c.get('company')} | `{c0.get('status')}` / `{c0.get('judgment')}` | `{c.get('status')}` | `{c.get('judgment')}` | {pages_str} | {c.get('ms')} |"
+            f"| `{cid}` | {c['issuer']} | `{c0.get('status')}` / `{c0.get('judgment')}` | `{c.get('status')}` | `{c.get('judgment')}` | {pages_str} | {c.get('ms')} |"
         )
     md.append("")
 

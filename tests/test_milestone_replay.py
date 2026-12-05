@@ -2,13 +2,26 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
+from scripts.financebench_dev_pack import _select_rows
 from scripts.run_milestone_replay import VN_SPLIT_MANIFEST_PATH, run_milestone_replay, verify_replay_inputs
 from src.evaluation.filing_dev import development_inputs
+
+
+def test_dev_provisioner_filters_raw_rows_before_decoding(tmp_path: Path) -> None:
+    dev = b'{"financebench_id":"financebench_id_00001","question":"dev"}\n'
+    mixed = dev + b'{"financebench_id":"financebench_id_00002","invalid_body":\xff\n'
+    source = tmp_path / "combined.jsonl"
+    target = tmp_path / "dev.jsonl"
+    source.write_bytes(mixed)
+    _select_rows(source, target, field="financebench_id", allowed={"financebench_id_00001"},
+                 original_hash="sha256:" + hashlib.sha256(mixed).hexdigest())
+    assert target.read_bytes() == dev
 
 
 def test_development_inputs_reports_missing_source_by_name(tmp_path: Path) -> None:

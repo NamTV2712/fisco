@@ -20,19 +20,16 @@ uv sync --locked --python 3.12
 python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
 ```
 
-## 2. Reconstruct SEC FinanceBench benchmark inputs (no `.local/` receipt required)
+## 2. Provision the isolated SEC development inputs
 
-`src/evaluation/filing_dev.py` reconstructs the exact 60-case FinanceBench `development` split deterministically from `data/financebench/source/financebench_open_source.jsonl` using `build_company_splits` (`SPLIT_SEED = "filingscope-financebench-company-split-v1"`) and verifies `DEV_QUESTIONS_DIGEST`.
+Copy a provisioned development package to `.local/milestones/financebench-dev-pack/` or build it from the archived M6 warm receipt and the pinned P1 artifacts on the evaluation workstation. The provisioner selects raw records by historical dev ID before decoding question text, and copies only PDFs, pages, and chunks for the dev issuers. The serving replay reads its inputs from that package.
 
-1. Download the pinned FinanceBench dataset and referenced 84 PDFs:
-   ```powershell
-   python -m scripts.download_financebench
-   ```
-2. Build the frozen P1 PDF page cache (`data/financebench/cache/extracted_pages_d5c2a1369d9997a3055a.jsonl`) and P1 embedding/index artifacts (`data/financebench/runs/3ea92c895826e46ccf03ee52248771cc83e779e90b1660c390d29f2c4abfd18f/`):
-   ```powershell
-   python -m scripts.run_financebench_retrieval
-   ```
-   This also caches `nomic-ai/nomic-embed-text-v1.5` at pinned revision `e9b6763023c676ca8431644204f50c2b100d9aab`.
+```powershell
+python -m scripts.financebench_dev_pack build
+python -m scripts.financebench_dev_pack verify-archive
+```
+
+The archive check recomputes all 60 judgments using the original grader fingerprint. Replay uses the local `nomic-ai/nomic-embed-text-v1.5` snapshot pinned at `e9b6763023c676ca8431644204f50c2b100d9aab`. The integration test `test_pinned_financebench_sample_has_expected_company_splits` reads all 150 raw records and is excluded from development-only runs.
 
 ## 3. Reconstruct Vietnam benchmark inputs
 

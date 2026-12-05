@@ -15,15 +15,12 @@ from configs.financebench import (
     P1_CORPUS_FINGERPRINT,
     P1_EMBEDDING_REVISION,
     P1_INDEX_ID,
-    P1_PAGE_CACHE,
-    P1_RUN,
 )
+from scripts.financebench_dev_pack import DEV_PACK, load_dev_questions, verify_dev_pack
 from scripts.report_filing_evidence_replay import signature
 from scripts.run_filing_evidence_replay import DEV24, DEV24_HASH, grade_vn, summarize
 from src.evaluation.filing_dev import (
     DEV_QUESTIONS_DIGEST,
-    FINANCEBENCH_SOURCE_PATH,
-    development_inputs,
     grader_fingerprint,
     source_fingerprint,
 )
@@ -65,9 +62,9 @@ def _subprocess_env(market: str) -> dict[str, str]:
 def verify_replay_inputs(
     market: str,
     *,
-    sec_source_path: Path = FINANCEBENCH_SOURCE_PATH,
-    p1_run: Path = P1_RUN,
-    p1_page_cache: Path = P1_PAGE_CACHE,
+    sec_source_path: Path = DEV_PACK / "questions.jsonl",
+    p1_run: Path = DEV_PACK,
+    p1_page_cache: Path = DEV_PACK / "pages.jsonl",
     vn_fixture_path: Path = DEV24,
     vn_cache: VnPilotCache | None = None,
     check_models: bool = True,
@@ -91,12 +88,13 @@ def verify_replay_inputs(
             "p1_page_cache": str(p1_page_cache),
         }
         if not sec_source_path.is_file():
-            errors.append(
-                f"MISSING sec_question_source ({sec_source_path}) — run: python -m scripts.download_financebench"
-            )
+            errors.append(f"MISSING sec_question_source ({sec_source_path}) — build the FinanceBench dev package")
         else:
             try:
-                rows, labels = development_inputs(source_path=sec_source_path)
+                if sec_source_path != p1_run / "questions.jsonl":
+                    raise ValueError("SEC questions must be inside the isolated dev package")
+                sec_info["dev_pack"] = verify_dev_pack(p1_run)
+                rows, labels = load_dev_questions(p1_run)
                 sec_info["question_count"] = len(rows)
                 sec_info["question_source_sha256"] = _sha256_file(sec_source_path)
                 sec_info["dev_questions_sha256"] = DEV_QUESTIONS_DIGEST
@@ -454,18 +452,12 @@ def run_milestone_replay(
         env = _subprocess_env(mkt)
         runs: list[dict[str, Any]] = []
         for mode in modes:
-            cmd = [
-                sys.executable,
-                "-m",
-                "scripts.run_filing_evidence_replay",
-                "--market",
-                mkt,
-                "--serving-only",
-                "--mode",
-                mode,
-                "--out",
-                str(out_dir),
-            ]
+            cmd = [sys.executable, "-m"]
+            if mkt == "sec":
+                cmd.extend(["scripts.financebench_dev_pack", "replay"])
+            else:
+                cmd.extend(["scripts.run_filing_evidence_replay", "--market", mkt, "--serving-only"])
+            cmd.extend(["--mode", mode, "--out", str(out_dir)])
             subprocess.run(cmd, env=env, check=True)
             receipt_path = out_dir / f"{mkt}-serving-{mode}.json"
             runs.append(json.loads(receipt_path.read_bytes()))
@@ -474,7 +466,7 @@ def run_milestone_replay(
             raise ValueError(f"{mkt}: source or dataset hash changed across modes {modes}")
 
         if mkt == "sec":
-            _, gold = development_inputs()
+            _, gold = load_dev_questions(DEV_PACK)
             scorecard["sec"] = _summarize_sec_runs(runs, gold)
         else:
             unpinned = _run_vn_unpinned_check(out_dir) if run_unpinned_vn else None

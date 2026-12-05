@@ -15,8 +15,13 @@ from src.ingestion.period_identity import PeriodKind
 
 
 class FrozenPdfPages:
-    def __init__(self, path: Path, *, expected_sha256: str, documents: frozenset[str] | None = None):
+    def __init__(
+        self, path: Path, *, expected_sha256: str, documents: frozenset[str] | None = None,
+        pdf_sha256: dict[str, str] | None = None,
+    ):
         self.path = path
+        self.pdf_sha256 = {doc: value for doc, value in (pdf_sha256 or {}).items()
+                           if documents is None or doc in documents}
         self._locations: dict[tuple[str, int], tuple[int, int, bytes]] = {}
         page_numbers: dict[str, list[int]] = defaultdict(list)
         statements: dict[str, list[tuple[int, PeriodKind]]] = defaultdict(list)
@@ -55,7 +60,8 @@ class FrozenPdfPages:
     @classmethod
     def from_run(cls, path: Path, run_directory: Path, *, documents: frozenset[str] | None = None) -> FrozenPdfPages:
         manifest = json.loads((run_directory / "run_manifest.json").read_text(encoding="utf-8"))
-        return cls(path, expected_sha256=manifest["extracted_page_cache_sha256"], documents=documents)
+        return cls(path, expected_sha256=manifest["extracted_page_cache_sha256"], documents=documents,
+                   pdf_sha256=manifest.get("pdf_sha256"))
 
     def monetary_declaration(self, document: str) -> MonetaryDeclaration | None:
         return self._monetary_declarations.get(document)
