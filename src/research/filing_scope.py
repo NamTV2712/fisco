@@ -83,6 +83,18 @@ class ScopedFilingRetriever:
         get = getattr(self.retriever, "get_source_page", None)
         return get(document, page_number) if document in self.scope.documents and callable(get) else None
 
+    def has_issuer_balance_sheet(self, document, page_number, aliases):
+        fn = getattr(self.retriever, "has_issuer_balance_sheet", None)
+        return bool(document in self.scope.documents and callable(fn) and fn(document, page_number, aliases))
+
+    def has_issuer_statement(self, document, page_number, aliases):
+        fn = getattr(self.retriever, "has_issuer_statement", None)
+        return bool(document in self.scope.documents and callable(fn) and fn(document, page_number, aliases))
+
+    def get_item8_report_end(self, document, page_number, aliases):
+        fn = getattr(self.retriever, "get_item8_report_end", None)
+        return fn(document, page_number, aliases) if document in self.scope.documents and callable(fn) else None
+
     def get_page_chunks(self, document, page_number):
         get = getattr(self.retriever, "get_page_chunks", None)
         if document not in self.scope.documents or not callable(get):

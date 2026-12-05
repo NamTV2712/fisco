@@ -330,24 +330,141 @@ def _registrant_matches(name: str, aliases: tuple[str, ...]) -> bool:
     return bool(normalized and any(tokens(alias) in {normalized, base} for alias in aliases))
 
 
-def issuer_names_balance_sheet(text: str, aliases: tuple[str, ...]) -> bool:
-    """Match the registrant printed immediately above a consolidated balance sheet."""
-    lines = list(islice(_statement_lines(text), 16))
+_CONSOLIDATED_STATEMENT_TITLE = re.compile(
+    r"\b(?:condensed )?consolidated (?:balance sheets?|statements? of "
+    r"(?:financial position|income|earnings|operations|cash flows?))\b",
+    re.I,
+)
+_SUBSIDIARY_GROUP_SUFFIX = re.compile(
+    r"\s+and (?:its )?(?:consolidated )?subsidiar(?:ies|y companies)$",
+    re.I,
+)
+_NON_REGISTRANT_LINE = re.compile(
+    r"^(?:as of|at|for the|years? ended|three|six|nine|twelve|\(?in\s+(?:thousands|millions|billions)|"
+    r"\(?unaudited\)?|assets|liabilities|revenues?|net sales|operating activities|cash flows?)\b",
+    re.I,
+)
+
+
+def issuer_names_statement(
+    text: str,
+    aliases: tuple[str, ...],
+    *,
+    expected_kind: PeriodKind | None = None,
+) -> bool:
+    """Match the registrant printed immediately above or below a consolidated financial statement title."""
+    lines = list(islice(_statement_lines(text), 18))
     heading = _statement_heading(lines)
-    if heading is None or heading[1] != PeriodKind.INSTANT:
+    if heading is None:
         return False
-    preamble = " ".join(lines[:heading[0] + 1])
+    if expected_kind is not None and heading[1] != expected_kind:
+        return False
+    title_index = heading[0]
+    preamble = " ".join(lines[:title_index + 1])
     if _GUARANTOR_SCOPE.search(preamble):
         return False
     for pattern, replacement in _OCR_FINANCIAL_TITLE_SPLITS:
         preamble = pattern.sub(replacement, preamble)
-    title = re.search(r"\b(?:condensed )?consolidated (?:balance sheets?|statements? of financial position)$",
-                      preamble, re.I)
+    title = _CONSOLIDATED_STATEMENT_TITLE.search(preamble)
     if title is None:
         return False
-    name = re.sub(r"^table of contents\s+", "", preamble[:title.start()].strip(), flags=re.I)
-    name = re.sub(r"\s+and (?:its )?subsidiaries$", "", name, flags=re.I)
-    return _registrant_matches(name, aliases)
+    prefix = re.sub(
+        r"^(?:table of contents\s+|part\s+ii\s+|item\s+8\.?\s+(?:financial statements and supplementary data\s+)?)+",
+        "",
+        preamble[:title.start()].strip(),
+        flags=re.I,
+    ).strip(" :-–—")
+    candidates: list[str] = []
+    if prefix:
+        candidates.append(prefix)
+    elif title_index + 1 < len(lines):
+        below = lines[title_index + 1].strip(" :-–—")
+        if below and not _GUARANTOR_SCOPE.search(below) and not _NON_REGISTRANT_LINE.search(below):
+            candidates.append(below)
+    for raw_name in candidates:
+        cleaned = _SUBSIDIARY_GROUP_SUFFIX.sub("", raw_name).strip(" ,:-–—")
+        if _registrant_matches(cleaned, aliases):
+            return True
+    return False
+
+
+def issuer_names_balance_sheet(text: str, aliases: tuple[str, ...]) -> bool:
+    """Match the registrant printed immediately above or below a consolidated balance sheet."""
+    return issuer_names_statement(text, aliases, expected_kind=PeriodKind.INSTANT)
+
+
+_CONTINUATION_SECTION_RE = re.compile(
+    r"^(?:(?:capitalization and |total )?liabilities|current liabilities|stockholders['’]? equity|"
+    r"shareholders['’]? equity|investing activities|financing activities|cash flows from (?:investing|financing))",
+    re.I,
+)
+
+
+def continuation_statement_text(
+    previous_page: str,
+    current_page: str,
+    *,
+    form: str,
+    fiscal_year: int,
+    quarter: int | None = None,
+) -> str | None:
+    """Carry a verified statement title/header onto a continuation page only when identity and layout agree."""
+    if not previous_page or not current_page:
+        return None
+    prev_parse = parse_statement_columns(previous_page, form=form, fiscal_year=fiscal_year, quarter=quarter)
+    if not prev_parse.recognized or not prev_parse.values:
+        return None
+    cur_lines = list(_statement_lines(current_page))
+    if not cur_lines:
+        return None
+    cur_heading = _statement_heading(cur_lines)
+    prev_lines = list(_statement_lines(previous_page))
+    prev_heading = _statement_heading(prev_lines)
+    if prev_heading is None:
+        return None
+    # Reject if current page introduces a DIFFERENT statement family or guarantor scope.
+    if _GUARANTOR_SCOPE.search(" ".join(cur_lines[:10])):
+        return None
+    if cur_heading is not None and cur_heading[1] != prev_heading[1]:
+        return None
+    top_cur = " ".join(cur_lines[:8])
+    has_continued = bool(re.search(r"\bcontinued\b", top_cur, re.I))
+    has_section = any(_CONTINUATION_SECTION_RE.search(line) for line in cur_lines[:12])
+    if not (has_continued or has_section):
+        return None
+    # Reject if current page carries its own conflicting scale or year header.
+    if any(_period_header(line) for line in cur_lines[:10]):
+        return None
+    prev_cols = len({v.column_index for v in prev_parse.values if v.column_index is not None})
+    if prev_cols < 2:
+        return None
+    # Verify numeric rows on continuation page match the column count of the previous page.
+    matched_row_cols = [
+        len(_statement_cells(m[2]))
+        for line in cur_lines
+        if (m := (_ALIGNED_ROW.fullmatch(line) or _BALANCE_ROW.fullmatch(line))) and _VALUE_START.search(m[2])
+    ]
+    if not matched_row_cols or not any(c == prev_cols for c in matched_row_cols):
+        return None
+    # Extract title + header lines from previous page up through period/scale header.
+    prev_title_idx = prev_heading[0]
+    header_end = prev_title_idx + 1
+    for idx in range(prev_title_idx + 1, min(len(prev_lines), prev_title_idx + 14)):
+        if _period_header(prev_lines[idx]) or _TABLE_SCALE.search(prev_lines[idx]):
+            header_end = idx + 1
+    # Drop the repeated statement title line on the continuation page so _balance_rows does not stop on it.
+    body_lines = list(cur_lines)
+    if cur_heading is not None:
+        body_lines = body_lines[cur_heading[0] + 1:]
+    elif body_lines and re.search(r"\bcontinued\b", body_lines[0], re.I):
+        body_lines = body_lines[1:]
+    # Carry currency symbol if the previous page had a single unambiguous currency and continuation lacks one.
+    prev_currencies = {v.currency for v in prev_parse.values if v.currency}
+    cur_body = "\n".join(body_lines)
+    header_lines = list(prev_lines[:header_end])
+    if len(prev_currencies) == 1 and not any(m in cur_body for m in _CURRENCY_MARKS) and not re.search(rf"\b(?:{_CURRENCY_CODE})\b", cur_body):
+        header_lines.insert(header_end - 1, f"({next(iter(prev_currencies))})")
+    return "\n".join(header_lines) + "\n" + cur_body
 
 
 def item8_statement_date(cover: str, page: str, aliases: tuple[str, ...]) -> date | None:

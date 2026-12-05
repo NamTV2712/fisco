@@ -40,7 +40,12 @@ from src.decision.financial_formulas import (
     select_inventory_turnover_cells,
     select_mean_annual_ratio_cells,
 )
-from src.decision.statement_columns import parse_statement_columns, statement_child_rows, statement_report_date
+from src.decision.statement_columns import (
+    continuation_statement_text,
+    parse_statement_columns,
+    statement_child_rows,
+    statement_report_date,
+)
 from src.generation.answer_generator import (
     AnswerGenerationResult,
     AnswerGenerator,
@@ -1103,12 +1108,20 @@ def _normalize_filing_statements(runtime: SpecialistRuntime) -> tuple[int, int]:
         identified_balance_sheet = (
             runtime.requirements.statement_date is not None or percentage_of_instant_metrics
         ) and filing_identity_matches(chunk)
-        # An IR-hosted PDF can identify its registrant on the statement itself.
-        # Limit that evidence to dated instant cells in a document selected for this issuer.
+        # An IR-hosted PDF can identify its registrant on the consolidated statement itself.
+        # Limit that evidence to dated cells in a document selected for this issuer.
         check_heading = getattr(runtime.retriever, "has_issuer_balance_sheet", None)
+        check_statement = getattr(runtime.retriever, "has_issuer_statement", None)
         printed_balance_sheet = (
             in_plan and callable(check_heading) and any(m.metric_id in INSTANT_METRICS for m in runtime.requirements.metrics)
             and check_heading(document, page, catalog.aliases_for(entity))
+        )
+        printed_statement = (
+            printed_balance_sheet
+            or (
+                in_plan and callable(check_statement)
+                and check_statement(document, page, catalog.aliases_for(entity))
+            )
         )
         exact_balance_sheet = (
             runtime.requirements.has_filing_instants and report_end is not None
@@ -1126,6 +1139,48 @@ def _normalize_filing_statements(runtime: SpecialistRuntime) -> tuple[int, int]:
                 or percentage_of_instant_metrics and exact_balance_sheet
             ),
         )
+        unit_source_page_override: int | None = None
+        if (not statement.recognized or not statement.values) and page > 0:
+            previous_text = source_page(document, page - 1)
+            merged_text = (
+                continuation_statement_text(
+                    previous_text,
+                    text,
+                    form=form,
+                    fiscal_year=fiscal_year,
+                    quarter=int(quarter[1]) if quarter else None,
+                )
+                if previous_text
+                else None
+            )
+            if merged_text:
+                prev_balance_ok = (
+                    in_plan and callable(check_heading)
+                    and any(m.metric_id in INSTANT_METRICS for m in runtime.requirements.metrics)
+                    and check_heading(document, page - 1, catalog.aliases_for(entity))
+                )
+                prev_statement_ok = (
+                    prev_balance_ok
+                    or (in_plan and callable(check_statement) and check_statement(document, page - 1, catalog.aliases_for(entity)))
+                )
+                cont_statement = parse_statement_columns(
+                    merged_text,
+                    form=form,
+                    fiscal_year=fiscal_year,
+                    quarter=int(quarter[1]) if quarter else None,
+                    confirmed_period_end=report_end or xbrl_end,
+                    infer_annual_starts=runtime.requirements.reporting_interval is not None,
+                    exact_balance_sheet=exact_balance_sheet or prev_balance_ok,
+                    scoped_balance_sheet=(
+                        runtime.requirements.statement_date is not None
+                        or percentage_of_instant_metrics and (exact_balance_sheet or prev_balance_ok)
+                    ),
+                )
+                if cont_statement.recognized and cont_statement.values:
+                    statement = cont_statement
+                    unit_source_page_override = page - 1
+                    printed_balance_sheet = printed_balance_sheet or prev_balance_ok
+                    printed_statement = printed_statement or prev_statement_ok
         if not statement.recognized and (
             filing_identity_matches(chunk) or document in trusted_documents
         ):
@@ -1141,7 +1196,7 @@ def _normalize_filing_statements(runtime: SpecialistRuntime) -> tuple[int, int]:
         if not statement.recognized:
             continue
         trusted_source = filing_identity_matches(chunk) or document in trusted_documents or cover_end is not None
-        if trusted_source or printed_balance_sheet:
+        if trusted_source or printed_statement:
             chunk["statement_source_verified"] = True
         runtime.ambiguous_statement_rows += len(statement.ambiguous_rows)
         children = getattr(runtime.retriever, "get_page_chunks", None)
@@ -1152,7 +1207,7 @@ def _normalize_filing_statements(runtime: SpecialistRuntime) -> tuple[int, int]:
         for cell in statement.values:
             if cell.restated:
                 continue
-            if printed_balance_sheet and not trusted_source and (
+            if printed_statement and not trusted_source and (
                 cell.period_identity is None or cell.period_identity.end is None
             ):
                 continue
@@ -1183,7 +1238,7 @@ def _normalize_filing_statements(runtime: SpecialistRuntime) -> tuple[int, int]:
                 raw_value=cell.raw_cell, currency=None if cell.value_kind == "percent" else cell.currency,
                 scale="unit", original_scale=cell.scale, table_row=cell.row_index, table_column=cell.column_index,
                 table_title=cell.table_title, row_label=cell.row_label or cell.row, row_group=cell.row_group,
-                unit_source_page=cell.unit_source_page,
+                unit_source_page=unit_source_page_override if unit_source_page_override is not None else cell.unit_source_page,
                 filing_accession=chunk.get("accession_number") or chunk.get("accession"),
                 value_kind=cell.value_kind, document_id=document, page_number=page, source_url=chunk["source_url"],
             ))
@@ -1191,7 +1246,7 @@ def _normalize_filing_statements(runtime: SpecialistRuntime) -> tuple[int, int]:
         for physical_id, facts in buckets.items():
             child = runtime.source_chunks[physical_id]
             child["filing_page_checked"] = True
-            child["statement_source_verified"] = bool(trusted_source or printed_balance_sheet)
+            child["statement_source_verified"] = bool(trusted_source or printed_statement)
             child["normalized_facts"] = tuple(facts)
     return sum(value is True for value in inspected.values()), runtime.ambiguous_statement_rows
 

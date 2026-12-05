@@ -666,3 +666,96 @@ def formula_statement(
         sign_label = "positive" if result > 0 else "negative" if result < 0 else "zero"
         return f"{clean_company}'s working capital was {amount} ({sign_label}) for {period}."
     raise ValueError(f"Unsupported compound formula operation: {operation}")
+
+
+@dataclass(frozen=True)
+class OperandSlot:
+    """One typed operand requirement planned before retrieval."""
+
+    entity_id: str
+    metric_id: str
+    period: str
+    statement_family: str
+    role: str
+
+
+_BALANCE_SHEET_METRICS = frozenset({
+    "current_assets",
+    "current_liabilities",
+    "net_inventory",
+    "net_property_plant_equipment",
+    "total_assets",
+    "total_liabilities",
+    "stockholders_equity",
+    "accounts_payable",
+    "current_net_accounts_receivable",
+    "cash_and_equivalents",
+    "short_term_investments",
+    "noncurrent_assets",
+})
+_CASH_FLOW_METRICS = frozenset({
+    "operating_cash_flow",
+    "investing_cash_flow",
+    "financing_cash_flow",
+    "capital_expenditures",
+    "depreciation_and_amortization",
+    "dividends",
+})
+
+
+def _statement_family_for_metric(metric_id: str) -> str:
+    if metric_id in _BALANCE_SHEET_METRICS:
+        return "balance_sheet"
+    if metric_id in _CASH_FLOW_METRICS:
+        return "cash_flow"
+    return "income_statement"
+
+
+def build_operand_matrix(
+    *,
+    entity_id: str,
+    operation: OperationRequirement,
+    periods: Sequence[str],
+) -> tuple[OperandSlot, ...]:
+    """Build the complete pre-retrieval operand matrix for a supported financial calculation."""
+    op = operation.operation
+    ordered_periods = tuple(periods)
+    if op == "working_capital":
+        if not ordered_periods:
+            return ()
+        target = ordered_periods[-1]
+        return (
+            OperandSlot(entity_id, "current_assets", target, "balance_sheet", "minuend"),
+            OperandSlot(entity_id, "current_liabilities", target, "balance_sheet", "subtrahend"),
+        )
+    if op == "inventory_turnover":
+        pair = resolve_inventory_turnover_periods(ordered_periods)
+        if pair is None:
+            return ()
+        earlier, later = pair
+        return (
+            OperandSlot(entity_id, "cost_of_revenue", later, "income_statement", "numerator"),
+            OperandSlot(entity_id, "net_inventory", earlier, "balance_sheet", "opening_inventory"),
+            OperandSlot(entity_id, "net_inventory", later, "balance_sheet", "closing_inventory"),
+        )
+    if op == "mean_annual_ratio":
+        num = operation.numerator_metric_id
+        den = operation.denominator_metric_id
+        if not num or not den:
+            return ()
+        slots: list[OperandSlot] = []
+        for period in ordered_periods:
+            slots.append(OperandSlot(entity_id, num, period, _statement_family_for_metric(num), "numerator"))
+            slots.append(OperandSlot(entity_id, den, period, _statement_family_for_metric(den), "denominator"))
+        return tuple(slots)
+    if op in {"growth", "difference"} and operation.metric_id and len(ordered_periods) >= 2:
+        family = _statement_family_for_metric(operation.metric_id)
+        return (
+            OperandSlot(entity_id, operation.metric_id, ordered_periods[0], family, "prior"),
+            OperandSlot(entity_id, operation.metric_id, ordered_periods[-1], family, "current"),
+        )
+    return tuple(
+        OperandSlot(entity_id, mid, period, _statement_family_for_metric(mid), "operand")
+        for period in ordered_periods
+        for mid in (operation.operand_metric_ids or ((operation.metric_id,) if operation.metric_id else ()))
+    )

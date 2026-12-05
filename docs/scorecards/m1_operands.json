@@ -1,0 +1,744 @@
+{
+  "schema": "fisco-milestone-scorecard-v1",
+  "milestone": "M1",
+  "market": "sec",
+  "modes": [
+    "cold",
+    "warm",
+    "ties"
+  ],
+  "git_head": "34a746fd5e913ebb7ffae68ec6f90a14517c73df",
+  "source_sha256": "12fc5bc5a49b7437ee26387724c466ad827a382256c1bc203825d4773c141950",
+  "grader_sha256": "dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52",
+  "inputs": {
+    "grader_sha256": "dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52",
+    "source_sha256": "12fc5bc5a49b7437ee26387724c466ad827a382256c1bc203825d4773c141950",
+    "sec": {
+      "question_source": "data\\financebench\\source\\financebench_open_source.jsonl",
+      "expected_questions_sha256": "6301a053ededa2ce62574cb04ed0c208f51576c9e3191fb15a056c7d17795ca3",
+      "p1_index_id": "3ea92c895826e46ccf03ee52248771cc83e779e90b1660c390d29f2c4abfd18f",
+      "p1_corpus_fingerprint": "sha256:9f45dcd8586fe1f52a8b5b48c0dfeeb201498c166f78b01a5a3acd6c00662c48",
+      "p1_embedding_revision": "e9b6763023c676ca8431644204f50c2b100d9aab",
+      "p1_page_cache": "data\\financebench\\cache\\extracted_pages_d5c2a1369d9997a3055a.jsonl",
+      "question_count": 60,
+      "question_source_sha256": "a5a2aa673e573e55675fc3c0f9aa38c1cf59d2abc91edb077534f71f10a71877",
+      "dev_questions_sha256": "6301a053ededa2ce62574cb04ed0c208f51576c9e3191fb15a056c7d17795ca3",
+      "gold_issuers": [
+        "3M",
+        "Amcor",
+        "American Express",
+        "American Water Works",
+        "Costco",
+        "MGM Resorts",
+        "Microsoft",
+        "Netflix",
+        "Nike",
+        "PepsiCo",
+        "Pfizer"
+      ],
+      "p1_page_cache_sha256": "16f39a85d985b36a7dd10a8e33ff3bb870006b3c21ce33aa680fb3294c5fed7d",
+      "embedded_file_sha256": "sha256:4ddc8528dc63a9965937c37ae1e76326ef1a46ae681deac2e1e546ac3e4b6927",
+      "embedding_manifest_sha256": "sha256:8adf94b3beac11352f2aefcde8673a60bb9528310e62876a8c89ec2da5dd857f",
+      "embedding_model_snapshot": ".local\\hf-cache\\hub\\models--nomic-ai--nomic-embed-text-v1.5\\snapshots\\e9b6763023c676ca8431644204f50c2b100d9aab"
+    }
+  },
+  "reproduce_command": "python -m scripts.run_milestone_replay --milestone M1 --market sec --out .local/milestones/m1-operands",
+  "sec": {
+    "policy": "B (scoped filing filter)",
+    "total": 60,
+    "grounded_correct": 21,
+    "verified": 26,
+    "wrong_verified": 3,
+    "judgments": {
+      "grounded_correct": 21,
+      "withheld": 34,
+      "unjudged": 2,
+      "content_mismatch": 3
+    },
+    "upper95_if_zero": null,
+    "retrieval": {
+      "queries_invoking_retrieval": 31,
+      "gold_document_hit": 31,
+      "gold_pages_in_first_five": 28,
+      "gold_pages_total": 38,
+      "questions_with_linked_fiscal_cell": 21
+    },
+    "content_mismatches": [
+      {
+        "id": "financebench_id_03282",
+        "issuer": "Netflix",
+        "status": "VERIFIED",
+        "strict_verdict": "content_mismatch",
+        "reference_answer": "$5466.00",
+        "rendered_answer": "Netflix reported current liabilities of USD 5,466.312 million for FY2017. [Source 1]",
+        "linked_fiscal_cells": [
+          [
+            "NETFLIX_2017_10K",
+            45,
+            "Total current liabilities 5,466,312 4,586,657",
+            0,
+            "FY2017",
+            "5,466,312"
+          ]
+        ]
+      },
+      {
+        "id": "financebench_id_03882",
+        "issuer": "Amcor",
+        "status": "VERIFIED",
+        "strict_verdict": "content_mismatch",
+        "reference_answer": "$1616.00",
+        "rendered_answer": "Amcor reported current net accounts receivable of USD 1,615.9 million for FY2020. [Source 1]",
+        "linked_fiscal_cells": [
+          [
+            "AMCOR_2020_10K",
+            50,
+            "Trade receivables, net 1,615.9 1,864.3",
+            0,
+            "FY2020",
+            "1,615.9"
+          ]
+        ]
+      },
+      {
+        "id": "financebench_id_04171",
+        "issuer": "MGM Resorts",
+        "status": "VERIFIED",
+        "strict_verdict": "content_mismatch",
+        "reference_answer": "$303.00",
+        "rendered_answer": "mgm resorts international reported accounts payable of USD 302.578 million for FY2018. [Source 1]",
+        "linked_fiscal_cells": [
+          [
+            "MGMRESORTS_2018_10K",
+            57,
+            "Accounts payable $ 302,578 $ 255,028",
+            0,
+            "FY2018",
+            "$ 302,578"
+          ]
+        ]
+      }
+    ],
+    "unstable_ids": [],
+    "timings": {
+      "cold": {
+        "index_setup_ms": 12.65,
+        "p50_ms": 20.44,
+        "p95_ms": 575.08
+      },
+      "warm": {
+        "index_setup_ms": 13.31,
+        "p50_ms": 12.68,
+        "p95_ms": 131.09
+      },
+      "ties": {
+        "index_setup_ms": 14.75,
+        "p50_ms": 12.37,
+        "p95_ms": 132.89
+      }
+    },
+    "case_count_verified": 60,
+    "per_case_compact": [
+      {
+        "id": "financebench_id_00070",
+        "issuer": "American Water Works",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 2,
+        "gold_pages_total": 2,
+        "linked_fiscal_cells_count": 2
+      },
+      {
+        "id": "financebench_id_00283",
+        "issuer": "Pfizer",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00302",
+        "issuer": "Pfizer",
+        "status": "VERIFIED",
+        "judgment": "unjudged",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 2
+      },
+      {
+        "id": "financebench_id_00382",
+        "issuer": "MGM Resorts",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00407",
+        "issuer": "MGM Resorts",
+        "status": "ABSTAIN",
+        "judgment": "withheld",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00476",
+        "issuer": "American Express",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00499",
+        "issuer": "3M",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 3,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00552",
+        "issuer": "Microsoft",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00684",
+        "issuer": "Amcor",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 4
+      },
+      {
+        "id": "financebench_id_00702",
+        "issuer": "Pfizer",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00705",
+        "issuer": "PepsiCo",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00720",
+        "issuer": "American Express",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00723",
+        "issuer": "American Express",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00724",
+        "issuer": "Pfizer",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00735",
+        "issuer": "PepsiCo",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00799",
+        "issuer": "Amcor",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00807",
+        "issuer": "3M",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00882",
+        "issuer": "PepsiCo",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_00941",
+        "issuer": "3M",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01009",
+        "issuer": "PepsiCo",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 2,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01028",
+        "issuer": "American Express",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01079",
+        "issuer": "Amcor",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01148",
+        "issuer": "Amcor",
+        "status": "ABSTAIN",
+        "judgment": "withheld",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01163",
+        "issuer": "Nike",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01226",
+        "issuer": "3M",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 6
+      },
+      {
+        "id": "financebench_id_01254",
+        "issuer": "MGM Resorts",
+        "status": "ABSTAIN",
+        "judgment": "withheld",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01328",
+        "issuer": "PepsiCo",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01351",
+        "issuer": "American Express",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01474",
+        "issuer": "PepsiCo",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01476",
+        "issuer": "PepsiCo",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01482",
+        "issuer": "PepsiCo",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01858",
+        "issuer": "3M",
+        "status": "ABSTAIN",
+        "judgment": "withheld",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01865",
+        "issuer": "3M",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01911",
+        "issuer": "MGM Resorts",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01912",
+        "issuer": "MGM Resorts",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 2,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01928",
+        "issuer": "Amcor",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01930",
+        "issuer": "Amcor",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01935",
+        "issuer": "Amcor",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01936",
+        "issuer": "Amcor",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01964",
+        "issuer": "American Express",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_01981",
+        "issuer": "American Express",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_02416",
+        "issuer": "Pfizer",
+        "status": "UNSUPPORTED",
+        "judgment": "withheld",
+        "gold_document_hit": false,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 2,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_02419",
+        "issuer": "Pfizer",
+        "status": "ABSTAIN",
+        "judgment": "withheld",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 0
+      },
+      {
+        "id": "financebench_id_03029",
+        "issuer": "3M",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 1
+      },
+      {
+        "id": "financebench_id_03282",
+        "issuer": "Netflix",
+        "status": "VERIFIED",
+        "judgment": "content_mismatch",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 1
+      },
+      {
+        "id": "financebench_id_03531",
+        "issuer": "Nike",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 1
+      },
+      {
+        "id": "financebench_id_03620",
+        "issuer": "PepsiCo",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 2,
+        "gold_pages_total": 2,
+        "linked_fiscal_cells_count": 3
+      },
+      {
+        "id": "financebench_id_03849",
+        "issuer": "MGM Resorts",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 0,
+        "gold_pages_total": 2,
+        "linked_fiscal_cells_count": 6
+      },
+      {
+        "id": "financebench_id_03882",
+        "issuer": "Amcor",
+        "status": "VERIFIED",
+        "judgment": "content_mismatch",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 1
+      },
+      {
+        "id": "financebench_id_04080",
+        "issuer": "Nike",
+        "status": "VERIFIED",
+        "judgment": "unjudged",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 2,
+        "gold_pages_total": 2,
+        "linked_fiscal_cells_count": 3
+      },
+      {
+        "id": "financebench_id_04171",
+        "issuer": "MGM Resorts",
+        "status": "VERIFIED",
+        "judgment": "content_mismatch",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 1
+      },
+      {
+        "id": "financebench_id_04209",
+        "issuer": "Costco",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 1
+      },
+      {
+        "id": "financebench_id_04254",
+        "issuer": "American Water Works",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 2,
+        "gold_pages_total": 2,
+        "linked_fiscal_cells_count": 2
+      },
+      {
+        "id": "financebench_id_04302",
+        "issuer": "Nike",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 6
+      },
+      {
+        "id": "financebench_id_04458",
+        "issuer": "Netflix",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 2,
+        "gold_pages_total": 2,
+        "linked_fiscal_cells_count": 3
+      },
+      {
+        "id": "financebench_id_04481",
+        "issuer": "PepsiCo",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 2,
+        "gold_pages_total": 2,
+        "linked_fiscal_cells_count": 3
+      },
+      {
+        "id": "financebench_id_04672",
+        "issuer": "3M",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 1
+      },
+      {
+        "id": "financebench_id_04700",
+        "issuer": "Microsoft",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 1
+      },
+      {
+        "id": "financebench_id_04980",
+        "issuer": "PepsiCo",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 1
+      },
+      {
+        "id": "financebench_id_05718",
+        "issuer": "American Water Works",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct",
+        "gold_document_hit": true,
+        "gold_pages_in_first_five": 1,
+        "gold_pages_total": 1,
+        "linked_fiscal_cells_count": 1
+      }
+    ]
+  }
+}

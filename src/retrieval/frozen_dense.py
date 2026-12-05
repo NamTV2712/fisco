@@ -14,7 +14,7 @@ from src.decision.filing_disclosures import (
     is_segment_list_question, segment_kind_matches,
 )
 from src.decision.shareholder_votes import SHAREHOLDER_VOTE_METRIC, match_shareholder_proposal
-from src.decision.statement_columns import issuer_names_balance_sheet, item8_statement_date
+from src.decision.statement_columns import issuer_names_balance_sheet, issuer_names_statement, item8_statement_date
 from src.ingestion.period_identity import PeriodKind
 from src.retrieval.financial_statement_ranker import STATEMENT_CANDIDATE_POOL, FinancialStatementRanker
 from src.retrieval.pdf_page_cache import FrozenPdfPages
@@ -94,6 +94,14 @@ class FrozenDenseRetriever:
             return False
         text = self.get_source_page(document, page_number)
         return bool(text and issuer_names_balance_sheet(text, aliases))
+
+    def has_issuer_statement(self, document: str, page_number: int, aliases: tuple[str, ...]) -> bool:
+        """Corroborate indexed metadata with the printed registrant on a consolidated financial statement page."""
+        parent = self._statement_chunks.get((document, page_number))
+        if not parent or parent.get("doc_name") != document or parent.get("metadata_conflicts"):
+            return False
+        text = self.get_source_page(document, page_number)
+        return bool(text and issuer_names_statement(text, aliases))
 
     def get_item8_report_end(self, document: str, page_number: int, aliases: tuple[str, ...]):
         parent = self._statement_chunks.get((document, page_number))

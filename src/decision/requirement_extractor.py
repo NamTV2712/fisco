@@ -95,7 +95,7 @@ _METRIC_DEFINITIONS: tuple[MetricRequirement, ...] = (
     MetricRequirement(metric_id="gross_profit", display_name="gross profit", aliases=("gross profit",)),
     MetricRequirement(metric_id="cost_of_revenue", display_name="cost of revenue", aliases=(
         "cost of revenue", "cost of revenues", "cost of goods sold", "costs of goods sold", "cogs",
-        "cost of products sold",
+        "cost of products sold", "cost of sales",
     )),
     MetricRequirement(metric_id="income_tax_expense", display_name="income tax expense", aliases=(
         "income tax expense", "provision for income taxes",
