@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, DecimalException, ROUND_HALF_UP, localcontext
 from typing import Any, Literal, Mapping, Sequence
 
 from src.decision.capability_registry import (
     CAPABILITY_REGISTRY,
+    FINANCIAL_NOTE_OPERATIONS,
     CapabilityMatch,
     TraceStopCategory,
 )
@@ -26,6 +27,7 @@ from src.decision.statement_columns import (
     statement_child_rows,
 )
 from src.generation.answer_generator import AnswerGenerationResult
+from src.ingestion.financial_note_tables import FinancialNoteTable, NoteRow
 from src.ingestion.period_identity import PeriodKind
 from src.ledger.models import DerivedCalculation, EvidenceRecord, EvidenceSourceType, GeneratedClaim
 from src.research.filing_scope import FilingScope
@@ -71,6 +73,9 @@ class _CellRef:
     unit: str  # "USD" | "%"
     scale: str  # "millions" | "thousands" | "billions" | "units"
     table_title: str
+    column_header: str | None = None
+    stable_cell_id: str | None = None
+    pdf_sha256: str | None = None
 
 
 def _parse_cell_decimal(raw: str) -> Decimal | None:
@@ -814,6 +819,106 @@ def _execute_balance_sheet_ranking(
     return {"status": "ABSTAIN", "stop_category": TraceStopCategory.OPERAND_MISSING, "reason": "operand_missing:incomplete_comparison_set"}
 
 
+def _note_cell(
+    retriever: Any, scope: FilingScope, table: FinancialNoteTable, row: NoteRow, column: int,
+    period: str, label: str | None = None,
+) -> _CellRef | None:
+    cell = row.cells[column]
+    if cell.value is None:
+        return None
+    chunks = [ch for ch in retriever.get_page_chunks(table.document, row.page) if scope.contains(ch)]
+    if not chunks:
+        return None
+    anchored = _locate_physical_chunk(chunks, row.printed, cell.raw)
+    chunk = anchored or {**chunks[0], "chunk_id": None}
+    sha = getattr(retriever, "get_document_sha256", lambda _: None)(table.document)
+    source = table.cell_record(row, column, pdf_sha256=sha)
+    return _CellRef(table.document, row.page, chunk, row.index, column, period,
+                    label or row.label, row.printed, cell.raw, cell.value, table.currency, table.scale,
+                    table.title, source["column_header"], source["cell_id"], sha)
+
+
+def _note_composition(
+    match: CapabilityMatch, retriever: Any, scope: FilingScope, table: FinancialNoteTable,
+) -> tuple[list[_CellRef | None], _CellRef | None] | None:
+    period = match.periods[0]
+    if table.family == "short_term_investments":
+        current = max(col.end for col in table.columns if col.end is not None)
+        column = next(index for index, col in enumerate(table.columns) if col.end == current)
+        items = [_note_cell(retriever, scope, table, row, column, period) for row in table.rows[:-1]]
+        return items, _note_cell(retriever, scope, table, table.rows[-1], column, period)
+    if table.family == "restructuring_liability":
+        row = table.rows[0]
+        items = [_note_cell(retriever, scope, table, row, i, period, col.measure)
+                 for i, col in enumerate(table.columns[:-1])]
+        return items, _note_cell(retriever, scope, table, row, len(table.columns) - 1, period, "Total restructuring liability")
+    return None
+
+
+def _execute_financial_note(
+    match: CapabilityMatch, retriever: Any, scope: FilingScope, company_name: str,
+) -> dict[str, Any]:
+    period = match.periods[0]
+    suffix = rf"[_-]?Q{match.quarter}_(?:10-?Q)" if match.quarter else r"_(?:10-?K)"
+    pattern = re.compile(rf"(?:^|_)(?:FY)?{match.fiscal_year}{suffix}(?=[_ .-]|$)", re.I)
+    documents = tuple(doc for doc in scope.documents if pattern.search(doc))
+    if not documents:
+        return {"status": "ABSTAIN", "stop_category": TraceStopCategory.ELIGIBLE_FILING_MISSING,
+                "reason": "eligible_filing_missing:requested_note_period"}
+    query = f"{company_name} {(match.section or '').replace('_', ' ')} {period} total"
+    narrowed = replace(scope, documents=documents)
+    hits = _candidate_pages(retriever, narrowed, query)
+    candidates = list(dict.fromkeys(
+        [(doc, page) for doc, page, _ in hits]
+        + [(doc, page) for doc in documents for page in retriever.get_note_pages(doc)],
+    ))
+    tables = [table for doc, page in candidates[:32] for table in retriever.get_note_tables(doc, page)
+              if table.family == match.section]
+    if tables and match.section == "restructuring_liability":
+        # One rollforward prints both the opening and closing balance. The end is the latest
+        # instant in the requested filing, independent of the year printed for non-calendar issuers.
+        close = max(col.end for tab in tables for col in tab.columns if col.end is not None)
+        tables = [tab for tab in tables if tab.columns[0].end == close]
+    proposals = []
+    for table in tables:
+        composition = _note_composition(match, retriever, narrowed, table)
+        if composition is None:
+            continue
+        members, total = composition
+        cells = [cell for cell in members if cell is not None]
+        if total is None or total.amount <= 0 or len(cells) < 2 or len(cells) != len(members):
+            continue
+        if sum((cell.amount for cell in cells), Decimal(0)) != total.amount:
+            continue
+        ranked = sorted(cells, key=lambda item: item.amount, reverse=True)
+        requested_member = match.direction_query
+        if requested_member:
+            winner = next((cell for cell in cells if cell.row_label.casefold().startswith(requested_member)), None)
+        else:
+            winner = ranked[0] if ranked[0].amount != ranked[1].amount else None
+        if winner is None:
+            continue
+        pct = (winner.amount / total.amount) * Decimal(100)
+        proof = [winner, total, *(cell for cell in cells if cell is not winner)]
+        refs = " ".join(f"[Source {i}]" for i in range(1, len(proof) + 1))
+        displayed = pct.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        if table.family == "short_term_investments":
+            statement = f"{winner.row_label} was the largest short-term investment category, at {displayed}% of the disclosed total."
+        else:
+            statement = f"{winner.row_label} made up {displayed}% of the closing restructuring liability."
+            if not requested_member:
+                statement += " It was the largest component."
+        proposals.append({
+            "status": "VERIFIED", "operation": match.operation_id, "formula": match.formula_variant,
+            "result_value": pct, "result_unit": "%", "fiscal_period": period,
+            "cells": proof, "answer": f"{statement} {refs}", "fact_line_count": 0,
+        })
+    if len(proposals) == 1:
+        return proposals[0]
+    stop = TraceStopCategory.EVIDENCE_CONFLICTING if proposals else TraceStopCategory.OPERAND_MISSING
+    return {"status": "ABSTAIN", "stop_category": stop, "reason": f"{stop.value}:complete_note_table_required"}
+
+
 def run_capability_operation(
     match: CapabilityMatch,
     *,
@@ -839,6 +944,8 @@ def run_capability_operation(
         proposal = _execute_cash_flow_ranking(match, context.retriever, scope, aliases, company_name)
     elif match.operation_id == "balance_sheet_category_ranking":
         proposal = _execute_balance_sheet_ranking(match, context.retriever, scope, aliases, company_name)
+    elif match.operation_id in FINANCIAL_NOTE_OPERATIONS:
+        proposal = _execute_financial_note(match, context.retriever, scope, company_name)
     else:
         proposal = {
             "status": "ABSTAIN",
@@ -863,6 +970,7 @@ def run_capability_operation(
                 document_id=cell.document_id,
                 chunk_id=ch["chunk_id"],
                 page=cell.page + 1,
+                pdf_sha256=cell.pdf_sha256,
                 form_type=ch.get("doc_type"),
                 section=ch.get("section"),
                 filing_date=ch.get("filing_date"),
@@ -873,6 +981,8 @@ def run_capability_operation(
                 unit=cell.unit,
                 original_scale=cell.scale,
                 table_title=cell.table_title,
+                table_column_header=cell.column_header,
+                table_cell_id=cell.stable_cell_id,
                 row_label=cell.row_label,
                 raw_value=cell.raw_cell,
                 normalized_value=format(cell.amount, "f"),

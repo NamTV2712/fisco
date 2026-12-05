@@ -87,6 +87,12 @@ class FrozenDenseRetriever:
     def get_document_sha256(self, document: str) -> str | None:
         return self.pdf_pages.pdf_sha256.get(document) if self.pdf_pages is not None else None
 
+    def get_note_pages(self, document: str) -> tuple[int, ...]:
+        return self.pdf_pages.note_pages.get(document, ()) if self.pdf_pages is not None else ()
+
+    def get_note_tables(self, document: str, page_number: int):
+        return self.pdf_pages.note_tables(document, page_number) if self.pdf_pages is not None else ()
+
     def get_page_chunks(self, document: str, page_number: int):
         return sorted(self._page_chunks.get((document, page_number), ()), key=lambda chunk: chunk["chunk_id"])
 

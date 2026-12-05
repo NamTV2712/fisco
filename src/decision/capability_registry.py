@@ -33,7 +33,22 @@ class OperationCapability:
     description: str = ""
 
 
+FINANCIAL_NOTE_OPERATIONS = frozenset({"note_member_ranking", "note_member_share"})
+
+
 CAPABILITY_REGISTRY: dict[str, OperationCapability] = {
+    "note_member_ranking": OperationCapability(
+        operation_id="note_member_ranking", family="ranking",
+        formula_variant="rank members after reconciliation; largest member / reported total × 100",
+        required_metrics=(), required_statement_families=("financial_note",), requires_complete_set=True,
+        description="Rank the disclosed components of a financial note with a complete reported subtotal.",
+    ),
+    "note_member_share": OperationCapability(
+        operation_id="note_member_share", family="ratio",
+        formula_variant="member / reported total × 100",
+        required_metrics=(), required_statement_families=("financial_note",), requires_complete_set=True,
+        description="Compute a component's percentage of the reported total in the same note.",
+    ),
     "lookup": OperationCapability(
         operation_id="lookup",
         family="lookup",
@@ -400,6 +415,26 @@ def detect_capability_operation(question: str) -> CapabilityMatch | None:
 
     if _EXCLUSION_GUARD_RE.search(text):
         return None
+
+    if periods and len(periods) == 1 and not re.search(r"\b8-?K\b", text, re.I):
+        half = re.search(r"\bH([12])\s*(?:of\s+)?(?:FY\s*)?(?:19|20)\d{2}\b", text, re.I)
+        note_quarter = quarter or (int(half[1]) * 2 if half else None)
+        year = int(periods[0][2:])
+        note_period = f"Q{note_quarter} FY{year}" if note_quarter else periods[0]
+        if re.search(r"\bshort[- ]term investments\b", text, re.I) and re.search(
+            r"\b(?:largest|biggest|highest|most)\b", text, re.I,
+        ):
+            op = "note_member_ranking"
+            return CapabilityMatch(op, (note_period,), quarter=note_quarter, fiscal_year=year,
+                                   section="short_term_investments", formula_variant=CAPABILITY_REGISTRY[op].formula_variant)
+        if re.search(r"\brestructuring liabilit(?:y|ies)\b", text, re.I) and re.search(
+            r"\b(?:nature|purpose|composition|most|largest|employee|share|percentage|proportion)\b", text, re.I,
+        ):
+            op = "note_member_share"
+            member = re.search(r"\b(employee|fixed asset|other) (?:related )?(?:costs|liabilities)\b", text, re.I)
+            return CapabilityMatch(op, (note_period,), quarter=note_quarter, fiscal_year=year,
+                                   direction_query=member[1].casefold() if member else None,
+                                   section="restructuring_liability", formula_variant=CAPABILITY_REGISTRY[op].formula_variant)
 
     # 1. Balance-sheet debt movement (requires 2 fiscal years)
     if _DEBT_MOVEMENT_RE.search(text) and not _DEBT_SECURITIES_GUARD_RE.search(text) and len(periods) == 2 and quarter is None:

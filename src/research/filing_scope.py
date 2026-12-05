@@ -102,6 +102,14 @@ class ScopedFilingRetriever:
         return [c for c in get(document, page_number) if self.scope.contains(c)
                 and (c.get("document_id") or c.get("doc_name")) == document and c.get("page_number") == page_number]
 
+    def get_note_pages(self, document):
+        get = getattr(self.retriever, "get_note_pages", None)
+        return get(document) if document in self.scope.documents and callable(get) else ()
+
+    def get_note_tables(self, document, page_number):
+        get = getattr(self.retriever, "get_note_tables", None)
+        return get(document, page_number) if document in self.scope.documents and callable(get) else ()
+
     def retrieve(self, query, *, top_k, document_ids=None, **kwargs):
         docs = self.scope.documents if document_ids is None else tuple(d for d in document_ids if d in self.scope.documents)
         if not docs or not getattr(self.retriever, "supports_document_scope", False):

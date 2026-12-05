@@ -144,6 +144,8 @@ class EvidenceRecord(BaseModel):
     table_row: int | None = Field(default=None, ge=0)
     table_column: int | None = Field(default=None, ge=0)
     table_title: str | None = None
+    table_column_header: str | None = None
+    table_cell_id: str | None = None
     row_label: str | None = None
     row_group: str | None = None
     unit_source_page: int | None = Field(default=None, ge=0)
@@ -291,7 +293,7 @@ def _evidence_identity(record: EvidenceRecord | Mapping[str, Any]) -> dict[str, 
         provenance = record.get("xbrl_provenance")
     if provenance is not None:
         identity["xbrl_provenance"] = provenance
-    for field in (*_CELL_ID_FIELDS, "pdf_sha256", "page_text_span"):
+    for field in (*_CELL_ID_FIELDS, "pdf_sha256", "page_text_span", "table_column_header", "table_cell_id"):
         value = record.get(field) if isinstance(record, Mapping) else getattr(record, field)
         if value is not None:
             identity[field] = value

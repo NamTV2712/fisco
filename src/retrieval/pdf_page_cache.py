@@ -11,6 +11,7 @@ from pathlib import Path
 
 from src.decision.filing_tables import MonetaryDeclaration, monetary_declarations
 from src.decision.statement_columns import statement_period_kind
+from src.ingestion.financial_note_tables import FinancialNoteTable, note_table_page, read_note_tables
 from src.ingestion.period_identity import PeriodKind
 
 
@@ -26,6 +27,7 @@ class FrozenPdfPages:
         page_numbers: dict[str, list[int]] = defaultdict(list)
         statements: dict[str, list[tuple[int, PeriodKind]]] = defaultdict(list)
         declarations: dict[str, list[MonetaryDeclaration]] = defaultdict(list)
+        notes: dict[str, list[int]] = defaultdict(list)
         sha256 = hashlib.sha256()
         offset = 0
         with path.open("rb") as stream:
@@ -45,17 +47,21 @@ class FrozenPdfPages:
                 if (kind := statement_period_kind(row["text"])) is not None:
                     statements[key[0]].append((key[1], kind))
                 declarations[key[0]].extend(monetary_declarations(row["text"], key[1]))
+                if note_table_page(row["text"]):
+                    notes[key[0]].append(key[1])
                 offset += len(line)
         if f"sha256:{sha256.hexdigest()}" != expected_sha256:
             raise ValueError("PDF page cache differs from the pinned extraction")
         self.statements = {doc: tuple(sorted(pages)) for doc, pages in statements.items()}
         self._page_numbers = {doc: tuple(sorted(pages)) for doc, pages in page_numbers.items()}
+        self.note_pages = {doc: tuple(sorted(pages)) for doc, pages in notes.items()}
         self._monetary_declarations = {
             document: min(items, key=lambda item: item.page)
             for document, items in declarations.items()
             if len({(item.currency, item.scale) for item in items}) == 1
         }
         self._cached_read = lru_cache(maxsize=64)(self._read_page)
+        self._cached_notes = lru_cache(maxsize=128)(self._read_note_tables)
 
     @classmethod
     def from_run(cls, path: Path, run_directory: Path, *, documents: frozenset[str] | None = None) -> FrozenPdfPages:
@@ -73,6 +79,12 @@ class FrozenPdfPages:
     def page_numbers(self, document: str) -> tuple[int, ...]:
         """Return the zero-based physical pages available for one document."""
         return self._page_numbers.get(document, ())
+
+    def note_tables(self, document: str, page_number: int) -> tuple[FinancialNoteTable, ...]:
+        return self._cached_notes(document, page_number)
+
+    def _read_note_tables(self, document: str, page_number: int) -> tuple[FinancialNoteTable, ...]:
+        return read_note_tables(document, page_number, self.get(document, page_number) or "")
 
     def _read_page(self, key: tuple[str, int]) -> str:
         offset, length, expected = self._locations[key]

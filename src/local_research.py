@@ -62,6 +62,9 @@ def _source(record: EvidenceRecord, citation: int | None) -> dict[str, Any]:
     }
     if record.pdf_sha256 is not None:
         result["pdf_sha256"] = record.pdf_sha256
+    if record.table_cell_id is not None:
+        result["table_cell_id"] = record.table_cell_id
+        result["table_column_header"] = record.table_column_header
     if record.page_text_span is not None:
         result["page_text_span"] = record.page_text_span
     if isinstance(xbrl, InlineXbrlProvenance):

@@ -67,6 +67,7 @@ from src.research.planner import ResearchPlan, ResearchTask
 from src.research.filing_scope import FilingScope, ScopedFilingRetriever
 from src.retrieval.filing_sections import FilingSectionIndex
 from src.runtime.sec_capability_ops import run_capability_operation
+from src.decision.capability_registry import FINANCIAL_NOTE_OPERATIONS
 from src.runtime.sec_disclosure_reader import DISCLOSURE_OPERATION_IDS, run_disclosure_operation
 from src.runtime.sec_frozen_variance import detect_sec_margin_variance_question, try_answer_frozen_sec_margin_variance
 from src.verification.frozen_margin import verify_frozen_margin
@@ -290,7 +291,7 @@ class SpecialistResearchGraph:
         bounded = pinned_document is not None or published_by is not None
         capability_scope: FilingScope | None = None
         if (
-            route.selected_path == ExecutionPath.UNSUPPORTED
+            (route.selected_path == ExecutionPath.UNSUPPORTED or capability.operation_id in FINANCIAL_NOTE_OPERATIONS)
             and capability.supported
             and capability.match is not None
             and active_retriever is not None

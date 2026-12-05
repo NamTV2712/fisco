@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 import shutil
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -25,6 +25,7 @@ from src.evaluation.filing_dev import (
     source_fingerprint,
 )
 from src.ingestion.vn_pdf_store import sha256_hex_file
+from src.ingestion.financial_note_tables import read_note_tables
 from src.retrieval.canonical_json import canonical_sha256
 
 
@@ -197,21 +198,30 @@ def check_archived_judgments(root: Path) -> dict[str, Any]:
     return {"matched": len(archive) - len(disagreements), "total": len(archive), "disagreements": disagreements}
 
 
-def run_dev_replay(root: Path, mode: str, out: Path) -> Path:
+def _read_flat_note_chunks(retriever, document, page):
+    text = "\n".join(chunk["text"] for chunk in retriever.get_page_chunks(document, page))
+    return read_note_tables(document, page, text)
+
+
+def run_dev_replay(root: Path, mode: str, out: Path, *, note_input: str = "layout") -> Path:
     pack = verify_dev_pack(root)
     root = root.resolve()
     out.mkdir(parents=True, exist_ok=True)
     if mode == "cold" and (out / "query-vectors.sqlite").exists():
         raise ValueError("Cold replay needs a fresh output directory")
     # The archived runner and grader are hashed together. Only substitute their input ports.
-    with patch.multiple(
+    input_arm = (
+        patch.object(frozen.FrozenDenseRetriever, "get_note_tables", _read_flat_note_chunks)
+        if note_input == "chunks" else nullcontext()
+    )
+    with input_arm, patch.multiple(
         frozen, development_inputs=lambda: load_dev_questions(root),
         development_vectors=lambda companies: development_vectors(companies, run=root),
         P1_PAGE_CACHE=root / "pages.jsonl", P1_RUN=root,
     ):
         result = frozen.run_sec(mode, out, serving_only=True)
     result.update(mode=mode, market="sec", source_sha256=source_fingerprint(), grader_sha256=M6_GRADER,
-                  dev_pack_manifest_sha256=canonical_sha256(pack))
+                  dev_pack_manifest_sha256=canonical_sha256(pack), note_input=note_input)
     path = out / f"sec-serving-{mode}.json"
     _write(path, result)
     print(path, result["arms"]["B"]["summary"], flush=True)
@@ -227,6 +237,7 @@ def main() -> int:
     run = sub.add_parser("replay")
     run.add_argument("--mode", choices=("cold", "warm", "ties"), required=True)
     run.add_argument("--out", type=Path, required=True)
+    run.add_argument("--note-input", choices=("layout", "chunks"), default="layout")
     args = parser.parse_args()
     if args.action == "build":
         result = build_dev_pack(args.pack)
@@ -237,7 +248,7 @@ def main() -> int:
         print(json.dumps(result))
         return int(bool(result["disagreements"]))
     else:
-        run_dev_replay(args.pack, args.mode, args.out)
+        run_dev_replay(args.pack, args.mode, args.out, note_input=args.note_input)
     return 0
 
 
