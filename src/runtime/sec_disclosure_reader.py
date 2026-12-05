@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Sequence
+from typing import Any, Literal, Sequence
 
 from src.decision.capability_registry import CAPABILITY_REGISTRY, CapabilityMatch, TraceStopCategory
 from src.decision.models import CoverageStatus, DecisionAction, DecisionResult, EvidenceCoverage, EvidenceFinding
@@ -644,7 +644,7 @@ def run_disclosure_operation(
             if not refs:
                 continue
             linked_ids = tuple(citation_ids[n - 1] for n in refs if 1 <= n <= len(citation_ids))
-            ctype = "calculation" if calc_id is not None else "qualitative"
+            ctype: Literal["calculation", "qualitative"] = "calculation" if calc_id is not None else "qualitative"
             rec_claim = GeneratedClaim.create(
                 request_id=context.request_id,
                 claim_text=line,

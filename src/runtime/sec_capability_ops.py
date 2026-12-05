@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from decimal import Decimal, DecimalException, ROUND_HALF_UP, localcontext
-from typing import Any, Mapping, Sequence
+from typing import Any, Literal, Mapping, Sequence
 
 from src.decision.capability_registry import (
     CAPABILITY_REGISTRY,
@@ -906,7 +906,7 @@ def run_capability_operation(
                 continue
             linked_ids = tuple(citation_ids[n - 1] for n in refs if 1 <= n <= len(citation_ids))
             is_fact = line_idx < fact_line_count
-            ctype = "financial_fact" if is_fact else "calculation"
+            ctype: Literal["financial_fact", "calculation"] = "financial_fact" if is_fact else "calculation"
             rec_claim = GeneratedClaim.create(
                 request_id=context.request_id,
                 claim_text=line,

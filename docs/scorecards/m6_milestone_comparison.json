@@ -1,0 +1,342 @@
+{
+  "schema": "fisco-m6-milestone-comparison-v1",
+  "milestone": "M6",
+  "release_decision": {
+    "offline_default_retained": true,
+    "hosted_challenger_promoted": false,
+    "sec_frozen_grader_strict": "25/60",
+    "sec_verified_coverage": "41/60",
+    "sec_unjudged_verified": 11,
+    "sec_content_mismatch_verified": 5,
+    "sec_reached_30_of_60_on_frozen_grader": false,
+    "sealed_splits_untouched": {
+      "financebench_validation_45": true,
+      "financebench_held_out_45": true,
+      "financebench_pfgc": true,
+      "vn_sealed_test_issuers": [
+        "SAB",
+        "REE",
+        "FRT",
+        "CTG",
+        "VPB",
+        "VND"
+      ]
+    },
+    "rationale": "Offline FiSco improved SEC FinanceBench Dev from 19/60 strict (22/60 VERIFIED) to 25/60 strict (41/60 VERIFIED, +19 newly verified answers with 0 regressions across all 19 M0 passes). The frozen numeric grader leaves 11 newly verified qualitative/ratio/disclosure answers `unjudged` and flags 5 coarse-rounding/bullet-format cases (`content_mismatch`: 3 baseline rounding + MSFT debt `$2.5bn` vs `-$2,544M` + 3M Section 12(b) `-1.500%` bullet artifact). Under the roadmap gate, the strict frozen-grader score is 25/60 (< 30/60), so sealed splits remain strictly UNTOUCHED and unopened."
+  },
+  "milestones": [
+    {
+      "milestone": "M0 Baseline",
+      "sec_strict": "19/60",
+      "sec_verified": "22/60",
+      "sec_unjudged": 0,
+      "sec_mismatch": 3,
+      "sec_doc_hit": "31/31",
+      "sec_page_r5": "28/38",
+      "sec_warm_p50_ms": 13.15,
+      "vn_dev24": "16/16 + 8/8",
+      "vn_unpinned": "16/16"
+    },
+    {
+      "milestone": "M1 Statement Operands",
+      "sec_strict": "21/60",
+      "sec_verified": "26/60",
+      "sec_unjudged": 2,
+      "sec_mismatch": 3,
+      "sec_doc_hit": "31/31",
+      "sec_page_r5": "28/38",
+      "sec_warm_p50_ms": 12.68,
+      "vn_dev24": "retained (SEC-scoped)",
+      "vn_unpinned": "retained"
+    },
+    {
+      "milestone": "M2 Capability Routing",
+      "sec_strict": "24/60",
+      "sec_verified": "32/60",
+      "sec_unjudged": 4,
+      "sec_mismatch": 4,
+      "sec_doc_hit": "37/37",
+      "sec_page_r5": "32/44",
+      "sec_warm_p50_ms": 15.48,
+      "vn_dev24": "retained (SEC-scoped)",
+      "vn_unpinned": "retained"
+    },
+    {
+      "milestone": "M3 Retrieval Ablation",
+      "sec_strict": "24/60",
+      "sec_verified": "32/60",
+      "sec_unjudged": 4,
+      "sec_mismatch": 4,
+      "sec_doc_hit": "37/37",
+      "sec_page_r5": "32/44",
+      "sec_warm_p50_ms": 16.2,
+      "vn_dev24": "retained (default kept)",
+      "vn_unpinned": "retained"
+    },
+    {
+      "milestone": "M4 Filing Disclosures",
+      "sec_strict": "25/60",
+      "sec_verified": "41/60",
+      "sec_unjudged": 11,
+      "sec_mismatch": 5,
+      "sec_doc_hit": "47/47",
+      "sec_page_r5": "38/56",
+      "sec_warm_p50_ms": 16.7,
+      "vn_dev24": "16/16 + 8/8",
+      "vn_unpinned": "16/16"
+    },
+    {
+      "milestone": "M5 Bounded Hosted Exp.",
+      "sec_strict": "25/60 (closed)",
+      "sec_verified": "41/60 (offline kept)",
+      "sec_unjudged": 11,
+      "sec_mismatch": 5,
+      "sec_doc_hit": "47/47",
+      "sec_page_r5": "38/56",
+      "sec_warm_p50_ms": 1281.06,
+      "vn_dev24": "offline default retained",
+      "vn_unpinned": "16/16"
+    },
+    {
+      "milestone": "M6 Final Qualification",
+      "sec_strict": "25/60",
+      "sec_verified": "41/60",
+      "sec_unjudged": 11,
+      "sec_mismatch": 5,
+      "sec_doc_hit": "47/47",
+      "sec_page_r5": "38/56",
+      "sec_warm_p50_ms": 16.81,
+      "vn_dev24": "16/16 + 8/8",
+      "vn_unpinned": "16/16"
+    }
+  ],
+  "paired_changes_m0_to_m6": {
+    "strict_gains": [
+      {
+        "id": "financebench_id_00070",
+        "company": "Unknown",
+        "m0": "ABSTAIN",
+        "m6": "VERIFIED",
+        "question": "Does American Water Works have positive working capital based on FY2022 data? If working capital is not a useful or relevant metric for this company, then please state that and explain why."
+      },
+      {
+        "id": "financebench_id_00799",
+        "company": "Unknown",
+        "m0": "UNSUPPORTED",
+        "m6": "VERIFIED",
+        "question": "Has AMCOR's quick ratio improved or declined between FY2023 and FY2022? If the quick ratio is not something that a financial analyst would ask about a company like this, then state that and explain why."
+      },
+      {
+        "id": "financebench_id_01028",
+        "company": "Unknown",
+        "m0": "UNSUPPORTED",
+        "m6": "VERIFIED",
+        "question": "What are the geographies that American Express primarily operates in as of 2022?"
+      },
+      {
+        "id": "financebench_id_01351",
+        "company": "Unknown",
+        "m0": "UNSUPPORTED",
+        "m6": "VERIFIED",
+        "question": "How much has the effective tax rate of American Express changed between FY2021 and FY2022?"
+      },
+      {
+        "id": "financebench_id_01964",
+        "company": "Unknown",
+        "m0": "UNSUPPORTED",
+        "m6": "VERIFIED",
+        "question": "What was the largest liability in American Express's Balance Sheet in 2022?"
+      },
+      {
+        "id": "financebench_id_04302",
+        "company": "Unknown",
+        "m0": "ABSTAIN",
+        "m6": "VERIFIED",
+        "question": "We need to calculate a reasonable approximation (or exact number if possible) of a financial metric. Basing your judgment by information plainly provided in the statement of income, what is Nike's three year average of cost of goods sold as a % of revenue from FY2016 to FY2018? Answer in units of percents and round to one decimal place."
+      }
+    ],
+    "strict_losses": [],
+    "verified_gains": [
+      {
+        "id": "financebench_id_00070",
+        "company": "Unknown",
+        "m0_status": "ABSTAIN",
+        "m6_judgment": "grounded_correct",
+        "question": "Does American Water Works have positive working capital based on FY2022 data? If working capital is not a useful or relevant metric for this company, then please state that and explain why."
+      },
+      {
+        "id": "financebench_id_00302",
+        "company": "Unknown",
+        "m0_status": "ABSTAIN",
+        "m6_judgment": "unjudged",
+        "question": "Did Pfizer grow its PPNE between FY20 and FY21?"
+      },
+      {
+        "id": "financebench_id_00552",
+        "company": "Unknown",
+        "m0_status": "UNSUPPORTED",
+        "m6_judgment": "content_mismatch",
+        "question": "Has Microsoft increased its debt on balance sheet between FY2023 and the FY2022 period?"
+      },
+      {
+        "id": "financebench_id_00735",
+        "company": "Unknown",
+        "m0_status": "UNSUPPORTED",
+        "m6_judgment": "unjudged",
+        "question": "Has Pepsico reported any materially important ongoing legal battles from FY2022 and FY2021?"
+      },
+      {
+        "id": "financebench_id_00799",
+        "company": "Unknown",
+        "m0_status": "UNSUPPORTED",
+        "m6_judgment": "grounded_correct",
+        "question": "Has AMCOR's quick ratio improved or declined between FY2023 and FY2022? If the quick ratio is not something that a financial analyst would ask about a company like this, then state that and explain why."
+      },
+      {
+        "id": "financebench_id_00807",
+        "company": "Unknown",
+        "m0_status": "UNSUPPORTED",
+        "m6_judgment": "unjudged",
+        "question": "Does 3M have a reasonably healthy liquidity profile based on its quick ratio for Q2 of FY2023? If the quick ratio is not relevant to measure liquidity, please state that and explain why."
+      },
+      {
+        "id": "financebench_id_00941",
+        "company": "Unknown",
+        "m0_status": "UNSUPPORTED",
+        "m6_judgment": "content_mismatch",
+        "question": "Which debt securities are registered to trade on a national securities exchange under 3M's name as of Q2 of 2023?"
+      },
+      {
+        "id": "financebench_id_01009",
+        "company": "Unknown",
+        "m0_status": "UNSUPPORTED",
+        "m6_judgment": "unjudged",
+        "question": "What are the geographies that Pepsico primarily operates in as of FY2022?"
+      },
+      {
+        "id": "financebench_id_01028",
+        "company": "Unknown",
+        "m0_status": "UNSUPPORTED",
+        "m6_judgment": "grounded_correct",
+        "question": "What are the geographies that American Express primarily operates in as of 2022?"
+      },
+      {
+        "id": "financebench_id_01148",
+        "company": "Unknown",
+        "m0_status": "ABSTAIN",
+        "m6_judgment": "unjudged",
+        "question": "What industry does AMCOR primarily operate in?"
+      },
+      {
+        "id": "financebench_id_01163",
+        "company": "Unknown",
+        "m0_status": "UNSUPPORTED",
+        "m6_judgment": "unjudged",
+        "question": "Among operations, investing, and financing activities, which brought in the most (or lost the least) cash flow for Nike in FY2023?"
+      },
+      {
+        "id": "financebench_id_01254",
+        "company": "Unknown",
+        "m0_status": "ABSTAIN",
+        "m6_judgment": "unjudged",
+        "question": "Has MGM Resorts paid dividends to common shareholders in FY2022?"
+      },
+      {
+        "id": "financebench_id_01351",
+        "company": "Unknown",
+        "m0_status": "UNSUPPORTED",
+        "m6_judgment": "grounded_correct",
+        "question": "How much has the effective tax rate of American Express changed between FY2021 and FY2022?"
+      },
+      {
+        "id": "financebench_id_01474",
+        "company": "Unknown",
+        "m0_status": "UNSUPPORTED",
+        "m6_judgment": "unjudged",
+        "question": "As of FY2023Q1, why did Pepsico raise full year guidance for FY2023?"
+      },
+      {
+        "id": "financebench_id_01476",
+        "company": "Unknown",
+        "m0_status": "UNSUPPORTED",
+        "m6_judgment": "unjudged",
+        "question": "As of FY2023Q1, by how many percentage points did Pepsico raise full year guidance in respect of core constant currency EPS growth?"
+      },
+      {
+        "id": "financebench_id_01935",
+        "company": "Unknown",
+        "m0_status": "UNSUPPORTED",
+        "m6_judgment": "unjudged",
+        "question": "What was the key agenda of the AMCOR's 8k filing dated 1st July 2022?"
+      },
+      {
+        "id": "financebench_id_01964",
+        "company": "Unknown",
+        "m0_status": "UNSUPPORTED",
+        "m6_judgment": "grounded_correct",
+        "question": "What was the largest liability in American Express's Balance Sheet in 2022?"
+      },
+      {
+        "id": "financebench_id_04080",
+        "company": "Unknown",
+        "m0_status": "ABSTAIN",
+        "m6_judgment": "unjudged",
+        "question": "When primarily referencing the income statement and the statement of financial position, what is the FY2021 inventory turnover ratio for Nike? Inventory turnover ratio is defined as: (FY2021 COGS) / (average inventory between FY2020 and FY2021). Round your answer to two decimal places."
+      },
+      {
+        "id": "financebench_id_04302",
+        "company": "Unknown",
+        "m0_status": "ABSTAIN",
+        "m6_judgment": "grounded_correct",
+        "question": "We need to calculate a reasonable approximation (or exact number if possible) of a financial metric. Basing your judgment by information plainly provided in the statement of income, what is Nike's three year average of cost of goods sold as a % of revenue from FY2016 to FY2018? Answer in units of percents and round to one decimal place."
+      }
+    ],
+    "verified_losses": [],
+    "by_issuer": {
+      "Unknown": {
+        "total": 60,
+        "m0_strict": 19,
+        "m6_strict": 25,
+        "m0_verified": 22,
+        "m6_verified": 41
+      }
+    }
+  },
+  "vn_results": {
+    "dev24_supported": "16/16",
+    "dev24_refusals": "8/8",
+    "dev24_unpinned": "16/16",
+    "dev24_wrong_verified": 0,
+    "dev24_upper95_if_zero": 0.1707,
+    "validation_30_vi": "30/30",
+    "validation_30_en": "30/30",
+    "validation_30_transport_parity": "16/16",
+    "expanded_corpus_2x2": {
+      "arm0_legacy_original": "0/8",
+      "arm1_dynamic_original": "0/8",
+      "arm2_legacy_expanded": "0/8",
+      "arm3_dynamic_expanded": "3/8"
+    },
+    "expanded_pin_check_passed": true
+  },
+  "product_regressions": {
+    "sec_pilot_120": {
+      "passed": 120,
+      "total": 120
+    },
+    "vn_parity_50": {
+      "passed": 50,
+      "total": 50
+    },
+    "scan_ocr_diag_12": {
+      "passed": 12,
+      "total": 12
+    }
+  },
+  "failure_breakdown_for_next_cycle": {
+    "operation_unsupported_remaining": 13,
+    "verified_but_unjudged_by_frozen_numeric_grader": 11,
+    "abstain_missing_or_incomplete_evidence": 6,
+    "verified_coarse_rounding_or_gold_format_mismatch": 5
+  }
+}

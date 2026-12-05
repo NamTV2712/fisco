@@ -588,12 +588,12 @@ def resolve_capability(
 
     if requirements is not None and requirements.supported:
         op_id = requirements.operations[0].operation if requirements.operations else "lookup"
-        spec = CAPABILITY_REGISTRY.get(op_id)
+        req_spec = CAPABILITY_REGISTRY.get(op_id)
         return CapabilityDecision(
             supported=True,
             operation_id=op_id,
-            family=spec.family if spec else "lookup",
-            capability=spec,
+            family=req_spec.family if req_spec else "lookup",
+            capability=req_spec,
             match=None,
             stop_category=None,
             stop_reason=None,
