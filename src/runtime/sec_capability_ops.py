@@ -9,6 +9,7 @@ from typing import Any, Literal, Mapping, Sequence
 
 from src.decision.capability_registry import (
     CAPABILITY_REGISTRY,
+    DIMENSIONAL_NOTE_OPERATIONS,
     FINANCIAL_NOTE_OPERATIONS,
     CapabilityMatch,
     TraceStopCategory,
@@ -76,6 +77,17 @@ class _CellRef:
     column_header: str | None = None
     stable_cell_id: str | None = None
     pdf_sha256: str | None = None
+    page_text_span: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True)
+class _NotePassage:
+    document: str
+    page: int
+    text: str
+    span: tuple[int, int]
+    chunk: dict[str, Any]
+    pdf_sha256: str | None
 
 
 def _parse_cell_decimal(raw: str) -> Decimal | None:
@@ -827,15 +839,18 @@ def _note_cell(
     if cell.value is None:
         return None
     chunks = [ch for ch in retriever.get_page_chunks(table.document, row.page) if scope.contains(ch)]
-    if not chunks:
+    body = " ".join((retriever.get_source_page(table.document, row.page) or "").split())
+    printed = " ".join(row.printed.split())
+    index = body.find(printed) if printed else -1
+    if not chunks or index < 0:
         return None
-    anchored = _locate_physical_chunk(chunks, row.printed, cell.raw)
+    anchored = next((ch for ch in chunks if printed in " ".join(ch["text"].split())), None)
     chunk = anchored or {**chunks[0], "chunk_id": None}
     sha = getattr(retriever, "get_document_sha256", lambda _: None)(table.document)
     source = table.cell_record(row, column, pdf_sha256=sha)
     return _CellRef(table.document, row.page, chunk, row.index, column, period,
                     label or row.label, row.printed, cell.raw, cell.value, table.currency, table.scale,
-                    table.title, source["column_header"], source["cell_id"], sha)
+                    table.title, source["column_header"], source["cell_id"], sha, (index, index + len(printed)))
 
 
 def _note_composition(
@@ -944,6 +959,10 @@ def run_capability_operation(
         proposal = _execute_cash_flow_ranking(match, context.retriever, scope, aliases, company_name)
     elif match.operation_id == "balance_sheet_category_ranking":
         proposal = _execute_balance_sheet_ranking(match, context.retriever, scope, aliases, company_name)
+    elif match.operation_id in DIMENSIONAL_NOTE_OPERATIONS:
+        from src.runtime.sec_dimensional_notes import execute_dimensional_note
+
+        proposal = execute_dimensional_note(match, context.retriever, scope, company_name)
     elif match.operation_id in FINANCIAL_NOTE_OPERATIONS:
         proposal = _execute_financial_note(match, context.retriever, scope, company_name)
     else:
@@ -971,6 +990,7 @@ def run_capability_operation(
                 chunk_id=ch["chunk_id"],
                 page=cell.page + 1,
                 pdf_sha256=cell.pdf_sha256,
+                page_text_span=cell.page_text_span,
                 form_type=ch.get("doc_type"),
                 section=ch.get("section"),
                 filing_date=ch.get("filing_date"),
@@ -992,11 +1012,23 @@ def run_capability_operation(
             )
             citation_ids.append(context.ledger.add_evidence(rec).evidence_id)
 
+        input_ids = tuple(citation_ids)
+        for passage in proposal.get("passages", ()):
+            citation = EvidenceRecord.from_source(
+                request_id=context.request_id, source_type=EvidenceSourceType.TEXT_EVIDENCE,
+                document_id=passage.document, chunk_id=passage.chunk["chunk_id"],
+                page=passage.page + 1, page_text_span=passage.span, pdf_sha256=passage.pdf_sha256,
+                company=passage.chunk.get("company") or company_name, source_url=passage.chunk.get("source_url"),
+                raw_value=passage.text, metric=match.operation_id,
+                discovered_by=(f"capability_{match.operation_id}",),
+            )
+            citation_ids.append(context.ledger.add_evidence(citation).evidence_id)
+
         calc = DerivedCalculation.create(
             request_id=context.request_id,
             operation=proposal["operation"],
             formula=proposal["formula"],
-            input_evidence_ids=tuple(citation_ids),
+            input_evidence_ids=input_ids,
             normalized_inputs=tuple(format(c.amount, "f") for c in cells),
             result=proposal["result_value"],
             metric_id=proposal["operation"],

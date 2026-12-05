@@ -34,7 +34,10 @@ def linked_locations(case: dict[str, Any], pages: FrozenPdfPages) -> list[dict[s
         body = _fold(physical or "")
         start = body.find(raw_value) if raw_value else -1
         span = list(source.get("page_text_span") or ())
-        located = body[span[0]:span[1]] == raw_value if len(span) == 2 else start >= 0
+        located = start >= 0
+        if len(span) == 2:
+            captured = body[span[0]:span[1]]
+            located = raw_value in captured if source.get("table_cell_id") else captured == raw_value
         locations.append({
             "source_id": source["id"], "document": doc, "pdf_sha256": pages.pdf_sha256.get(doc), "page_1based": page,
             "cell": [source.get("table_row"), source.get("table_column")],

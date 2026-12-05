@@ -13,6 +13,7 @@ from src.decision.filing_tables import MonetaryDeclaration, monetary_declaration
 from src.decision.statement_columns import statement_period_kind
 from src.ingestion.financial_note_tables import FinancialNoteTable, note_table_page, read_note_tables
 from src.ingestion.period_identity import PeriodKind
+from src.ingestion.segment_note_tables import read_segment_note_tables, segment_note_page
 
 
 class FrozenPdfPages:
@@ -47,7 +48,7 @@ class FrozenPdfPages:
                 if (kind := statement_period_kind(row["text"])) is not None:
                     statements[key[0]].append((key[1], kind))
                 declarations[key[0]].extend(monetary_declarations(row["text"], key[1]))
-                if note_table_page(row["text"]):
+                if note_table_page(row["text"]) or segment_note_page(row["text"]):
                     notes[key[0]].append(key[1])
                 offset += len(line)
         if f"sha256:{sha256.hexdigest()}" != expected_sha256:
@@ -84,7 +85,8 @@ class FrozenPdfPages:
         return self._cached_notes(document, page_number)
 
     def _read_note_tables(self, document: str, page_number: int) -> tuple[FinancialNoteTable, ...]:
-        return read_note_tables(document, page_number, self.get(document, page_number) or "")
+        text = self.get(document, page_number) or ""
+        return read_note_tables(document, page_number, text) + read_segment_note_tables(document, page_number, text)
 
     def _read_page(self, key: tuple[str, int]) -> str:
         offset, length, expected = self._locations[key]

@@ -26,6 +26,7 @@ from src.evaluation.filing_dev import (
 )
 from src.ingestion.vn_pdf_store import sha256_hex_file
 from src.ingestion.financial_note_tables import read_note_tables
+from src.ingestion.segment_note_tables import read_segment_note_tables
 from src.retrieval.canonical_json import canonical_sha256
 
 
@@ -200,7 +201,7 @@ def check_archived_judgments(root: Path) -> dict[str, Any]:
 
 def _read_flat_note_chunks(retriever, document, page):
     text = "\n".join(chunk["text"] for chunk in retriever.get_page_chunks(document, page))
-    return read_note_tables(document, page, text)
+    return read_note_tables(document, page, text) + read_segment_note_tables(document, page, text)
 
 
 def run_dev_replay(root: Path, mode: str, out: Path, *, note_input: str = "layout") -> Path:

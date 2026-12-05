@@ -33,10 +33,23 @@ class OperationCapability:
     description: str = ""
 
 
-FINANCIAL_NOTE_OPERATIONS = frozenset({"note_member_ranking", "note_member_share"})
+DIMENSIONAL_NOTE_OPERATIONS = frozenset({"segment_sales_comparison", "segment_ebitdar_share", "adjusted_performance_measure"})
+FINANCIAL_NOTE_OPERATIONS = DIMENSIONAL_NOTE_OPERATIONS | {"note_member_ranking", "note_member_share"}
 
 
 CAPABILITY_REGISTRY: dict[str, OperationCapability] = {
+    "segment_sales_comparison": OperationCapability(
+        "segment_sales_comparison", "ranking", "rank the comparable year-over-year sales changes",
+        (), ("segment_note",), requires_complete_set=True,
+    ),
+    "segment_ebitdar_share": OperationCapability(
+        "segment_ebitdar_share", "ratio", "property EBITDAR / consolidated adjusted EBITDAR × 100",
+        (), ("segment_note",), requires_complete_set=True,
+    ),
+    "adjusted_performance_measure": OperationCapability(
+        "adjusted_performance_measure", "lookup", "issuer-reported adjusted measure with GAAP reconciliation",
+        (), ("non_gaap_reconciliation",), requires_complete_set=True,
+    ),
     "note_member_ranking": OperationCapability(
         operation_id="note_member_ranking", family="ranking",
         formula_variant="rank members after reconciliation; largest member / reported total × 100",
@@ -397,6 +410,34 @@ def detect_capability_operation(question: str) -> CapabilityMatch | None:
     q_match = _Q_FY_RE.search(text)
     quarter = int(q_match.group(1)) if q_match else None
     q_year = int(q_match.group(2)) if q_match else None
+
+    compact_quarter = re.search(r"\bQ([1-4])\s*(?:['’]\s*)?((?:19|20)\d{2})\b", text, re.I)
+    note_quarter = quarter or (int(compact_quarter[1]) if compact_quarter else None)
+    year = q_year or (int(compact_quarter[2]) if compact_quarter else None) or (int(periods[-1][2:]) if periods else None)
+    if year is not None and not _FORECAST_REQUEST_RE.search(text):
+        note_period = f"Q{note_quarter} FY{year}" if note_quarter else f"FY{year}"
+        op, section = None, None
+        if re.search(r"\b(?:highest|largest|biggest|most)\b.*\bEBITDAR\b", text, re.I) and re.search(
+            r"\b(?:region|segment|property|contribution)\b", text, re.I,
+        ):
+            op, section = "segment_ebitdar_share", "segment_ebitdar"
+        elif re.search(r"\badjusted\s+(?:non[- ]?gaap\s+)?(?:EBITDA|EBIT)\b", text, re.I) and not re.search(
+            r"\b(?:coverage|margin|ratio|excluding|segment|change|growth)\b", text, re.I,
+        ):
+            op, section = "adjusted_performance_measure", "adjusted_measures"
+        elif re.search(r"\b(?:segment|region|geographic)\b", text, re.I) and re.search(
+            r"\b(?:drag(?:ged)? down|worst|(?:largest|biggest|steepest) (?:drop|decline))\b", text, re.I,
+        ) and re.search(r"\b(?:sales|revenues?|top.?line|growth)\b", text, re.I):
+            op = "segment_sales_comparison"
+            if re.search(r"\b(?:organic|M&A|acquisitions and divestitures)\b", text, re.I):
+                section = "organic_sales"
+            else:
+                section = "geographic_revenue" if note_quarter else "segment_revenue"
+        if op is not None:
+            measure = "EBITDA" if re.search(r"\bEBITDA\b", text, re.I) else "EBIT"
+            return CapabilityMatch(op, (note_period,), quarter=note_quarter, fiscal_year=year,
+                                   section=section, direction_query=measure if section == "adjusted_measures" else None,
+                                   formula_variant=CAPABILITY_REGISTRY[op].formula_variant)
 
     # Management-disclosed guidance (may reference constant-currency or organic guidance metrics).
     if _GUIDANCE_DISCLOSED_RE.search(text) and not _FORECAST_REQUEST_RE.search(text):
