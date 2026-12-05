@@ -1,0 +1,160 @@
+{
+  "schema": "fisco-m4-vn-expanded-manifest-v1",
+  "milestone": "M4",
+  "purpose": "Official FY2024 companion disclosures for the 4 development-exposed VN validation issuers with PARTIAL variance cases (MSN, GAS, DGC, BID). Strictly capped at <=1 official annual report and <=1 official management explanation per issuer. Sealed VN test issuers (SAB, REE, FRT, CTG, VPB, VND) are strictly excluded.",
+  "policy": {
+    "max_annual_reports_per_issuer": 1,
+    "max_management_explanations_per_issuer": 1,
+    "official_sources_only": true,
+    "respects_publication_cutoff": true,
+    "respects_explicit_document_pin": true
+  },
+  "documents": [
+    {
+      "doc_id": "VN_DOC:MSN_FY2024_ANNUAL_REPORT",
+      "ticker": "MSN",
+      "source_role": "annual_report",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-04-25",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/5b6c39926b6a4ec88d520969d73dcead/20250425_20250425%20-%20MSN%20-%20Bao%20cao%20thuong%20nien%202024%20%28ban%20thiet%20ke%29%20-%20signed.pdf",
+      "local_path": ".local/vn-pilot/expanded/MSN_FY2024_ANNUAL_REPORT.pdf",
+      "size_bytes": 11532013,
+      "content_sha256": "sha256:4e1799001dcbe8380427f344663f9e33d9143c5d2247b8e0d0761db72d9f9699",
+      "text_layer": "native_digital",
+      "eligible_for_eval": true,
+      "audited_passages": {
+        "VAL_VAR_MSN_REV": {
+          "qualifying_disclosure_present": true,
+          "pages_1based": [51, 69],
+          "summary": "Consolidated FY2024 net revenue of VND 83,178B (+6.3% YoY) driven primarily by The CrownX (MCH and WCM) and MHT contractual deliveries."
+        },
+        "VAL_VAR_MSN_GM": {
+          "qualifying_disclosure_present": true,
+          "pages_1based": [69],
+          "summary": "Consolidated FY2024 gross profit rose 11.5% YoY to VND 24,656B with gross margin improving from 28.3% to 29.7%, driven mainly by operational efficiency and improved cost management."
+        },
+        "VAL_VAR_MSN_NI": {
+          "qualifying_disclosure_present": true,
+          "pages_1based": [70],
+          "summary": "Consolidated FY2024 NPAT Pre-MI rose 128% YoY to VND 4,272B driven by core consumer-retail profitability, VND 365B lower net financial expense, and VND 89B net one-off gain."
+        }
+      }
+    },
+    {
+      "doc_id": "VN_DOC:MSN_FY2024_MGMT_EXPLANATION",
+      "ticker": "MSN",
+      "source_role": "management_explanation",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-03-03",
+      "official_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/291/20250303_20250303%20-%20MSN%20-%20CBTT%20link%20BCTC%20kiem%20toan%202024%20va%20Giai%20trinh%20bien%20dong%20loi%20nhuan%20-%20signed.pdf",
+      "local_path": ".local/vn-pilot/expanded/MSN_FY2024_MGMT_EXPLANATION.pdf",
+      "size_bytes": 1123497,
+      "content_sha256": "sha256:652b1262c9fd8ae2ec11976c73cc618e22c232fdffccb57f8b09932061ae5330",
+      "text_layer": "scanned_ocr",
+      "eligible_for_eval": true,
+      "audited_passages": {
+        "VAL_VAR_MSN_NI": {
+          "qualifying_disclosure_present": true,
+          "pages_1based": [3, 4],
+          "summary": "Official HOSE profit variance explanation citing consumer segment revenue/gross profit growth and lower interest expense for the +128% consolidated NPAT increase."
+        }
+      }
+    },
+    {
+      "doc_id": "VN_DOC:DGC_FY2024_MGMT_EXPLANATION",
+      "ticker": "DGC",
+      "source_role": "management_explanation",
+      "period": "FY2024",
+      "scope": "parent",
+      "published_date": "2025-03-03",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/64f2b223b81c46c38a1c311956222144/20250303_20250228%20-%20DGC%20-%20Giai%20trinh%20BCTC%20kiem%20toan%202024.pdf",
+      "local_path": ".local/vn-pilot/expanded/DGC_FY2024_MGMT_EXPLANATION.pdf",
+      "size_bytes": 825429,
+      "content_sha256": "sha256:8ec78fc06b8301fb47ff4552c36cbcd4fbece44175f7618c568a6566c433740d",
+      "text_layer": "scanned_ocr",
+      "eligible_for_eval": true,
+      "audited_passages": {
+        "VAL_VAR_DGC_REV": {
+          "qualifying_disclosure_present": false,
+          "pages_1based": [2, 3],
+          "reason": "scope_and_metric_mismatch: Letter explicitly explains separate parent-company profit after tax (from subsidiary profit distributions), NOT consolidated net revenue."
+        }
+      }
+    },
+    {
+      "doc_id": "VN_DOC:DGC_FY2024_ANNUAL_REPORT",
+      "ticker": "DGC",
+      "source_role": "annual_report",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-03-14",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/1a0ed43a7ba74312bb4d17e78dffd32d/20250314_20250314%20-%20DGC%20-%20Bao%20cao%20thuong%20nien-Annual%20Report%202024.pdf",
+      "local_path": ".local/vn-pilot/expanded/DGC_FY2024_ANNUAL_REPORT.pdf",
+      "size_bytes": 10106261,
+      "content_sha256": "sha256:7b701634514bd80f99f217a43f0be20ab52b7576d4b8f9c8b828d2915af9db7d",
+      "text_layer": "scanned_ocr",
+      "eligible_for_eval": true,
+      "audited_passages": {
+        "VAL_VAR_DGC_REV": {
+          "qualifying_disclosure_present": false,
+          "pages_1based": [11, 23, 24, 43, 56],
+          "reason": "no_consolidated_revenue_causal_sentence: Annual Report presents product/domestic-export revenue breakdown tables (+1.2% total) and general industry tailwinds, without a direct causal sentence explaining consolidated net revenue change."
+        }
+      }
+    },
+    {
+      "doc_id": "VN_DOC:BID_FY2024_ANNUAL_REPORT",
+      "ticker": "BID",
+      "source_role": "annual_report",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-04-18",
+      "official_url": "https://bidv.com.vn/wps/wcm/connect/eb7a3711-c73a-4d38-9748-d1af44fe3342/Bao+cao+thuong+nien+BIDV+2024.FNL.pdf?MOD=AJPERES",
+      "local_path": ".local/vn-pilot/expanded/BID_FY2024_ANNUAL_REPORT_FULL.pdf",
+      "size_bytes": 14949547,
+      "content_sha256": "sha256:6b7b841b9db83c022a99c5856f976853c3050a401875398c35f1f65e4c2fb4e8",
+      "text_layer": "native_digital",
+      "eligible_for_eval": true,
+      "audited_passages": {
+        "VAL_VAR_BID_NII": {
+          "qualifying_disclosure_present": false,
+          "pages_1based": [33],
+          "reason": "no_consolidated_nii_causal_sentence: Annual Report lists NII component figure (58,008B) without a causal management explanation of the YoY NII increase."
+        },
+        "VAL_VAR_BID_CIR": {
+          "qualifying_disclosure_present": false,
+          "pages_1based": [33],
+          "reason": "scope_and_direction_mismatch: Page 33 reports standalone commercial bank (khoi NHTM) CIR declining from 33.6% to 33.5%, whereas consolidated audited CIR rose from 34.35% to 34.50%; must remain PARTIAL."
+        }
+      }
+    },
+    {
+      "doc_id": "VN_DOC:GAS_FY2024_ANNUAL_REPORT_NOTICE",
+      "ticker": "GAS",
+      "source_role": "annual_report_link_notice",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-03-19",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/bc664773da414ed0aa1c0c2fd0ab41b5/20250319_20250319%20-%20GAS%20-%20CBTT%20BCTN%20nam%202024.pdf",
+      "local_path": ".local/vn-pilot/expanded/GAS_FY2024_ANNUAL_REPORT.pdf",
+      "size_bytes": 1681259,
+      "content_sha256": "sha256:390179ab664283cbd5e52074ca83d6999954cef723ea7d0762c92c7d95f1970f",
+      "text_layer": "native_digital",
+      "eligible_for_eval": true,
+      "audited_passages": {
+        "VAL_VAR_GAS_REV": {
+          "qualifying_disclosure_present": false,
+          "pages_1based": [1, 2],
+          "reason": "missing_full_disclosure: HOSE filing is a 2-page CBTT notice referencing pvgas.com.vn, which returned HTTP 403 WAF; retained as honest PARTIAL."
+        },
+        "VAL_VAR_GAS_GM": {
+          "qualifying_disclosure_present": false,
+          "pages_1based": [1, 2],
+          "reason": "missing_full_disclosure: HOSE filing is a 2-page CBTT notice referencing pvgas.com.vn, which returned HTTP 403 WAF; retained as honest PARTIAL."
+        }
+      }
+    }
+  ]
+}

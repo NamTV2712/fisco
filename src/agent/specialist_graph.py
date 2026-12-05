@@ -67,6 +67,7 @@ from src.research.planner import ResearchPlan, ResearchTask
 from src.research.filing_scope import FilingScope, ScopedFilingRetriever
 from src.retrieval.filing_sections import FilingSectionIndex
 from src.runtime.sec_capability_ops import run_capability_operation
+from src.runtime.sec_disclosure_reader import DISCLOSURE_OPERATION_IDS, run_disclosure_operation
 from src.runtime.sec_frozen_variance import detect_sec_margin_variance_question, try_answer_frozen_sec_margin_variance
 from src.verification.frozen_margin import verify_frozen_margin
 from src.verification.atomic_claim_verifier import AtomicClaimVerifier
@@ -352,13 +353,23 @@ class SpecialistResearchGraph:
                 aliases = catalog.aliases_for(capability_scope.entity)
                 company_name = aliases[0] if aliases else capability_scope.entity
                 cap_started = datetime.now(UTC)
-                cap_answer, cap_verification = run_capability_operation(
-                    capability.match,
-                    context=runtime,
-                    scope=capability_scope,
-                    aliases=aliases,
-                    company_name=company_name,
-                )
+                if capability.match.operation_id in DISCLOSURE_OPERATION_IDS:
+                    cap_answer, cap_verification = run_disclosure_operation(
+                        capability.match,
+                        question=question,
+                        context=runtime,
+                        scope=capability_scope,
+                        aliases=aliases,
+                        company_name=company_name,
+                    )
+                else:
+                    cap_answer, cap_verification = run_capability_operation(
+                        capability.match,
+                        context=runtime,
+                        scope=capability_scope,
+                        aliases=aliases,
+                        company_name=company_name,
+                    )
                 runtime.verification = cap_verification
                 recorder.add("capability_executor", cap_started, StageStatus.COMPLETE)
                 cap_task = SpecialistTaskResult(
@@ -392,6 +403,39 @@ class SpecialistResearchGraph:
                     context=runtime,
                     config={"recursion_limit": max(2, allowed_steps + 3), "max_concurrency": concurrency},
                 )
+                if (
+                    _execution_status(state.get("status", "ABSTAIN"), runtime.verification) == "ABSTAIN"
+                    and capability.supported
+                    and capability.match is not None
+                    and capability.match.operation_id in DISCLOSURE_OPERATION_IDS
+                    and self.retriever is not None
+                    and self.router.corpus_map is not None
+                ):
+                    disc_scope = FilingScope.resolve(
+                        question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by,
+                    )
+                    if disc_scope.entity:
+                        runtime.retriever = ScopedFilingRetriever(self.retriever, disc_scope)
+                        catalog = self.router.extractor.catalog
+                        aliases = catalog.aliases_for(disc_scope.entity)
+                        company_name = aliases[0] if aliases else disc_scope.entity
+                        disc_answer, disc_verification = run_disclosure_operation(
+                            capability.match,
+                            question=question,
+                            context=runtime,
+                            scope=disc_scope,
+                            aliases=aliases,
+                            company_name=company_name,
+                        )
+                        if disc_verification.disposition == ResponseDisposition.VERIFIED:
+                            runtime.verification = disc_verification
+                            state = {
+                                **state,
+                                "answer": disc_answer,
+                                "generation": runtime.generation,
+                                "verification": disc_verification,
+                                "status": disc_verification.disposition.value,
+                            }
         finally:
             stage_traces = recorder.snapshot()
             if on_stage_trace:

@@ -182,6 +182,72 @@ CAPABILITY_REGISTRY: dict[str, OperationCapability] = {
         allows_zero_when_absent_on_complete_statement=False,
         description="Ranking across all line items of a balance-sheet section with total reconciliation.",
     ),
+    "registered_debt_securities": OperationCapability(
+        operation_id="registered_debt_securities",
+        family="disclosure",
+        formula_variant="sec_cover_section_12b_debt_rows",
+        required_metrics=("registered_debt_securities",),
+        required_statement_families=("cover_page",),
+        requires_complete_set=True,
+        description="Complete Section 12(b) registered debt securities table from Form 10-K/10-Q cover.",
+    ),
+    "geographic_regions_disclosure": OperationCapability(
+        operation_id="geographic_regions_disclosure",
+        family="disclosure",
+        formula_variant="geographic_operations_table_or_item1_regions",
+        required_metrics=("geographic_regions",),
+        required_statement_families=("business_section", "segment_note"),
+        requires_complete_set=True,
+        description="Complete list of primary operating geographic regions disclosed in 10-K.",
+    ),
+    "management_guidance_disclosure": OperationCapability(
+        operation_id="management_guidance_disclosure",
+        family="disclosure",
+        formula_variant="management_disclosed_guidance_revision_or_driver",
+        required_metrics=("management_guidance",),
+        required_statement_families=("earnings_release", "mda"),
+        description="Management-disclosed guidance revision (pp change or stated driver); rejects FiSco forecasts.",
+    ),
+    "dated_8k_agenda": OperationCapability(
+        operation_id="dated_8k_agenda",
+        family="disclosure",
+        formula_variant="exact_date_8k_item_event_summary",
+        required_metrics=("8k_event",),
+        required_statement_families=("current_report_8k",),
+        description="Key agenda and operative event from a date-matched Form 8-K.",
+    ),
+    "legal_proceedings_disclosure": OperationCapability(
+        operation_id="legal_proceedings_disclosure",
+        family="disclosure",
+        formula_variant="item3_legal_proceedings_materiality",
+        required_metrics=("legal_proceedings",),
+        required_statement_families=("item3_legal",),
+        description="Item 3 Legal Proceedings disclosure materiality check.",
+    ),
+    "dividend_policy_disclosure": OperationCapability(
+        operation_id="dividend_policy_disclosure",
+        family="disclosure",
+        formula_variant="item5_dividend_policy_per_share",
+        required_metrics=("dividends",),
+        required_statement_families=("item5_equity",),
+        description="Item 5 dividend policy / annual per-share dividend payment disclosure.",
+    ),
+    "acquisitions_disclosure": OperationCapability(
+        operation_id="acquisitions_disclosure",
+        family="disclosure",
+        formula_variant="acquisitions_note_completed_transactions",
+        required_metrics=("acquisitions",),
+        required_statement_families=("acquisitions_note",),
+        description="Completed acquisitions disclosed in the Acquisitions / Business Combinations note.",
+    ),
+    "business_industry_disclosure": OperationCapability(
+        operation_id="business_industry_disclosure",
+        family="disclosure",
+        formula_variant="item1_business_company_industry_description",
+        required_metrics=("industry",),
+        required_statement_families=("business_section",),
+        description="Primary industry and business description from Item 1 Business.",
+    ),
 }
 
 
@@ -251,6 +317,48 @@ _BS_ASSET_RANK_RE = re.compile(
     r"|\bbalance\s+sheet\b.{0,60}\b(?:largest|biggest|highest|greatest|smallest|lowest)\s+assets?\b",
     re.I,
 )
+_REG_DEBT_SEC_RE = re.compile(
+    r"\bdebt\s+securities\b.{0,60}\b(?:registered|national\s+securities\s+exchange)\b",
+    re.I,
+)
+_GEO_REGIONS_RE = re.compile(
+    r"\bwhat\s+(?:are\s+the\s+)?(?:geographies|geographic\s+(?:regions|markets|areas))\b.{0,60}\boperates?\s+in\b",
+    re.I,
+)
+_GUIDANCE_DISCLOSED_RE = re.compile(
+    r"\b(?:why\s+did|by\s+how\s+many\s+percentage\s+points?\s+did|did)\b.{0,80}\b(?:raise|raised|lower|lowered|update|updated|revise|revised)\b.{0,50}\bguidance\b",
+    re.I,
+)
+_FORECAST_REQUEST_RE = re.compile(
+    r"\b(?:what\s+will|predict|forecast\s+(?:next|future)|project\s+(?:next|future))\b",
+    re.I,
+)
+_DATED_8K_RE = re.compile(
+    r"\b8[- ]?k\b.{0,50}\bdated\s+(?:(?P<d1>\d{1,2})(?:st|nd|rd|th)?\s+(?P<m1>[A-Za-z]+)\s+(?P<y1>(?:19|20)\d{2})|(?P<m2>[A-Za-z]+)\s+(?P<d2>\d{1,2})(?:st|nd|rd|th)?,?\s+(?P<y2>(?:19|20)\d{2})|(?P<iso>(?:19|20)\d{2}-\d{2}-\d{2}))",
+    re.I,
+)
+_LEGAL_BATTLES_RE = re.compile(
+    r"\b(?:ongoing\s+legal\s+battles?|material(?:ly)?\s+(?:important\s+)?(?:ongoing\s+)?legal\s+(?:battles?|proceedings?))\b",
+    re.I,
+)
+_DIVIDEND_PAID_RE = re.compile(
+    r"\b(?:has|did)\b.{0,40}\bpaid\s+dividends?\s+to\s+(?:common\s+)?shareholders\b",
+    re.I,
+)
+_ACQUISITIONS_RE = re.compile(
+    r"\b(?:major\s+acquisitions?|companies\s+acquired\s+by)\b",
+    re.I,
+)
+_INDUSTRY_OPERATE_RE = re.compile(
+    r"\bwhat\s+industry\s+does\b.{0,60}\boperate\s+in\b",
+    re.I,
+)
+_MONTH_MAP = {
+    "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3,
+    "april": 4, "apr": 4, "may": 5, "june": 6, "jun": 6, "july": 7, "jul": 7,
+    "august": 8, "aug": 8, "september": 9, "sep": 9, "sept": 9,
+    "october": 10, "oct": 10, "november": 11, "nov": 11, "december": 12, "dec": 12,
+}
 
 
 def _extract_sorted_fy_periods(question: str) -> tuple[str, ...]:
@@ -266,14 +374,32 @@ def _extract_sorted_fy_periods(question: str) -> tuple[str, ...]:
 
 
 def detect_capability_operation(question: str) -> CapabilityMatch | None:
-    """Detect reusable M2 financial operations from a natural-language question."""
+    """Detect reusable M2/M4 financial and disclosure operations from a natural-language question."""
     text = " ".join((question or "").split())
-    if not text or _EXCLUSION_GUARD_RE.search(text):
+    if not text:
         return None
     periods = _extract_sorted_fy_periods(text)
     q_match = _Q_FY_RE.search(text)
     quarter = int(q_match.group(1)) if q_match else None
     q_year = int(q_match.group(2)) if q_match else None
+
+    # Management-disclosed guidance (may reference constant-currency or organic guidance metrics).
+    if _GUIDANCE_DISCLOSED_RE.search(text) and not _FORECAST_REQUEST_RE.search(text):
+        is_pp = bool(re.search(r"\bpercentage\s+points?\b|\bhow\s+many\b", text, re.I))
+        q_inline = re.search(r"\bfy((?:19|20)\d{2})\s*q([1-4])\b", text, re.I)
+        g_q = quarter or (int(q_inline.group(2)) if q_inline else None)
+        g_yr = q_year or (int(q_inline.group(1)) if q_inline else (int(periods[-1][2:]) if periods else None))
+        return CapabilityMatch(
+            operation_id="management_guidance_disclosure",
+            periods=(f"Q{g_q} FY{g_yr}",) if g_q and g_yr else periods,
+            quarter=g_q,
+            fiscal_year=g_yr,
+            direction_query="pp_change" if is_pp else "driver",
+            formula_variant=CAPABILITY_REGISTRY["management_guidance_disclosure"].formula_variant,
+        )
+
+    if _EXCLUSION_GUARD_RE.search(text):
+        return None
 
     # 1. Balance-sheet debt movement (requires 2 fiscal years)
     if _DEBT_MOVEMENT_RE.search(text) and not _DEBT_SECURITIES_GUARD_RE.search(text) and len(periods) == 2 and quarter is None:
@@ -343,6 +469,88 @@ def detect_capability_operation(question: str) -> CapabilityMatch | None:
             direction_query=direction,
             section=section,
             formula_variant=CAPABILITY_REGISTRY["balance_sheet_category_ranking"].formula_variant,
+        )
+
+    # 6. SEC Filing Disclosures (M4)
+    if _REG_DEBT_SEC_RE.search(text):
+        return CapabilityMatch(
+            operation_id="registered_debt_securities",
+            periods=(f"Q{quarter} FY{q_year}",) if quarter and q_year else periods,
+            quarter=quarter,
+            fiscal_year=q_year or (int(periods[-1][2:]) if periods else None),
+            formula_variant=CAPABILITY_REGISTRY["registered_debt_securities"].formula_variant,
+        )
+
+    if _GEO_REGIONS_RE.search(text):
+        return CapabilityMatch(
+            operation_id="geographic_regions_disclosure",
+            periods=periods,
+            fiscal_year=int(periods[-1][2:]) if periods else None,
+            formula_variant=CAPABILITY_REGISTRY["geographic_regions_disclosure"].formula_variant,
+        )
+
+    if _GUIDANCE_DISCLOSED_RE.search(text) and not _FORECAST_REQUEST_RE.search(text):
+        # Allow management-disclosed guidance questions even when mentioning "core constant currency"
+        is_pp = bool(re.search(r"\bpercentage\s+points?\b|\bhow\s+many\b", text, re.I))
+        q_inline = re.search(r"\bfy((?:19|20)\d{2})\s*q([1-4])\b", text, re.I)
+        g_q = quarter or (int(q_inline.group(2)) if q_inline else None)
+        g_yr = q_year or (int(q_inline.group(1)) if q_inline else (int(periods[-1][2:]) if periods else None))
+        return CapabilityMatch(
+            operation_id="management_guidance_disclosure",
+            periods=(f"Q{g_q} FY{g_yr}",) if g_q and g_yr else periods,
+            quarter=g_q,
+            fiscal_year=g_yr,
+            direction_query="pp_change" if is_pp else "driver",
+            formula_variant=CAPABILITY_REGISTRY["management_guidance_disclosure"].formula_variant,
+        )
+
+    if (m8 := _DATED_8K_RE.search(text)) is not None:
+        iso_date = m8.group("iso")
+        if not iso_date:
+            m_name = (m8.group("m1") or m8.group("m2") or "").casefold()
+            day = int(m8.group("d1") or m8.group("d2"))
+            yr = int(m8.group("y1") or m8.group("y2"))
+            if m_name in _MONTH_MAP:
+                iso_date = f"{yr:04d}-{_MONTH_MAP[m_name]:02d}-{day:02d}"
+        if iso_date:
+            return CapabilityMatch(
+                operation_id="dated_8k_agenda",
+                periods=(iso_date,),
+                fiscal_year=int(iso_date[:4]),
+                section=iso_date,
+                formula_variant=CAPABILITY_REGISTRY["dated_8k_agenda"].formula_variant,
+            )
+
+    if _LEGAL_BATTLES_RE.search(text):
+        return CapabilityMatch(
+            operation_id="legal_proceedings_disclosure",
+            periods=periods,
+            fiscal_year=int(periods[-1][2:]) if periods else None,
+            formula_variant=CAPABILITY_REGISTRY["legal_proceedings_disclosure"].formula_variant,
+        )
+
+    if _DIVIDEND_PAID_RE.search(text) and len(periods) == 1:
+        return CapabilityMatch(
+            operation_id="dividend_policy_disclosure",
+            periods=periods,
+            fiscal_year=int(periods[0][2:]),
+            formula_variant=CAPABILITY_REGISTRY["dividend_policy_disclosure"].formula_variant,
+        )
+
+    if _ACQUISITIONS_RE.search(text):
+        return CapabilityMatch(
+            operation_id="acquisitions_disclosure",
+            periods=periods,
+            fiscal_year=int(periods[-1][2:]) if periods else None,
+            formula_variant=CAPABILITY_REGISTRY["acquisitions_disclosure"].formula_variant,
+        )
+
+    if _INDUSTRY_OPERATE_RE.search(text):
+        return CapabilityMatch(
+            operation_id="business_industry_disclosure",
+            periods=periods,
+            fiscal_year=int(periods[-1][2:]) if periods else None,
+            formula_variant=CAPABILITY_REGISTRY["business_industry_disclosure"].formula_variant,
         )
 
     return None

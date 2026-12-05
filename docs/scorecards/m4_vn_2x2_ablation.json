@@ -1,0 +1,452 @@
+{
+  "schema": "fisco-m4-vn-2x2-ablation-v1",
+  "milestone": "M4",
+  "denominator": 8,
+  "issuers": [
+    "BID",
+    "DGC",
+    "GAS",
+    "MSN"
+  ],
+  "arms": {
+    "arm0_legacy_original": {
+      "legacy_fixed_topics": true,
+      "corpus": "original",
+      "denominator": 8,
+      "complete": 0,
+      "partial": 8,
+      "complete_issuers": [],
+      "cases": [
+        {
+          "id": "VAL_VAR_MSN_REV",
+          "issuer": "MSN",
+          "metric_id": "revenue",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_MSN_GM",
+          "issuer": "MSN",
+          "metric_id": "gross_margin",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_MSN_NI",
+          "issuer": "MSN",
+          "metric_id": "net_income",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_GAS_REV",
+          "issuer": "GAS",
+          "metric_id": "revenue",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_GAS_GM",
+          "issuer": "GAS",
+          "metric_id": "gross_margin",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_DGC_REV",
+          "issuer": "DGC",
+          "metric_id": "revenue",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_BID_NII",
+          "issuer": "BID",
+          "metric_id": "nii",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_BID_CIR",
+          "issuer": "BID",
+          "metric_id": "cir",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        }
+      ]
+    },
+    "arm1_dynamic_original": {
+      "legacy_fixed_topics": false,
+      "corpus": "original",
+      "denominator": 8,
+      "complete": 0,
+      "partial": 8,
+      "complete_issuers": [],
+      "cases": [
+        {
+          "id": "VAL_VAR_MSN_REV",
+          "issuer": "MSN",
+          "metric_id": "revenue",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_MSN_GM",
+          "issuer": "MSN",
+          "metric_id": "gross_margin",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_MSN_NI",
+          "issuer": "MSN",
+          "metric_id": "net_income",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_GAS_REV",
+          "issuer": "GAS",
+          "metric_id": "revenue",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_GAS_GM",
+          "issuer": "GAS",
+          "metric_id": "gross_margin",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_DGC_REV",
+          "issuer": "DGC",
+          "metric_id": "revenue",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_BID_NII",
+          "issuer": "BID",
+          "metric_id": "nii",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_BID_CIR",
+          "issuer": "BID",
+          "metric_id": "cir",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        }
+      ]
+    },
+    "arm2_legacy_expanded": {
+      "legacy_fixed_topics": true,
+      "corpus": "expanded",
+      "denominator": 8,
+      "complete": 0,
+      "partial": 8,
+      "complete_issuers": [],
+      "cases": [
+        {
+          "id": "VAL_VAR_MSN_REV",
+          "issuer": "MSN",
+          "metric_id": "revenue",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 1
+        },
+        {
+          "id": "VAL_VAR_MSN_GM",
+          "issuer": "MSN",
+          "metric_id": "gross_margin",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 1
+        },
+        {
+          "id": "VAL_VAR_MSN_NI",
+          "issuer": "MSN",
+          "metric_id": "net_income",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 1
+        },
+        {
+          "id": "VAL_VAR_GAS_REV",
+          "issuer": "GAS",
+          "metric_id": "revenue",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_GAS_GM",
+          "issuer": "GAS",
+          "metric_id": "gross_margin",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_DGC_REV",
+          "issuer": "DGC",
+          "metric_id": "revenue",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_BID_NII",
+          "issuer": "BID",
+          "metric_id": "nii",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_BID_CIR",
+          "issuer": "BID",
+          "metric_id": "cir",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        }
+      ]
+    },
+    "arm3_dynamic_expanded": {
+      "legacy_fixed_topics": false,
+      "corpus": "expanded",
+      "denominator": 8,
+      "complete": 3,
+      "partial": 5,
+      "complete_issuers": [
+        "MSN"
+      ],
+      "cases": [
+        {
+          "id": "VAL_VAR_MSN_REV",
+          "issuer": "MSN",
+          "metric_id": "revenue",
+          "status": "VERIFIED",
+          "explanation_status": "verified",
+          "complete": true,
+          "explanation_source_id": "VN_DOC:MSN_FY2024_ANNUAL_REPORT",
+          "explanation_page": 51,
+          "explanation_quote": "96 Masan Group Báo cáo Thường niên 2024 97 Tổng quan về kết quả hoạt động và triển vọng tăng trưởng Doanh thu thuần của Tập đoàn Masan trong năm 2024 đạt 83.178 tỷ đồng, tăng 6,3% so với cùng kỳ năm trước, so với 78.252 tỷ đồng trong năm 2023. Đóng góp vào con số tích cực của doanh thu là đà tăng trưởng bền vững của mảng kinh doanh tiêu dùng bán lẻ cốt lõi v",
+          "rejected_count": 5
+        },
+        {
+          "id": "VAL_VAR_MSN_GM",
+          "issuer": "MSN",
+          "metric_id": "gross_margin",
+          "status": "VERIFIED",
+          "explanation_status": "verified",
+          "complete": true,
+          "explanation_source_id": "VN_DOC:MSN_FY2024_ANNUAL_REPORT",
+          "explanation_page": 69,
+          "explanation_quote": "132 Masan Group Báo cáo Thường niên 2024 133 2024 2023 Đơn vị: Tỷ đồng Đã kiểm toán Đã kiểm toán Lợi nhuận gộp theo phân khúc Masan Consumer Corporation (“MCH”) 14.405 12.974 WinCommerce (“WCM”) 8.134 7.240 Masan MEATLife (“MML”) 1.962 1.053 Phúc Long Heritage (“PLH”) 1.061 993 Masan High-Tech Materials (“MHT”) 893 784 Tổng cộng 24.656 22.121 Lợi nhuận gộp n",
+          "rejected_count": 4
+        },
+        {
+          "id": "VAL_VAR_MSN_NI",
+          "issuer": "MSN",
+          "metric_id": "net_income",
+          "status": "VERIFIED",
+          "explanation_status": "verified",
+          "complete": true,
+          "explanation_source_id": "VN_DOC:MSN_FY2024_ANNUAL_REPORT",
+          "explanation_page": 50,
+          "explanation_quote": "Trong bối cảnh thị trường tiêu dùng dần cải thiện trong năm 2024, các mảng kinh doanh tiêu dùng bán lẻ cốt lõi của Tập đoàn Masan đều ghi nhận mức tăng trưởng đáng kể, với EBIT (Lợi nhuận hoạt động) tăng 1.878 tỷ đồng so với cùng kỳ năm trước. Lợi nhuận sau thuế sau phân bổ cổ đông thiểu số (NPAT post-MI) của công ty tăng mạnh lên 1.999 tỷ đồng trong năm tài",
+          "rejected_count": 5
+        },
+        {
+          "id": "VAL_VAR_GAS_REV",
+          "issuer": "GAS",
+          "metric_id": "revenue",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 2
+        },
+        {
+          "id": "VAL_VAR_GAS_GM",
+          "issuer": "GAS",
+          "metric_id": "gross_margin",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 2
+        },
+        {
+          "id": "VAL_VAR_DGC_REV",
+          "issuer": "DGC",
+          "metric_id": "revenue",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 0
+        },
+        {
+          "id": "VAL_VAR_BID_NII",
+          "issuer": "BID",
+          "metric_id": "nii",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 4
+        },
+        {
+          "id": "VAL_VAR_BID_CIR",
+          "issuer": "BID",
+          "metric_id": "cir",
+          "status": "PARTIAL",
+          "explanation_status": "withheld_unmatched",
+          "complete": false,
+          "explanation_source_id": null,
+          "explanation_page": null,
+          "explanation_quote": null,
+          "rejected_count": 4
+        }
+      ]
+    }
+  },
+  "explicit_document_pin_check": {
+    "case_id": "VAL_VAR_MSN_REV",
+    "pinned_source_id": "MSN_FY2024_HOSE_AUDITED",
+    "status": "PARTIAL",
+    "explanation_status": "withheld_unmatched",
+    "stayed_partial_as_required": true
+  },
+  "disclosure_availability_summary": {
+    "MSN": "qualifying_official_disclosures_present (3/3: AR 2024 p.51/69/70 + Mgmt Explanation p.3)",
+    "DGC": "no_qualifying_consolidated_revenue_explanation (Mgmt Explanation is parent-only separate PAT; AR has product table without causal sentence)",
+    "BID": "no_qualifying_consolidated_explanation (AR p.33 CIR is standalone commercial bank with opposite direction 33.6%->33.5%; NII lacks causal prose)",
+    "GAS": "official_ar_unavailable_waf_403 (HOSE filing is 2-page link notice to pvgas.com.vn which returns HTTP 403 WAF)"
+  }
+}

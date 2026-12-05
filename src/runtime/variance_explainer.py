@@ -23,7 +23,8 @@ import time
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any, Callable, Sequence
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
 
 from src.ingestion.vn_narrative_index import search_and_verify_vn_narrative
 from src.ingestion.vn_pdf_parser import normalize_ws, strip_vietnamese_diacritics
@@ -111,8 +112,9 @@ _CAUSAL_CUES: tuple[str, ...] = (
 )
 
 _COREF_START_CUES: tuple[str, ...] = (
-    "thanh cong nay", "su tang truong nay", "ket qua nay", "dieu nay", "muc tang nay",
-    "muc giam nay", "bien dong nay", "da tang nay", "xu huong nay",
+    "thanh cong nay", "su tang truong nay", "muc tang truong nay", "tang truong nay",
+    "ket qua nay", "ket qua kinh doanh tich cuc nay", "dieu nay", "muc tang nay",
+    "muc giam nay", "bien dong nay", "da tang nay", "xu huong nay", "dong gop vao",
     "this increase", "this growth", "this decline", "this decrease", "this improvement",
     "this expansion", "this compression", "the increase", "the decrease", "the decline",
     "the growth", "these gains", "it was driven", "this was driven",
@@ -185,6 +187,19 @@ def _is_segment_only_scope(folded_clause: str, *, heading_folded: str = "", metr
     if seg_label is None:
         return False, None
 
+    # Explicit consolidated/group subject overrides a supporting segment mention in the driver clause
+    # (e.g., "Doanh thu thuần của Tập đoàn Masan ... đóng góp ... bù đắp lại cho mảng gà trang trại")
+    has_group_subject = any(
+        cue in cleaned
+        for cue in ("tap doan", "toan tap doan", "hop nhat", "tong doanh thu", "consolidated", "company-wide", "group revenue")
+    )
+    if has_group_subject and not re.search(
+        r"^(?:doanh\s+thu(?:\s+va\s+\w+)?\s+(?:cua\s+)?(?:linh\s+vuc|mang|khoi|he\s+sinh\s+thai)|"
+        r"(?:linh\s+vuc|he\s+sinh\s+thai\s+san\s+pham|made\s+by\s+fpt)\b)",
+        cleaned.strip(),
+    ):
+        return False, seg_label
+
     # Explicit segment-subject patterns directly qualifying revenue/profit -> ALWAYS segment-only!
     if re.search(
         r"(?:doanh\s+thu(?:\s+va\s+\w+)?\s+(?:cua\s+)?(?:linh\s+vuc|mang|khoi|he\s+sinh\s+thai)|"
@@ -193,12 +208,6 @@ def _is_segment_only_scope(folded_clause: str, *, heading_folded: str = "", metr
     ):
         return True, seg_label
 
-    # Explicit consolidated/group subject overrides a supporting segment mention
-    # (e.g., "Tập đoàn duy trì đà tăng trưởng doanh thu 19,4% ... được thúc đẩy bởi cả ba khối")
-    has_group_subject = any(
-        cue in cleaned
-        for cue in ("tap doan", "toan tap doan", "hop nhat", "tong doanh thu", "consolidated", "company-wide", "group revenue")
-    )
     if has_group_subject:
         return False, seg_label
     if seg_label == "Segment" and any(cue in cleaned for cue in ("gross margin", "operating margin", "net revenue", "total revenue")):
@@ -1014,6 +1023,8 @@ def execute_variance_analysis(
     clock: Callable[[], date] | None = None,
     prior_operand_override: _ResolvedOperand | None = None,
     current_operand_override: _ResolvedOperand | None = None,
+    companion_disclosures: Sequence[Mapping[str, Any]] | None = None,
+    use_legacy_fixed_topics: bool = False,
 ) -> dict[str, Any]:
     """Single shared execution path for Chat (VI/EN), HTTP API, and MCP two-period variance analysis."""
     started = time.perf_counter()
@@ -1264,8 +1275,52 @@ def execute_variance_analysis(
             sid = request.selected_source_id or (str(curr_op.sources[0].get("source_id") or "").strip() if curr_op.sources else "")
             ver = vn_provider.cache.get_version_by_source_id(sid) if sid else None
             pdf_path = vn_provider.cache.cached_pdf_path(ver) if ver is not None else None
+            candidate_docs: list[dict[str, Any]] = []
             if ver is not None and pdf_path is not None and pdf_path.is_file():
+                candidate_docs.append(
+                    {
+                        "pdf_path": pdf_path,
+                        "source_id": ver.source_id,
+                        "content_sha256": ver.content_sha256,
+                        "source_role": "audited_financial_statements",
+                        "published_date": getattr(ver, "published_date", None),
+                        "official_url": getattr(ver, "official_url", None),
+                    }
+                )
+            # Only search eligible companion disclosures when user did not pin a single document!
+            if request.selected_source_id is None and companion_disclosures:
+                for cd in companion_disclosures:
+                    if str(cd.get("ticker") or "").strip().upper() != tk:
+                        continue
+                    cd_period = normalize_period_label(cd.get("period")) or str(cd.get("period") or "")
+                    if cd_period and cd_period != curr_op.period:
+                        continue
+                    cd_scope = str(cd.get("scope") or "consolidated").strip().casefold()
+                    if cd_scope != curr_op.scope:
+                        continue
+                    cd_pub = str(cd.get("published_date") or "").strip()
+                    if cd_pub and cutoff and cd_pub > cutoff:
+                        continue
+                    cd_path = Path(str(cd.get("local_path") or ""))
+                    if not cd_path.is_file():
+                        continue
+                    raw_sha = str(cd.get("content_sha256") or "").removeprefix("sha256:")
+                    if not raw_sha:
+                        continue
+                    candidate_docs.append(
+                        {
+                            "pdf_path": cd_path,
+                            "source_id": str(cd.get("doc_id") or cd.get("source_id") or cd_path.stem),
+                            "content_sha256": raw_sha,
+                            "source_role": str(cd.get("source_role") or "companion_disclosure"),
+                            "published_date": cd_pub or None,
+                            "official_url": cd.get("official_url"),
+                        }
+                    )
+
+            if candidate_docs:
                 from src.ingestion.vn_narrative_index import ensure_vn_fts_index
+                from src.retrieval.vn_causal_passage import find_causal_passage
 
                 dir_word = (
                     "tăng trưởng động lực thúc đẩy đóng góp khối"
@@ -1274,98 +1329,157 @@ def execute_variance_analysis(
                 )
                 scope_word = "tập đoàn hợp nhất" if curr_op.scope == "consolidated" else "công ty mẹ"
                 expl_query = f"{metric_label} {scope_word} {curr_op.period} {dir_word} {tk}"
-                hits = search_and_verify_vn_narrative(
-                    pdf_path,
-                    cache=vn_provider.cache,
-                    content_sha256=ver.content_sha256,
-                    question=expl_query,
-                    top_k=6,
-                    mode="hybrid",
-                    use_reranker=request.use_reranker,
-                )
-                _, all_chunks = ensure_vn_fts_index(pdf_path, cache=vn_provider.cache, content_sha256=ver.content_sha256)
-                chunk_map = {c.chunk_id: c.text_orig for c in all_chunks}
+                causal_q = f"Vì sao {metric_label} {scope_word} năm {_extract_year_token(curr_op.period) or ''} của {tk} {'tăng' if change['direction'] == 'increase' else 'giảm'}?"
 
-                for h in hits:
-                    # Use full verbatim chunk text so coreference across consecutive sentences is preserved!
-                    full_text = chunk_map.get(h.chunk_id, h.quoted_span)
-                    ok_exp, checks, reason = verify_management_explanation_passage(
-                        full_text,
-                        metric_id=mid,
-                        direction=change["direction"],
-                        current_period=curr_op.period,
-                        target_scope=curr_op.scope,
-                    )
-                    # Pick tightest verbatim quote that passes (prefer h.quoted_span if it passes on its own, else full_text slice)
-                    quote_to_cite = h.quoted_span
-                    if ok_exp:
-                        span_ok, _, _ = verify_management_explanation_passage(
-                            h.quoted_span,
+                for doc_info in candidate_docs:
+                    if verified_explanations:
+                        break
+                    d_pdf = doc_info["pdf_path"]
+                    d_sha = doc_info["content_sha256"]
+                    d_sid = doc_info["source_id"]
+                    if use_legacy_fixed_topics:
+                        hits = find_causal_passage(
+                            d_pdf,
+                            cache=vn_provider.cache,
+                            content_sha256=d_sha,
+                            question=causal_q,
+                            legacy_fixed_topics=True,
+                        )
+                    else:
+                        hits = search_and_verify_vn_narrative(
+                            d_pdf,
+                            cache=vn_provider.cache,
+                            content_sha256=d_sha,
+                            question=expl_query,
+                            top_k=10 if doc_info["source_role"] != "audited_financial_statements" else 6,
+                            mode="hybrid",
+                            use_reranker=request.use_reranker,
+                        )
+                        if doc_info["source_role"] != "audited_financial_statements":
+                            dyn_hits = find_causal_passage(
+                                d_pdf,
+                                cache=vn_provider.cache,
+                                content_sha256=d_sha,
+                                question=causal_q,
+                                legacy_fixed_topics=False,
+                            )
+                            seen_cids = {h.chunk_id for h in hits}
+                            hits = [*[h for h in hits], *[h for h in dyn_hits if h.chunk_id not in seen_cids]]
+
+                    _, all_chunks = ensure_vn_fts_index(d_pdf, cache=vn_provider.cache, content_sha256=d_sha)
+                    chunk_map = {c.chunk_id: c.text_orig for c in all_chunks}
+
+                    # For consolidated companion disclosures, rank chunks carrying explicit group/consolidated cues first
+                    # so subsidiary-only paragraphs never preempt consolidated group explanations.
+                    if doc_info["source_role"] != "audited_financial_statements" and curr_op.scope == "consolidated":
+                        def _group_priority(h_item: Any) -> int:
+                            body = _fold(chunk_map.get(h_item.chunk_id, h_item.quoted_span))
+                            # Strip running header chrome like "Masan Group Bao cao Thuong nien 2024" before checking group cue
+                            body_no_hdr = re.sub(r"^\d+\s+[^.\n]{0,60}bao\s+cao\s+thuong\s+nien\s+20\d{2}\s+\d*\s*", "", body)
+                            has_grp = any(c in body_no_hdr for c in ("tap doan", "toan tap doan", "hop nhat", "tong doanh thu", "consolidated"))
+                            return 0 if has_grp else 1
+                        hits = sorted(hits, key=_group_priority)
+
+                    for h in hits:
+                        full_text = chunk_map.get(h.chunk_id, h.quoted_span)
+                        # In companion Annual Reports, require consolidated/group anchor in the body (outside page header)
+                        # when explaining a consolidated metric so subsidiary-only sections are not misattributed to the Group.
+                        if doc_info["source_role"] != "audited_financial_statements" and curr_op.scope == "consolidated":
+                            body_f = re.sub(
+                                r"^\d+\s+[^.\n]{0,60}bao\s+cao\s+thuong\s+nien\s+20\d{2}\s+\d*\s*",
+                                "",
+                                _fold(full_text),
+                            )
+                            if not any(c in body_f for c in ("tap doan", "toan tap doan", "hop nhat", "tong doanh thu", "consolidated")):
+                                rejected_candidates.append(
+                                    {"source_id": d_sid, "page": h.page_1based, "reason": "companion_missing_consolidated_group_anchor", "preview": h.quoted_span[:120]}
+                                )
+                                continue
+                        ok_exp, checks, reason = verify_management_explanation_passage(
+                            full_text,
                             metric_id=mid,
                             direction=change["direction"],
                             current_period=curr_op.period,
                             target_scope=curr_op.scope,
                         )
-                        if not span_ok:
-                            quote_to_cite = full_text[:520].strip() + ("..." if len(full_text) > 520 else "")
-                        cit_num = len(sources) + 1
-                        sources.append(
-                            {
-                                "id": f"vn_src_{cit_num}",
-                                "citation": cit_num,
-                                "role": "management_explanation",
-                                "market": "VN_HOSE",
-                                "source_id": ver.source_id,
-                                "content_sha256": f"sha256:{ver.content_sha256}",
-                                "page": h.page_1based,
-                                "period": curr_op.period,
-                                "scope": curr_op.scope,
-                                "quoted_span": quote_to_cite,
-                                "retrieval_mode": h.retrieval_mode,
-                            }
-                        )
-                        verified_explanations.append(
-                            {
-                                "citation": cit_num,
-                                "page": h.page_1based,
-                                "scope": curr_op.scope,
-                                "quoted_span": quote_to_cite,
-                                "checks": checks,
-                            }
-                        )
-                    elif reason.startswith("segment_only:"):
-                        seg_label = reason.split(":", 1)[1] or "Segment"
-                        cit_num = len(sources) + 1
-                        seg_quote = h.quoted_span if len(h.quoted_span) >= 80 else full_text[:360].strip()
-                        sources.append(
-                            {
-                                "id": f"vn_src_{cit_num}",
-                                "citation": cit_num,
-                                "role": "segment_context",
-                                "segment_label": seg_label,
-                                "market": "VN_HOSE",
-                                "source_id": ver.source_id,
-                                "content_sha256": f"sha256:{ver.content_sha256}",
-                                "page": h.page_1based,
-                                "period": curr_op.period,
-                                "scope": f"segment:{seg_label}",
-                                "quoted_span": seg_quote,
-                                "retrieval_mode": h.retrieval_mode,
-                            }
-                        )
-                        segment_contexts.append(
-                            {
-                                "citation": cit_num,
-                                "page": h.page_1based,
-                                "segment_label": seg_label,
-                                "quoted_span": seg_quote,
-                                "checks": checks,
-                            }
-                        )
-                    else:
-                        rejected_candidates.append(
-                            {"page": h.page_1based, "reason": reason, "checks": checks, "preview": h.quoted_span[:120]}
-                        )
+                        quote_to_cite = h.quoted_span
+                        if ok_exp:
+                            span_ok, _, _ = verify_management_explanation_passage(
+                                h.quoted_span,
+                                metric_id=mid,
+                                direction=change["direction"],
+                                current_period=curr_op.period,
+                                target_scope=curr_op.scope,
+                            )
+                            if not span_ok:
+                                quote_to_cite = full_text[:520].strip() + ("..." if len(full_text) > 520 else "")
+                            cit_num = len(sources) + 1
+                            sources.append(
+                                {
+                                    "id": f"vn_src_{cit_num}",
+                                    "citation": cit_num,
+                                    "role": "management_explanation",
+                                    "source_role": doc_info["source_role"],
+                                    "market": "VN_HOSE",
+                                    "source_id": d_sid,
+                                    "official_url": doc_info.get("official_url"),
+                                    "published_date": doc_info.get("published_date"),
+                                    "content_sha256": f"sha256:{d_sha}",
+                                    "page": h.page_1based,
+                                    "period": curr_op.period,
+                                    "scope": curr_op.scope,
+                                    "quoted_span": quote_to_cite,
+                                    "retrieval_mode": h.retrieval_mode,
+                                }
+                            )
+                            verified_explanations.append(
+                                {
+                                    "citation": cit_num,
+                                    "source_id": d_sid,
+                                    "source_role": doc_info["source_role"],
+                                    "page": h.page_1based,
+                                    "scope": curr_op.scope,
+                                    "quoted_span": quote_to_cite,
+                                    "checks": checks,
+                                }
+                            )
+                        elif reason.startswith("segment_only:"):
+                            seg_label = reason.split(":", 1)[1] or "Segment"
+                            cit_num = len(sources) + 1
+                            seg_quote = h.quoted_span if len(h.quoted_span) >= 80 else full_text[:360].strip()
+                            sources.append(
+                                {
+                                    "id": f"vn_src_{cit_num}",
+                                    "citation": cit_num,
+                                    "role": "segment_context",
+                                    "source_role": doc_info["source_role"],
+                                    "segment_label": seg_label,
+                                    "market": "VN_HOSE",
+                                    "source_id": d_sid,
+                                    "official_url": doc_info.get("official_url"),
+                                    "published_date": doc_info.get("published_date"),
+                                    "content_sha256": f"sha256:{d_sha}",
+                                    "page": h.page_1based,
+                                    "period": curr_op.period,
+                                    "scope": f"segment:{seg_label}",
+                                    "quoted_span": seg_quote,
+                                    "retrieval_mode": h.retrieval_mode,
+                                }
+                            )
+                            segment_contexts.append(
+                                {
+                                    "citation": cit_num,
+                                    "source_id": d_sid,
+                                    "page": h.page_1based,
+                                    "segment_label": seg_label,
+                                    "quoted_span": seg_quote,
+                                    "checks": checks,
+                                }
+                            )
+                        else:
+                            rejected_candidates.append(
+                                {"source_id": d_sid, "page": h.page_1based, "reason": reason, "checks": checks, "preview": h.quoted_span[:120]}
+                            )
         elif mkt_norm == "US_SEC" and sec_service is not None:
             candidate_passages: list[tuple[str, dict[str, Any]]] = []
             if mid in {"gross_margin", "operating_margin"} and hasattr(sec_service, "explain_margin_change"):
@@ -1564,6 +1678,8 @@ def explain_metric_change(
     language: str = "vi",
     use_reranker: bool = False,
     clock: Callable[[], date] | None = None,
+    companion_disclosures: Sequence[Mapping[str, Any]] | None = None,
+    use_legacy_fixed_topics: bool = False,
 ) -> dict[str, Any]:
     """Backward-compatible entry point delegating to the unified `execute_variance_analysis` engine."""
     req = VarianceRequest(
@@ -1580,4 +1696,11 @@ def explain_metric_change(
         language=language,
         use_reranker=use_reranker,
     )
-    return execute_variance_analysis(req, vn_provider=vn_provider, sec_service=sec_service, clock=clock)
+    return execute_variance_analysis(
+        req,
+        vn_provider=vn_provider,
+        sec_service=sec_service,
+        clock=clock,
+        companion_disclosures=companion_disclosures,
+        use_legacy_fixed_topics=use_legacy_fixed_topics,
+    )
