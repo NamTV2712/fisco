@@ -1,0 +1,490 @@
+{
+  "schema": "fisco-m3-retrieval-ablation-v1",
+  "milestone": "M3",
+  "source_sha256": "a8faa042e574bac336e5780a0ff739f73e6f91e7b0056acce0149c6b01a1f094",
+  "grader_sha256": "dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52",
+  "dev_questions_sha256": "6301a053ededa2ce62574cb04ed0c208f51576c9e3191fb15a056c7d17795ca3",
+  "embedding_revision": "e9b6763023c676ca8431644204f50c2b100d9aab",
+  "sidecar_setup_ms": 168.63,
+  "serving_default_decision": "statement (retained; no challenger cleared +2 across >=2 issuers gate)",
+  "arms": {
+    "arm0_statement_default": {
+      "policy": "statement",
+      "use_filing_sections": false,
+      "grounded_correct": 24,
+      "verified": 32,
+      "wrong_verified": 4,
+      "judgments": {
+        "grounded_correct": 24,
+        "withheld": 28,
+        "unjudged": 4,
+        "content_mismatch": 4
+      },
+      "warm_p50_ms": 16.2,
+      "warm_p95_ms": 117.24,
+      "retrieval": {
+        "queries_invoking_retrieval": 37,
+        "gold_document_hit": 37,
+        "gold_pages_in_first_five": 32,
+        "gold_pages_total": 44,
+        "linked_fiscal_cell_questions": 27
+      }
+    },
+    "arm1_structural_chunks": {
+      "policy": "statement",
+      "use_filing_sections": true,
+      "grounded_correct": 24,
+      "verified": 32,
+      "wrong_verified": 4,
+      "judgments": {
+        "grounded_correct": 24,
+        "withheld": 28,
+        "unjudged": 4,
+        "content_mismatch": 4
+      },
+      "warm_p50_ms": 15.62,
+      "warm_p95_ms": 142.76,
+      "retrieval": {
+        "queries_invoking_retrieval": 37,
+        "gold_document_hit": 37,
+        "gold_pages_in_first_five": 32,
+        "gold_pages_total": 44,
+        "linked_fiscal_cell_questions": 27
+      }
+    },
+    "arm2_structural_hybrid": {
+      "policy": "hybrid_statement",
+      "use_filing_sections": true,
+      "grounded_correct": 24,
+      "verified": 32,
+      "wrong_verified": 4,
+      "judgments": {
+        "grounded_correct": 24,
+        "withheld": 28,
+        "unjudged": 4,
+        "content_mismatch": 4
+      },
+      "warm_p50_ms": 16.32,
+      "warm_p95_ms": 163.89,
+      "retrieval": {
+        "queries_invoking_retrieval": 37,
+        "gold_document_hit": 37,
+        "gold_pages_in_first_five": 32,
+        "gold_pages_total": 44,
+        "linked_fiscal_cell_questions": 27
+      }
+    },
+    "arm3_structural_hybrid_rerank": {
+      "policy": "hybrid_statement_rerank",
+      "use_filing_sections": true,
+      "grounded_correct": 24,
+      "verified": 32,
+      "wrong_verified": 4,
+      "judgments": {
+        "grounded_correct": 24,
+        "withheld": 28,
+        "unjudged": 4,
+        "content_mismatch": 4
+      },
+      "warm_p50_ms": 30.26,
+      "warm_p95_ms": 3358.18,
+      "retrieval": {
+        "queries_invoking_retrieval": 37,
+        "gold_document_hit": 37,
+        "gold_pages_in_first_five": 35,
+        "gold_pages_total": 44,
+        "linked_fiscal_cell_questions": 27
+      }
+    }
+  },
+  "promotion_checks": {
+    "arm1_structural_chunks": {
+      "wins": [],
+      "losses": [],
+      "distinct_win_issuers": 0,
+      "meets_promotion_gate": false,
+      "decision": "RETAIN_SERVING_DEFAULT"
+    },
+    "arm2_structural_hybrid": {
+      "wins": [],
+      "losses": [],
+      "distinct_win_issuers": 0,
+      "meets_promotion_gate": false,
+      "decision": "RETAIN_SERVING_DEFAULT"
+    },
+    "arm3_structural_hybrid_rerank": {
+      "wins": [],
+      "losses": [],
+      "distinct_win_issuers": 0,
+      "meets_promotion_gate": false,
+      "decision": "RETAIN_SERVING_DEFAULT"
+    }
+  },
+  "oracle_bottleneck_summary": {
+    "routing_or_reader_or_grader": 30,
+    "oracle_span_unavailable": 6
+  },
+  "oracle_ladder": [
+    {
+      "id": "financebench_id_00283",
+      "issuer": "Pfizer",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_00302",
+      "issuer": "Pfizer",
+      "arm0_status": "VERIFIED",
+      "arm0_judgment": "unjudged",
+      "doc_oracle": "unjudged",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_00382",
+      "issuer": "MGM Resorts",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_00407",
+      "issuer": "MGM Resorts",
+      "arm0_status": "ABSTAIN",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_00476",
+      "issuer": "American Express",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "oracle_span_unavailable"
+    },
+    {
+      "id": "financebench_id_00499",
+      "issuer": "3M",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_00552",
+      "issuer": "Microsoft",
+      "arm0_status": "VERIFIED",
+      "arm0_judgment": "content_mismatch",
+      "doc_oracle": "content_mismatch",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_00702",
+      "issuer": "Pfizer",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_00724",
+      "issuer": "Pfizer",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_00735",
+      "issuer": "PepsiCo",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_00807",
+      "issuer": "3M",
+      "arm0_status": "VERIFIED",
+      "arm0_judgment": "unjudged",
+      "doc_oracle": "unjudged",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_00941",
+      "issuer": "3M",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_01009",
+      "issuer": "PepsiCo",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_01028",
+      "issuer": "American Express",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_01079",
+      "issuer": "Amcor",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_01148",
+      "issuer": "Amcor",
+      "arm0_status": "ABSTAIN",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "oracle_span_unavailable"
+    },
+    {
+      "id": "financebench_id_01163",
+      "issuer": "Nike",
+      "arm0_status": "VERIFIED",
+      "arm0_judgment": "unjudged",
+      "doc_oracle": "unjudged",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_01254",
+      "issuer": "MGM Resorts",
+      "arm0_status": "ABSTAIN",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "oracle_span_unavailable"
+    },
+    {
+      "id": "financebench_id_01328",
+      "issuer": "PepsiCo",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_01474",
+      "issuer": "PepsiCo",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_01476",
+      "issuer": "PepsiCo",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_01858",
+      "issuer": "3M",
+      "arm0_status": "ABSTAIN",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "oracle_span_unavailable"
+    },
+    {
+      "id": "financebench_id_01865",
+      "issuer": "3M",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_01911",
+      "issuer": "MGM Resorts",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_01912",
+      "issuer": "MGM Resorts",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_01928",
+      "issuer": "Amcor",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_01930",
+      "issuer": "Amcor",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_01935",
+      "issuer": "Amcor",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "oracle_span_unavailable"
+    },
+    {
+      "id": "financebench_id_01936",
+      "issuer": "Amcor",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_01981",
+      "issuer": "American Express",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "oracle_span_unavailable"
+    },
+    {
+      "id": "financebench_id_02416",
+      "issuer": "Pfizer",
+      "arm0_status": "UNSUPPORTED",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_02419",
+      "issuer": "Pfizer",
+      "arm0_status": "ABSTAIN",
+      "arm0_judgment": "withheld",
+      "doc_oracle": "withheld",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_03282",
+      "issuer": "Netflix",
+      "arm0_status": "VERIFIED",
+      "arm0_judgment": "content_mismatch",
+      "doc_oracle": "content_mismatch",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_03882",
+      "issuer": "Amcor",
+      "arm0_status": "VERIFIED",
+      "arm0_judgment": "content_mismatch",
+      "doc_oracle": "content_mismatch",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_04080",
+      "issuer": "Nike",
+      "arm0_status": "VERIFIED",
+      "arm0_judgment": "unjudged",
+      "doc_oracle": "unjudged",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    },
+    {
+      "id": "financebench_id_04171",
+      "issuer": "MGM Resorts",
+      "arm0_status": "VERIFIED",
+      "arm0_judgment": "content_mismatch",
+      "doc_oracle": "content_mismatch",
+      "page_oracle": "withheld",
+      "span_oracle": "withheld",
+      "first_recovery_stage": "routing_or_reader_or_grader"
+    }
+  ],
+  "reproduce_command": "python -m scripts.run_m3_retrieval_ablation --out .local/milestones/m3-retrieval --write-json docs/scorecards/m3_retrieval_ablation.json --write-md docs/scorecards/m3_retrieval_ablation.md"
+}
