@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from src.decision.capability_registry import CapabilityDecision, resolve_capability
 from src.ingestion.company_facts import (
     ORIGINAL_REPORTING_EN_VI_RE,
     REVISED_REPORTING_EN_VI_RE,
@@ -961,3 +962,8 @@ def compute_evidence_fingerprint(
         "source_hashes": source_hashes,
     }
     return f"sha256:{hashlib.sha256(canonical_json_bytes(payload)).hexdigest()}"
+
+
+def plan_capability_decision(question: str) -> CapabilityDecision:
+    """Resolve the shared M2 capability decision for the live SEC entry point."""
+    return resolve_capability(question)

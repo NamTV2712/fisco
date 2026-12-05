@@ -36,6 +36,7 @@ from src.agent.specialists import (
     _normalize_filing_statements,
     filing_scope,
 )
+from src.decision.capability_registry import resolve_capability
 from src.decision.financial_formulas import COMPOUND_FORMULA_OPERATIONS
 from src.decision.models import CoverageStatus, DecisionResult, EvidenceCoverage, EvidenceFact
 from src.decision.company_catalog import DEFAULT_COMPANY_ALIASES
@@ -65,6 +66,7 @@ from src.policy.evidence_policy import EvidencePolicyDecision
 from src.research.planner import ResearchPlan, ResearchTask
 from src.research.filing_scope import FilingScope, ScopedFilingRetriever
 from src.retrieval.filing_sections import FilingSectionIndex
+from src.runtime.sec_capability_ops import run_capability_operation
 from src.runtime.sec_frozen_variance import detect_sec_margin_variance_question, try_answer_frozen_sec_margin_variance
 from src.verification.frozen_margin import verify_frozen_margin
 from src.verification.atomic_claim_verifier import AtomicClaimVerifier
@@ -280,11 +282,24 @@ class SpecialistResearchGraph:
         if ledger is not None and ledger.request_id != request_id:
             raise ValueError("ledger request_id must match the specialist run")
         revisions = requested_revision_policies(question)
+        capability = resolve_capability(question, requirements)
         if on_progress:
             on_progress(ResearchProgress.IDENTIFYING_REQUIREMENTS)
         active_retriever = self.retriever
         bounded = pinned_document is not None or published_by is not None
-        if active_retriever is not None and self.router.corpus_map is not None and (
+        capability_scope: FilingScope | None = None
+        if (
+            route.selected_path == ExecutionPath.UNSUPPORTED
+            and capability.supported
+            and capability.match is not None
+            and active_retriever is not None
+            and self.router.corpus_map is not None
+        ):
+            capability_scope = FilingScope.resolve(
+                question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by,
+            )
+            active_retriever = ScopedFilingRetriever(active_retriever, capability_scope)
+        elif active_retriever is not None and self.router.corpus_map is not None and (
                 bounded or self.enable_margin_variance_reader and detect_sec_margin_variance_question(question)):
             scope = FilingScope.resolve(question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by)
             active_retriever = ScopedFilingRetriever(active_retriever, scope)
@@ -329,12 +344,54 @@ class SpecialistResearchGraph:
             "filing_pre_results": [],
             "filing_receipts": {},
         }
+        if capability_scope is not None and capability.match is not None and capability_scope.entity:
+            allowed_steps = max(allowed_steps, 3)
         try:
-            state = self.graph.invoke(
-                initial,
-                context=runtime,
-                config={"recursion_limit": max(2, allowed_steps + 3), "max_concurrency": concurrency},
-            )
+            if capability_scope is not None and capability.match is not None and capability_scope.entity:
+                catalog = self.router.extractor.catalog
+                aliases = catalog.aliases_for(capability_scope.entity)
+                company_name = aliases[0] if aliases else capability_scope.entity
+                cap_started = datetime.now(UTC)
+                cap_answer, cap_verification = run_capability_operation(
+                    capability.match,
+                    context=runtime,
+                    scope=capability_scope,
+                    aliases=aliases,
+                    company_name=company_name,
+                )
+                runtime.verification = cap_verification
+                recorder.add("capability_executor", cap_started, StageStatus.COMPLETE)
+                cap_task = SpecialistTaskResult(
+                    worker_id="capability_executor",
+                    status=(
+                        SpecialistStatus.COMPLETE
+                        if cap_verification.disposition == ResponseDisposition.VERIFIED
+                        else SpecialistStatus.PARTIAL
+                    ),
+                    evidence_ids=tuple(runtime.margin_citations or ()),
+                    observations=(
+                        SpecialistObservation(key="operation_id", value=capability.match.operation_id),
+                        SpecialistObservation(key="formula_variant", value=capability.match.formula_variant),
+                        SpecialistObservation(key="reason", value=",".join(cap_verification.reason_codes)),
+                    ),
+                )
+                runtime.save_result(cap_task)
+                state = {
+                    **initial,
+                    "trace": ["capability_router", "capability_executor", "claim_verifier"],
+                    "specialist_results": [cap_task],
+                    "evidence_ids": list(runtime.margin_citations or ()),
+                    "answer": cap_answer,
+                    "generation": runtime.generation,
+                    "verification": cap_verification,
+                    "status": cap_verification.disposition.value,
+                }
+            else:
+                state = self.graph.invoke(
+                    initial,
+                    context=runtime,
+                    config={"recursion_limit": max(2, allowed_steps + 3), "max_concurrency": concurrency},
+                )
         finally:
             stage_traces = recorder.snapshot()
             if on_stage_trace:
@@ -379,7 +436,11 @@ class SpecialistResearchGraph:
         return SpecialistExecution(
             request_id=request_id,
             question=question,
-            selected_path=route.selected_path,
+            selected_path=(
+                ExecutionPath.RESEARCH
+                if capability_scope is not None and capability.match is not None and capability_scope.entity
+                else route.selected_path
+            ),
             status=status,
             route=route,
             graph_trace=tuple(state.get("trace", ())),
