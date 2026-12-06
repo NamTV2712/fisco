@@ -1,0 +1,61 @@
+{
+  "schema": "fisco-m17-credit-review-demo-v1",
+  "vn_demo": {
+    "memo_id": "memo_vn_hose_msn_9a7abd9dfe1f",
+    "issuer": "MSN",
+    "market": "VN_HOSE",
+    "periods": "FY2023 -> FY2024",
+    "review_date": "2025-05-01",
+    "verified_rows": 3,
+    "total_rows": 3,
+    "evidence_fingerprint": "sha256:9a7abd9dfe1f36e545ad681073e80ee0bc63df23efb1b391f5dc77a957d93e73",
+    "reopen_verified": true,
+    "reopen_issues": [],
+    "cutoff_2025_04_01_statuses": [
+      "PARTIAL",
+      "PARTIAL",
+      "PARTIAL"
+    ],
+    "cutoff_drift_detected": true,
+    "workbook_path": "docs/examples/vn_msn_credit_review_memo.xlsx"
+  },
+  "us_sec_demo": {
+    "memo_id": "memo_us_sec_pepsico_3e0df6a5b06d",
+    "issuer": "PepsiCo",
+    "market": "US_SEC",
+    "periods": "FY2021 -> FY2022 (+ May 2023 8-K)",
+    "review_date": "2023-06-01",
+    "verified_rows": 3,
+    "total_rows": 3,
+    "evidence_fingerprint": "sha256:3e0df6a5b06d90bb2ab1dde81b28e58cf5a2bb347ec4b934e6a3ad58a2a2f902",
+    "reopen_verified": true,
+    "reopen_issues": [],
+    "workbook_path": "docs/examples/us_sec_credit_review_memo.xlsx"
+  },
+  "practitioner_productivity_study": {
+    "schema": "fisco-m17-practitioner-study-harness-v1",
+    "status": "unmeasured",
+    "practitioner_runs_completed": 0,
+    "median_time_saved_pct": null,
+    "target_median_time_reduction_pct": 30.0,
+    "design": {
+      "analysts": 4,
+      "within_subject_counterbalanced": true,
+      "arms": [
+        "manual_pdf_and_excel",
+        "fisco_credit_review_workflow"
+      ],
+      "markets": [
+        "VN_HOSE",
+        "US_SEC"
+      ],
+      "primary_endpoint": "median elapsed minutes to a correctly sourced, reviewer-accepted credit memo",
+      "secondary_endpoints": [
+        "reviewer_rejection_rate",
+        "citation_reopen_accuracy",
+        "cutoff_and_scope_error_count"
+      ],
+      "disclosure": "No human credit analysts ran the timing protocol in this automated engineering cycle; analyst time saved is reported strictly as unmeasured."
+    }
+  }
+}
