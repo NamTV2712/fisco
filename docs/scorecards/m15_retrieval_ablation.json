@@ -1,0 +1,167 @@
+{
+  "schema": "fisco-m15-retrieval-ablation-v1",
+  "grader_sha256": "dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52",
+  "source_sha256": "5a39d15426b6173c6ead055b81de00efd5b40850af0cb2aded2ae6f7b7df4eb2",
+  "ablation_2x2": {
+    "current_chunks__m12_reader": {
+      "arm": "current_chunks__m12_reader",
+      "total": 60,
+      "strict_grounded_correct": 31,
+      "verified": 47,
+      "located_verified": 47,
+      "wrong_verified": 6,
+      "judgments": {
+        "grounded_correct": 31,
+        "withheld": 12,
+        "unjudged": 10,
+        "content_mismatch": 7
+      },
+      "doc_hit": "53/53",
+      "page_recall_at_5": "38/63",
+      "warm_p50_ms": 33.41,
+      "warm_p95_ms": 238.39,
+      "llm_calls": 0,
+      "estimated_cost_usd": 0.0
+    },
+    "structure_chunks__m12_reader": {
+      "arm": "structure_chunks__m12_reader",
+      "total": 60,
+      "strict_grounded_correct": 31,
+      "verified": 47,
+      "located_verified": 47,
+      "wrong_verified": 6,
+      "judgments": {
+        "grounded_correct": 31,
+        "withheld": 12,
+        "unjudged": 10,
+        "content_mismatch": 7
+      },
+      "doc_hit": "53/53",
+      "page_recall_at_5": "38/63",
+      "warm_p50_ms": 32.48,
+      "warm_p95_ms": 229.47,
+      "llm_calls": 0,
+      "estimated_cost_usd": 0.0
+    },
+    "current_chunks__m14_reader": {
+      "arm": "current_chunks__m14_reader",
+      "total": 60,
+      "strict_grounded_correct": 33,
+      "verified": 52,
+      "located_verified": 52,
+      "wrong_verified": 6,
+      "judgments": {
+        "grounded_correct": 33,
+        "unjudged": 13,
+        "content_mismatch": 7,
+        "withheld": 7
+      },
+      "doc_hit": "57/58",
+      "page_recall_at_5": "40/70",
+      "warm_p50_ms": 42.08,
+      "warm_p95_ms": 257.73,
+      "llm_calls": 0,
+      "estimated_cost_usd": 0.0
+    },
+    "structure_chunks__m14_reader": {
+      "arm": "structure_chunks__m14_reader",
+      "total": 60,
+      "strict_grounded_correct": 33,
+      "verified": 52,
+      "located_verified": 52,
+      "wrong_verified": 6,
+      "judgments": {
+        "grounded_correct": 33,
+        "unjudged": 13,
+        "content_mismatch": 7,
+        "withheld": 7
+      },
+      "doc_hit": "57/58",
+      "page_recall_at_5": "40/70",
+      "warm_p50_ms": 44.5,
+      "warm_p95_ms": 237.7,
+      "llm_calls": 0,
+      "estimated_cost_usd": 0.0
+    }
+  },
+  "oracle_3stage_diagnosis": {
+    "remaining_non_verified_count": 8,
+    "bottleneck_counts": {
+      "reader_or_policy": 8
+    },
+    "cases": [
+      {
+        "id": "financebench_id_00702",
+        "issuer": "Pfizer",
+        "normal_status": "UNSUPPORTED",
+        "oracle_page_status": "UNSUPPORTED",
+        "oracle_span_status": "UNSUPPORTED",
+        "bottleneck": "reader_or_policy"
+      },
+      {
+        "id": "financebench_id_00807",
+        "issuer": "3M",
+        "normal_status": "PARTIAL",
+        "oracle_page_status": "PARTIAL",
+        "oracle_span_status": "ABSTAIN",
+        "bottleneck": "reader_or_policy"
+      },
+      {
+        "id": "financebench_id_01009",
+        "issuer": "PepsiCo",
+        "normal_status": "ABSTAIN",
+        "oracle_page_status": "ABSTAIN",
+        "oracle_span_status": "ABSTAIN",
+        "bottleneck": "reader_or_policy"
+      },
+      {
+        "id": "financebench_id_01079",
+        "issuer": "Amcor",
+        "normal_status": "ABSTAIN",
+        "oracle_page_status": "ABSTAIN",
+        "oracle_span_status": "ABSTAIN",
+        "bottleneck": "reader_or_policy"
+      },
+      {
+        "id": "financebench_id_01858",
+        "issuer": "3M",
+        "normal_status": "ABSTAIN",
+        "oracle_page_status": "ABSTAIN",
+        "oracle_span_status": "ABSTAIN",
+        "bottleneck": "reader_or_policy"
+      },
+      {
+        "id": "financebench_id_01981",
+        "issuer": "American Express",
+        "normal_status": "UNSUPPORTED",
+        "oracle_page_status": "UNSUPPORTED",
+        "oracle_span_status": "UNSUPPORTED",
+        "bottleneck": "reader_or_policy"
+      },
+      {
+        "id": "financebench_id_02416",
+        "issuer": "Pfizer",
+        "normal_status": "ABSTAIN",
+        "oracle_page_status": "ABSTAIN",
+        "oracle_span_status": "ABSTAIN",
+        "bottleneck": "reader_or_policy"
+      },
+      {
+        "id": "financebench_id_02419",
+        "issuer": "Pfizer",
+        "normal_status": "ABSTAIN",
+        "oracle_page_status": "ABSTAIN",
+        "oracle_span_status": "ABSTAIN",
+        "bottleneck": "reader_or_policy"
+      }
+    ]
+  },
+  "promotion_decision": {
+    "promoted": false,
+    "default_retained": "current_chunks",
+    "verified_gains_from_structure_chunks": [],
+    "verified_losses_from_structure_chunks": [],
+    "warm_p95_ratio_vs_m12": 0.997,
+    "rationale": "Retained current_chunks as default: oracle diagnosis and 2x2 ablation confirm remaining SEC misses are reader/policy boundaries rather than chunking/retrieval bottlenecks."
+  }
+}
