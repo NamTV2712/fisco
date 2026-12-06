@@ -113,6 +113,84 @@ def _disclosure_candidates(retriever, scope, docs, query):
     return _candidate_pages(retriever, replace(scope, documents=docs), query) if docs else []
 
 
+def _doc_fiscal_year(document: str) -> int:
+    match = re.search(r"(?:^|[_ ])(?:FY)?((?:19|20)\d{2})(?:[_-]?Q[1-4])?(?=[_ .-]|$)", document, re.I)
+    return int(match[1]) if match else 0
+
+
+def _scan_doc_pages_for_keywords(
+    retriever: Any,
+    scope: FilingScope,
+    docs: Sequence[str],
+    keywords: tuple[str, ...],
+    *,
+    seen: set[tuple[str, int]],
+    max_pages: int = 8,
+) -> list[tuple[str, int, dict[str, Any]]]:
+    """Bounded in-memory chunk scan to locate matching physical pages missed by dense top-K."""
+    get_chunks = getattr(retriever, "get_page_chunks", None)
+    raw_chunks = getattr(retriever, "chunks", None)
+    if not raw_chunks or not docs:
+        return []
+    doc_order = {doc: idx for idx, doc in enumerate(docs)}
+    matched: list[tuple[int, int, str, int, dict[str, Any]]] = []
+    seen_local = set(seen)
+    for ch in raw_chunks:
+        doc = ch.get("document_id") or ch.get("doc_name")
+        pg = ch.get("page_number")
+        if doc not in doc_order or type(pg) is not int or (doc, pg) in seen_local:
+            continue
+        if not scope.contains(ch):
+            continue
+        folded = (ch.get("text") or "").casefold()
+        if all(kw in folded for kw in keywords):
+            seen_local.add((doc, pg))
+            rep = (get_chunks(doc, pg) or [ch])[0] if callable(get_chunks) else ch
+            matched.append((doc_order[doc], pg, doc, pg, rep))
+    matched.sort(key=lambda item: (item[0], item[1]))
+    return [(doc, pg, rep) for _, _, doc, pg, rep in matched[:max_pages]]
+
+
+def _extract_numbered_divisions(text: str, start_pos: int, expected_start: int = 1) -> tuple[list[tuple[int, str]], int, int]:
+    """Extract consecutive `N) ...` division items starting at expected_start, returning (items, raw_start, raw_end)."""
+    item_re = re.compile(r"(?m)^\s*(\d+)\)\s+")
+    matches = list(item_re.finditer(text, start_pos))
+    items: list[tuple[int, str]] = []
+    if not matches:
+        return items, start_pos, start_pos
+    expected = expected_start
+    raw_start = matches[0].start()
+    raw_end = raw_start
+    for idx, m in enumerate(matches):
+        num = int(m.group(1))
+        if num != expected:
+            if not items:
+                continue
+            break
+        if not items:
+            raw_start = m.start()
+        next_limit = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+        segment = text[m.end():next_limit]
+        # Stop at first blank-line/paragraph heading after a semicolon or sentence-ending period.
+        end_in_seg = len(segment)
+        stop_m = re.search(r"(?:;\s*(?:and)?|\.)\s*\r?\n(?=\s*(?:[A-Z][A-Za-z0-9 '&,-]{2,60}\r?\n|\d+\s*$))", segment)
+        if stop_m is not None:
+            end_in_seg = stop_m.start() + len(re.match(r"(?:;\s*(?:and)?|\.)", segment[stop_m.start():]).group(0))  # type: ignore[union-attr]
+        else:
+            # Strip trailing standalone page number line at bottom of page.
+            trimmed = re.sub(r"\r?\n\s*\d+\s*$", "", segment)
+            end_in_seg = len(trimmed.rstrip())
+        body = " ".join(segment[:end_in_seg].split()).strip()
+        if not body:
+            break
+        items.append((num, body))
+        raw_end = m.end() + end_in_seg
+        expected += 1
+        if stop_m is not None:
+            break
+    return items, raw_start, raw_end
+
+
 def _read_registered_debt_securities(
     match: CapabilityMatch,
     retriever: Any,
@@ -232,6 +310,69 @@ def _read_geographic_regions(
                 return {"status": "VERIFIED", "operation": "geographic_regions_disclosure",
                         "passages": [_PassageRef(doc, pg, ch, quote, "Item 1 Business Geographies")],
                         "answer": f"{formatted} [Source 1]"}
+
+    # Pass 3: Multi-page Item 1 numbered reportable-segment/division list (e.g., 1)..5) on p.N, 6)..7) on p.N+1).
+    geo_token_re = re.compile(
+        r"\b(?:North America|United States|Canada|Latin America|South America|Europe|Africa|Middle East|South Asia|Asia Pacific|Australia|New Zealand|China|EMEA|APAC|Americas)\b"
+    )
+    intro_re = re.compile(
+        r"(?:organized\s+into\s+\w+\s+(?:reportable|operating)\s+segments(?:\s*\([^)]*divisions[^)]*\))?|"
+        r"reportable\s+segments\s*\([^)]*divisions[^)]*\)|operating\s+divisions)[^\n]{0,120}(?:as\s+follows|consist\s+of)\s*:",
+        re.I,
+    )
+    pass3_pages = list(pages)
+    seen_p3 = {(d, p) for d, p, _ in pass3_pages}
+    for doc in docs:
+        for pg in range(1, 12):
+            if (doc, pg) in seen_p3:
+                continue
+            p_chunks = get_chunks(doc, pg) if callable(get_chunks) else []
+            if p_chunks and scope.contains(p_chunks[0]):
+                seen_p3.add((doc, pg))
+                pass3_pages.append((doc, pg, p_chunks[0]))
+    for doc, pg, rep_chunk in pass3_pages:
+        if docs and doc not in docs:
+            continue
+        text = get_page(doc, pg)
+        if not text or not _page_belongs_to_issuer(retriever, doc, pg, text, aliases, rep_chunk):
+            continue
+        intro_m = intro_re.search(text)
+        if intro_m is None:
+            continue
+        items1, _, end1 = _extract_numbered_divisions(text, intro_m.end(), expected_start=1)
+        if len(items1) < 2:
+            continue
+        quote1 = " ".join(text[intro_m.start():end1].split()).strip()
+        p1_chunks = get_chunks(doc, pg) if callable(get_chunks) else [rep_chunk]
+        ch1 = _pick_chunk_containing(p1_chunks, quote1[:40]) or (p1_chunks[0] if p1_chunks and scope.contains(p1_chunks[0]) else None)
+        if ch1 is None:
+            continue
+        passages: list[_PassageRef] = [_PassageRef(doc, pg, ch1, quote1, "Item 1. Business Divisions")]
+        combined_items = list(items1)
+        next_pg = pg + 1
+        next_text = get_page(doc, next_pg)
+        if next_text:
+            next_num = items1[-1][0] + 1
+            items2, start2, end2 = _extract_numbered_divisions(next_text, 0, expected_start=next_num)
+            if items2:
+                quote2 = " ".join(next_text[start2:end2].split()).strip()
+                p2_chunks = get_chunks(doc, next_pg) if callable(get_chunks) else []
+                ch2 = _pick_chunk_containing(p2_chunks, quote2[:40]) or (p2_chunks[0] if p2_chunks and scope.contains(p2_chunks[0]) else None)
+                if ch2 is not None and quote2:
+                    passages.append(_PassageRef(doc, next_pg, ch2, quote2, "Item 1. Business Divisions"))
+                    combined_items.extend(items2)
+        combined_text = " ".join(body for _, body in combined_items)
+        regions = list(dict.fromkeys(geo_token_re.findall(combined_text)))
+        if len(regions) >= 2:
+            formatted = ", ".join(regions[:-1]) + f", and {regions[-1]}" if len(regions) > 2 else " and ".join(regions)
+            refs = " ".join(f"[Source {i}]" for i in range(1, len(passages) + 1))
+            return {
+                "status": "VERIFIED",
+                "operation": "geographic_regions_disclosure",
+                "passages": passages,
+                "required_text": tuple(regions),
+                "answer": f"{company_name} primarily operates across {formatted}. {refs}",
+            }
     return {"status": "ABSTAIN", "stop_category": TraceStopCategory.OPERAND_MISSING, "reason": "operand_missing:geographic_disclosure_not_found"}
 
 
@@ -466,15 +607,68 @@ def _read_dividend_policy(
     aliases: tuple[str, ...],
     company_name: str,
 ) -> dict[str, Any]:
+    get_page = getattr(retriever, "get_source_page", None)
+    get_chunks = getattr(retriever, "get_page_chunks", None)
+    if not callable(get_page):
+        return {"status": "ABSTAIN", "stop_category": TraceStopCategory.OPERAND_MISSING, "reason": "operand_missing:no_page_reader"}
+
+    if match.direction_query == "trend" or not match.periods:
+        docs = tuple(
+            sorted(
+                _select_docs_for_period(scope, fiscal_year=match.fiscal_year, quarter=None, prefer_forms=("10K",))
+                or _select_docs_for_period(scope, fiscal_year=None, quarter=None, prefer_forms=("10K", "10Q")),
+                key=_doc_fiscal_year,
+                reverse=True,
+            )
+        )
+        query = f"{company_name} Dividends Paid to Shareholders paid dividends since consecutive year of dividend increases"
+        pages = _disclosure_candidates(retriever, scope, docs, query)
+        seen = {(d, p) for d, p, _ in pages}
+        pages = pages + _scan_doc_pages_for_keywords(retriever, scope, docs, ("dividend", "consecutive"), seen=seen)
+        trend_patterns = (
+            re.compile(
+                r"((?:[^.!?]|\d\.\d)*?\bpaid\s+dividends?\s+since\s+(?:18|19|20)\d{2}\b(?:[^.!?]|\d\.\d)*?\."
+                r"(?:\s*(?:[^.!?]|\d\.\d)*?\.){0,2}?\s*(?:[^.!?]|\d\.\d)*?\b\d+(?:st|nd|rd|th)?\s+consecutive\s+year(?:s)?\s+of\s+dividend\s+(?:increases?|payments?)\b(?:[^.!?]|\d\.\d)*?\.)",
+                re.I,
+            ),
+            re.compile(
+                r"((?:[^.!?]|\d\.\d)*?\bdividends?\b(?:[^.!?]|\d\.\d)*?(?:\b\d+(?:st|nd|rd|th)?\s+consecutive\s+year(?:s)?\b|\bwithout\s+interruption\b(?:[^.!?]|\d\.\d)*?\b\d+\s+years?\b)(?:[^.!?]|\d\.\d)*?\.)",
+                re.I,
+            ),
+        )
+        for doc, pg, rep_chunk in pages:
+            if docs and doc not in docs:
+                continue
+            text = get_page(doc, pg)
+            if not text or not _page_belongs_to_issuer(retriever, doc, pg, text, aliases, rep_chunk):
+                continue
+            flat = " ".join(text.split())
+            if "dividend" not in flat.casefold():
+                continue
+            for pat in trend_patterns:
+                m_trend = pat.search(flat)
+                if m_trend:
+                    quote = m_trend.group(1).strip()
+                    page_chunks = get_chunks(doc, pg) if callable(get_chunks) else [rep_chunk]
+                    ch = _pick_chunk_containing(page_chunks, quote[:45]) or (
+                        page_chunks[0] if page_chunks and scope.contains(page_chunks[0]) else None
+                    )
+                    if ch is None:
+                        continue
+                    return {
+                        "status": "VERIFIED",
+                        "operation": "dividend_policy_disclosure",
+                        "passages": [_PassageRef(doc, pg, ch, quote, "Dividends Paid to Shareholders")],
+                        "required_text": (quote,),
+                        "answer": f"Yes. {company_name} maintains a consistent dividend distribution track record: \"{quote}\" [Source 1]",
+                    }
+        return {"status": "ABSTAIN", "stop_category": TraceStopCategory.OPERAND_MISSING, "reason": "operand_missing:dividend_trend_not_found"}
+
     target = match.periods[0]
     yr = target[2:]
     docs = _select_docs_for_period(scope, fiscal_year=match.fiscal_year, quarter=None, prefer_forms=("10K",))
     query = f"{company_name} Dividend Policy paid dividends common shareholders per share {yr}"
     pages = _disclosure_candidates(retriever, scope, docs, query)
-    get_page = getattr(retriever, "get_source_page", None)
-    get_chunks = getattr(retriever, "get_page_chunks", None)
-    if not callable(get_page):
-        return {"status": "ABSTAIN", "stop_category": TraceStopCategory.OPERAND_MISSING, "reason": "operand_missing:no_page_reader"}
 
     for doc, pg, rep_chunk in pages:
         if docs and doc not in docs:
@@ -513,9 +707,18 @@ def _read_acquisitions(
     aliases: tuple[str, ...],
     company_name: str,
 ) -> dict[str, Any]:
-    docs = _select_docs_for_period(scope, fiscal_year=match.fiscal_year, quarter=None, prefer_forms=("10K",))
+    docs = tuple(
+        sorted(
+            _select_docs_for_period(scope, fiscal_year=match.fiscal_year, quarter=None, prefer_forms=("10K",))
+            or _select_docs_for_period(scope, fiscal_year=None, quarter=None, prefer_forms=("10K",)),
+            key=_doc_fiscal_year,
+            reverse=True,
+        )
+    )
     query = f"{company_name} Note Acquisitions and Divestitures completed acquisition equity interest purchase consideration"
     pages = _disclosure_candidates(retriever, scope, docs, query)
+    seen = {(d, p) for d, p, _ in pages}
+    pages = pages + _scan_doc_pages_for_keywords(retriever, scope, docs, ("note", "acquisitions"), seen=seen)
     get_page = getattr(retriever, "get_source_page", None)
     get_chunks = getattr(retriever, "get_page_chunks", None)
     if not callable(get_page):
@@ -527,13 +730,16 @@ def _read_acquisitions(
     note = re.compile(r"(?im)^\s*Note\s+\d+\s*[-–—.:]\s*Acquisitions\b[^\r\n]*")
     next_note = re.compile(r"(?im)^\s*Note\s+\d+\s*[-–—.:]\s*\S")
     year_header = re.compile(r"(?im)^\s*(?:fiscal year|year ended\s+[A-Za-z]+\s+\d{1,2},)\s*(\d{4})\s*$")
+    disposal_subheading = re.compile(r"(?im)^\s*(?:Disposal(?:s)?\s+of\b|Divestitures?\b)")
     for doc, pg, rep_chunk in pages:
         text = get_page(doc, pg) or ""
         heading = note.search(text)
         if heading is None or not _page_belongs_to_issuer(retriever, doc, pg, text, aliases, rep_chunk):
             continue
-        passages = []
-        covered = set()
+        note_heading = " ".join(heading.group(0).split())
+        passages: list[_PassageRef] = []
+        passage_lines: list[str] = []
+        covered: set[str] = set()
         closed = False
         for page in range(pg, pg + 3):
             body = text[heading.end():] if page == pg else get_page(doc, page) or ""
@@ -545,21 +751,51 @@ def _read_acquisitions(
             for i, label in enumerate(years):
                 period = f"FY{label[1]}"
                 block = body[label.start():years[i + 1].start() if i + 1 < len(years) else len(body)]
-                if period not in match.periods or period in covered or not re.search(r"\b(?:acqui(?:red|sition)|(?:no|did not complete any) acquisitions)\b", block, re.I):
+                if period not in match.periods or period in covered:
                     continue
+                has_acq = bool(re.search(r"\b(?:acqui(?:red|sition)|(?:no|did not complete any) acquisitions)\b", block, re.I))
+                has_disposal_only = (
+                    not has_acq
+                    and "divestiture" in note_heading.casefold()
+                    and bool(re.search(r"\b(?:disposal|divestiture|sold\s+its)\b", block, re.I))
+                )
+                if not has_acq and not has_disposal_only:
+                    continue
+                if has_acq:
+                    disp_m = disposal_subheading.search(block)
+                    if disp_m is not None and re.search(r"\bacqui(?:red|sition)\b", block[:disp_m.start()], re.I):
+                        block = block[:disp_m.start()]
+                # Strip trailing standalone page number line before collapsing whitespace.
+                block = re.sub(r"\r?\n\s*\d+\s*$", "", block).strip()
                 quote = " ".join(block.split())
                 chunks = get_chunks(doc, page) if callable(get_chunks) else []
-                anchor = _pick_chunk_containing(chunks, quote[:40])
-                if anchor and len(quote) <= 1800:
-                    passages.append(_PassageRef(doc, page, anchor, quote, "Acquisitions Note"))
-                    if i + 1 < len(years) or closed:
+                anchor = _pick_chunk_containing(chunks, quote[:40]) or (
+                    chunks[0] if chunks and scope.contains(chunks[0]) else None
+                )
+                if anchor and len(quote) <= 3500:
+                    passages.append(_PassageRef(doc, page, anchor, quote, note_heading))
+                    src_idx = len(passages)
+                    if has_disposal_only:
+                        passage_lines.append(
+                            f"For {period}, under {note_heading}, {company_name} reported no acquisitions and only disclosed disposals: \"{quote}\" [Source {src_idx}]"
+                        )
+                    else:
+                        passage_lines.append(f"For {period}, {company_name} disclosed \"{quote}\" [Source {src_idx}]")
+                    next_body = get_page(doc, page + 1) or "" if i + 1 == len(years) and not closed else ""
+                    next_closes_period = bool(
+                        re.match(
+                            r"^\s*(?:Table\s+of\s+Contents\s*)?(?:Note\s+\d+\s*[-–—.:]|fiscal\s+year|year\s+ended\s+[A-Za-z]+\s+\d{1,2},)",
+                            next_body,
+                            re.I,
+                        )
+                    )
+                    if i + 1 < len(years) or closed or next_closes_period:
                         covered.add(period)
             if closed:
                 break
         if passages:
             complete = closed and covered == set(match.periods)
-            quoted = "\n".join(f"{company_name} disclosed \"{passage.quoted_span}\" [Source {i}]"
-                               for i, passage in enumerate(passages, 1))
+            quoted = "\n".join(passage_lines)
             return {"status": "VERIFIED" if complete else "PARTIAL", "operation": "acquisitions_disclosure",
                     "passages": passages,
                     "answer": quoted if complete else quoted + "\nA complete list for the requested periods remains unverified.",
@@ -678,7 +914,7 @@ def run_disclosure_operation(
         valid = answer_refs == set(range(1, len(passages) + 1)) and _passages_support_required_text(
             passages, proposal.get("required_text", ()),
         )
-    status = ResponseDisposition(proposed_status) if valid else ResponseDisposition.ABSTAIN
+    status = ResponseDisposition(str(proposed_status)) if valid else ResponseDisposition.ABSTAIN
     answer = proposal["answer"] if valid else INSUFFICIENT_EVIDENCE_ANSWER
 
     citation_ids: list[str] = []

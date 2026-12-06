@@ -1,0 +1,1168 @@
+{
+  "schema": "fisco-m19-dual-grader-v1",
+  "m6_grader_sha256": "dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52",
+  "m6_grader_untouched": true,
+  "grader_v2_version": "fisco-grounded-grader-v2.0",
+  "llm_judge_enabled": true,
+  "llm_judge_model": "openai/gpt-oss-120b",
+  "candidate_path": ".local/milestones/m20-deterministic/sec-serving-warm.json",
+  "total": 60,
+  "verified_releases": 55,
+  "m6_frozen_strict": 33,
+  "m6_judgments": {
+    "grounded_correct": 33,
+    "unjudged": 14,
+    "content_mismatch": 8,
+    "withheld": 4,
+    "review_alternate_page": 1
+  },
+  "v2_grounded_passed": 53,
+  "v2_breakdown": {
+    "grounded_exact": 23,
+    "grounded_rounding_or_format_equivalent": 12,
+    "grounded_qualitative_verified": 18,
+    "gold_label_defect_disclosed": 0
+  },
+  "v2_verdicts": {
+    "grounded_exact": 23,
+    "numeric_mismatch": 1,
+    "grounded_qualitative_verified": 18,
+    "grounded_rounding_or_format_equivalent": 12,
+    "withheld": 4,
+    "qualitative_mismatch": 1,
+    "review_alternate_page": 1
+  },
+  "newly_resolved_from_m6_unjudged_or_format": [
+    {
+      "id": "financebench_id_00302",
+      "issuer": "Pfizer",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "blind_llm_judge_verified:Candidate provides PPNE figures showing increase from FY20 to FY21, confirming growth as the reference answer states",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate provides PPNE figures showing increase from FY20 to FY21, confirming growth as the reference answer states",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "ed33af8558eacc4b"
+      }
+    },
+    {
+      "id": "financebench_id_00552",
+      "issuer": "Microsoft",
+      "status": "VERIFIED",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 2,544 million~=$2.5bn",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_00724",
+      "issuer": "Pfizer",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "content_terms_recall=1.00",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate repeats the same region name as the reference answer, differing only by minor wording and added source placeholders, which does not affect factual equivalence.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "41d98f0a588d193b"
+      }
+    },
+    {
+      "id": "financebench_id_00735",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "polarity_and_terms_recall=0.60",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate cites Pepsico disclosures stating litigation will not have material adverse effect, aligning with reference's claim of no material legal battles.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "4267712f011391de"
+      }
+    },
+    {
+      "id": "financebench_id_00941",
+      "issuer": "3M",
+      "status": "VERIFIED",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "securities_list_exact_match",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate repeats the exact three debt securities, rates, maturities, symbols, and exchange as the reference answer; no factual discrepancy.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "7722c032c633c5ab"
+      }
+    },
+    {
+      "id": "financebench_id_01009",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "content_terms_recall=0.89",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate lists all reference geographies (North America, Latin America, Europe, Africa, Middle East, South Asia, Asia Pacific, Australia, New Zealand, China) and adds finer sub‑regions (U.S., Canada, APAC) without contradicting the referen",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "36735d8121a1fb1c"
+      }
+    },
+    {
+      "id": "financebench_id_01079",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "percent_exact:100%==100%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_01148",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "content_terms_recall=0.80",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Both answers correctly identify Amcor as operating in the packaging industry, providing consistent factual information.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "607407ebf77c148f"
+      }
+    },
+    {
+      "id": "financebench_id_01163",
+      "issuer": "Nike",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "content_terms_recall=0.83",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate correctly identifies operating cash flow as the highest, matching the reference answer; numbers support the same conclusion.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "f587156722d51c00"
+      }
+    },
+    {
+      "id": "financebench_id_01254",
+      "issuer": "MGM Resorts",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "polarity_and_terms_recall=1.00",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate matches reference on dividend amount and period; no discrepancy.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "bbbfb6aa6be97eb1"
+      }
+    },
+    {
+      "id": "financebench_id_01474",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "blind_llm_judge_verified:Candidate cites management statement linking the strong start to the year as the reason for raising guidance, matching t",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate cites management statement linking the strong start to the year as the reason for raising guidance, matching the reference's claim of a strong start.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "6a8eb92420f5c48e"
+      }
+    },
+    {
+      "id": "financebench_id_01476",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "pp_exact:1 percentage point==1 percentage point",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_01911",
+      "issuer": "MGM Resorts",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "polarity_match:negative_or_zero",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate correctly states adjusted EBIT is negative and thus interest coverage ratio is zero, matching the reference answer.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "78bb7820f7400ea3"
+      }
+    },
+    {
+      "id": "financebench_id_01928",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 2,018 million~=$2,018mn",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_01930",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "polarity_match:zero_or_flat",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate concludes the real change in sales is 0% (flat), matching the reference answer's statement.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "8ff71645dfafe5de"
+      }
+    },
+    {
+      "id": "financebench_id_01935",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "content_terms_recall=0.87",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate restates the same agenda—substitution of Amcor Flexibles for Amcor Finance under supplemental indentures for the 2026 and 2028 guaranteed senior notes and assumption of covenants—matching the reference answer.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "f0d358dc74741332"
+      }
+    },
+    {
+      "id": "financebench_id_03282",
+      "issuer": "Netflix",
+      "status": "VERIFIED",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 5,466.312 million~=$5466.00",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_03882",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 1,615.9 million~=$1616.00",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_04080",
+      "issuer": "Nike",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "ratio_exact:3.46==3.46",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_04171",
+      "issuer": "MGM Resorts",
+      "status": "VERIFIED",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 302.578 million~=$303.00",
+      "provenance_ok": true,
+      "llm_judge": null
+    }
+  ],
+  "remaining_non_passed": [
+    {
+      "id": "financebench_id_00283",
+      "issuer": "Pfizer",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "numeric_mismatch",
+      "v2_passed": false,
+      "v2_detail": "pred=70.00 vs gold=77.78",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "DISAGREE",
+        "reason": "Candidate answer gives $70 million, which does not match the reference value of $77.78 million",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "c982b8998c19cf94"
+      }
+    },
+    {
+      "id": "financebench_id_00702",
+      "issuer": "Pfizer",
+      "status": "UNSUPPORTED",
+      "m6_judgment": "withheld",
+      "v2_verdict": "withheld",
+      "v2_passed": false,
+      "v2_detail": "status=UNSUPPORTED",
+      "provenance_ok": false,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_00807",
+      "issuer": "3M",
+      "status": "PARTIAL",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "qualitative_mismatch",
+      "v2_passed": false,
+      "v2_detail": "low_content_recall=0.22",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "DISAGREE",
+        "reason": "Candidate provides the same quick ratio value but does not answer the question with a clear assessment (No) about liquidity health, leaving it open, thus not equivalent to the reference answer.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "d5cdbba7f215fe77"
+      }
+    },
+    {
+      "id": "financebench_id_01858",
+      "issuer": "3M",
+      "status": "VERIFIED",
+      "m6_judgment": "review_alternate_page",
+      "v2_verdict": "review_alternate_page",
+      "v2_passed": false,
+      "v2_detail": "expected_page_not_cited",
+      "provenance_ok": false,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_01981",
+      "issuer": "American Express",
+      "status": "UNSUPPORTED",
+      "m6_judgment": "withheld",
+      "v2_verdict": "withheld",
+      "v2_passed": false,
+      "v2_detail": "status=UNSUPPORTED",
+      "provenance_ok": false,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_02416",
+      "issuer": "Pfizer",
+      "status": "ABSTAIN",
+      "m6_judgment": "withheld",
+      "v2_verdict": "withheld",
+      "v2_passed": false,
+      "v2_detail": "status=ABSTAIN",
+      "provenance_ok": false,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_02419",
+      "issuer": "Pfizer",
+      "status": "ABSTAIN",
+      "m6_judgment": "withheld",
+      "v2_verdict": "withheld",
+      "v2_passed": false,
+      "v2_detail": "status=ABSTAIN",
+      "provenance_ok": false,
+      "llm_judge": null
+    }
+  ],
+  "cases": [
+    {
+      "id": "financebench_id_00070",
+      "issuer": "American Water Works",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD -1,561,000,000 ~=-$1561M",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_00283",
+      "issuer": "Pfizer",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "numeric_mismatch",
+      "v2_passed": false,
+      "v2_detail": "pred=70.00 vs gold=77.78",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "DISAGREE",
+        "reason": "Candidate answer gives $70 million, which does not match the reference value of $77.78 million",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "c982b8998c19cf94"
+      }
+    },
+    {
+      "id": "financebench_id_00302",
+      "issuer": "Pfizer",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "blind_llm_judge_verified:Candidate provides PPNE figures showing increase from FY20 to FY21, confirming growth as the reference answer states",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate provides PPNE figures showing increase from FY20 to FY21, confirming growth as the reference answer states",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "ed33af8558eacc4b"
+      }
+    },
+    {
+      "id": "financebench_id_00382",
+      "issuer": "MGM Resorts",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "percent_rounded:89.9%~=90%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_00407",
+      "issuer": "MGM Resorts",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "percent_exact:82.0%==82%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_00476",
+      "issuer": "American Express",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "exact_text_match",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate repeats the reference answer exactly, merely adding a citation, which does not change factual content.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "60a3fe8f2971e980"
+      }
+    },
+    {
+      "id": "financebench_id_00499",
+      "issuer": "3M",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "percent_exact:5.1%==5.1%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_00552",
+      "issuer": "Microsoft",
+      "status": "VERIFIED",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 2,544 million~=$2.5bn",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_00684",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "margin_delta_pp:-0.84 pp~=0.8%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_00702",
+      "issuer": "Pfizer",
+      "status": "UNSUPPORTED",
+      "m6_judgment": "withheld",
+      "v2_verdict": "withheld",
+      "v2_passed": false,
+      "v2_detail": "status=UNSUPPORTED",
+      "provenance_ok": false,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_00705",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 400,000,000 ~=$400,000,000",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_00720",
+      "issuer": "American Express",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "metric_not_applicable_match",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Both answers state that gross margin is not applicable/reported for American Express and therefore not a useful performance metric.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "fe5fa641397ad59e"
+      }
+    },
+    {
+      "id": "financebench_id_00723",
+      "issuer": "American Express",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "metric_not_applicable_match",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Both answers state that operating margin is not applicable/reported for the company, implying it is not a useful performance metric.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "a6f3bfb9f6ac8b38"
+      }
+    },
+    {
+      "id": "financebench_id_00724",
+      "issuer": "Pfizer",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "content_terms_recall=1.00",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate repeats the same region name as the reference answer, differing only by minor wording and added source placeholders, which does not affect factual equivalence.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "41d98f0a588d193b"
+      }
+    },
+    {
+      "id": "financebench_id_00735",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "polarity_and_terms_recall=0.60",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate cites Pepsico disclosures stating litigation will not have material adverse effect, aligning with reference's claim of no material legal battles.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "4267712f011391de"
+      }
+    },
+    {
+      "id": "financebench_id_00799",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "percent_exact:3.4%==3.4%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_00807",
+      "issuer": "3M",
+      "status": "PARTIAL",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "qualitative_mismatch",
+      "v2_passed": false,
+      "v2_detail": "low_content_recall=0.22",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "DISAGREE",
+        "reason": "Candidate provides the same quick ratio value but does not answer the question with a clear assessment (No) about liquidity health, leaving it open, thus not equivalent to the reference answer.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "d5cdbba7f215fe77"
+      }
+    },
+    {
+      "id": "financebench_id_00882",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 8,400,000,000 ~=$8,400,000,000",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_00941",
+      "issuer": "3M",
+      "status": "VERIFIED",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "securities_list_exact_match",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate repeats the exact three debt securities, rates, maturities, symbols, and exchange as the reference answer; no factual discrepancy.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "7722c032c633c5ab"
+      }
+    },
+    {
+      "id": "financebench_id_01009",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "content_terms_recall=0.89",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate lists all reference geographies (North America, Latin America, Europe, Africa, Middle East, South Asia, Asia Pacific, Australia, New Zealand, China) and adds finer sub‑regions (U.S., Canada, APAC) without contradicting the referen",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "36735d8121a1fb1c"
+      }
+    },
+    {
+      "id": "financebench_id_01028",
+      "issuer": "American Express",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "exact_text_match",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate repeats the exact list of geographies matching the reference; the added citation does not alter factual content.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "187335b56fdb5396"
+      }
+    },
+    {
+      "id": "financebench_id_01079",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "percent_exact:100%==100%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_01148",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "content_terms_recall=0.80",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Both answers correctly identify Amcor as operating in the packaging industry, providing consistent factual information.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "607407ebf77c148f"
+      }
+    },
+    {
+      "id": "financebench_id_01163",
+      "issuer": "Nike",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "content_terms_recall=0.83",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate correctly identifies operating cash flow as the highest, matching the reference answer; numbers support the same conclusion.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "f587156722d51c00"
+      }
+    },
+    {
+      "id": "financebench_id_01226",
+      "issuer": "3M",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "margin_delta_pp:-1.70 pp~=1.7%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_01254",
+      "issuer": "MGM Resorts",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "polarity_and_terms_recall=1.00",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate matches reference on dividend amount and period; no discrepancy.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "bbbfb6aa6be97eb1"
+      }
+    },
+    {
+      "id": "financebench_id_01328",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 411 million~=$411 million",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_01351",
+      "issuer": "American Express",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "percent_exact:24.6%==24.6%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_01474",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "blind_llm_judge_verified:Candidate cites management statement linking the strong start to the year as the reason for raising guidance, matching t",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate cites management statement linking the strong start to the year as the reason for raising guidance, matching the reference's claim of a strong start.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "6a8eb92420f5c48e"
+      }
+    },
+    {
+      "id": "financebench_id_01476",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "pp_exact:1 percentage point==1 percentage point",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_01482",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "polarity_match:zero_or_flat",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate correctly states the proposal was defeated, matching reference; additional vote counts do not contradict.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "32dfa38cbf32b1ee"
+      }
+    },
+    {
+      "id": "financebench_id_01858",
+      "issuer": "3M",
+      "status": "VERIFIED",
+      "m6_judgment": "review_alternate_page",
+      "v2_verdict": "review_alternate_page",
+      "v2_passed": false,
+      "v2_detail": "expected_page_not_cited",
+      "provenance_ok": false,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_01865",
+      "issuer": "3M",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "percent_exact:0.9%==0.9%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_01911",
+      "issuer": "MGM Resorts",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "polarity_match:negative_or_zero",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate correctly states adjusted EBIT is negative and thus interest coverage ratio is zero, matching the reference answer.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "78bb7820f7400ea3"
+      }
+    },
+    {
+      "id": "financebench_id_01912",
+      "issuer": "MGM Resorts",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "percent_rounded:44.4%~=44%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_01928",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 2,018 million~=$2,018mn",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_01930",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "polarity_match:zero_or_flat",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate concludes the real change in sales is 0% (flat), matching the reference answer's statement.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "8ff71645dfafe5de"
+      }
+    },
+    {
+      "id": "financebench_id_01935",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "content_terms_recall=0.87",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate restates the same agenda—substitution of Amcor Flexibles for Amcor Finance under supplemental indentures for the 2026 and 2028 guaranteed senior notes and assumption of covenants—matching the reference answer.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "f0d358dc74741332"
+      }
+    },
+    {
+      "id": "financebench_id_01936",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "percent_rounded:87.1%~=87%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_01964",
+      "issuer": "American Express",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_qualitative_verified",
+      "v2_passed": true,
+      "v2_detail": "exact_text_match",
+      "provenance_ok": true,
+      "llm_judge": {
+        "verdict": "EQUIVALENT",
+        "reason": "Candidate repeats the reference answer exactly, adding a citation but no factual discrepancy.",
+        "model_id": "openai/gpt-oss-120b",
+        "prompt_sha256": "71997892bca03723"
+      }
+    },
+    {
+      "id": "financebench_id_01981",
+      "issuer": "American Express",
+      "status": "UNSUPPORTED",
+      "m6_judgment": "withheld",
+      "v2_verdict": "withheld",
+      "v2_passed": false,
+      "v2_detail": "status=UNSUPPORTED",
+      "provenance_ok": false,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_02416",
+      "issuer": "Pfizer",
+      "status": "ABSTAIN",
+      "m6_judgment": "withheld",
+      "v2_verdict": "withheld",
+      "v2_passed": false,
+      "v2_detail": "status=ABSTAIN",
+      "provenance_ok": false,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_02419",
+      "issuer": "Pfizer",
+      "status": "ABSTAIN",
+      "m6_judgment": "withheld",
+      "v2_verdict": "withheld",
+      "v2_passed": false,
+      "v2_detail": "status=ABSTAIN",
+      "provenance_ok": false,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_03029",
+      "issuer": "3M",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 1,577 million~=$1577.00",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_03282",
+      "issuer": "Netflix",
+      "status": "VERIFIED",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 5,466.312 million~=$5466.00",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_03531",
+      "issuer": "Nike",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 16,525 million~=$16525.00",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_03620",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 9,068 million~=$9068.00",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_03849",
+      "issuer": "MGM Resorts",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "percent_exact:7.9%==7.9%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_03882",
+      "issuer": "Amcor",
+      "status": "VERIFIED",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 1,615.9 million~=$1616.00",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_04080",
+      "issuer": "Nike",
+      "status": "VERIFIED",
+      "m6_judgment": "unjudged",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "ratio_exact:3.46==3.46",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_04171",
+      "issuer": "MGM Resorts",
+      "status": "VERIFIED",
+      "m6_judgment": "content_mismatch",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 302.578 million~=$303.00",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_04209",
+      "issuer": "Costco",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 59,268 million~=$59268.00",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_04254",
+      "issuer": "American Water Works",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 1,832 million~=$1832.00",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_04302",
+      "issuer": "Nike",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "percent_exact:55.1%==55.1%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_04458",
+      "issuer": "Netflix",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "percent_rounded:5.43%~=5.4%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_04481",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "percent_rounded:16.52%~=16.5%",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_04672",
+      "issuer": "3M",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 8.738 billion~=$8.70",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_04700",
+      "issuer": "Microsoft",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_exact",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 32,780 million~=$32780.00",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_04980",
+      "issuer": "PepsiCo",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 4.625 billion~=$4.60",
+      "provenance_ok": true,
+      "llm_judge": null
+    },
+    {
+      "id": "financebench_id_05718",
+      "issuer": "American Water Works",
+      "status": "VERIFIED",
+      "m6_judgment": "grounded_correct",
+      "v2_verdict": "grounded_rounding_or_format_equivalent",
+      "v2_passed": true,
+      "v2_detail": "amount_match:USD 0.389 billion~=$0.40",
+      "provenance_ok": true,
+      "llm_judge": null
+    }
+  ]
+}

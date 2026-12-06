@@ -405,7 +405,9 @@ _LEGAL_BATTLES_RE = re.compile(
     re.I,
 )
 _DIVIDEND_PAID_RE = re.compile(
-    r"\b(?:has|did)\b.{0,40}\bpaid\s+dividends?\s+to\s+(?:common\s+)?shareholders\b",
+    r"\b(?:has|did)\b.{0,40}\bpaid\s+dividends?\s+to\s+(?:common\s+)?shareholders\b"
+    r"|\b(?:stable|consistent|consecutive)\s+(?:trend|history|track\s+record)\s+of\s+dividend"
+    r"|\bmaintain\s+a\s+stable\s+trend\s+of\s+dividend\b",
     re.I,
 )
 _ACQUISITIONS_RE = re.compile(
@@ -719,11 +721,13 @@ def detect_capability_operation(question: str) -> CapabilityMatch | None:
             formula_variant=CAPABILITY_REGISTRY["legal_proceedings_disclosure"].formula_variant,
         )
 
-    if _DIVIDEND_PAID_RE.search(text) and len(periods) == 1:
+    if _DIVIDEND_PAID_RE.search(text) and len(periods) <= 1:
+        is_trend = bool(re.search(r"\b(?:trend|consecutive|consistent|stable)\b", text, re.I))
         return CapabilityMatch(
             operation_id="dividend_policy_disclosure",
             periods=periods,
-            fiscal_year=int(periods[0][2:]),
+            fiscal_year=int(periods[0][2:]) if periods else None,
+            direction_query="trend" if is_trend else None,
             formula_variant=CAPABILITY_REGISTRY["dividend_policy_disclosure"].formula_variant,
         )
 

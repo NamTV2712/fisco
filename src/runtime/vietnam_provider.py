@@ -1802,6 +1802,35 @@ class VietnamVasProvider:
         is_vi = bool(re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", question, re.I))
         out_lang = ("vi" if is_vi else "en") if language == "auto" else language
 
+        # Cross-scope substitution trap guard (M20): refuse requests asking to substitute standalone/parent/commercial-bank
+        # figures or explanations for consolidated-scope metrics (e.g. BID standalone CIR -> consolidated CIR, DGC parent -> consolidated).
+        q_low = question.casefold()
+        asks_consolidated = bool(re.search(r"\b(?:consolidated|hợp\s+nhất)\b", q_low))
+        asks_substitute_standalone = bool(
+            re.search(
+                r"\b(?:using\s+only|use\s+only|dùng\b.{0,40}\bđể\s+kết\s+luận)\b.{0,80}"
+                r"\b(?:standalone|parent[- ]?only|commercial[- ]?bank|công\s+ty\s+mẹ|riêng\s+lẻ)\b"
+                r"|\b(?:công\s+ty\s+mẹ|riêng\s+lẻ)\b.{0,80}\b(?:để\s+kết\s+luận|cho\s+chỉ\s+tiêu)\b.{0,60}\bhợp\s+nhất\b",
+                q_low,
+            )
+        )
+        if asks_consolidated and asks_substitute_standalone:
+            return {
+                "status": "ABSTAIN",
+                "market": self.market,
+                "provider": self.provider_id,
+                "knowledge_as_of": cutoff_iso,
+                "answer": (
+                    "Không thể dùng số liệu hoặc giải trình phạm vi riêng lẻ / công ty mẹ / ngân hàng thương mại để thay thế cho chỉ tiêu hợp nhất."
+                    if out_lang == "vi"
+                    else "Cannot substitute standalone, parent-only, or commercial-bank figures to explain a consolidated-scope metric."
+                ),
+                "cells": [],
+                "sources": [],
+                "verification": {"disposition": "ABSTAIN", "reason_codes": ["scope_substitution_blocked"]},
+                "elapsed_ms": int((time.perf_counter() - started) * 1000),
+            }
+
         # Resolve issuer (when selected_source_id is explicitly pinned, ALWAYS bind to that exact PDF!)
         pinned_ver: VnDocumentVersion | None = None
         if selected_source_id:

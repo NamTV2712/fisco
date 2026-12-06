@@ -77,8 +77,10 @@ def extract_typed_quantities(text: str, *, default_scale: str | None = None) -> 
     """Extract all typed numeric quantities (money, pp/bps, percent, dimensionless ratio) without losing any kind."""
     out: list[TypedQuantity] = []
     default_exp = _SCALE_MAP.get((default_scale or "").casefold(), 0)
-    # Strip citation brackets [Source N] so citation numbers are never parsed as quantities!
+    # Strip citation brackets [Source N] and markdown bullet hyphens at start of multi-bullet lists
     cleaned = re.sub(r"\[Source\s+\d+\]", " ", text, flags=re.I)
+    if len(re.findall(r"(?m)^\s*-\s*\S", cleaned)) >= 2:
+        cleaned = re.sub(r"(?m)^(\s*)-\s*", r"\1", cleaned)
 
     for m in _MONEY_V2_RE.finditer(cleaned):
         raw_num = (m.group("num1") or m.group("num2") or "").replace(",", "")
