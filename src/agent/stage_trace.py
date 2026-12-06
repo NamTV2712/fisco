@@ -13,6 +13,25 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 
 TraceId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
+TraceToken = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.:/-]{1,96}$")]
+
+
+class ExecutionRouteTrace(BaseModel):
+    """Text-free execution route trace reconciling initial routing with actual reader execution."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    initial_route: TraceToken
+    initial_source_capability: TraceToken
+    capability_supported: bool
+    capability_operation_id: TraceToken | None = None
+    capability_family: TraceToken | None = None
+    executed_reader: TraceToken
+    fallback_reason: TraceToken | None = None
+    resolved_requirements: tuple[TraceToken, ...] = ()
+    first_unmet_requirement: TraceToken | None = None
+    final_disposition: TraceToken
+    reconciled_transition: bool = False
 
 
 class StageStatus(StrEnum):

@@ -987,6 +987,21 @@ class EvidenceAnalyst:
         for finding in runtime.coverage.findings:
             for fact in finding.facts:
                 if fact.numeric_value is None:
+                    if fact.value_kind == "topic" and fact.raw_value:
+                        base_id = runtime.preferred_evidence_by_chunk_id.get(fact.evidence_id)
+                        if base_id is not None:
+                            base = runtime.ledger.evidence(base_id)
+                            span_record = _topic_span_source_record(
+                                runtime=runtime,
+                                base=base,
+                                fact=fact,
+                                requirement_id=finding.requirement_id,
+                            )
+                            if span_record is not None:
+                                span_record = runtime.ledger.add_evidence(span_record)
+                                runtime.preferred_evidence_by_chunk_id[fact.evidence_id] = span_record.evidence_id
+                                added.add(span_record.evidence_id)
+                                task_ids.update(span_record.task_ids)
                     continue
                 base_id = runtime.preferred_evidence_by_chunk_id.get(fact.evidence_id)
                 if base_id is None:
@@ -1827,6 +1842,65 @@ def _numeric_source_record(
         evidence_status=base.evidence_status,
         task_ids=tuple(sorted(set(base.task_ids) | supporting_tasks)),
         requirement_ids=(requirement_id,) if supporting_tasks else (),
+    )
+
+
+def _topic_span_source_record(
+    *,
+    runtime: SpecialistRuntime,
+    base: EvidenceRecord,
+    fact: Any,
+    requirement_id: str,
+) -> EvidenceRecord | None:
+    """Bind a verified topical disclosure fact to an exact whitespace-normalized physical page span."""
+    quote = " ".join(str(fact.raw_value or "").split())
+    if not quote or not base.document_id or base.page is None or base.page < 1:
+        return None
+    get_page = getattr(runtime.retriever, "get_source_page", None)
+    physical = get_page(base.document_id, base.page - 1) if callable(get_page) else None
+    if not physical:
+        chunk = runtime.source_chunks.get(fact.evidence_id)
+        physical = str(chunk.get("text") or "") if chunk else ""
+    body = " ".join(physical.split())
+    start = body.find(quote)
+    if start < 0:
+        return None
+    get_sha = getattr(runtime.retriever, "get_document_sha256", None)
+    pdf_sha = base.pdf_sha256 or (get_sha(base.document_id) if callable(get_sha) else None)
+    supporting_tasks = {
+        task.task_id for task in (runtime.plan.tasks if runtime.plan else ())
+        if requirement_id in task.requirement_ids
+        and (not (scope := filing_scope(runtime.retriever, task)) or base.document_id in scope)
+    }
+    return EvidenceRecord.from_source(
+        request_id=runtime.request_id,
+        document_id=base.document_id,
+        chunk_id=base.chunk_id,
+        company=base.company,
+        ticker=base.ticker,
+        cik=base.cik,
+        form_type=base.form_type,
+        filing_date=base.filing_date,
+        fiscal_period=fact.period or base.fiscal_period,
+        filing_accession=fact.filing_accession or base.filing_accession,
+        section=base.section,
+        section_path=base.section_path,
+        page=base.page,
+        pdf_sha256=pdf_sha,
+        page_text_span=(start, start + len(quote)),
+        metric=_metric_label(runtime.requirements, fact.metric_id),
+        metric_id=fact.metric_id,
+        raw_value=quote,
+        source_type=EvidenceSourceType.TEXT_EVIDENCE,
+        source_url=base.source_url,
+        retrieval_method=base.retrieval_method,
+        retrieval_rank=base.retrieval_rank,
+        retrieval_observations=base.retrieval_observations,
+        discovered_by=base.discovered_by,
+        source_revision=base.source_revision,
+        evidence_status=base.evidence_status,
+        task_ids=tuple(sorted(set(base.task_ids) | supporting_tasks)),
+        requirement_ids=tuple(sorted(set(base.requirement_ids) | {requirement_id})),
     )
 
 

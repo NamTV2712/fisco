@@ -1,0 +1,38 @@
+{
+  "schema": "fisco-m13-reviewer-handoff-v1",
+  "labels_physically_present": false,
+  "dev_runner_verified_without_labels": true,
+  "independent_schema_module": "src/evaluation/independent_final.py",
+  "supported_issuer_id_formats": [
+    "legacy numeric SEC CIK (issuer_ciks)",
+    "market-qualified issuer_ids (e.g. US_SEC:0000077476, VN_HOSE:MSN)"
+  ],
+  "blind_cohort_specification": {
+    "markets": [
+      "US_SEC",
+      "VN_HOSE"
+    ],
+    "questions_per_market": 120,
+    "fresh_issuer_groups_per_market": 12,
+    "target_per_group": {
+      "answerable": 8,
+      "insufficient_evidence": 2
+    },
+    "required_dimensions": [
+      "scan_and_native_pdf",
+      "original_and_revised_filing",
+      "quarterly_and_ytd",
+      "numerical_and_narrative"
+    ],
+    "bilingual_equivalence_rule": "A Vietnamese/English paraphrase pair counts as one economic question.",
+    "release_risk_gate": {
+      "minimum_coverage": 0.5,
+      "max_worst_case_wilson_95_upper_bound": 0.05,
+      "min_zero_error_releases_for_5pct_wilson_bound": 73,
+      "zero_critical_issuer_period_scope_errors": true
+    },
+    "prediction_hash_commit_required_before_label_release": true
+  },
+  "exposure_manifest_sha256": "sha256:8beba7f36a30f19ceb595e4f76bcdeb400e21f8f260b9572f640277cae80e2e9",
+  "sealed_sets_status": "ALL_CLOSED_UNOPENED"
+}

@@ -1,0 +1,514 @@
+{
+  "schema": "fisco-m13-baseline-report-v1",
+  "grader_sha256": "dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52",
+  "source_sha256": "661abed000fbf4166d528bc73033fea70d848d489755bd5296c702c3dad32b67",
+  "sec_dev60_replay": {
+    "strict_grounded_correct": 31,
+    "verified": 47,
+    "total": 60,
+    "judgments": {
+      "grounded_correct": 31,
+      "withheld": 12,
+      "unjudged": 10,
+      "content_mismatch": 7
+    },
+    "doc_hit": "53/53",
+    "page_recall_at_5": "38/63",
+    "unstable_ids": [],
+    "timings": {
+      "cold": {
+        "index_setup_ms": 13.99,
+        "p50_ms": 86.72,
+        "p95_ms": 682.8
+      },
+      "warm": {
+        "index_setup_ms": 14.24,
+        "p50_ms": 34.21,
+        "p95_ms": 257.16
+      },
+      "ties": {
+        "index_setup_ms": 15.62,
+        "p50_ms": 37.17,
+        "p95_ms": 271.64
+      }
+    },
+    "unlocated_evidence_cases": [],
+    "upgraded_legacy_8k_citations": {
+      "financebench_id_00705": [
+        {
+          "source_id": "ev_06ec060a1f50bb0fe8f117a248702dfe",
+          "document": "PEPSICO_2023_8K_dated-2023-05-30",
+          "pdf_sha256": "sha256:8e8f99f270b065e105636f54b2684f4c4170b3fc80845ae2f393bf66f3291d2c",
+          "page_1based": 2,
+          "cell": [
+            null,
+            null
+          ],
+          "quote_offsets_in_whitespace_normalized_page": [
+            2198,
+            2830
+          ],
+          "physical_page_available": true,
+          "printed_value_or_span_found": true,
+          "pdf_bbox": null,
+          "pdf_extraction": null
+        }
+      ],
+      "financebench_id_00882": [
+        {
+          "source_id": "ev_179cc3b03477a13c014167dc67d17615",
+          "document": "PEPSICO_2023_8K_dated-2023-05-30",
+          "pdf_sha256": "sha256:8e8f99f270b065e105636f54b2684f4c4170b3fc80845ae2f393bf66f3291d2c",
+          "page_1based": 2,
+          "cell": [
+            null,
+            null
+          ],
+          "quote_offsets_in_whitespace_normalized_page": [
+            424,
+            2830
+          ],
+          "physical_page_available": true,
+          "printed_value_or_span_found": true,
+          "pdf_bbox": null,
+          "pdf_extraction": null
+        }
+      ],
+      "financebench_id_01482": [
+        {
+          "source_id": "ev_e4114ff18af38c467ee41f88ae728e12",
+          "document": "PEPSICO_2023_8K_dated-2023-05-05",
+          "pdf_sha256": "sha256:e8591d6f83d810a0f9edfc540a1a21aa6269a6de4c756b5eb808d5dbbea330ed",
+          "page_1based": 4,
+          "cell": [
+            null,
+            null
+          ],
+          "quote_offsets_in_whitespace_normalized_page": [
+            1050,
+            1207
+          ],
+          "physical_page_available": true,
+          "printed_value_or_span_found": true,
+          "pdf_bbox": null,
+          "pdf_extraction": null
+        }
+      ]
+    }
+  },
+  "routing_reconciliation": {
+    "reconciled_total": 22,
+    "reconciled_verified": 18,
+    "reconciled_withheld": 4,
+    "reconciled_by_reader": {
+      "sec_capability_ops": 12,
+      "sec_disclosure_reader": 10
+    },
+    "stopped_at_route_total": 7,
+    "stopped_at_route_reasons": {
+      "metric_not_recognized": 5,
+      "insufficient_period_scope": 1,
+      "requested_exclusions_not_supported": 1
+    },
+    "reconciled_cases": [
+      {
+        "id": "financebench_id_00382",
+        "issuer": "MGM Resorts",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_capability_ops",
+        "capability_operation_id": "segment_ebitdar_share",
+        "resolved_requirements": [
+          "segment_ebitdar_share:FY2022"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "grounded_correct"
+      },
+      {
+        "id": "financebench_id_00476",
+        "issuer": "American Express",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_disclosure_reader",
+        "capability_operation_id": "registered_debt_securities",
+        "resolved_requirements": [
+          "registered_debt_securities:FY2022"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "grounded_correct"
+      },
+      {
+        "id": "financebench_id_00552",
+        "issuer": "Microsoft",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_capability_ops",
+        "capability_operation_id": "debt_movement",
+        "resolved_requirements": [
+          "debt_movement:FY2022",
+          "debt_movement:FY2023"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "content_mismatch"
+      },
+      {
+        "id": "financebench_id_00724",
+        "issuer": "Pfizer",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_capability_ops",
+        "capability_operation_id": "segment_sales_comparison",
+        "resolved_requirements": [
+          "segment_sales_comparison:Q2_FY2023"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "unjudged"
+      },
+      {
+        "id": "financebench_id_00735",
+        "issuer": "PepsiCo",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_disclosure_reader",
+        "capability_operation_id": "legal_proceedings_disclosure",
+        "resolved_requirements": [
+          "legal_proceedings_disclosure:FY2021",
+          "legal_proceedings_disclosure:FY2022"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "unjudged"
+      },
+      {
+        "id": "financebench_id_00799",
+        "issuer": "Amcor",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_capability_ops",
+        "capability_operation_id": "quick_ratio_change",
+        "resolved_requirements": [
+          "quick_ratio_change:FY2022",
+          "quick_ratio_change:FY2023"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "grounded_correct"
+      },
+      {
+        "id": "financebench_id_00807",
+        "issuer": "3M",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_capability_ops",
+        "capability_operation_id": "quick_ratio",
+        "resolved_requirements": [
+          "quick_ratio:Q2_FY2023"
+        ],
+        "first_unmet_requirement": "operand_missing:liquidity_assessment_basis",
+        "final_disposition": "PARTIAL",
+        "strict_judgment": "content_mismatch"
+      },
+      {
+        "id": "financebench_id_00941",
+        "issuer": "3M",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_disclosure_reader",
+        "capability_operation_id": "registered_debt_securities",
+        "resolved_requirements": [
+          "registered_debt_securities:Q2_FY2023"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "content_mismatch"
+      },
+      {
+        "id": "financebench_id_01009",
+        "issuer": "PepsiCo",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_disclosure_reader",
+        "capability_operation_id": "geographic_regions_disclosure",
+        "resolved_requirements": [],
+        "first_unmet_requirement": "operand_missing:geographic_disclosure_not_found",
+        "final_disposition": "ABSTAIN",
+        "strict_judgment": "withheld"
+      },
+      {
+        "id": "financebench_id_01028",
+        "issuer": "American Express",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_disclosure_reader",
+        "capability_operation_id": "geographic_regions_disclosure",
+        "resolved_requirements": [
+          "geographic_regions_disclosure:FY2022"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "grounded_correct"
+      },
+      {
+        "id": "financebench_id_01079",
+        "issuer": "Amcor",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_disclosure_reader",
+        "capability_operation_id": "acquisitions_disclosure",
+        "resolved_requirements": [],
+        "first_unmet_requirement": "operand_missing:acquisitions_note_not_found",
+        "final_disposition": "ABSTAIN",
+        "strict_judgment": "withheld"
+      },
+      {
+        "id": "financebench_id_01163",
+        "issuer": "Nike",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_capability_ops",
+        "capability_operation_id": "cash_flow_category_ranking",
+        "resolved_requirements": [
+          "cash_flow_category_ranking:FY2023"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "unjudged"
+      },
+      {
+        "id": "financebench_id_01351",
+        "issuer": "American Express",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_capability_ops",
+        "capability_operation_id": "effective_tax_rate_change",
+        "resolved_requirements": [
+          "effective_tax_rate_change:FY2021",
+          "effective_tax_rate_change:FY2022"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "grounded_correct"
+      },
+      {
+        "id": "financebench_id_01474",
+        "issuer": "PepsiCo",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_disclosure_reader",
+        "capability_operation_id": "management_guidance_disclosure",
+        "resolved_requirements": [
+          "management_guidance_disclosure:Q1_FY2023"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "unjudged"
+      },
+      {
+        "id": "financebench_id_01476",
+        "issuer": "PepsiCo",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_disclosure_reader",
+        "capability_operation_id": "management_guidance_disclosure",
+        "resolved_requirements": [
+          "management_guidance_disclosure:Q1_FY2023"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "unjudged"
+      },
+      {
+        "id": "financebench_id_01865",
+        "issuer": "3M",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_capability_ops",
+        "capability_operation_id": "segment_sales_comparison",
+        "resolved_requirements": [
+          "segment_sales_comparison:FY2022"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "grounded_correct"
+      },
+      {
+        "id": "financebench_id_01912",
+        "issuer": "MGM Resorts",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_capability_ops",
+        "capability_operation_id": "segment_sales_comparison",
+        "resolved_requirements": [
+          "segment_sales_comparison:FY2022"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "grounded_correct"
+      },
+      {
+        "id": "financebench_id_01928",
+        "issuer": "Amcor",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_capability_ops",
+        "capability_operation_id": "adjusted_performance_measure",
+        "resolved_requirements": [
+          "adjusted_performance_measure:FY2023"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "content_mismatch"
+      },
+      {
+        "id": "financebench_id_01935",
+        "issuer": "Amcor",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_disclosure_reader",
+        "capability_operation_id": "dated_8k_agenda",
+        "resolved_requirements": [
+          "dated_8k_agenda:2022-07-01"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "unjudged"
+      },
+      {
+        "id": "financebench_id_01936",
+        "issuer": "Amcor",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_capability_ops",
+        "capability_operation_id": "note_member_share",
+        "resolved_requirements": [
+          "note_member_share:Q2_FY2023"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "grounded_correct"
+      },
+      {
+        "id": "financebench_id_01964",
+        "issuer": "American Express",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_capability_ops",
+        "capability_operation_id": "balance_sheet_category_ranking",
+        "resolved_requirements": [
+          "balance_sheet_category_ranking:FY2022"
+        ],
+        "first_unmet_requirement": null,
+        "final_disposition": "VERIFIED",
+        "strict_judgment": "grounded_correct"
+      },
+      {
+        "id": "financebench_id_02416",
+        "issuer": "Pfizer",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "sec_disclosure_reader",
+        "capability_operation_id": "acquisitions_disclosure",
+        "resolved_requirements": [],
+        "first_unmet_requirement": "operand_missing:requested_acquisition_set_unverified",
+        "final_disposition": "ABSTAIN",
+        "strict_judgment": "withheld"
+      }
+    ],
+    "stopped_at_route_cases": [
+      {
+        "id": "financebench_id_00283",
+        "issuer": "Pfizer",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "unsupported_route",
+        "first_unmet_requirement": "metric_not_recognized",
+        "final_disposition": "UNSUPPORTED"
+      },
+      {
+        "id": "financebench_id_00499",
+        "issuer": "3M",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "unsupported_route",
+        "first_unmet_requirement": "metric_not_recognized",
+        "final_disposition": "UNSUPPORTED"
+      },
+      {
+        "id": "financebench_id_00702",
+        "issuer": "Pfizer",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "unsupported_route",
+        "first_unmet_requirement": "insufficient_period_scope",
+        "final_disposition": "UNSUPPORTED"
+      },
+      {
+        "id": "financebench_id_01328",
+        "issuer": "PepsiCo",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "unsupported_route",
+        "first_unmet_requirement": "metric_not_recognized",
+        "final_disposition": "UNSUPPORTED"
+      },
+      {
+        "id": "financebench_id_01911",
+        "issuer": "MGM Resorts",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "unsupported_route",
+        "first_unmet_requirement": "metric_not_recognized",
+        "final_disposition": "UNSUPPORTED"
+      },
+      {
+        "id": "financebench_id_01930",
+        "issuer": "Amcor",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "unsupported_route",
+        "first_unmet_requirement": "requested_exclusions_not_supported",
+        "final_disposition": "UNSUPPORTED"
+      },
+      {
+        "id": "financebench_id_01981",
+        "issuer": "American Express",
+        "initial_source_capability": "UNSUPPORTED",
+        "executed_reader": "unsupported_route",
+        "first_unmet_requirement": "metric_not_recognized",
+        "final_disposition": "UNSUPPORTED"
+      }
+    ]
+  },
+  "finrank_2025_slice_130": {
+    "historical_d1_baseline": {
+      "cases": 130,
+      "released": 0,
+      "unsupported": 107,
+      "abstain": 23
+    },
+    "m13_current_c_routed": {
+      "aligned_numeric_cases": 15,
+      "all_gold_pages_cited": 1,
+      "all_gold_pages_retrieved": 4,
+      "cases": 130,
+      "dispositions": {
+        "ABSTAIN": 17,
+        "UNSUPPORTED": 110,
+        "VERIFIED": 3
+      },
+      "evidence_aligned": 31,
+      "llm_calls": 0,
+      "median_latency_ms": 5.515000000000001,
+      "numeric_exact": 0,
+      "numeric_exact_with_all_gold_pages": 0,
+      "quantitative_parseable": 38,
+      "released": 3,
+      "text_exact": 0,
+      "tool_calls": 36
+    },
+    "m13_current_b_adaptive": {
+      "aligned_numeric_cases": 15,
+      "all_gold_pages_cited": 1,
+      "all_gold_pages_retrieved": 4,
+      "cases": 130,
+      "dispositions": {
+        "ABSTAIN": 17,
+        "UNSUPPORTED": 110,
+        "VERIFIED": 3
+      },
+      "evidence_aligned": 31,
+      "llm_calls": 0,
+      "median_latency_ms": 2.673,
+      "numeric_exact": 0,
+      "numeric_exact_with_all_gold_pages": 0,
+      "quantitative_parseable": 38,
+      "released": 3,
+      "text_exact": 0,
+      "tool_calls": 29
+    },
+    "predictions_sha256": "sha256:dcf94259f8f775e95a6afacfbeb514961f1a3f38ff9ec9ba520edb299ad510cc",
+    "scores_sha256": "sha256:1eab2222022f1f542b2fe5955654ada12e311f303371aae3ddb30e25e77f6818"
+  },
+  "artifacts": {
+    "dev24_sec": "docs/scorecards/m13_dev24_sec.json",
+    "dev24_vn": "docs/scorecards/m13_dev24_vn.json",
+    "exposure_manifest": "docs/scorecards/m13_exposure_manifest.json",
+    "reviewer_handoff": "docs/scorecards/m13_reviewer_handoff.json"
+  }
+}

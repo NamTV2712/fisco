@@ -209,6 +209,11 @@ def public_result(result: SpecialistExecution) -> dict[str, Any]:
         "status": result.status,
         "route": result.selected_path,
         "source_capability": result.route.source_capability,
+        "execution_trace": (
+            result.execution_trace.model_dump(mode="json")
+            if result.execution_trace is not None
+            else None
+        ),
         "answer": (
             result.answer
             if supported_answer or result.status in {"ABSTAIN", "UNSUPPORTED"}

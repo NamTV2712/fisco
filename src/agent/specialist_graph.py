@@ -21,7 +21,14 @@ from src.agent.complexity_router import (
     ComplexityRouter, ExecutionPath, RouteBudget, RouterExecution, SourceCapability, SourceInventory,
 )
 from src.agent.research_progress import ResearchProgress
-from src.agent.stage_trace import StageFailure, StageRecorder, StageStatus, StageTrace, trace_id
+from src.agent.stage_trace import (
+    ExecutionRouteTrace,
+    StageFailure,
+    StageRecorder,
+    StageStatus,
+    StageTrace,
+    trace_id,
+)
 from src.agent.specialists import (
     EvidenceAnalyst,
     FilingResearchWorker,
@@ -116,6 +123,7 @@ class SpecialistExecution(BaseModel):
     route: RouterExecution
     graph_trace: tuple[str, ...]
     stage_traces: tuple[StageTrace, ...] = ()
+    execution_trace: ExecutionRouteTrace | None = None
     specialist_results: tuple[SpecialistTaskResult, ...]
     usage: SpecialistUsage
     evidence_ids: tuple[str, ...]
@@ -348,6 +356,8 @@ class SpecialistResearchGraph:
         }
         if capability_scope is not None and capability.match is not None and capability_scope.entity:
             allowed_steps = max(allowed_steps, 3)
+        executed_reader = "specialist_research_graph"
+        fallback_reason: str | None = None
         try:
             if capability_scope is not None and capability.match is not None and capability_scope.entity:
                 catalog = self.router.extractor.catalog
@@ -355,6 +365,7 @@ class SpecialistResearchGraph:
                 company_name = aliases[0] if aliases else capability_scope.entity
                 cap_started = datetime.now(UTC)
                 if capability.match.operation_id in DISCLOSURE_OPERATION_IDS:
+                    executed_reader = "sec_disclosure_reader"
                     cap_answer, cap_verification = run_disclosure_operation(
                         capability.match,
                         question=question,
@@ -364,6 +375,7 @@ class SpecialistResearchGraph:
                         company_name=company_name,
                     )
                 else:
+                    executed_reader = "sec_capability_ops"
                     cap_answer, cap_verification = run_capability_operation(
                         capability.match,
                         context=runtime,
@@ -371,6 +383,10 @@ class SpecialistResearchGraph:
                         aliases=aliases,
                         company_name=company_name,
                     )
+                if route.selected_path == ExecutionPath.UNSUPPORTED:
+                    fallback_reason = "initial_route_unsupported_dispatched_to_capability"
+                elif capability.match.operation_id in FINANCIAL_NOTE_OPERATIONS:
+                    fallback_reason = "financial_note_capability_priority"
                 runtime.verification = cap_verification
                 recorder.add("capability_executor", cap_started, StageStatus.COMPLETE)
                 cap_task = SpecialistTaskResult(
@@ -404,6 +420,10 @@ class SpecialistResearchGraph:
                     context=runtime,
                     config={"recursion_limit": max(2, allowed_steps + 3), "max_concurrency": concurrency},
                 )
+                if route.selected_path == ExecutionPath.UNSUPPORTED:
+                    executed_reader = "unsupported_route"
+                elif runtime.margin_citations is not None:
+                    executed_reader = "sec_margin_variance_reader"
                 if (
                     _execution_status(state.get("status", "ABSTAIN"), runtime.verification) == "ABSTAIN"
                     and capability.supported
@@ -416,6 +436,8 @@ class SpecialistResearchGraph:
                         question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by,
                     )
                     if disc_scope.entity:
+                        executed_reader = "sec_disclosure_fallback_reader"
+                        fallback_reason = "graph_abstain_disclosure_fallback"
                         runtime.retriever = ScopedFilingRetriever(self.retriever, disc_scope)
                         catalog = self.router.extractor.catalog
                         aliases = catalog.aliases_for(disc_scope.entity)
@@ -478,6 +500,17 @@ class SpecialistResearchGraph:
         if runtime.margin_citations is not None:
             citation_eids = runtime.margin_citations
 
+        execution_trace = _build_execution_trace(
+            route=route,
+            requirements=requirements,
+            capability=capability,
+            executed_reader=executed_reader,
+            fallback_reason=fallback_reason,
+            coverage=runtime.coverage,
+            verification=runtime.verification,
+            final_status=status,
+        )
+
         return SpecialistExecution(
             request_id=request_id,
             question=question,
@@ -490,6 +523,7 @@ class SpecialistResearchGraph:
             route=route,
             graph_trace=tuple(state.get("trace", ())),
             stage_traces=stage_traces,
+            execution_trace=execution_trace,
             specialist_results=tuple(state.get("specialist_results", ())),
             usage=usage,
             evidence_ids=tuple(sorted(evidence_ids)),
@@ -1449,7 +1483,84 @@ def _trace_node(stage: str, node):
     return invoke
 
 
+def _sanitize_trace_token(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = re.sub(r"[^A-Za-z0-9_.:/-]+", "_", str(raw)).strip("_")
+    return cleaned[:96] if cleaned else None
+
+
+def _build_execution_trace(
+    *,
+    route: RouterExecution,
+    requirements: Any,
+    capability: Any,
+    executed_reader: str,
+    fallback_reason: str | None,
+    coverage: EvidenceCoverage | None,
+    verification: VerificationResult | None,
+    final_status: str,
+) -> ExecutionRouteTrace:
+    initial_route = _sanitize_trace_token(str(route.selected_path)) or "UNKNOWN"
+    initial_cap = _sanitize_trace_token(str(route.source_capability)) or "UNKNOWN"
+    cap_op = _sanitize_trace_token(capability.operation_id if capability is not None else None)
+    cap_family = _sanitize_trace_token(
+        capability.capability.family
+        if capability is not None and getattr(capability, "capability", None) is not None
+        else None
+    )
+
+    resolved: list[str] = []
+    if coverage is not None:
+        for finding in coverage.findings:
+            if finding.status == CoverageStatus.FOUND:
+                tok = _sanitize_trace_token(f"{finding.metric_id}:{finding.period or 'any'}")
+                if tok and tok not in resolved:
+                    resolved.append(tok)
+    if final_status == "VERIFIED" and cap_op and cap_op not in resolved and not resolved:
+        resolved.append(cap_op)
+
+    first_unmet: str | None = None
+    if final_status != "VERIFIED":
+        candidates: list[str | None] = []
+        if verification is not None and verification.reason_codes:
+            candidates.extend(verification.reason_codes)
+        if coverage is not None:
+            for finding in coverage.findings:
+                if finding.status != CoverageStatus.FOUND:
+                    candidates.append(finding.missing_reason or f"missing:{finding.metric_id}")
+            candidates.extend(coverage.operation_gaps)
+        if requirements is not None:
+            candidates.extend(getattr(requirements, "unsupported_reasons", ()))
+        if route.decision.reason_codes:
+            candidates.extend(route.decision.reason_codes)
+        for cand in candidates:
+            tok = _sanitize_trace_token(cand)
+            if tok is not None:
+                first_unmet = tok
+                break
+
+    reconciled = (
+        (initial_cap == "UNSUPPORTED" or initial_route == "UNSUPPORTED")
+        and executed_reader != "unsupported_route"
+    )
+    return ExecutionRouteTrace(
+        initial_route=initial_route,
+        initial_source_capability=initial_cap,
+        capability_supported=bool(capability.supported) if capability is not None else False,
+        capability_operation_id=cap_op,
+        capability_family=cap_family,
+        executed_reader=_sanitize_trace_token(executed_reader) or "specialist_research_graph",
+        fallback_reason=_sanitize_trace_token(fallback_reason),
+        resolved_requirements=tuple(resolved[:16]),
+        first_unmet_requirement=first_unmet,
+        final_disposition=_sanitize_trace_token(final_status) or "ABSTAIN",
+        reconciled_transition=reconciled,
+    )
+
+
 __all__ = [
+    "ExecutionRouteTrace",
     "SpecialistExecution",
     "SpecialistExecutionStatus",
     "SpecialistResearchGraph",

@@ -82,6 +82,7 @@ class CreditFacilityEvent:
     commitment_usd: Decimal
     currency: str
     effective_date: str | None
+    verbatim_span: str = ""
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,7 @@ class CreditFacilityAnswer:
     operand_values_usd: tuple[Decimal, ...]
     formula: str
     canonical_sentence: str
+    verbatim_span: str = ""
 
 
 def detect_credit_facility_metric(question: str) -> str | None:
@@ -181,8 +183,26 @@ def extract_credit_facility_events(text: str) -> tuple[CreditFacilityEvent, ...]
                         commitment_usd=amt,
                         currency="USD",
                         effective_date=eff,
+                        verbatim_span=sentence.strip(),
                     ))
     return tuple(events)
+
+
+def _contiguous_verbatim_span(normalized: str, spans: tuple[str, ...]) -> str:
+    """Return the shortest verbatim slice of normalized text covering all supporting spans."""
+    offsets: list[tuple[int, int]] = []
+    for raw in spans:
+        piece = " ".join(raw.split())
+        if not piece:
+            continue
+        start = normalized.find(piece)
+        if start >= 0:
+            offsets.append((start, start + len(piece)))
+    if not offsets:
+        return " ".join(spans[0].split()) if spans else ""
+    lo = min(s for s, _ in offsets)
+    hi = max(e for _, e in offsets)
+    return normalized[lo:hi].strip()
 
 
 def evaluate_credit_facility_question(
@@ -198,6 +218,7 @@ def evaluate_credit_facility_question(
     target_date = extract_effective_date(question)
     target_term = requested_facility_term(question)
     clean_company = company.rstrip(".")
+    normalized = " ".join(text.replace("\xa0", " ").split())
     events = extract_credit_facility_events(text)
 
     if metric_id == "credit_facility_increase":
@@ -228,10 +249,10 @@ def evaluate_credit_facility_question(
                     operand_values_usd=(ent.commitment_usd, old.commitment_usd),
                     formula=f"{ent.commitment_usd} - {old.commitment_usd}",
                     canonical_sentence=sentence,
+                    verbatim_span=_contiguous_verbatim_span(normalized, (old.verbatim_span, ent.verbatim_span)),
                 )
 
         # Fallback: explicit single-sentence "from $X to $Y" (excluding accordions/sublimits).
-        normalized = " ".join(text.replace("\xa0", " ").split())
         for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z])", normalized):
             if _OPTIONAL_ACCORDION_RE.search(sentence) or _DRAWN_OR_SUBLIMIT_RE.search(sentence):
                 continue
@@ -263,6 +284,7 @@ def evaluate_credit_facility_question(
                         operand_values_usd=(new_amt, old_amt),
                         formula=f"{new_amt} - {old_amt}",
                         canonical_sentence=canon,
+                        verbatim_span=sentence.strip(),
                     )
         return None
 
@@ -306,6 +328,7 @@ def evaluate_credit_facility_question(
             operand_values_usd=tuple(ev.commitment_usd for ev in active),
             formula=" + ".join(str(ev.commitment_usd) for ev in active),
             canonical_sentence=sentence,
+            verbatim_span=_contiguous_verbatim_span(normalized, tuple(ev.verbatim_span for ev in active)),
         )
 
     return None

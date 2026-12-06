@@ -222,6 +222,7 @@ def run_dev_replay(root: Path, mode: str, out: Path, *, note_input: str = "layou
         result = public(execution)
         diagnostics.append({
             "route": result["route"], "source_capability": result["source_capability"],
+            "execution_trace": result.get("execution_trace"),
             "verification_reasons": (result.get("verification") or {}).get("reason_codes", ()),
             "missing_operands": [item["reason"] for item in result["coverage"] if item.get("reason")],
             "coverage_issues": result["coverage_issues"],

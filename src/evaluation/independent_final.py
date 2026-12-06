@@ -25,7 +25,14 @@ Hash = Annotated[str, StringConstraints(pattern=r"^sha256:[a-f0-9]{64}$")]
 GitSha = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{40}$")]
 Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")]
 Cik = Annotated[int, Field(gt=0, le=9_999_999_999)]
+MarketCode = Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}_[A-Z0-9]+$")]
+MarketIssuerId = Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}_[A-Z0-9]+:[A-Za-z0-9_.-]{1,64}$")]
 Nonempty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+def sec_issuer_id(cik: int) -> str:
+    """Return canonical market-qualified issuer ID for a legacy numeric SEC CIK."""
+    return f"US_SEC:{cik:010d}"
 ARMS = ("B_adaptive", "C_routed")
 CATEGORIES = frozenset({"lookup", "revision", "quarter_ytd", "hard_negative", "multi_company", "multi_period", "narrative", "unanswerable"})
 
@@ -71,19 +78,42 @@ class Freeze(_Record):
 
 
 class Membership(_Record):
-    """Reviewer crosswalk of previously exposed cohorts, including historical P1/P5."""
+    """Reviewer crosswalk of previously exposed cohorts, including historical P1/P5 and VN markets."""
 
     cohort: Nonempty
-    issuer_ciks: tuple[Cik, ...] = Field(min_length=1)
+    issuer_ciks: tuple[Cik, ...] = ()
+    issuer_ids: tuple[MarketIssuerId, ...] = ()
     document_ids: tuple[Identifier, ...]
     through: date
+
+    @model_validator(mode="after")
+    def validate_issuers(self):
+        if not self.issuer_ciks and not self.issuer_ids:
+            raise ValueError("Membership must specify at least one issuer_cik or market-qualified issuer_id")
+        return self
+
+    @property
+    def all_issuer_ids(self) -> frozenset[str]:
+        return frozenset({*(sec_issuer_id(cik) for cik in self.issuer_ciks), *self.issuer_ids})
 
 
 class Question(_Record):
     case_id: Identifier
     category: str
     question: Nonempty = Field(max_length=1000)
-    issuer_ciks: tuple[Cik, ...] = Field(min_length=1)
+    issuer_ciks: tuple[Cik, ...] = ()
+    issuer_ids: tuple[MarketIssuerId, ...] = ()
+    market: MarketCode | None = None
+
+    @model_validator(mode="after")
+    def validate_issuers(self):
+        if not self.issuer_ciks and not self.issuer_ids:
+            raise ValueError("Question must specify at least one issuer_cik or market-qualified issuer_id")
+        return self
+
+    @property
+    def all_issuer_ids(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys([*(sec_issuer_id(cik) for cik in self.issuer_ciks), *self.issuer_ids]))
 
 
 class Claim(_Record):
@@ -126,22 +156,40 @@ def check_membership(freeze: Freeze, exposed: list[Membership], corpus: Corpus, 
     if not exposed or any(row.through >= freeze.filing_from for row in exposed):
         raise ValueError("Supply the exposed membership and freeze a later filing window")
     excluded_ciks = {*SEC_ISSUERS.values(), *(cik for row in exposed for cik in row.issuer_ciks)}
+    excluded_issuer_ids = {sec_issuer_id(cik) for cik in excluded_ciks} | {
+        iid for row in exposed for iid in row.issuer_ids
+    }
     excluded_docs = {doc for row in exposed for doc in row.document_ids}
     filings = corpus.filings
     if len({row.document_id for row in filings}) != len(filings) or len({row.accession for row in filings}) != len(filings):
         raise ValueError("Duplicate filing identity in final corpus")
-    if any(row.cik in excluded_ciks or row.document_id in excluded_docs for row in filings):
+    if any(
+        row.cik in excluded_ciks
+        or sec_issuer_id(row.cik) in excluded_issuer_ids
+        or getattr(row, "issuer_id", None) in excluded_issuer_ids
+        or row.document_id in excluded_docs
+        for row in filings
+    ):
         raise ValueError("Final corpus overlaps an exposed issuer or filing")
     if any(not freeze.filing_from <= row.filed <= freeze.filing_through or row.form not in freeze.forms for row in filings):
         raise ValueError("Final corpus includes a filing outside the frozen form or date window")
     if len({row.case_id for row in questions}) != len(questions):
         raise ValueError("Duplicate question ID")
-    if any(excluded_ciks.intersection(row.issuer_ciks) or len(set(row.issuer_ciks)) != len(row.issuer_ciks) for row in questions):
-        raise ValueError("A question overlaps an exposed issuer or lists the same issuer twice")
-    available_ciks = {row.cik for row in filings}
-    if any(row.category != "unanswerable" and not set(row.issuer_ciks) <= available_ciks for row in questions):
+    for row in questions:
+        raw_ids = [*(sec_issuer_id(cik) for cik in row.issuer_ciks), *row.issuer_ids]
+        if (
+            excluded_ciks.intersection(row.issuer_ciks)
+            or excluded_issuer_ids.intersection(raw_ids)
+            or len(set(raw_ids)) != len(raw_ids)
+        ):
+            raise ValueError("A question overlaps an exposed issuer or lists the same issuer twice")
+    available_issuer_ids = {
+        *(sec_issuer_id(row.cik) for row in filings),
+        *(iid for row in filings if (iid := getattr(row, "issuer_id", None))),
+    }
+    if any(row.category != "unanswerable" and not set(row.all_issuer_ids) <= available_issuer_ids for row in questions):
         raise ValueError("Answerable-category questions must refer to issuers in the frozen corpus")
-    if any(row.category == "multi_company" and len(row.issuer_ciks) < 2 for row in questions):
+    if any(row.category == "multi_company" and len(row.all_issuer_ids) < 2 for row in questions):
         raise ValueError("A multi-company case requires at least two distinct issuers")
     counts = Counter(row.category for row in questions)
     if counts.keys() - CATEGORIES or any(counts[key] < minimum for key, minimum in freeze.category_minimums.items()):
@@ -162,23 +210,30 @@ def score_cohort(freeze: Freeze, corpus: Corpus, questions: list[Question], labe
         raise ValueError("Question and label IDs must match exactly")
     if predictions.keys() != set(ARMS) or any(arm.keys() != question_ids for arm in predictions.values()):
         raise ValueError("Both prediction arms must contain the complete cohort")
-    by_document = {row.document_id: row.cik for row in corpus.filings}
-    by_accession = {row.accession: row.cik for row in corpus.filings}
-    rows = {arm: [] for arm in ARMS}
+    by_document = {
+        row.document_id: getattr(row, "issuer_id", None) or sec_issuer_id(row.cik)
+        for row in corpus.filings
+    }
+    by_accession = {
+        row.accession: getattr(row, "issuer_id", None) or sec_issuer_id(row.cik)
+        for row in corpus.filings
+    }
+    rows: dict[str, list[dict]] = {arm: [] for arm in ARMS}
     for question in questions:
         label = label_by_id[question.case_id]
         if bool(label.claims) == (question.category == "unanswerable"):
             raise ValueError(f"Answerability label differs from the frozen category for {question.case_id}")
         if question.category in {"revision", "hard_negative", "multi_company", "quarter_ytd"} and len(set(label.reviewers)) < 2:
             raise ValueError(f"High-risk case requires two distinct reviewers: {question.case_id}")
+        allowed_issuers = set(question.all_issuer_ids)
         for claim in label.claims:
             for slot in claim.source_slots:
                 for locator in slot:
                     document, marker, page = locator.rpartition("#p")
-                    cik = by_accession.get(locator.removeprefix("sec:")) if locator.startswith("sec:") else (
+                    issuer = by_accession.get(locator.removeprefix("sec:")) if locator.startswith("sec:") else (
                         by_document.get(document) if marker and page.isascii() and page.isdecimal() else None
                     )
-                    if cik not in question.issuer_ciks:
+                    if issuer not in allowed_issuers:
                         raise ValueError(f"Source locator is outside the case's frozen issuer scope: {question.case_id}")
         case = AblationCase(question.case_id, "independent_final", question.category, question.question, label.intended_path,
                             tuple(GoldClaim(claim.value or "", claim.terms, claim.source_slots, claim.periods, claim.statement)
@@ -197,6 +252,6 @@ def score_cohort(freeze: Freeze, corpus: Corpus, questions: list[Question], labe
                        "by_category": {category: _summary([row for row in items if row["category"] == category])
                                        for category in sorted(CATEGORIES)}} for arm, items in rows.items()},
         "paired_grounded_exact": paired_grounded_exact(rows["C_routed"], rows["B_adaptive"],
-                                                       {q.case_id: set(map(str, q.issuer_ciks)) for q in questions},
+                                                       {q.case_id: set(q.all_issuer_ids) for q in questions},
                                                        seed=freeze.bootstrap_seed),
     }

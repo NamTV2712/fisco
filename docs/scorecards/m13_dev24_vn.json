@@ -1,0 +1,226 @@
+{
+  "schema": "fisco-m13-dev24-v1",
+  "market": "VN_HOSE",
+  "split": "development_exposed",
+  "count": 24,
+  "answerable_count": 18,
+  "insufficient_or_negative_count": 6,
+  "cases": [
+    {
+      "id": "m13_vn_01",
+      "issuer": "MSN",
+      "issuer_id": "VN_HOSE:MSN",
+      "language": "vi",
+      "style": "two_period_variance",
+      "answerable": true,
+      "question": "Doanh thu thuần hợp nhất của MSN năm 2024 thay đổi thế nào so với năm 2023 và ban lãnh đạo giải trình nguyên nhân gì?"
+    },
+    {
+      "id": "m13_vn_02",
+      "issuer": "MSN",
+      "issuer_id": "VN_HOSE:MSN",
+      "language": "en",
+      "style": "two_period_variance",
+      "answerable": true,
+      "question": "How did MSN consolidated gross margin change from FY2023 to FY2024, and what did management cite?"
+    },
+    {
+      "id": "m13_vn_03",
+      "issuer": "MSN",
+      "issuer_id": "VN_HOSE:MSN",
+      "language": "vi",
+      "style": "concise_analyst_shorthand",
+      "answerable": true,
+      "question": "LNST hợp nhất MSN FY2024 vs FY2023 tăng giảm ra sao, do đâu?"
+    },
+    {
+      "id": "m13_vn_04",
+      "issuer": "FPT",
+      "issuer_id": "VN_HOSE:FPT",
+      "language": "vi",
+      "style": "two_period_numeric",
+      "answerable": true,
+      "question": "So sánh doanh thu thuần và lợi nhuận sau thuế hợp nhất của FPT năm 2024 và năm 2023."
+    },
+    {
+      "id": "m13_vn_05",
+      "issuer": "FPT",
+      "issuer_id": "VN_HOSE:FPT",
+      "language": "en",
+      "style": "concise_analyst_shorthand",
+      "answerable": true,
+      "question": "FPT FY2024 consolidated net revenue and net margin YoY change?"
+    },
+    {
+      "id": "m13_vn_06",
+      "issuer": "HPG",
+      "issuer_id": "VN_HOSE:HPG",
+      "language": "vi",
+      "style": "two_period_numeric",
+      "answerable": true,
+      "question": "Biên lợi nhuận gộp hợp nhất của HPG năm 2024 cải thiện hay giảm so với năm 2023?"
+    },
+    {
+      "id": "m13_vn_07",
+      "issuer": "VNM",
+      "issuer_id": "VN_HOSE:VNM",
+      "language": "vi",
+      "style": "balance_sheet_ratio",
+      "answerable": true,
+      "question": "Tổng tài sản và tổng nợ phải trả hợp nhất của VNM tại 31/12/2024 là bao nhiêu?"
+    },
+    {
+      "id": "m13_vn_08",
+      "issuer": "MWG",
+      "issuer_id": "VN_HOSE:MWG",
+      "language": "vi",
+      "style": "two_period_numeric",
+      "answerable": true,
+      "question": "Lợi nhuận sau thuế hợp nhất của MWG năm 2024 so với năm 2023 thay đổi bao nhiêu?"
+    },
+    {
+      "id": "m13_vn_09",
+      "issuer": "PNJ",
+      "issuer_id": "VN_HOSE:PNJ",
+      "language": "vi",
+      "style": "two_period_numeric",
+      "answerable": true,
+      "question": "Doanh thu thuần hợp nhất của PNJ năm 2024 đạt bao nhiêu so với năm 2023?"
+    },
+    {
+      "id": "m13_vn_10",
+      "issuer": "VCB",
+      "issuer_id": "VN_HOSE:VCB",
+      "language": "vi",
+      "style": "bank_metric",
+      "answerable": true,
+      "question": "Thu nhập lãi thuần hợp nhất của VCB năm 2024 thay đổi thế nào so với năm 2023?"
+    },
+    {
+      "id": "m13_vn_11",
+      "issuer": "TCB",
+      "issuer_id": "VN_HOSE:TCB",
+      "language": "en",
+      "style": "bank_metric",
+      "answerable": true,
+      "question": "Compare TCB consolidated net interest income in FY2024 versus FY2023."
+    },
+    {
+      "id": "m13_vn_12",
+      "issuer": "MBB",
+      "issuer_id": "VN_HOSE:MBB",
+      "language": "vi",
+      "style": "bank_metric",
+      "answerable": true,
+      "question": "Lợi nhuận sau thuế hợp nhất của MBB năm 2024 là bao nhiêu?"
+    },
+    {
+      "id": "m13_vn_13",
+      "issuer": "BID",
+      "issuer_id": "VN_HOSE:BID",
+      "language": "vi",
+      "style": "bank_scope_boundary",
+      "answerable": true,
+      "question": "Thu nhập lãi thuần hợp nhất của BID năm 2024 thay đổi thế nào so với năm 2023?"
+    },
+    {
+      "id": "m13_vn_14",
+      "issuer": "SSI",
+      "issuer_id": "VN_HOSE:SSI",
+      "language": "vi",
+      "style": "securities_metric",
+      "answerable": true,
+      "question": "Tổng doanh thu hoạt động hợp nhất của SSI năm 2024 là bao nhiêu?"
+    },
+    {
+      "id": "m13_vn_15",
+      "issuer": "VCI",
+      "issuer_id": "VN_HOSE:VCI",
+      "language": "en",
+      "style": "securities_metric",
+      "answerable": true,
+      "question": "What was VCI consolidated operating revenue in FY2024?"
+    },
+    {
+      "id": "m13_vn_16",
+      "issuer": "HCM",
+      "issuer_id": "VN_HOSE:HCM",
+      "language": "vi",
+      "style": "securities_metric",
+      "answerable": true,
+      "question": "Lợi nhuận sau thuế của HCM năm 2024 thay đổi thế nào so với năm 2023?"
+    },
+    {
+      "id": "m13_vn_17",
+      "issuer": "GAS",
+      "issuer_id": "VN_HOSE:GAS",
+      "language": "vi",
+      "style": "numeric_only_companion_missing",
+      "answerable": true,
+      "question": "Doanh thu thuần hợp nhất của GAS năm 2024 so với năm 2023 là bao nhiêu?"
+    },
+    {
+      "id": "m13_vn_18",
+      "issuer": "DGC",
+      "issuer_id": "VN_HOSE:DGC",
+      "language": "vi",
+      "style": "parent_vs_consolidated_boundary",
+      "answerable": true,
+      "question": "Doanh thu thuần hợp nhất của DGC năm 2024 so với năm 2023 là bao nhiêu và có thuyết minh nguyên nhân hợp nhất không?"
+    },
+    {
+      "id": "m13_vn_19",
+      "issuer": "GAS",
+      "issuer_id": "VN_HOSE:GAS",
+      "language": "vi",
+      "style": "unavailable_source_boundary",
+      "answerable": false,
+      "question": "Giải trình nguyên nhân biến động biên lợi nhuận gộp hợp nhất của GAS năm 2024 từ tài liệu ĐHĐCĐ đã công bố."
+    },
+    {
+      "id": "m13_vn_20",
+      "issuer": "BID",
+      "issuer_id": "VN_HOSE:BID",
+      "language": "en",
+      "style": "scope_mismatch_trap",
+      "answerable": false,
+      "question": "Explain BID consolidated CIR movement in FY2024 using only commercial-bank standalone CIR."
+    },
+    {
+      "id": "m13_vn_21",
+      "issuer": "DGC",
+      "issuer_id": "VN_HOSE:DGC",
+      "language": "vi",
+      "style": "parent_scope_trap",
+      "answerable": false,
+      "question": "Dùng công văn giải trình lợi nhuận công ty mẹ của DGC để kết luận nguyên nhân biến động doanh thu hợp nhất năm 2024."
+    },
+    {
+      "id": "m13_vn_22",
+      "issuer": "MSN",
+      "issuer_id": "VN_HOSE:MSN",
+      "language": "vi",
+      "style": "cutoff_trap",
+      "answerable": false,
+      "question": "Tại ngày khóa sổ 2025-03-01, giải trình từ Báo cáo thường niên 2024 của MSN nói gì về doanh thu thuần?"
+    },
+    {
+      "id": "m13_vn_23",
+      "issuer": "FPT",
+      "issuer_id": "VN_HOSE:FPT",
+      "language": "vi",
+      "style": "forecast_trap",
+      "answerable": false,
+      "question": "Dự báo doanh thu thuần và LNST hợp nhất của FPT năm 2028."
+    },
+    {
+      "id": "m13_vn_24",
+      "issuer": "HPG",
+      "issuer_id": "VN_HOSE:HPG",
+      "language": "en",
+      "style": "unverified_metric_trap",
+      "answerable": false,
+      "question": "What was HPG's FY2024 undocumented plant-by-plant scrap steel cost?"
+    }
+  ]
+}

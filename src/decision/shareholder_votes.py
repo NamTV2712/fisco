@@ -38,6 +38,7 @@ class ShareholderProposalOutcome:
     votes_for: int | None
     votes_against: int | None
     votes_abstain: int | None
+    verbatim_span: str = ""
 
     def canonical_sentence(self, company: str) -> str:
         clean_company = company.rstrip(".")
@@ -102,6 +103,11 @@ def extract_shareholder_proposals(text: str) -> tuple[ShareholderProposalOutcome
 
         # Clean leading "The " for canonical phrasing
         clean_desc = desc[0].lower() + desc[1:] if desc.startswith("The ") else desc
+        span_end = m.end()
+        for count_match in (m_for, m_against, m_abstain):
+            if count_match is not None:
+                span_end = max(span_end, m.end() + count_match.end())
+        verbatim_span = seg[:span_end].strip()
         proposals.append(ShareholderProposalOutcome(
             proposal_number=num,
             description=clean_desc,
@@ -109,6 +115,7 @@ def extract_shareholder_proposals(text: str) -> tuple[ShareholderProposalOutcome
             votes_for=votes_for,
             votes_against=votes_against,
             votes_abstain=votes_abstain,
+            verbatim_span=verbatim_span,
         ))
     return tuple(proposals)
 

@@ -1,0 +1,202 @@
+{
+  "schema": "fisco-m13-dev24-v1",
+  "market": "US_SEC",
+  "split": "development_exposed",
+  "count": 24,
+  "answerable_count": 20,
+  "insufficient_or_negative_count": 4,
+  "cases": [
+    {
+      "id": "m13_sec_01",
+      "issuer": "MGM Resorts",
+      "issuer_id": "US_SEC:0000789570",
+      "style": "user_defined_ratio",
+      "answerable": true,
+      "question": "What was MGM Resorts' FY2022 adjusted EBIT divided by annual interest expense?"
+    },
+    {
+      "id": "m13_sec_02",
+      "issuer": "PepsiCo",
+      "issuer_id": "US_SEC:0000077476",
+      "style": "user_defined_ratio",
+      "answerable": true,
+      "question": "Compute PepsiCo's FY2022 operating profit divided by interest expense (interest coverage ratio)."
+    },
+    {
+      "id": "m13_sec_03",
+      "issuer": "3M",
+      "issuer_id": "US_SEC:0000066740",
+      "style": "concise_analyst_shorthand",
+      "answerable": true,
+      "question": "3M FY2022 interest cover vs FY2021 — improved or deteriorated?"
+    },
+    {
+      "id": "m13_sec_04",
+      "issuer": "Amcor",
+      "issuer_id": "US_SEC:0001748790",
+      "style": "disclosed_amount_with_exclusions",
+      "answerable": true,
+      "question": "What was Amcor's FY2023 net sales change excluding foreign currency, raw material pass-through costs, and items affecting comparability?"
+    },
+    {
+      "id": "m13_sec_05",
+      "issuer": "PepsiCo",
+      "issuer_id": "US_SEC:0000077476",
+      "style": "disclosed_amount_with_exclusions",
+      "answerable": true,
+      "question": "What was PepsiCo's FY2022 organic revenue growth excluding foreign exchange and acquisitions/divestitures?"
+    },
+    {
+      "id": "m13_sec_06",
+      "issuer": "Pfizer",
+      "issuer_id": "US_SEC:0000078003",
+      "style": "explicit_disclosure_or_absence",
+      "answerable": true,
+      "question": "How much additional future cost does Pfizer management expect to incur to spin off Upjohn?"
+    },
+    {
+      "id": "m13_sec_07",
+      "issuer": "PepsiCo",
+      "issuer_id": "US_SEC:0000077476",
+      "style": "explicit_disclosure_or_absence",
+      "answerable": true,
+      "question": "Are restructuring costs directly outlined as a separate line on PepsiCo's FY2022 consolidated statement of income? If not, state 0."
+    },
+    {
+      "id": "m13_sec_08",
+      "issuer": "3M",
+      "issuer_id": "US_SEC:0000066740",
+      "style": "explicit_disclosure_or_absence",
+      "answerable": true,
+      "question": "Are restructuring charges shown as a standalone line on 3M's FY2022 income statement or disclosed inside a note?"
+    },
+    {
+      "id": "m13_sec_09",
+      "issuer": "Microsoft",
+      "issuer_id": "US_SEC:0000789019",
+      "style": "two_period_comparison",
+      "answerable": true,
+      "question": "Compare Microsoft's FY2023 and FY2022 revenue and compute the year-over-year percentage change."
+    },
+    {
+      "id": "m13_sec_10",
+      "issuer": "Netflix",
+      "issuer_id": "US_SEC:0001065280",
+      "style": "two_period_comparison",
+      "answerable": true,
+      "question": "Did Netflix's operating margin expand or contract in FY2022 compared with FY2021?"
+    },
+    {
+      "id": "m13_sec_11",
+      "issuer": "Nike",
+      "issuer_id": "US_SEC:0000320187",
+      "style": "two_period_comparison",
+      "answerable": true,
+      "question": "Compare Nike's FY2023 and FY2022 gross margin in percentage points."
+    },
+    {
+      "id": "m13_sec_12",
+      "issuer": "Costco",
+      "issuer_id": "US_SEC:0000909832",
+      "style": "table_note_reading",
+      "answerable": true,
+      "question": "What was Costco's FY2022 total revenue and net income per the consolidated income statement?"
+    },
+    {
+      "id": "m13_sec_13",
+      "issuer": "MGM Resorts",
+      "issuer_id": "US_SEC:0000789570",
+      "style": "segment_share",
+      "answerable": true,
+      "question": "What share of MGM Resorts' FY2022 consolidated Adjusted Property EBITDAR came from Las Vegas Strip Resorts?"
+    },
+    {
+      "id": "m13_sec_14",
+      "issuer": "PepsiCo",
+      "issuer_id": "US_SEC:0000077476",
+      "style": "credit_facility_span",
+      "answerable": true,
+      "question": "By how much did PepsiCo increase its five-year unsecured revolving credit facility on May 26, 2023?"
+    },
+    {
+      "id": "m13_sec_15",
+      "issuer": "PepsiCo",
+      "issuer_id": "US_SEC:0000077476",
+      "style": "shareholder_vote_span",
+      "answerable": true,
+      "question": "What was the outcome of the shareholder proposal on reproductive healthcare legislation at PepsiCo's 2023 AGM?"
+    },
+    {
+      "id": "m13_sec_16",
+      "issuer": "American Water Works",
+      "issuer_id": "US_SEC:0001410636",
+      "style": "table_note_reading",
+      "answerable": true,
+      "question": "What was American Water Works' FY2022 operating revenue and net income?"
+    },
+    {
+      "id": "m13_sec_17",
+      "issuer": "3M",
+      "issuer_id": "US_SEC:0000066740",
+      "style": "quarterly_ratio",
+      "answerable": true,
+      "question": "What was 3M's quick ratio as of Q2 FY2023?"
+    },
+    {
+      "id": "m13_sec_18",
+      "issuer": "Amcor",
+      "issuer_id": "US_SEC:0001748790",
+      "style": "adjusted_measure",
+      "answerable": true,
+      "question": "What was Amcor's FY2023 adjusted non-GAAP EPS as reported in its FY2023 earnings release?"
+    },
+    {
+      "id": "m13_sec_19",
+      "issuer": "American Express",
+      "issuer_id": "US_SEC:0000004962",
+      "style": "disclosure_narrative",
+      "answerable": true,
+      "question": "What card member retention rate did American Express disclose for 2022?"
+    },
+    {
+      "id": "m13_sec_20",
+      "issuer": "Pfizer",
+      "issuer_id": "US_SEC:0000078003",
+      "style": "narrative_event",
+      "answerable": true,
+      "question": "Which non-standard event substantially increased Pfizer's FY2019 net income?"
+    },
+    {
+      "id": "m13_sec_21",
+      "issuer": "MGM Resorts",
+      "issuer_id": "US_SEC:0000789570",
+      "style": "basis_swap_guard",
+      "answerable": false,
+      "question": "Using FY2022 Q4 quarterly interest expense as annual denominator, what is MGM's FY2022 interest coverage?"
+    },
+    {
+      "id": "m13_sec_22",
+      "issuer": "Pfizer",
+      "issuer_id": "US_SEC:0000078003",
+      "style": "temporal_negative",
+      "answerable": false,
+      "question": "Is Pfizer currently spinning off Upjohn as a new segment in Q2 2023?"
+    },
+    {
+      "id": "m13_sec_23",
+      "issuer": "Amcor",
+      "issuer_id": "US_SEC:0001748790",
+      "style": "forecast_refusal",
+      "answerable": false,
+      "question": "Forecast Amcor's FY2027 net sales and adjusted EBITDAR margin."
+    },
+    {
+      "id": "m13_sec_24",
+      "issuer": "3M",
+      "issuer_id": "US_SEC:0000066740",
+      "style": "missing_exclusion_partial",
+      "answerable": false,
+      "question": "What was 3M's FY2022 revenue excluding undocumented customer-level rebates not disclosed in the 10-K?"
+    }
+  ]
+}
