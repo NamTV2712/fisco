@@ -156,7 +156,7 @@ def _read_registered_debt_securities(
                     "required_text": items,
                     "answer": f"{company_name} lists the following registered debt securities under Section 12(b): {joined}. [Source 1]",
                 }
-            if equity_only and (recovered is None or recovered.method == "pdfium_native"):
+            if equity_only and (recovered is None or recovered.method in {"pdfium_native", "pypdf_plain"}):
                 return {
                     "status": "VERIFIED",
                     "operation": "registered_debt_securities",

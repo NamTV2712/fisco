@@ -169,7 +169,7 @@ def verify_parity(
         cli_cmd.append("--offline")
     cli_proc = subprocess.run(
         cli_cmd,
-        text=True,
+        encoding="utf-8",
         capture_output=True,
         check=True,
         timeout=30,

@@ -119,7 +119,10 @@ def load_filing_runtime(
             raise ValueError("A source PDF differs from the filing corpus")
         documents[filing.document_id] = path
     document_hashes = {filing.document_id: filing.document_sha256 for filing in corpus.filings}
-    pages = FrozenPdfPages(bundle / "pages.jsonl", expected_sha256=corpus.pages_sha256)
+    pages = FrozenPdfPages(
+        bundle / "pages.jsonl", expected_sha256=corpus.pages_sha256,
+        documents=frozenset(documents), pdf_sha256=document_hashes, pdf_directory=bundle / "filings",
+    )
     for chunk in chunks:
         if pages.get(chunk["document_id"], chunk["page_number"]) is None:
             raise ValueError("An indexed chunk has no physical source page")

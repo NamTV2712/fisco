@@ -14,7 +14,7 @@ _ENDS = ("Securities registered pursuant to Section 12(g)", "Indicate by check m
 @dataclass(frozen=True)
 class RecoveredCover:
     text: str
-    bbox: tuple[float, float, float, float]
+    bbox: tuple[float, float, float, float] | None
     method: str
     pdf_sha256: str
 
@@ -71,6 +71,14 @@ def recover_cover(path: Path, page_index: int, pdf_sha256: str) -> RecoveredCove
             actual = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
         if actual != pdf_sha256:
             return None
-        return _native_cover(path, page_index, actual) or _ocr_cover(path, page_index, actual)
+        try:
+            native = _native_cover(path, page_index, actual)
+        except ImportError:
+            from pypdf import PdfReader
+
+            with path.open("rb") as stream:
+                text = PdfReader(stream).pages[page_index].extract_text()
+            return RecoveredCover(text, None, "pypdf_plain", actual) if text else None
+        return native or _ocr_cover(path, page_index, actual)
     except (ImportError, OSError, RuntimeError, ValueError):
         return None

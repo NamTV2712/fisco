@@ -82,10 +82,14 @@ def compare(candidate_path: Path, root: Path = DEV_PACK, baseline_path: Path | N
         })
         rows.append({
             "id": case["id"], "issuer": case["issuer"],
+            "diagnostic": case.get("diagnostic", {}),
             "baseline": {"status": old["status"], "judgment": old["judgment"], "sources": linked_locations(old, pages)},
             "candidate": {"status": case["status"], "judgment": case["judgment"], "sources": linked_locations(case, pages)},
             "gold_document_hit": case["gold_document_hit"],
             "ranked_pages": case["ranked_pages"],
+            "baseline_ranked_pages": old["ranked_pages"],
+            "baseline_gold_pages_in_first_five": old["gold_pages_in_first_five"],
+            "baseline_gold_pages_total": old["gold_pages_total"],
             "gold_pages_in_first_five": case["gold_pages_in_first_five"],
             "gold_pages_total": case["gold_pages_total"],
         })

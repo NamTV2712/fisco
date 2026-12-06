@@ -9,7 +9,8 @@ from pathlib import Path
 
 def signature(case):
     fields = ("document", "chunk_id", "page", "period", "table_row", "table_column", "value", "row_label",
-              "content_sha256", "column_header", "cell_text", "bbox", "quoted_span", "ocr_bboxes", "ocr_box_ids")
+              "content_sha256", "column_header", "cell_text", "bbox", "quoted_span", "ocr_bboxes", "ocr_box_ids",
+              "pdf_sha256", "page_text_span", "pdf_bbox", "pdf_extraction", "table_cell_id", "table_column_header")
     cited_ids = {sid for claim in case.get("claims", []) for sid in claim.get("source_ids", [])}
     published = [s for s in case.get("sources", []) if s.get("citation") or s.get("id") in cited_ids
                  or s.get("table_column") is not None or "claims" not in case]

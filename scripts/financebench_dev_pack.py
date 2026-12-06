@@ -215,12 +215,28 @@ def run_dev_replay(root: Path, mode: str, out: Path, *, note_input: str = "layou
         patch.object(frozen.FrozenDenseRetriever, "get_note_tables", _read_flat_note_chunks)
         if note_input == "chunks" else nullcontext()
     )
+    diagnostics = []
+    public = frozen.public_result
+
+    def capture_result(execution):
+        result = public(execution)
+        diagnostics.append({
+            "route": result["route"], "source_capability": result["source_capability"],
+            "verification_reasons": (result.get("verification") or {}).get("reason_codes", ()),
+            "missing_operands": [item["reason"] for item in result["coverage"] if item.get("reason")],
+            "coverage_issues": result["coverage_issues"],
+        })
+        return result
+
     with input_arm, patch.multiple(
         frozen, development_inputs=lambda: load_dev_questions(root),
         development_vectors=lambda companies: development_vectors(companies, run=root),
         P1_PAGE_CACHE=root / "pages.jsonl", P1_RUN=root,
+        public_result=capture_result,
     ):
         result = frozen.run_sec(mode, out, serving_only=True)
+    for case, diagnostic in zip(result["arms"]["B"]["cases"], diagnostics, strict=True):
+        case["diagnostic"] = diagnostic
     result.update(mode=mode, market="sec", source_sha256=source_fingerprint(), grader_sha256=M6_GRADER,
                   dev_pack_manifest_sha256=canonical_sha256(pack), note_input=note_input)
     path = out / f"sec-serving-{mode}.json"

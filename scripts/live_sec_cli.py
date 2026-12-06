@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
         knowledge_as_of=args.knowledge_as_of,
         language=args.language,
     )
-    sys.stdout.write(json.dumps(result, ensure_ascii=False, sort_keys=True) + "\n")
+    sys.stdout.buffer.write((json.dumps(result, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8"))
     return 0
 
 

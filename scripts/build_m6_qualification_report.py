@@ -107,16 +107,20 @@ def main() -> int:
                 failure_buckets[f"other:{c.get('status')}/{c.get('judgment')}"] += 1
 
     # Extract product regression summary numbers cleanly
-    pilot_total = pilot120.get("total_cases")
-    pilot_failed = pilot120.get("failed_cases")
-    pilot_passed = pilot_total - len(pilot_failed) if isinstance(pilot_total, int) and isinstance(pilot_failed, list) else None
+    pilot_overall = pilot120.get("fisco", {}).get("overall", {})
+    pilot_total = pilot_overall.get("count")
+    pilot_passed = pilot_overall.get("fully_supported_correct_count")
     parity_by_type = (parity50.get("arm_hybrid_no_rerank") or parity50.get("summary") or {}).get("by_pdf_type") or {}
     if parity_by_type:
         parity_passed = sum(int(v.get("passed", 0)) for v in parity_by_type.values())
         parity_total = sum(int(v.get("total", 0)) for v in parity_by_type.values())
     else:
-        parity_passed = None
-        parity_total = parity50.get("total_real_pdf_cases")
+        parity_total = parity50.get("locked_case_count")
+        failures = parity50.get("failed_cases")
+        missing = parity50.get("missing_input_cases")
+        parity_passed = parity_total - len(failures) - missing if (
+            isinstance(parity_total, int) and isinstance(failures, list) and isinstance(missing, int)
+        ) else None
     ocr_pos = str(ocr12.get("positive_passed") or "0/0").split("/")
     ocr_trap = str(ocr12.get("trap_passed") or "0/0").split("/")
     ocr_passed = int(ocr_pos[0]) + int(ocr_trap[0])
