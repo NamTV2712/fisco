@@ -73,6 +73,8 @@ from src.policy.evidence_policy import EvidencePolicyDecision
 from src.research.planner import ResearchPlan, ResearchTask
 from src.research.filing_scope import FilingScope, ScopedFilingRetriever
 from src.retrieval.filing_sections import FilingSectionIndex
+from src.runtime.evidence_gated_llm_reader import LLMBudgetTracker, run_evidence_gated_llm_reader
+from src.runtime.neuro_symbolic import LLMCompletionFn
 from src.runtime.sec_capability_ops import run_capability_operation
 from src.decision.capability_registry import FINANCIAL_NOTE_OPERATIONS
 from src.runtime.sec_disclosure_reader import DISCLOSURE_OPERATION_IDS, run_disclosure_operation
@@ -205,11 +207,17 @@ class SpecialistResearchGraph:
         use_evidence_policy: bool = True,
         enable_margin_variance_reader: bool = True,
         use_filing_sections: bool = False,
+        enable_llm_fallback: bool = False,
+        llm_proposer: LLMCompletionFn | None = None,
+        llm_budget_tracker: LLMBudgetTracker | None = None,
     ):
         if max_correction_passes not in (0, 1):
             raise ValueError("The release policy supports zero or one correction pass")
         self.router = router or ComplexityRouter()
         self.enable_margin_variance_reader = enable_margin_variance_reader
+        self.enable_llm_fallback = enable_llm_fallback
+        self.llm_proposer = llm_proposer
+        self.llm_budget_tracker = llm_budget_tracker
         self.filing_sections = FilingSectionIndex(retriever.chunks) if use_filing_sections and hasattr(retriever, "chunks") else None
         self.retriever = retriever
         self.sec_client = sec_client
@@ -460,6 +468,56 @@ class SpecialistResearchGraph:
                                 "verification": disc_verification,
                                 "status": disc_verification.disposition.value,
                             }
+            cur_status = _execution_status(state.get("status", "ABSTAIN"), runtime.verification)
+            if (
+                self.enable_llm_fallback
+                and cur_status in {"UNSUPPORTED", "ABSTAIN", "PARTIAL"}
+                and self.retriever is not None
+                and self.router.corpus_map is not None
+            ):
+                llm_scope = FilingScope.resolve(
+                    question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by,
+                )
+                prev_verification = runtime.verification
+                prev_decision = runtime.decision
+                prev_generation = runtime.generation
+                prev_coverage = runtime.coverage
+                prev_margin_citations = runtime.margin_citations
+                llm_started = datetime.now(UTC)
+                if llm_scope.entity and llm_scope.documents:
+                    runtime.retriever = ScopedFilingRetriever(self.retriever, llm_scope)
+                catalog = self.router.extractor.catalog
+                aliases = catalog.aliases_for(llm_scope.entity) if llm_scope.entity else ()
+                company_name = aliases[0] if aliases else (llm_scope.entity or "")
+                llm_answer, llm_verification = run_evidence_gated_llm_reader(
+                    question=question,
+                    context=runtime,
+                    scope=llm_scope,
+                    llm_proposer=self.llm_proposer,
+                    company_name=company_name,
+                    budget_tracker=self.llm_budget_tracker,
+                )
+                recorder.add("evidence_gated_llm_reader", llm_started, StageStatus.COMPLETE)
+                rank = {"UNSUPPORTED": 0, "ABSTAIN": 1, "REJECTED": 1, "PARTIAL": 2, "VERIFIED": 3}
+                new_status = llm_verification.disposition.value
+                if new_status in {"VERIFIED", "PARTIAL"} and rank.get(new_status, 0) > rank.get(cur_status, 0):
+                    executed_reader = "evidence_gated_llm_reader"
+                    fallback_reason = f"deterministic_{cur_status.lower()}_escalated_to_evidence_gated_llm"
+                    runtime.verification = llm_verification
+                    state = {
+                        **state,
+                        "answer": llm_answer,
+                        "generation": runtime.generation,
+                        "verification": llm_verification,
+                        "status": new_status,
+                    }
+                else:
+                    # Strictly preserve deterministic state when evidence-gated LLM could not improve disposition
+                    runtime.verification = prev_verification
+                    runtime.decision = prev_decision
+                    runtime.generation = prev_generation
+                    runtime.coverage = prev_coverage
+                    runtime.margin_citations = prev_margin_citations
         finally:
             stage_traces = recorder.snapshot()
             if on_stage_trace:
