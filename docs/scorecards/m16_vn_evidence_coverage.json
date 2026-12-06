@@ -1,0 +1,240 @@
+{
+  "schema": "fisco-m16-vn-evidence-coverage-v1",
+  "denominator": 8,
+  "conditions_2x2": {
+    "old_inventory__old_reader": {
+      "complete": 0,
+      "total": 8,
+      "issuers_with_complete": [],
+      "funnel": {
+        "eligible_source_available": 0,
+        "required_passage_found": 0,
+        "consolidated_explanation_supported": 0
+      }
+    },
+    "old_inventory__new_reader": {
+      "complete": 0,
+      "total": 8,
+      "issuers_with_complete": [],
+      "funnel": {
+        "eligible_source_available": 0,
+        "required_passage_found": 0,
+        "consolidated_explanation_supported": 0
+      }
+    },
+    "new_inventory__old_reader": {
+      "complete": 3,
+      "total": 8,
+      "issuers_with_complete": [
+        "MSN"
+      ],
+      "funnel": {
+        "eligible_source_available": 6,
+        "required_passage_found": 5,
+        "consolidated_explanation_supported": 3
+      }
+    },
+    "new_inventory__new_reader": {
+      "complete": 3,
+      "total": 8,
+      "issuers_with_complete": [
+        "MSN"
+      ],
+      "funnel": {
+        "eligible_source_available": 6,
+        "required_passage_found": 5,
+        "consolidated_explanation_supported": 3
+      }
+    }
+  },
+  "new_inventory__new_reader_cases": [
+    {
+      "id": "VAL_VAR_MSN_REV",
+      "issuer": "MSN",
+      "metric": "revenue",
+      "status": "VERIFIED",
+      "eligible_source_available": true,
+      "required_passage_found": true,
+      "passages_retrieved": 7,
+      "consolidated_explanation_supported": true,
+      "integrity_checked": true
+    },
+    {
+      "id": "VAL_VAR_MSN_GM",
+      "issuer": "MSN",
+      "metric": "gross_margin",
+      "status": "VERIFIED",
+      "eligible_source_available": true,
+      "required_passage_found": true,
+      "passages_retrieved": 5,
+      "consolidated_explanation_supported": true,
+      "integrity_checked": true
+    },
+    {
+      "id": "VAL_VAR_MSN_NI",
+      "issuer": "MSN",
+      "metric": "net_income",
+      "status": "VERIFIED",
+      "eligible_source_available": true,
+      "required_passage_found": true,
+      "passages_retrieved": 8,
+      "consolidated_explanation_supported": true,
+      "integrity_checked": true
+    },
+    {
+      "id": "VAL_VAR_GAS_REV",
+      "issuer": "GAS",
+      "metric": "revenue",
+      "status": "PARTIAL",
+      "eligible_source_available": false,
+      "required_passage_found": false,
+      "passages_retrieved": 0,
+      "consolidated_explanation_supported": false,
+      "integrity_checked": true
+    },
+    {
+      "id": "VAL_VAR_GAS_GM",
+      "issuer": "GAS",
+      "metric": "gross_margin",
+      "status": "PARTIAL",
+      "eligible_source_available": false,
+      "required_passage_found": false,
+      "passages_retrieved": 0,
+      "consolidated_explanation_supported": false,
+      "integrity_checked": true
+    },
+    {
+      "id": "VAL_VAR_DGC_REV",
+      "issuer": "DGC",
+      "metric": "revenue",
+      "status": "PARTIAL",
+      "eligible_source_available": true,
+      "required_passage_found": false,
+      "passages_retrieved": 0,
+      "consolidated_explanation_supported": false,
+      "integrity_checked": true
+    },
+    {
+      "id": "VAL_VAR_BID_NII",
+      "issuer": "BID",
+      "metric": "nii",
+      "status": "PARTIAL",
+      "eligible_source_available": true,
+      "required_passage_found": true,
+      "passages_retrieved": 4,
+      "consolidated_explanation_supported": false,
+      "integrity_checked": true
+    },
+    {
+      "id": "VAL_VAR_BID_CIR",
+      "issuer": "BID",
+      "metric": "cir",
+      "status": "PARTIAL",
+      "eligible_source_available": true,
+      "required_passage_found": true,
+      "passages_retrieved": 4,
+      "consolidated_explanation_supported": false,
+      "integrity_checked": true
+    }
+  ],
+  "serving_parity_vi_en": {
+    "vi_complete": 3,
+    "en_complete": 3,
+    "parity_passed": 16,
+    "parity_total": 16
+  },
+  "provenance_catalog": {
+    "acquired_documents": [
+      {
+        "source_id": "VN_DOC:MSN_FY2024_ANNUAL_REPORT",
+        "ticker": "MSN",
+        "scope": "consolidated",
+        "published_at": "2025-04-25",
+        "source_type": "annual_report",
+        "official_url": "https://staticfile.hsx.vn/Uploads/News/5b6c39926b6a4ec88d520969d73dcead/20250425_20250425%20-%20MSN%20-%20Bao%20cao%20thuong%20nien%202024%20%28ban%20thiet%20ke%29%20-%20signed.pdf",
+        "document_sha256": "4e1799001dcbe8380427f344663f9e33d9143c5d2247b8e0d0761db72d9f9699",
+        "acquisition_outcome": "acquired_hash_verified",
+        "integrity_ok": true,
+        "integrity_code": "integrity_verified"
+      },
+      {
+        "source_id": "VN_DOC:MSN_FY2024_MGMT_EXPLANATION",
+        "ticker": "MSN",
+        "scope": "consolidated",
+        "published_at": "2025-03-03",
+        "source_type": "management_explanation",
+        "official_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/291/20250303_20250303%20-%20MSN%20-%20CBTT%20link%20BCTC%20kiem%20toan%202024%20va%20Giai%20trinh%20bien%20dong%20loi%20nhuan%20-%20signed.pdf",
+        "document_sha256": "652b1262c9fd8ae2ec11976c73cc618e22c232fdffccb57f8b09932061ae5330",
+        "acquisition_outcome": "acquired_hash_verified",
+        "integrity_ok": true,
+        "integrity_code": "integrity_verified"
+      },
+      {
+        "source_id": "VN_DOC:DGC_FY2024_MGMT_EXPLANATION",
+        "ticker": "DGC",
+        "scope": "parent",
+        "published_at": "2025-03-03",
+        "source_type": "management_explanation",
+        "official_url": "https://staticfile.hsx.vn/Uploads/News/64f2b223b81c46c38a1c311956222144/20250303_20250228%20-%20DGC%20-%20Giai%20trinh%20BCTC%20kiem%20toan%202024.pdf",
+        "document_sha256": "8ec78fc06b8301fb47ff4552c36cbcd4fbece44175f7618c568a6566c433740d",
+        "acquisition_outcome": "acquired_hash_verified",
+        "integrity_ok": true,
+        "integrity_code": "integrity_verified"
+      },
+      {
+        "source_id": "VN_DOC:DGC_FY2024_ANNUAL_REPORT",
+        "ticker": "DGC",
+        "scope": "consolidated",
+        "published_at": "2025-03-14",
+        "source_type": "annual_report",
+        "official_url": "https://staticfile.hsx.vn/Uploads/News/1a0ed43a7ba74312bb4d17e78dffd32d/20250314_20250314%20-%20DGC%20-%20Bao%20cao%20thuong%20nien-Annual%20Report%202024.pdf",
+        "document_sha256": "7b701634514bd80f99f217a43f0be20ab52b7576d4b8f9c8b828d2915af9db7d",
+        "acquisition_outcome": "acquired_hash_verified",
+        "integrity_ok": true,
+        "integrity_code": "integrity_verified"
+      },
+      {
+        "source_id": "VN_DOC:BID_FY2024_ANNUAL_REPORT",
+        "ticker": "BID",
+        "scope": "consolidated",
+        "published_at": "2025-04-18",
+        "source_type": "annual_report",
+        "official_url": "https://bidv.com.vn/wps/wcm/connect/eb7a3711-c73a-4d38-9748-d1af44fe3342/Bao+cao+thuong+nien+BIDV+2024.FNL.pdf?MOD=AJPERES",
+        "document_sha256": "6b7b841b9db815df68cc79f029702084d96d38f51b52f8dca3351830caf7a86f",
+        "acquisition_outcome": "acquired_hash_verified",
+        "integrity_ok": true,
+        "integrity_code": "integrity_verified"
+      }
+    ],
+    "unavailable_sources": [
+      {
+        "source_id": "VN_DOC:GAS_FY2024_ANNUAL_REPORT_NOTICE",
+        "ticker": "GAS",
+        "scope": "consolidated",
+        "published_at": "2025-04-18",
+        "source_type": "annual_report",
+        "official_url": "https://www.pvgas.com.vn/bai-viet/artmid/576/articleid/14138/bao-cao-thuong-nien-nam-2024",
+        "document_sha256": null,
+        "acquisition_outcome": "unavailable_link_notice",
+        "note": "Exchange disclosure is a link notice pointing to a web e-book without a downloadable hash-verifiable PDF."
+      },
+      {
+        "source_id": "VN_DOC:GAS_FY2024_AGM_CONSOLIDATED_ASSESSMENT",
+        "ticker": "GAS",
+        "scope": "consolidated",
+        "published_at": "2025-05-01",
+        "source_type": "consolidated_assessment",
+        "official_url": "https://www.pvgas.com.vn/quan-he-co-%C4%91ong/thu-moi-va-tai-lieu-dai-hoi-dong-co-dong-thuong-nien-nam-2025",
+        "document_sha256": null,
+        "acquisition_outcome": "unavailable_http_403",
+        "note": "Candidate AGM PDF downloads returned HTTP 403; retained transparently as unavailable."
+      }
+    ],
+    "outcome_counts": {
+      "acquired_hash_verified": 5,
+      "unavailable_link_notice": 1,
+      "unavailable_http_403": 1
+    }
+  },
+  "honest_coverage_note": "3/8 complete consolidated explanations (all MSN) verified identically in VI & EN across Chat, HTTP, MCP, and Direct (16/16 parity). Direct inspection of DGC and BID FY2024 annual reports confirmed zero qualifying consolidated causal explanations (DGC separate letter is parent-only; BID CIR is commercial-bank standalone), and PV GAS AGM PDFs returned HTTP 403 / link notice. Scope and causality boundaries were strictly preserved."
+}

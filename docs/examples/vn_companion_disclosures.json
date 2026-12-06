@@ -61,5 +61,31 @@
       "sha256": "sha256:6b7b841b9db815df68cc79f029702084d96d38f51b52f8dca3351830caf7a86f",
       "filename": "BID_FY2024_ANNUAL_REPORT_FULL.pdf"
     }
+  ],
+  "unavailable_sources": [
+    {
+      "source_id": "VN_DOC:GAS_FY2024_ANNUAL_REPORT_NOTICE",
+      "ticker": "GAS",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-04-18",
+      "source_role": "annual_report",
+      "official_url": "https://www.pvgas.com.vn/bai-viet/artmid/576/articleid/14138/bao-cao-thuong-nien-nam-2024",
+      "acquisition_outcome": "unavailable_link_notice",
+      "acquisition_note": "Exchange disclosure is a link notice pointing to a web e-book without a downloadable hash-verifiable PDF."
+    },
+    {
+      "source_id": "VN_DOC:GAS_FY2024_AGM_CONSOLIDATED_ASSESSMENT",
+      "ticker": "GAS",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-05-01",
+      "source_role": "consolidated_assessment",
+      "official_url": "https://www.pvgas.com.vn/quan-he-co-%C4%91ong/thu-moi-va-tai-lieu-dai-hoi-dong-co-dong-thuong-nien-nam-2025",
+      "acquisition_outcome": "unavailable_http_403",
+      "acquisition_note": "Candidate AGM PDF downloads returned HTTP 403; retained transparently as unavailable."
+    }
   ]
 }
