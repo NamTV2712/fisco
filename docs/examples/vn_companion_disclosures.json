@@ -60,6 +60,102 @@
       "official_url": "https://bidv.com.vn/wps/wcm/connect/eb7a3711-c73a-4d38-9748-d1af44fe3342/Bao+cao+thuong+nien+BIDV+2024.FNL.pdf?MOD=AJPERES",
       "sha256": "sha256:6b7b841b9db815df68cc79f029702084d96d38f51b52f8dca3351830caf7a86f",
       "filename": "BID_FY2024_ANNUAL_REPORT_FULL.pdf"
+    },
+    {
+      "source_id": "VN_DOC:HPG_FY2024_MGMT_EXPLANATION",
+      "ticker": "HPG",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-04-23",
+      "source_role": "management_explanation",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/2a4e3fe229d1429cb85db16fd561c1f8/20250423_20250328%20-%20HPG%20-%20Giai%20trinh%20KQKD%20bao%20cao%20hop%20nhat%20nam%202024.pdf",
+      "sha256": "sha256:36ee39805070cc81a8ca1c99bc51331491ad1c0488aece50a17139bb33233d8c",
+      "filename": "HPG_FY2024_MGMT_EXPLANATION.pdf"
+    },
+    {
+      "source_id": "VN_DOC:HPG_FY2024_ANNUAL_REPORT",
+      "ticker": "HPG",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-04-16",
+      "source_role": "annual_report",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/b8e95e3bbaaf4614a055dfb19c75fbf3/20250416_20250415%20-%20HPG%20-%20Bao%20cao%20thuong%20nien%202024.pdf",
+      "sha256": "sha256:162671fa7803b089ae9b822ef02acdb4bac87c584ae38d51ae7acff21872a971",
+      "filename": "HPG_FY2024_ANNUAL_REPORT.pdf"
+    },
+    {
+      "source_id": "VN_DOC:FPT_FY2024_ANNUAL_REPORT",
+      "ticker": "FPT",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-04-02",
+      "source_role": "annual_report",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/417c15155a564a4ebd4755a0aa81ee92/20250402_20250402%20-%20FPT%20-%20Bao%20cao%20thuong%20nien%20nam%202024.pdf",
+      "sha256": "sha256:fc9f2c52317e6690ac723266d7d892328cf2c362b3f23e7f88c4fca403c94b52",
+      "filename": "FPT_FY2024_ANNUAL_REPORT.pdf"
+    },
+    {
+      "source_id": "VN_DOC:VNM_FY2024_ANNUAL_REPORT",
+      "ticker": "VNM",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-03-21",
+      "source_role": "annual_report",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/d892e8e8c0444f349b01bac23d4b9898/20250321_20250320%20-%20VNM%20-%20Bao%20cao%20thuong%20nien%202024.pdf",
+      "sha256": "sha256:4c756bba77e39d192515f377caafa4f7105234b2c943eb164d0a0987ecedfc55",
+      "filename": "VNM_FY2024_ANNUAL_REPORT.pdf"
+    },
+    {
+      "source_id": "VN_DOC:MWG_FY2024_ANNUAL_REPORT",
+      "ticker": "MWG",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-04-08",
+      "source_role": "annual_report",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/c9067cd3f0e449ef838a690ca792ae5b/20250408_20250404%20-%20MWG%20-%20Bao%20Cao%20Thuong%20Nien%202024.pdf",
+      "sha256": "sha256:7abf070f7fa53fc2f9d4267230d8e838af0445c7ad809158c4aaf63a740895f0",
+      "filename": "MWG_FY2024_ANNUAL_REPORT.pdf"
+    },
+    {
+      "source_id": "VN_DOC:PNJ_FY2024_ANNUAL_REPORT",
+      "ticker": "PNJ",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-04-17",
+      "source_role": "annual_report",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/8fb513f1f67d46978e7db1e7b3d46c41/20250417_20250416%20-%20PNJ%20-%20Bao%20cao%20thuong%20nien%202024_Signed.pdf",
+      "sha256": "sha256:506e8ae474288741c28965648f7b8e034ed593024b6e671c1612ddb385923e2c",
+      "filename": "PNJ_FY2024_ANNUAL_REPORT.pdf"
+    },
+    {
+      "source_id": "VN_DOC:TCB_FY2024_ANNUAL_REPORT",
+      "ticker": "TCB",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-04-08",
+      "source_role": "annual_report",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/d1ebea1e4bba40ef98fea89372fcb9d8/20250408_20250404%20-%20TCB%20-%20Bao%20cao%20thuong%20nien%20nam%202024.pdf",
+      "sha256": "sha256:8f5b35f437b36402c1e3f3b7ac2a95220d999c9b3374a2d9d2637532e0cda4ce",
+      "filename": "TCB_FY2024_ANNUAL_REPORT.pdf"
+    },
+    {
+      "source_id": "VN_DOC:SSI_FY2024_ANNUAL_REPORT",
+      "ticker": "SSI",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-04-09",
+      "source_role": "annual_report",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/bf1e87dba2654079b6a6bac0eb3cc9e8/20250409_20250408%20-%20SSI%20-%20Bao%20cao%20thuong%20nien%20nam%202024_signed.pdf",
+      "sha256": "sha256:4ea240c79c153000ace01aa5b0bbe0b0dc0ef57352d6c61e54270e2dec8136f8",
+      "filename": "SSI_FY2024_ANNUAL_REPORT.pdf"
     }
   ],
   "unavailable_sources": [

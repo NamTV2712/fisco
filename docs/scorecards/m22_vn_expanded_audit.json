@@ -1,0 +1,756 @@
+{
+  "acquired_companions": [
+    {
+      "integrity_code": "integrity_verified",
+      "integrity_ok": true,
+      "published_date": "2025-04-25",
+      "scope": "consolidated",
+      "sha256": "4e1799001dcbe8380427f344663f9e33d9143c5d2247b8e0d0761db72d9f9699",
+      "source_id": "VN_DOC:MSN_FY2024_ANNUAL_REPORT",
+      "source_role": "annual_report",
+      "ticker": "MSN"
+    },
+    {
+      "integrity_code": "integrity_verified",
+      "integrity_ok": true,
+      "published_date": "2025-03-03",
+      "scope": "consolidated",
+      "sha256": "652b1262c9fd8ae2ec11976c73cc618e22c232fdffccb57f8b09932061ae5330",
+      "source_id": "VN_DOC:MSN_FY2024_MGMT_EXPLANATION",
+      "source_role": "management_explanation",
+      "ticker": "MSN"
+    },
+    {
+      "integrity_code": "integrity_verified",
+      "integrity_ok": true,
+      "published_date": "2025-03-03",
+      "scope": "parent",
+      "sha256": "8ec78fc06b8301fb47ff4552c36cbcd4fbece44175f7618c568a6566c433740d",
+      "source_id": "VN_DOC:DGC_FY2024_MGMT_EXPLANATION",
+      "source_role": "management_explanation",
+      "ticker": "DGC"
+    },
+    {
+      "integrity_code": "integrity_verified",
+      "integrity_ok": true,
+      "published_date": "2025-03-14",
+      "scope": "consolidated",
+      "sha256": "7b701634514bd80f99f217a43f0be20ab52b7576d4b8f9c8b828d2915af9db7d",
+      "source_id": "VN_DOC:DGC_FY2024_ANNUAL_REPORT",
+      "source_role": "annual_report",
+      "ticker": "DGC"
+    },
+    {
+      "integrity_code": "integrity_verified",
+      "integrity_ok": true,
+      "published_date": "2025-04-18",
+      "scope": "consolidated",
+      "sha256": "6b7b841b9db815df68cc79f029702084d96d38f51b52f8dca3351830caf7a86f",
+      "source_id": "VN_DOC:BID_FY2024_ANNUAL_REPORT",
+      "source_role": "annual_report",
+      "ticker": "BID"
+    },
+    {
+      "integrity_code": "integrity_verified",
+      "integrity_ok": true,
+      "published_date": "2025-04-23",
+      "scope": "consolidated",
+      "sha256": "36ee39805070cc81a8ca1c99bc51331491ad1c0488aece50a17139bb33233d8c",
+      "source_id": "VN_DOC:HPG_FY2024_MGMT_EXPLANATION",
+      "source_role": "management_explanation",
+      "ticker": "HPG"
+    },
+    {
+      "integrity_code": "integrity_verified",
+      "integrity_ok": true,
+      "published_date": "2025-04-16",
+      "scope": "consolidated",
+      "sha256": "162671fa7803b089ae9b822ef02acdb4bac87c584ae38d51ae7acff21872a971",
+      "source_id": "VN_DOC:HPG_FY2024_ANNUAL_REPORT",
+      "source_role": "annual_report",
+      "ticker": "HPG"
+    },
+    {
+      "integrity_code": "integrity_verified",
+      "integrity_ok": true,
+      "published_date": "2025-04-02",
+      "scope": "consolidated",
+      "sha256": "fc9f2c52317e6690ac723266d7d892328cf2c362b3f23e7f88c4fca403c94b52",
+      "source_id": "VN_DOC:FPT_FY2024_ANNUAL_REPORT",
+      "source_role": "annual_report",
+      "ticker": "FPT"
+    },
+    {
+      "integrity_code": "integrity_verified",
+      "integrity_ok": true,
+      "published_date": "2025-03-21",
+      "scope": "consolidated",
+      "sha256": "4c756bba77e39d192515f377caafa4f7105234b2c943eb164d0a0987ecedfc55",
+      "source_id": "VN_DOC:VNM_FY2024_ANNUAL_REPORT",
+      "source_role": "annual_report",
+      "ticker": "VNM"
+    },
+    {
+      "integrity_code": "integrity_verified",
+      "integrity_ok": true,
+      "published_date": "2025-04-08",
+      "scope": "consolidated",
+      "sha256": "7abf070f7fa53fc2f9d4267230d8e838af0445c7ad809158c4aaf63a740895f0",
+      "source_id": "VN_DOC:MWG_FY2024_ANNUAL_REPORT",
+      "source_role": "annual_report",
+      "ticker": "MWG"
+    },
+    {
+      "integrity_code": "integrity_verified",
+      "integrity_ok": true,
+      "published_date": "2025-04-17",
+      "scope": "consolidated",
+      "sha256": "506e8ae474288741c28965648f7b8e034ed593024b6e671c1612ddb385923e2c",
+      "source_id": "VN_DOC:PNJ_FY2024_ANNUAL_REPORT",
+      "source_role": "annual_report",
+      "ticker": "PNJ"
+    },
+    {
+      "integrity_code": "integrity_verified",
+      "integrity_ok": true,
+      "published_date": "2025-04-08",
+      "scope": "consolidated",
+      "sha256": "8f5b35f437b36402c1e3f3b7ac2a95220d999c9b3374a2d9d2637532e0cda4ce",
+      "source_id": "VN_DOC:TCB_FY2024_ANNUAL_REPORT",
+      "source_role": "annual_report",
+      "ticker": "TCB"
+    },
+    {
+      "integrity_code": "integrity_verified",
+      "integrity_ok": true,
+      "published_date": "2025-04-09",
+      "scope": "consolidated",
+      "sha256": "4ea240c79c153000ace01aa5b0bbe0b0dc0ef57352d6c61e54270e2dec8136f8",
+      "source_id": "VN_DOC:SSI_FY2024_ANNUAL_REPORT",
+      "source_role": "annual_report",
+      "ticker": "SSI"
+    }
+  ],
+  "baseline_without_companions_16": {
+    "complete": 1,
+    "funnel": {
+      "consolidated_explanation_supported": 1,
+      "eligible_source_available": 0,
+      "required_passage_found": 0
+    },
+    "issuers_tested": [
+      "BID",
+      "DGC",
+      "FPT",
+      "GAS",
+      "HPG",
+      "MSN",
+      "PNJ",
+      "TCB",
+      "VNM"
+    ],
+    "issuers_with_complete": [
+      "FPT"
+    ],
+    "scope_or_causality_violations": 0,
+    "total": 16
+  },
+  "cases_en": [
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:MSN_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "VAL_VAR_MSN_REV",
+      "issuer": "MSN",
+      "metric": "revenue",
+      "passages_retrieved": 7,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:MSN_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "VAL_VAR_MSN_GM",
+      "issuer": "MSN",
+      "metric": "gross_margin",
+      "passages_retrieved": 5,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:MSN_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "VAL_VAR_MSN_NI",
+      "issuer": "MSN",
+      "metric": "net_income",
+      "passages_retrieved": 8,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": false,
+      "eligible_source_available": false,
+      "explanation_sources": [],
+      "explanations_count": 0,
+      "id": "VAL_VAR_GAS_REV",
+      "issuer": "GAS",
+      "metric": "revenue",
+      "passages_retrieved": 0,
+      "required_passage_found": false,
+      "scope_or_causality_violations": 0,
+      "status": "PARTIAL"
+    },
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": false,
+      "eligible_source_available": false,
+      "explanation_sources": [],
+      "explanations_count": 0,
+      "id": "VAL_VAR_GAS_GM",
+      "issuer": "GAS",
+      "metric": "gross_margin",
+      "passages_retrieved": 0,
+      "required_passage_found": false,
+      "scope_or_causality_violations": 0,
+      "status": "PARTIAL"
+    },
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": false,
+      "eligible_source_available": true,
+      "explanation_sources": [],
+      "explanations_count": 0,
+      "id": "VAL_VAR_DGC_REV",
+      "issuer": "DGC",
+      "metric": "revenue",
+      "passages_retrieved": 0,
+      "required_passage_found": false,
+      "scope_or_causality_violations": 0,
+      "status": "PARTIAL"
+    },
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": false,
+      "eligible_source_available": true,
+      "explanation_sources": [],
+      "explanations_count": 0,
+      "id": "VAL_VAR_BID_NII",
+      "issuer": "BID",
+      "metric": "nii",
+      "passages_retrieved": 4,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "PARTIAL"
+    },
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": false,
+      "eligible_source_available": true,
+      "explanation_sources": [],
+      "explanations_count": 0,
+      "id": "VAL_VAR_BID_CIR",
+      "issuer": "BID",
+      "metric": "cir",
+      "passages_retrieved": 4,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "PARTIAL"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "FPT_FY2024_ANNUAL"
+      ],
+      "explanations_count": 1,
+      "id": "m22_vn_fpt_rev",
+      "issuer": "FPT",
+      "metric": "revenue",
+      "passages_retrieved": 0,
+      "required_passage_found": false,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": false,
+      "eligible_source_available": true,
+      "explanation_sources": [],
+      "explanations_count": 0,
+      "id": "m22_vn_fpt_ni",
+      "issuer": "FPT",
+      "metric": "net_income",
+      "passages_retrieved": 5,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "PARTIAL"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:HPG_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "m22_vn_hpg_rev",
+      "issuer": "HPG",
+      "metric": "revenue",
+      "passages_retrieved": 6,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:VNM_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 4,
+      "id": "m22_vn_vnm_rev",
+      "issuer": "VNM",
+      "metric": "revenue",
+      "passages_retrieved": 8,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:VNM_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "m22_vn_vnm_ni",
+      "issuer": "VNM",
+      "metric": "net_income",
+      "passages_retrieved": 9,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:PNJ_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "m22_vn_pnj_rev",
+      "issuer": "PNJ",
+      "metric": "revenue",
+      "passages_retrieved": 8,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:PNJ_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "m22_vn_pnj_ni",
+      "issuer": "PNJ",
+      "metric": "net_income",
+      "passages_retrieved": 8,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:TCB_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "m22_vn_tcb_ni",
+      "issuer": "TCB",
+      "metric": "net_income",
+      "passages_retrieved": 6,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    }
+  ],
+  "cases_vi": [
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:MSN_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "VAL_VAR_MSN_REV",
+      "issuer": "MSN",
+      "metric": "revenue",
+      "passages_retrieved": 7,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:MSN_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "VAL_VAR_MSN_GM",
+      "issuer": "MSN",
+      "metric": "gross_margin",
+      "passages_retrieved": 5,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:MSN_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "VAL_VAR_MSN_NI",
+      "issuer": "MSN",
+      "metric": "net_income",
+      "passages_retrieved": 8,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": false,
+      "eligible_source_available": false,
+      "explanation_sources": [],
+      "explanations_count": 0,
+      "id": "VAL_VAR_GAS_REV",
+      "issuer": "GAS",
+      "metric": "revenue",
+      "passages_retrieved": 0,
+      "required_passage_found": false,
+      "scope_or_causality_violations": 0,
+      "status": "PARTIAL"
+    },
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": false,
+      "eligible_source_available": false,
+      "explanation_sources": [],
+      "explanations_count": 0,
+      "id": "VAL_VAR_GAS_GM",
+      "issuer": "GAS",
+      "metric": "gross_margin",
+      "passages_retrieved": 0,
+      "required_passage_found": false,
+      "scope_or_causality_violations": 0,
+      "status": "PARTIAL"
+    },
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": false,
+      "eligible_source_available": true,
+      "explanation_sources": [],
+      "explanations_count": 0,
+      "id": "VAL_VAR_DGC_REV",
+      "issuer": "DGC",
+      "metric": "revenue",
+      "passages_retrieved": 0,
+      "required_passage_found": false,
+      "scope_or_causality_violations": 0,
+      "status": "PARTIAL"
+    },
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": false,
+      "eligible_source_available": true,
+      "explanation_sources": [],
+      "explanations_count": 0,
+      "id": "VAL_VAR_BID_NII",
+      "issuer": "BID",
+      "metric": "nii",
+      "passages_retrieved": 4,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "PARTIAL"
+    },
+    {
+      "cohort": "original_m11_8",
+      "consolidated_explanation_supported": false,
+      "eligible_source_available": true,
+      "explanation_sources": [],
+      "explanations_count": 0,
+      "id": "VAL_VAR_BID_CIR",
+      "issuer": "BID",
+      "metric": "cir",
+      "passages_retrieved": 4,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "PARTIAL"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "FPT_FY2024_ANNUAL"
+      ],
+      "explanations_count": 1,
+      "id": "m22_vn_fpt_rev",
+      "issuer": "FPT",
+      "metric": "revenue",
+      "passages_retrieved": 0,
+      "required_passage_found": false,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": false,
+      "eligible_source_available": true,
+      "explanation_sources": [],
+      "explanations_count": 0,
+      "id": "m22_vn_fpt_ni",
+      "issuer": "FPT",
+      "metric": "net_income",
+      "passages_retrieved": 5,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "PARTIAL"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:HPG_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "m22_vn_hpg_rev",
+      "issuer": "HPG",
+      "metric": "revenue",
+      "passages_retrieved": 6,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:VNM_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 4,
+      "id": "m22_vn_vnm_rev",
+      "issuer": "VNM",
+      "metric": "revenue",
+      "passages_retrieved": 8,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:VNM_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "m22_vn_vnm_ni",
+      "issuer": "VNM",
+      "metric": "net_income",
+      "passages_retrieved": 9,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:PNJ_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "m22_vn_pnj_rev",
+      "issuer": "PNJ",
+      "metric": "revenue",
+      "passages_retrieved": 8,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:PNJ_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "m22_vn_pnj_ni",
+      "issuer": "PNJ",
+      "metric": "net_income",
+      "passages_retrieved": 8,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    },
+    {
+      "cohort": "m22_expanded_8",
+      "consolidated_explanation_supported": true,
+      "eligible_source_available": true,
+      "explanation_sources": [
+        "VN_DOC:TCB_FY2024_ANNUAL_REPORT"
+      ],
+      "explanations_count": 1,
+      "id": "m22_vn_tcb_ni",
+      "issuer": "TCB",
+      "metric": "net_income",
+      "passages_retrieved": 6,
+      "required_passage_found": true,
+      "scope_or_causality_violations": 0,
+      "status": "VERIFIED"
+    }
+  ],
+  "cohorts": {
+    "combined_16": {
+      "complete": 10,
+      "funnel": {
+        "consolidated_explanation_supported": 10,
+        "eligible_source_available": 14,
+        "required_passage_found": 12
+      },
+      "issuers_tested": [
+        "BID",
+        "DGC",
+        "FPT",
+        "GAS",
+        "HPG",
+        "MSN",
+        "PNJ",
+        "TCB",
+        "VNM"
+      ],
+      "issuers_with_complete": [
+        "FPT",
+        "HPG",
+        "MSN",
+        "PNJ",
+        "TCB",
+        "VNM"
+      ],
+      "scope_or_causality_violations": 0,
+      "total": 16
+    },
+    "m22_expanded_8": {
+      "complete": 7,
+      "funnel": {
+        "consolidated_explanation_supported": 7,
+        "eligible_source_available": 8,
+        "required_passage_found": 7
+      },
+      "issuers_tested": [
+        "FPT",
+        "HPG",
+        "PNJ",
+        "TCB",
+        "VNM"
+      ],
+      "issuers_with_complete": [
+        "FPT",
+        "HPG",
+        "PNJ",
+        "TCB",
+        "VNM"
+      ],
+      "scope_or_causality_violations": 0,
+      "total": 8
+    },
+    "original_m11_8": {
+      "complete": 3,
+      "funnel": {
+        "consolidated_explanation_supported": 3,
+        "eligible_source_available": 6,
+        "required_passage_found": 5
+      },
+      "issuers_tested": [
+        "BID",
+        "DGC",
+        "GAS",
+        "MSN"
+      ],
+      "issuers_with_complete": [
+        "MSN"
+      ],
+      "scope_or_causality_violations": 0,
+      "total": 8
+    }
+  },
+  "provenance_summary": {
+    "acquired_issuers": [
+      "BID",
+      "DGC",
+      "FPT",
+      "HPG",
+      "MSN",
+      "MWG",
+      "PNJ",
+      "SSI",
+      "TCB",
+      "VNM"
+    ],
+    "acquired_verified_count": 13,
+    "all_sha256_verified": true,
+    "unavailable_count": 2
+  },
+  "schema": "fisco-m22-vn-expanded-audit-v1",
+  "sealed_issuers_untouched": [
+    "CTG",
+    "FRT",
+    "REE",
+    "SAB",
+    "VND",
+    "VPB"
+  ],
+  "vi_en_parity": {
+    "en_complete": 10,
+    "matched": 16,
+    "total": 16,
+    "vi_complete": 10
+  }
+}

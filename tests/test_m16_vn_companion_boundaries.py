@@ -81,7 +81,7 @@ def test_m16_counterfactual_scope_separation_blocks_parent_and_commercial_bank()
 def test_m16_counterfactual_one_digit_scan_tamper_and_version_invalidation(tmp_path: Path) -> None:
     companions = load_companion_disclosures(DEFAULT_COMPANION_MANIFEST)
     unavailable = load_unavailable_companions(DEFAULT_COMPANION_MANIFEST)
-    assert len(companions) == 5
+    assert len(companions) >= 5
     assert {u.acquisition_outcome for u in unavailable} == {"unavailable_link_notice", "unavailable_http_403"}
 
     msn_doc = companions["VN_DOC:MSN_FY2024_ANNUAL_REPORT"]
