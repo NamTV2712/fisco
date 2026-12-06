@@ -31,6 +31,7 @@ from src.ingestion.vn_pdf_parser import (
     strip_vietnamese_diacritics,
     verify_vas_six_equations,
 )
+from src.ingestion.vn_companion_disclosures import DEFAULT_COMPANION_MANIFEST, load_companion_disclosures
 from src.ingestion.vn_pdf_store import (
     DEFAULT_VN_CACHE_ROOT,
     DEFAULT_VN_MANIFEST_PATH,
@@ -491,6 +492,7 @@ class VietnamVasProvider:
         intent_fallback_llm: Any | None = None,
         narrative_embedder: Any | None = None,
         use_narrative_reranker: bool = False,
+        companion_manifest_path: Path | None = DEFAULT_COMPANION_MANIFEST,
     ) -> None:
         self.cache = cache if cache is not None else VnPilotCache(root=root, manifest_path=manifest_path)
         self.top50_catalog_path = Path(top50_catalog_path)
@@ -502,12 +504,29 @@ class VietnamVasProvider:
         self.intent_fallback_llm = intent_fallback_llm
         self.narrative_embedder = narrative_embedder
         self.use_narrative_reranker = use_narrative_reranker
+        self._companion_disclosures = load_companion_disclosures(companion_manifest_path)
         self._facts: list[NormalizedFact] = []
         self._notes: list[dict[str, Any]] = []
         self._custom_issuers: dict[str, dict[str, Any]] = {}
         self._active_source_id: str | None = None
         self._extracted_cache: dict[tuple[str, str], tuple[list[NormalizedFact], list[dict[str, Any]]]] = {}
         self._note_tables_cache: dict[str, list[Any]] = {}
+
+    def find_companion_disclosures(
+        self, *, ticker: str, market: str, fiscal_period: str, scope: str, knowledge_as_of: str | None,
+    ) -> list[dict[str, Any]]:
+        cutoff = date.fromisoformat(knowledge_as_of) if knowledge_as_of else None
+        matches = [
+            doc for doc in self._companion_disclosures.values()
+            if (doc.ticker, doc.market, doc.period, doc.scope) == (ticker, market, fiscal_period, scope)
+            and (cutoff is None or doc.published <= cutoff)
+        ]
+        matches.sort(key=lambda doc: (doc.published, doc.source_id), reverse=True)
+        return [doc.as_candidate(self.cache.root) for doc in matches]
+
+    def companion_pdf(self, source_id: str) -> tuple[Path, str] | None:
+        doc = self._companion_disclosures.get(source_id)
+        return (doc.local_path(self.cache.root), doc.sha256) if doc is not None else None
 
     def list_hose_filings(
         self,

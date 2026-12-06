@@ -1356,15 +1356,20 @@ class ResearchHandler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         source_id = unquote(parsed.path.removeprefix("/api/vn/pdf/").removesuffix(".pdf"))
         ver = vn_prov.cache.get_version_by_source_id(source_id) or vn_prov.cache.get_version(source_id)
-        if ver is None:
+        if ver is not None:
+            local_path, expected_sha = vn_prov.cache.cached_pdf_path(ver), ver.content_sha256
+        else:
+            resolve = getattr(vn_prov, "companion_pdf", None)
+            companion = resolve(source_id) if callable(resolve) else None
+            local_path, expected_sha = companion if companion else (None, None)
+        if ver is None and local_path is None:
             self._error(HTTPStatus.NOT_FOUND, f"Vietnam PDF not found: {source_id}")
             return
-        local_path = vn_prov.cache.cached_pdf_path(ver)
         if local_path is None or not local_path.is_file():
             self._error(HTTPStatus.NOT_FOUND, f"PDF not cached locally yet for {source_id}.")
             return
         content = local_path.read_bytes()
-        if ver.content_sha256 and hashlib.sha256(content).hexdigest() != ver.content_sha256:
+        if expected_sha and hashlib.sha256(content).hexdigest() != expected_sha:
             self._error(HTTPStatus.CONFLICT, "Cached Vietnam PDF hash mismatch.")
             return
         self._headers(

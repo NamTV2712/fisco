@@ -19,6 +19,7 @@ PR2 invariants:
 from __future__ import annotations
 
 import re
+from urllib.parse import quote
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -536,6 +537,18 @@ def verify_management_explanation_passage(
     segment_match_info: tuple[dict[str, bool], str] | None = None
 
     for unit_f, _used_coref in eval_units:
+        if re.search(r"\b(?:cagr|tang truong kep|compound annual growth rate)\b", unit_f):
+            continue
+        if metric_id == "net_income" and target_scope == "consolidated":
+            parent_attribution = re.search(
+                r"\b(?:npat post.mi|sau (?:loi ich|phan bo) co dong thieu so|"
+                r"after minority interests?|attributable to (?:owners|shareholders) of the parent)\b", unit_f,
+            )
+            total_attribution = re.search(
+                r"\b(?:npat pre.mi|loi nhuan sau thue (?:\(npat\) )?cua tap doan|total net income|consolidated net income)\b", unit_f,
+            )
+            if parent_attribution and not total_attribution:
+                continue
         # Check if metric appears in this clause (or heading if clause has explicit coref)
         m_in_unit = any(c in unit_f for c in topic_cues)
         m_in_heading = bool(heading_folded) and any(c in heading_folded for c in topic_cues) and any(
@@ -1269,6 +1282,7 @@ def execute_variance_analysis(
     verified_explanations: list[dict[str, Any]] = []
     segment_contexts: list[dict[str, Any]] = []
     rejected_candidates: list[dict[str, Any]] = []
+    explanation_search: list[dict[str, Any]] = []
 
     if request.require_explanation:
         if mkt_norm == "VN_HOSE" and vn_provider is not None and hasattr(vn_provider, "cache"):
@@ -1287,40 +1301,57 @@ def execute_variance_analysis(
                         "official_url": getattr(ver, "official_url", None),
                     }
                 )
-            # Only search eligible companion disclosures when user did not pin a single document!
-            if request.selected_source_id is None and companion_disclosures:
-                for cd in companion_disclosures:
+            if request.selected_source_id is None:
+                discover = getattr(vn_provider, "find_companion_disclosures", None)
+                companions = companion_disclosures
+                if companions is None and callable(discover):
+                    companions = discover(ticker=tk, market=mkt_norm, fiscal_period=curr_op.period,
+                                          scope=curr_op.scope, knowledge_as_of=cutoff)
+                for cd in companions or ():
                     if str(cd.get("ticker") or "").strip().upper() != tk:
                         continue
                     cd_period = normalize_period_label(cd.get("period")) or str(cd.get("period") or "")
-                    if cd_period and cd_period != curr_op.period:
+                    if cd_period != curr_op.period or cd.get("market", mkt_norm) != mkt_norm:
                         continue
-                    cd_scope = str(cd.get("scope") or "consolidated").strip().casefold()
+                    cd_scope = str(cd.get("scope") or "").strip().casefold()
                     if cd_scope != curr_op.scope:
                         continue
                     cd_pub = str(cd.get("published_date") or "").strip()
-                    if cd_pub and cutoff and cd_pub > cutoff:
+                    try:
+                        published = date.fromisoformat(cd_pub)
+                    except ValueError:
+                        continue
+                    if cutoff and published > date.fromisoformat(cutoff):
                         continue
                     cd_path = Path(str(cd.get("local_path") or ""))
+                    cd_sid = str(cd.get("doc_id") or cd.get("source_id") or "")
+                    if not cd_sid:
+                        continue
+                    receipt: dict[str, Any] = {"source_id": cd_sid, "available": False, "passages_retrieved": 0}
+                    explanation_search.append(receipt)
                     if not cd_path.is_file():
+                        receipt["reason"] = "companion_pdf_missing"
                         continue
                     raw_sha = str(cd.get("content_sha256") or "").removeprefix("sha256:").lower()
                     from src.ingestion.vn_pdf_store import sha256_hex_file
 
                     if not re.fullmatch(r"[0-9a-f]{64}", raw_sha) or sha256_hex_file(cd_path) != raw_sha:
+                        receipt["reason"] = "companion_pdf_hash_mismatch"
                         rejected_candidates.append({
                             "source_id": cd.get("doc_id") or cd.get("source_id"),
                             "reason": "companion_pdf_hash_mismatch",
                         })
                         continue
+                    receipt["available"] = True
                     candidate_docs.append(
                         {
                             "pdf_path": cd_path,
-                            "source_id": str(cd.get("doc_id") or cd.get("source_id") or cd_path.stem),
+                            "source_id": cd_sid,
                             "content_sha256": raw_sha,
                             "source_role": str(cd.get("source_role") or "companion_disclosure"),
                             "published_date": cd_pub or None,
                             "official_url": cd.get("official_url"),
+                            "receipt": receipt,
                         }
                     )
 
@@ -1334,8 +1365,9 @@ def execute_variance_analysis(
                     else "giảm nguyên nhân biến động ảnh hưởng"
                 )
                 scope_word = "tập đoàn hợp nhất" if curr_op.scope == "consolidated" else "công ty mẹ"
-                expl_query = f"{metric_label} {scope_word} {curr_op.period} {dir_word} {tk}"
-                causal_q = f"Vì sao {metric_label} {scope_word} năm {_extract_year_token(curr_op.period) or ''} của {tk} {'tăng' if change['direction'] == 'increase' else 'giảm'}?"
+                retrieval_metric = _METRIC_LABELS[mid][0]
+                expl_query = f"{retrieval_metric} {scope_word} {curr_op.period} {dir_word} {tk}"
+                causal_q = f"Vì sao {retrieval_metric} {scope_word} năm {_extract_year_token(curr_op.period) or ''} của {tk} {'tăng' if change['direction'] == 'increase' else 'giảm'}?"
 
                 for doc_info in candidate_docs:
                     if verified_explanations:
@@ -1372,6 +1404,8 @@ def execute_variance_analysis(
                             seen_cids = {h.chunk_id for h in hits}
                             hits = [*[h for h in hits], *[h for h in dyn_hits if h.chunk_id not in seen_cids]]
 
+                    if "receipt" in doc_info:
+                        doc_info["receipt"]["passages_retrieved"] = len(hits)
                     _, all_chunks = ensure_vn_fts_index(d_pdf, cache=vn_provider.cache, content_sha256=d_sha)
                     chunk_map = {c.chunk_id: c.text_orig for c in all_chunks}
 
@@ -1417,9 +1451,17 @@ def execute_variance_analysis(
                                 current_period=curr_op.period,
                                 target_scope=curr_op.scope,
                             )
-                            if not span_ok:
-                                quote_to_cite = full_text[:520].strip() + ("..." if len(full_text) > 520 else "")
+                            exact = " ".join(quote_to_cite.split()) in " ".join(full_text.split())
+                            if not span_ok or not exact:
+                                quote_to_cite = full_text.strip()
+                            if not quote_to_cite or len(quote_to_cite) > 1600:
+                                rejected_candidates.append({"source_id": d_sid, "page": h.page_1based,
+                                                            "reason": "verified_span_exceeds_citation_budget"})
+                                continue
                             cit_num = len(sources) + 1
+                            if "receipt" in doc_info:
+                                doc_info["receipt"]["explanation_supported"] = True
+                            pdf_url = f"/api/vn/pdf/{quote(d_sid, safe='')}.pdf#page={h.page_1based}"
                             sources.append(
                                 {
                                     "id": f"vn_src_{cit_num}",
@@ -1429,6 +1471,7 @@ def execute_variance_analysis(
                                     "market": "VN_HOSE",
                                     "source_id": d_sid,
                                     "official_url": doc_info.get("official_url"),
+                                    "local_pdf_url": pdf_url,
                                     "published_date": doc_info.get("published_date"),
                                     "content_sha256": f"sha256:{d_sha}",
                                     "page": h.page_1based,
@@ -1661,6 +1704,7 @@ def execute_variance_analysis(
         "management_explanations": verified_explanations,
         "segment_contexts": segment_contexts,
         "rejected_explanation_candidates": rejected_candidates[:5],
+        "explanation_search": explanation_search,
         "sources": sources,
         "answer": "\n".join(md_lines),
         "elapsed_ms": int((time.perf_counter() - started) * 1000),

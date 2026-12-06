@@ -1,0 +1,65 @@
+{
+  "schema": "fisco-vn-companion-disclosures-v1",
+  "documents": [
+    {
+      "source_id": "VN_DOC:MSN_FY2024_ANNUAL_REPORT",
+      "ticker": "MSN",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-04-25",
+      "source_role": "annual_report",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/5b6c39926b6a4ec88d520969d73dcead/20250425_20250425%20-%20MSN%20-%20Bao%20cao%20thuong%20nien%202024%20%28ban%20thiet%20ke%29%20-%20signed.pdf",
+      "sha256": "sha256:4e1799001dcbe8380427f344663f9e33d9143c5d2247b8e0d0761db72d9f9699",
+      "filename": "MSN_FY2024_ANNUAL_REPORT.pdf"
+    },
+    {
+      "source_id": "VN_DOC:MSN_FY2024_MGMT_EXPLANATION",
+      "ticker": "MSN",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-03-03",
+      "source_role": "management_explanation",
+      "official_url": "https://staticfile.hsx.vn/Uploads/FinancialReport/291/20250303_20250303%20-%20MSN%20-%20CBTT%20link%20BCTC%20kiem%20toan%202024%20va%20Giai%20trinh%20bien%20dong%20loi%20nhuan%20-%20signed.pdf",
+      "sha256": "sha256:652b1262c9fd8ae2ec11976c73cc618e22c232fdffccb57f8b09932061ae5330",
+      "filename": "MSN_FY2024_MGMT_EXPLANATION.pdf"
+    },
+    {
+      "source_id": "VN_DOC:DGC_FY2024_MGMT_EXPLANATION",
+      "ticker": "DGC",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "parent",
+      "published_date": "2025-03-03",
+      "source_role": "management_explanation",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/64f2b223b81c46c38a1c311956222144/20250303_20250228%20-%20DGC%20-%20Giai%20trinh%20BCTC%20kiem%20toan%202024.pdf",
+      "sha256": "sha256:8ec78fc06b8301fb47ff4552c36cbcd4fbece44175f7618c568a6566c433740d",
+      "filename": "DGC_FY2024_MGMT_EXPLANATION.pdf"
+    },
+    {
+      "source_id": "VN_DOC:DGC_FY2024_ANNUAL_REPORT",
+      "ticker": "DGC",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-03-14",
+      "source_role": "annual_report",
+      "official_url": "https://staticfile.hsx.vn/Uploads/News/1a0ed43a7ba74312bb4d17e78dffd32d/20250314_20250314%20-%20DGC%20-%20Bao%20cao%20thuong%20nien-Annual%20Report%202024.pdf",
+      "sha256": "sha256:7b701634514bd80f99f217a43f0be20ab52b7576d4b8f9c8b828d2915af9db7d",
+      "filename": "DGC_FY2024_ANNUAL_REPORT.pdf"
+    },
+    {
+      "source_id": "VN_DOC:BID_FY2024_ANNUAL_REPORT",
+      "ticker": "BID",
+      "market": "VN_HOSE",
+      "period": "FY2024",
+      "scope": "consolidated",
+      "published_date": "2025-04-18",
+      "source_role": "annual_report",
+      "official_url": "https://bidv.com.vn/wps/wcm/connect/eb7a3711-c73a-4d38-9748-d1af44fe3342/Bao+cao+thuong+nien+BIDV+2024.FNL.pdf?MOD=AJPERES",
+      "sha256": "sha256:6b7b841b9db815df68cc79f029702084d96d38f51b52f8dca3351830caf7a86f",
+      "filename": "BID_FY2024_ANNUAL_REPORT_FULL.pdf"
+    }
+  ]
+}

@@ -90,6 +90,7 @@ def _collect_raw_arm(
         auto_fetch_top50=False,
         auto_fetch_hose=False,
         use_narrative_reranker=use_reranker,
+        companion_manifest_path=None,
     )
     raw_cases: list[dict[str, Any]] = []
     for case in cases:
@@ -120,16 +121,17 @@ def _collect_raw_arm(
     }
 
 
-def _transport_arms(cases, cache):
+def _transport_arms(cases, cache, *, provider=None, verify_companion_pdf=False):
     from scripts.run_local_research import LocalResearchServer
     from src.agent.specialist_graph import SpecialistResearchGraph
     from src.mcp.sec_server import FilingScopeSecMcpServer
     from src.runtime.live_sec import LiveSecService
 
-    provider = VietnamVasProvider(cache=cache)
+    provider = provider or VietnamVasProvider(cache=cache, companion_manifest_path=None)
     service = LiveSecService(vn_provider=provider)
     mcp = FilingScopeSecMcpServer(service, vn_provider=provider)
     arms, parity = {}, []
+    opened: dict[str, tuple[str, int]] = {}
     with LocalResearchServer(0, SpecialistResearchGraph(), vn_provider=provider, live_sec_service=service) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -146,6 +148,25 @@ def _transport_arms(cases, cache):
                 return json.loads(raw)
             finally:
                 conn.close()
+
+        def verify_pdf(source):
+            from urllib.parse import urldefrag
+            from pypdf import PdfReader
+
+            path, _ = urldefrag(source["local_pdf_url"])
+            if path not in opened:
+                conn = HTTPConnection("127.0.0.1", server.server_port, timeout=60)
+                try:
+                    conn.request("GET", path)
+                    response = conn.getresponse()
+                    content = response.read()
+                    if response.status != 200:
+                        return False
+                    opened[path] = (hashlib.sha256(content).hexdigest(), len(PdfReader(io.BytesIO(content)).pages))
+                finally:
+                    conn.close()
+            digest, pages = opened[path]
+            return source["content_sha256"] == f"sha256:{digest}" and 1 <= source["page"] <= pages
         try:
             for lang in ("vi", "en"):
                 results = []
@@ -154,7 +175,14 @@ def _transport_arms(cases, cache):
                     started = time.perf_counter()
                     chat = post("/api/research", dict(question=question, source_mode="vn_filings",
                                 language=lang, knowledge_as_of=case["cutoff"]))
-                    results.append(dict(id=case["id"], result=chat, elapsed_ms=(time.perf_counter()-started)*1000))
+                    row = dict(id=case["id"], result=chat, elapsed_ms=(time.perf_counter()-started)*1000)
+                    if verify_companion_pdf:
+                        row["companion_links"] = [
+                            {"source_id": source["source_id"], "page": source["page"], "opened_and_matched": verify_pdf(source)}
+                            for source in chat.get("sources", []) if source.get("role") == "management_explanation"
+                            and source.get("local_pdf_url") and provider.companion_pdf(source["source_id"])
+                        ]
+                    results.append(row)
                     if case.get("eval_mode") != "variance_explain":
                         continue
                     args = dict(ticker=case["variance_ticker"], metric_id=case["variance_metric_id"],

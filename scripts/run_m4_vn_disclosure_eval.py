@@ -57,7 +57,8 @@ def run_2x2_vn_disclosure_eval(
         })
 
     cache = VnPilotCache(root=cache_root)
-    prov = VietnamVasProvider(cache=cache, auto_fetch_top50=False, auto_fetch_hose=False, use_narrative_reranker=False)
+    prov = VietnamVasProvider(cache=cache, auto_fetch_top50=False, auto_fetch_hose=False,
+                             use_narrative_reranker=False, companion_manifest_path=None)
 
     arms_spec = [
         ("arm0_legacy_original", True, None),
