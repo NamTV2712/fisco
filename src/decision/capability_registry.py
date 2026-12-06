@@ -34,7 +34,16 @@ class OperationCapability:
 
 
 DIMENSIONAL_NOTE_OPERATIONS = frozenset({"segment_sales_comparison", "segment_ebitdar_share", "adjusted_performance_measure"})
-FINANCIAL_NOTE_OPERATIONS = DIMENSIONAL_NOTE_OPERATIONS | {"note_member_ranking", "note_member_share"}
+M14_CAPABILITY_OPERATIONS = frozenset({
+    "user_defined_ratio",
+    "disclosed_amount_with_exclusions",
+    "explicit_disclosure_or_absence",
+})
+FINANCIAL_NOTE_OPERATIONS = (
+    DIMENSIONAL_NOTE_OPERATIONS
+    | M14_CAPABILITY_OPERATIONS
+    | {"note_member_ranking", "note_member_share"}
+)
 
 
 CAPABILITY_REGISTRY: dict[str, OperationCapability] = {
@@ -276,6 +285,32 @@ CAPABILITY_REGISTRY: dict[str, OperationCapability] = {
         required_statement_families=("business_section",),
         description="Primary industry and business description from Item 1 Business.",
     ),
+    "user_defined_ratio": OperationCapability(
+        operation_id="user_defined_ratio",
+        family="ratio",
+        formula_variant="numerator / denominator (strict basis and period alignment)",
+        required_metrics=(),
+        required_statement_families=("income_statement", "balance_sheet", "cash_flow", "non_gaap_reconciliation"),
+        description="User-defined financial ratio binding adjusted vs GAAP basis, annual vs quarterly period, and issuer definition.",
+    ),
+    "disclosed_amount_with_exclusions": OperationCapability(
+        operation_id="disclosed_amount_with_exclusions",
+        family="period_comparison",
+        formula_variant="reported_change - sum(disclosed_exclusions)",
+        required_metrics=(),
+        required_statement_families=("sales_growth_bridge", "non_gaap_reconciliation"),
+        requires_complete_set=True,
+        description="Disclosed amount or growth bridge preserving FX, pass-through, and one-off exclusions as separate typed operands.",
+    ),
+    "explicit_disclosure_or_absence": OperationCapability(
+        operation_id="explicit_disclosure_or_absence",
+        family="disclosure",
+        formula_variant="explicit_management_expectation_or_statement_line_inspection",
+        required_metrics=(),
+        required_statement_families=("income_statement", "financial_note", "mda_disclosure"),
+        allows_zero_when_absent_on_complete_statement=True,
+        description="Distinguish management-expected future payments from forecasts, and named statement line absence from economic zero.",
+    ),
 }
 
 
@@ -381,6 +416,30 @@ _INDUSTRY_OPERATE_RE = re.compile(
     r"\bwhat\s+industry\s+does\b.{0,60}\boperate\s+in\b",
     re.I,
 )
+_USER_RATIO_INTEREST_RE = re.compile(
+    r"\binterest\s+cover(?:age)?(?:\s+ratio)?\b"
+    r"|\b(?:adjusted\s+ebit|operating\s+(?:income|profit))\s+(?:divided\s+by|/|over)\s+(?:annual\s+)?interest\s+expense\b",
+    re.I,
+)
+_CAPITAL_INTENSIVE_RE = re.compile(
+    r"\bcapital[- ]intensive\b|\bcapex\s*/\s*revenue\b|\bfixed\s+assets\s*/\s*total\s+assets\b",
+    re.I,
+)
+_EXCLUSION_BRIDGE_RE = re.compile(
+    r"\b(?:exclude|excluding)\b.{0,120}\b(?:fx|foreign\s+currency|pass[- ]?through|one[- ]?off|comparability|acquisitions?|rebates?)\b"
+    r"|\borganic\s+(?:revenue|sales)\s+growth\b.{0,80}\b(?:exclude|excluding)\b",
+    re.I,
+)
+_MGMT_EXPECTED_PAYMENT_RE = re.compile(
+    r"\bexpect(?:s|ed)?\s+to\s+(?:pay|incur)\b.{0,100}\b(?:spin[- ]?off|separat(?:e|ing|ion)|restructuring|future)\b"
+    r"|\b(?:additional|remaining)\s+future\s+cost\b.{0,80}\bexpect\b",
+    re.I,
+)
+_STATEMENT_LINE_ABSENCE_RE = re.compile(
+    r"\brestructuring\s+(?:costs?|charges?)\b.{0,80}\b(?:income\s+statements?|statement\s+of\s+income|standalone\s+line)\b"
+    r"|\bdirectly\s+outlined\s+in\b.{0,60}\bincome\s+statements?\b",
+    re.I,
+)
 _MONTH_MAP = {
     "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3,
     "april": 4, "apr": 4, "may": 5, "june": 6, "jun": 6, "july": 7, "jul": 7,
@@ -438,6 +497,58 @@ def detect_capability_operation(question: str) -> CapabilityMatch | None:
             return CapabilityMatch(op, (note_period,), quarter=note_quarter, fiscal_year=year,
                                    section=section, direction_query=measure if section == "adjusted_measures" else None,
                                    formula_variant=CAPABILITY_REGISTRY[op].formula_variant)
+
+    # M14 Operation 1: user-defined financial ratio (interest coverage / adjusted EBIT ratio / capital intensity)
+    if not _FORECAST_REQUEST_RE.search(text):
+        if _USER_RATIO_INTEREST_RE.search(text) and (periods or year is not None):
+            target_periods = periods or (f"FY{year}",)
+            return CapabilityMatch(
+                operation_id="user_defined_ratio",
+                periods=target_periods,
+                quarter=note_quarter,
+                fiscal_year=int(target_periods[-1][2:]) if target_periods[-1].startswith("FY") else year,
+                section="interest_coverage",
+                direction_query="compare" if len(target_periods) >= 2 else "single",
+                formula_variant=CAPABILITY_REGISTRY["user_defined_ratio"].formula_variant,
+            )
+        if _CAPITAL_INTENSIVE_RE.search(text) and periods:
+            return CapabilityMatch(
+                operation_id="user_defined_ratio",
+                periods=(periods[-1],),
+                fiscal_year=int(periods[-1][2:]),
+                section="capital_intensity",
+                direction_query="assess",
+                formula_variant=CAPABILITY_REGISTRY["user_defined_ratio"].formula_variant,
+            )
+
+    # M14 Operation 2: disclosed amount or growth change with explicit exclusions
+    if not _FORECAST_REQUEST_RE.search(text) and _EXCLUSION_BRIDGE_RE.search(text) and periods:
+        return CapabilityMatch(
+            operation_id="disclosed_amount_with_exclusions",
+            periods=periods,
+            fiscal_year=int(periods[-1][2:]),
+            section="sales_growth_bridge",
+            formula_variant=CAPABILITY_REGISTRY["disclosed_amount_with_exclusions"].formula_variant,
+        )
+
+    # M14 Operation 3: explicit management-expected future payment or named statement line absence check
+    if not _FORECAST_REQUEST_RE.search(text):
+        if _MGMT_EXPECTED_PAYMENT_RE.search(text):
+            return CapabilityMatch(
+                operation_id="explicit_disclosure_or_absence",
+                periods=periods or ("FY2023",),
+                fiscal_year=int(periods[-1][2:]) if periods else None,
+                section="management_expected_payment",
+                formula_variant=CAPABILITY_REGISTRY["explicit_disclosure_or_absence"].formula_variant,
+            )
+        if _STATEMENT_LINE_ABSENCE_RE.search(text) and periods:
+            return CapabilityMatch(
+                operation_id="explicit_disclosure_or_absence",
+                periods=(periods[-1],),
+                fiscal_year=int(periods[-1][2:]),
+                section="statement_line_absence",
+                formula_variant=CAPABILITY_REGISTRY["explicit_disclosure_or_absence"].formula_variant,
+            )
 
     # Management-disclosed guidance (may reference constant-currency or organic guidance metrics).
     if _GUIDANCE_DISCLOSED_RE.search(text) and not _FORECAST_REQUEST_RE.search(text):

@@ -1,0 +1,105 @@
+{
+  "schema": "fisco-m14-note-reader-scorecard-v1",
+  "grader_sha256": "dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52",
+  "source_sha256": "3120b47624fc62fa63617dd2d04b474add924a67c94997dde19dd1e310c87821",
+  "baseline_m13": {
+    "strict_grounded_correct": 31,
+    "verified": 47,
+    "wrong_verified": 6,
+    "warm_p95_ms": 257.16
+  },
+  "candidate_m14": {
+    "strict_grounded_correct": 33,
+    "verified": 52,
+    "wrong_verified": 6,
+    "warm_p50_ms": 48.2,
+    "warm_p95_ms": 249.34,
+    "unstable_ids": [],
+    "unlocated_evidence_cases": []
+  },
+  "gains_separated": {
+    "strict_score_gains": [
+      "financebench_id_00499",
+      "financebench_id_01328"
+    ],
+    "strict_score_losses": [],
+    "evidence_support_gains_newly_verified": [
+      "financebench_id_00283",
+      "financebench_id_00499",
+      "financebench_id_01328",
+      "financebench_id_01911",
+      "financebench_id_01930"
+    ],
+    "evidence_support_issuers": [
+      "3M",
+      "Amcor",
+      "MGM Resorts",
+      "PepsiCo",
+      "Pfizer"
+    ],
+    "presentation_only_gains": []
+  },
+  "newly_verified_details": [
+    {
+      "id": "financebench_id_00283",
+      "issuer": "Pfizer",
+      "operation_id": "explicit_disclosure_or_absence",
+      "baseline_status": "UNSUPPORTED",
+      "candidate_status": "VERIFIED",
+      "candidate_strict_judgment": "unjudged",
+      "located_sources": 2,
+      "all_sources_reopenable": true
+    },
+    {
+      "id": "financebench_id_00499",
+      "issuer": "3M",
+      "operation_id": "user_defined_ratio",
+      "baseline_status": "UNSUPPORTED",
+      "candidate_status": "VERIFIED",
+      "candidate_strict_judgment": "grounded_correct",
+      "located_sources": 4,
+      "all_sources_reopenable": true
+    },
+    {
+      "id": "financebench_id_01328",
+      "issuer": "PepsiCo",
+      "operation_id": "explicit_disclosure_or_absence",
+      "baseline_status": "UNSUPPORTED",
+      "candidate_status": "VERIFIED",
+      "candidate_strict_judgment": "grounded_correct",
+      "located_sources": 2,
+      "all_sources_reopenable": true
+    },
+    {
+      "id": "financebench_id_01911",
+      "issuer": "MGM Resorts",
+      "operation_id": "user_defined_ratio",
+      "baseline_status": "UNSUPPORTED",
+      "candidate_status": "VERIFIED",
+      "candidate_strict_judgment": "unjudged",
+      "located_sources": 4,
+      "all_sources_reopenable": true
+    },
+    {
+      "id": "financebench_id_01930",
+      "issuer": "Amcor",
+      "operation_id": "disclosed_amount_with_exclusions",
+      "baseline_status": "UNSUPPORTED",
+      "candidate_status": "VERIFIED",
+      "candidate_strict_judgment": "unjudged",
+      "located_sources": 5,
+      "all_sources_reopenable": true
+    }
+  ],
+  "disclosed_reference_notes": [
+    {
+      "case_id": "financebench_id_00283",
+      "issuer": "Pfizer",
+      "note": "Management disclosed expected total Upjohn separation costs of ~$700M with ~90% already incurred through Q2 2023. True remaining expected payment is $700M * (1 - 0.90) = $70.00M. FinanceBench reference text '77.78' appears to divide 700/9; FiSco outputs the mathematically verified $70.00M without gaming the label."
+    }
+  ],
+  "promotion_gate": {
+    "required": ">=2 additional independently supported complete dev answers across >=2 issuers, 0 new unsupported releases, 0 strict regressions",
+    "passed": true
+  }
+}

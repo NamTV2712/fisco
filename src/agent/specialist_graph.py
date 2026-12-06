@@ -378,6 +378,7 @@ class SpecialistResearchGraph:
                     executed_reader = "sec_capability_ops"
                     cap_answer, cap_verification = run_capability_operation(
                         capability.match,
+                        question=question,
                         context=runtime,
                         scope=capability_scope,
                         aliases=aliases,

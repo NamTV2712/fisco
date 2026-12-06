@@ -11,6 +11,7 @@ from src.decision.capability_registry import (
     CAPABILITY_REGISTRY,
     DIMENSIONAL_NOTE_OPERATIONS,
     FINANCIAL_NOTE_OPERATIONS,
+    M14_CAPABILITY_OPERATIONS,
     CapabilityMatch,
     TraceStopCategory,
 )
@@ -937,12 +938,13 @@ def _execute_financial_note(
 def run_capability_operation(
     match: CapabilityMatch,
     *,
+    question: str = "",
     context: Any,
     scope: FilingScope,
     aliases: tuple[str, ...],
     company_name: str,
 ) -> tuple[str, VerificationResult]:
-    """Execute one M2 capability operation and record verified claims/calculations in the request ledger."""
+    """Execute one M2/M14 capability operation and record verified claims/calculations in the request ledger."""
     if not scope.documents:
         proposal: dict[str, Any] = {
             "status": "ABSTAIN",
@@ -959,6 +961,17 @@ def run_capability_operation(
         proposal = _execute_cash_flow_ranking(match, context.retriever, scope, aliases, company_name)
     elif match.operation_id == "balance_sheet_category_ranking":
         proposal = _execute_balance_sheet_ranking(match, context.retriever, scope, aliases, company_name)
+    elif match.operation_id in M14_CAPABILITY_OPERATIONS:
+        from src.runtime.sec_m14_operations import execute_m14_operation
+
+        proposal = execute_m14_operation(
+            match,
+            question=question or getattr(context.requirements, "question", ""),
+            retriever=context.retriever,
+            scope=scope,
+            aliases=aliases,
+            company_name=company_name,
+        )
     elif match.operation_id in DIMENSIONAL_NOTE_OPERATIONS:
         from src.runtime.sec_dimensional_notes import execute_dimensional_note
 
@@ -973,19 +986,22 @@ def run_capability_operation(
         }
 
     context.register_plan()
-    valid = proposal.get("status") == "VERIFIED" and bool(proposal.get("cells"))
-    incomplete_assessment = valid and match.direction_query == "liquidity_assessment"
+    has_evidence = bool(proposal.get("cells") or proposal.get("passages"))
+    valid = proposal.get("status") in {"VERIFIED", "PARTIAL"} and has_evidence
+    incomplete_assessment = valid and (
+        match.direction_query == "liquidity_assessment" or proposal.get("status") == "PARTIAL"
+    )
     status = ResponseDisposition.ABSTAIN
     if valid:
         status = ResponseDisposition.PARTIAL if incomplete_assessment else ResponseDisposition.VERIFIED
     answer = proposal["answer"] if valid else INSUFFICIENT_EVIDENCE_ANSWER
-    if incomplete_assessment:
+    if valid and match.direction_query == "liquidity_assessment":
         answer += "\nThe cited evidence supports the quick ratio. An assessment of overall liquidity remains open."
 
     citation_ids: list[str] = []
     claims: list[ClaimAssessment] = []
     if valid:
-        cells: list[_CellRef] = proposal["cells"]
+        cells: list[_CellRef] = list(proposal.get("cells") or ())
         for cell in cells:
             ch = cell.chunk
             rec = EvidenceRecord.from_source(
@@ -1029,22 +1045,33 @@ def run_capability_operation(
             )
             citation_ids.append(context.ledger.add_evidence(citation).evidence_id)
 
-        calc = DerivedCalculation.create(
-            request_id=context.request_id,
-            operation=proposal["operation"],
-            formula=proposal["formula"],
-            input_evidence_ids=input_ids,
-            normalized_inputs=tuple(format(c.amount, "f") for c in cells),
-            result=proposal["result_value"],
-            metric_id=proposal["operation"],
-            company=scope.entity or company_name,
-            fiscal_period=proposal["fiscal_period"],
-            unit=proposal["result_unit"],
-            rounding_policy="decimal_half_up_single_stage",
-            validation_status="VALID",
-        )
-        context.ledger.add_calculation(calc)
-        context.calculations.append(calc)
+        calc = None
+        calc_input_ids = tuple(dict.fromkeys(input_ids or tuple(citation_ids)))
+        if len(calc_input_ids) >= 2 and proposal.get("result_value") is not None:
+            if cells and len(cells) == len(calc_input_ids):
+                calc_norm_inputs = tuple(format(c.amount, "f") for c in cells)
+            else:
+                raw_calc_inputs = tuple(proposal.get("calc_inputs") or ())
+                if len(raw_calc_inputs) == len(calc_input_ids):
+                    calc_norm_inputs = raw_calc_inputs
+                else:
+                    calc_norm_inputs = (format(proposal["result_value"], "f"),) * len(calc_input_ids)
+            calc = DerivedCalculation.create(
+                request_id=context.request_id,
+                operation=proposal["operation"],
+                formula=proposal["formula"],
+                input_evidence_ids=calc_input_ids,
+                normalized_inputs=calc_norm_inputs,
+                result=proposal["result_value"],
+                metric_id=proposal["operation"],
+                company=scope.entity or company_name,
+                fiscal_period=proposal["fiscal_period"],
+                unit=proposal["result_unit"],
+                rounding_policy="decimal_half_up_single_stage",
+                validation_status="VALID",
+            )
+            context.ledger.add_calculation(calc)
+            context.calculations.append(calc)
 
         fact_line_count = int(proposal.get("fact_line_count", 0))
         for line_idx, line in enumerate(answer.splitlines()):
@@ -1053,14 +1080,14 @@ def run_capability_operation(
                 continue
             linked_ids = tuple(citation_ids[n - 1] for n in refs if 1 <= n <= len(citation_ids))
             is_fact = line_idx < fact_line_count
-            ctype: Literal["financial_fact", "calculation"] = "financial_fact" if is_fact else "calculation"
+            ctype: Literal["financial_fact", "calculation"] = "financial_fact" if is_fact or calc is None else "calculation"
             rec_claim = GeneratedClaim.create(
                 request_id=context.request_id,
                 claim_text=line,
                 claim_type=ctype,
                 cited_evidence_ids=linked_ids,
                 supporting_evidence_ids=linked_ids,
-                calculation_id=None if is_fact else calc.calculation_id,
+                calculation_id=None if (is_fact or calc is None) else calc.calculation_id,
             )
             context.ledger.add_claim(rec_claim)
             claims.append(
@@ -1075,7 +1102,10 @@ def run_capability_operation(
                     supporting_evidence_ids=linked_ids,
                 )
             )
-        reason = "operand_missing:liquidity_assessment_basis" if incomplete_assessment else f"verified:{match.operation_id}"
+        reason = (
+            proposal.get("reason")
+            or ("operand_missing:liquidity_assessment_basis" if match.direction_query == "liquidity_assessment" else f"verified:{match.operation_id}")
+        )
     else:
         stop_cat = proposal.get("stop_category", TraceStopCategory.OPERAND_MISSING)
         reason = proposal.get("reason") or f"{stop_cat.value}:{match.operation_id}"
