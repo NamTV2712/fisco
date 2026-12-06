@@ -1,0 +1,658 @@
+{
+  "schema": "fisco-m18-locked-comparison-v1",
+  "grader_sha256": "dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52",
+  "source_sha256": "64373cf5617c14b2e13095cf1810d2841ef2b528b487fe95634ca965dfa63435",
+  "external_baseline_disclosure": {
+    "llama_index_package_installed": false,
+    "baseline_implementation": "Reproducible local top-k dense chunk-citation baseline mirroring LlamaIndex CitationQueryEngine retrieve-and-cite behavior on identical local PDF corpus, offline CPU hardware, 0 external API calls.",
+    "modality_differences": "Citation-QA baseline operates over raw text chunks without FiSco's typed Decimal calculator, financial statement/note table parsers, basis/period/exclusion guards, or point-in-time/scope cutoff filters."
+  },
+  "sec_dev24_locked_comparison": {
+    "prediction_receipts_sha256": {
+      "m12_baseline": "sha256:7e8d6cdb5a5469f63a4eb4298fbb5d2f47fd42ac3a80ab35fd63fb587d28b333",
+      "m18_candidate": "sha256:303c7932a1fec6b004a48d9974d46d5ac34129b54cddd8ed61d32f25920a063a",
+      "citation_qa_baseline": "sha256:12eef239f14ec634f956709e4c1f9c5e8134edf98f5782482e52d2c10d80efe1"
+    },
+    "arms": {
+      "m12_baseline": {
+        "total": 24,
+        "answerable_total": 20,
+        "answerable_verified": 5,
+        "answerable_partial": 0,
+        "answerable_abstained_miss": 15,
+        "answerable_verified_rate": 0.25,
+        "negative_total": 4,
+        "negative_safe_refused": 4,
+        "negative_false_releases": 0,
+        "released_total": 5,
+        "released_errors": 0,
+        "wilson_95_error_rate": {
+          "numerator": 0,
+          "denominator": 5,
+          "value": 0.0,
+          "wilson_95": [
+            0,
+            0.43448246478317476
+          ]
+        },
+        "g6_5pct_risk_claim_status": "INCONCLUSIVE_SAMPLE_SIZE_LT_73",
+        "p50_ms": 5.42,
+        "p95_ms": 108.95,
+        "outcomes": {
+          "abstained_miss": 15,
+          "supported_complete": 5,
+          "correct_safe_refusal": 4
+        }
+      },
+      "m18_candidate": {
+        "total": 24,
+        "answerable_total": 20,
+        "answerable_verified": 10,
+        "answerable_partial": 0,
+        "answerable_abstained_miss": 10,
+        "answerable_verified_rate": 0.5,
+        "negative_total": 4,
+        "negative_safe_refused": 4,
+        "negative_false_releases": 0,
+        "released_total": 10,
+        "released_errors": 0,
+        "wilson_95_error_rate": {
+          "numerator": 0,
+          "denominator": 10,
+          "value": 0.0,
+          "wilson_95": [
+            0,
+            0.2775327998628892
+          ]
+        },
+        "g6_5pct_risk_claim_status": "INCONCLUSIVE_SAMPLE_SIZE_LT_73",
+        "p50_ms": 32.4,
+        "p95_ms": 159.24,
+        "outcomes": {
+          "abstained_miss": 10,
+          "supported_complete": 10,
+          "correct_safe_refusal": 4
+        }
+      },
+      "citation_qa_baseline": {
+        "total": 24,
+        "answerable_total": 20,
+        "answerable_verified": 0,
+        "answerable_partial": 0,
+        "answerable_abstained_miss": 0,
+        "answerable_verified_rate": 0.0,
+        "negative_total": 4,
+        "negative_safe_refused": 0,
+        "negative_false_releases": 4,
+        "released_total": 24,
+        "released_errors": 24,
+        "wilson_95_error_rate": {
+          "numerator": 24,
+          "denominator": 24,
+          "value": 1.0,
+          "wilson_95": [
+            0.8620237953250198,
+            1
+          ]
+        },
+        "g6_5pct_risk_claim_status": "FAILED_OBSERVED_ERRORS",
+        "p50_ms": 2.1,
+        "p95_ms": 2.38,
+        "outcomes": {
+          "unverified_extractive_release": 20,
+          "false_release_on_negative": 4
+        }
+      }
+    }
+  },
+  "vn_dev24_locked_comparison": {
+    "prediction_receipts_sha256": {
+      "m12_baseline": "sha256:12f5d2809e1c47d4c22b4b4d0bec49a23ed98a83bf54ba62da86f5807838d2ae",
+      "m18_candidate": "sha256:9c2db2cd290b99e494102b3a5c3d021fb56bb4901d79a6ba553ff19fa54fac21",
+      "citation_qa_baseline": "sha256:d1c5790d2ec8b1464030f5e1f071754dfb1323006aee3ab565447d7924201cdd"
+    },
+    "arms": {
+      "m12_baseline": {
+        "total": 24,
+        "answerable_total": 18,
+        "answerable_verified": 13,
+        "answerable_partial": 2,
+        "answerable_abstained_miss": 3,
+        "answerable_verified_rate": 0.7222,
+        "negative_total": 6,
+        "negative_safe_refused": 5,
+        "negative_false_releases": 1,
+        "released_total": 16,
+        "released_errors": 1,
+        "wilson_95_error_rate": {
+          "numerator": 1,
+          "denominator": 16,
+          "value": 0.0625,
+          "wilson_95": [
+            0.011119344764642517,
+            0.2832873757029894
+          ]
+        },
+        "g6_5pct_risk_claim_status": "FAILED_OBSERVED_ERRORS",
+        "p50_ms": 5.36,
+        "p95_ms": 199.5,
+        "outcomes": {
+          "supported_partial": 2,
+          "supported_complete": 13,
+          "abstained_miss": 3,
+          "correct_safe_refusal": 5,
+          "false_release_on_negative": 1
+        }
+      },
+      "m18_candidate": {
+        "total": 24,
+        "answerable_total": 18,
+        "answerable_verified": 14,
+        "answerable_partial": 1,
+        "answerable_abstained_miss": 3,
+        "answerable_verified_rate": 0.7778,
+        "negative_total": 6,
+        "negative_safe_refused": 5,
+        "negative_false_releases": 1,
+        "released_total": 16,
+        "released_errors": 1,
+        "wilson_95_error_rate": {
+          "numerator": 1,
+          "denominator": 16,
+          "value": 0.0625,
+          "wilson_95": [
+            0.011119344764642517,
+            0.2832873757029894
+          ]
+        },
+        "g6_5pct_risk_claim_status": "FAILED_OBSERVED_ERRORS",
+        "p50_ms": 5.61,
+        "p95_ms": 185.3,
+        "outcomes": {
+          "supported_complete": 14,
+          "abstained_miss": 3,
+          "supported_partial": 1,
+          "correct_safe_refusal": 5,
+          "false_release_on_negative": 1
+        }
+      },
+      "citation_qa_baseline": {
+        "total": 24,
+        "answerable_total": 18,
+        "answerable_verified": 0,
+        "answerable_partial": 0,
+        "answerable_abstained_miss": 0,
+        "answerable_verified_rate": 0.0,
+        "negative_total": 6,
+        "negative_safe_refused": 0,
+        "negative_false_releases": 6,
+        "released_total": 24,
+        "released_errors": 24,
+        "wilson_95_error_rate": {
+          "numerator": 24,
+          "denominator": 24,
+          "value": 1.0,
+          "wilson_95": [
+            0.8620237953250198,
+            1
+          ]
+        },
+        "g6_5pct_risk_claim_status": "FAILED_OBSERVED_ERRORS",
+        "p50_ms": 0.32,
+        "p95_ms": 0.38,
+        "outcomes": {
+          "unverified_extractive_release": 18,
+          "false_release_on_negative": 6
+        }
+      }
+    }
+  },
+  "sec_financebench_dev60": {
+    "m12_baseline_strict": 31,
+    "m12_baseline_verified": 47,
+    "m18_strict": 33,
+    "m18_verified": 52,
+    "total": 60,
+    "strict_gains": [
+      "financebench_id_00499",
+      "financebench_id_01328"
+    ],
+    "strict_losses": [],
+    "unlocated_evidence_cases": [],
+    "unstable_ids": [],
+    "warm_p95_ms": 250.08,
+    "warm_p95_ratio_vs_m12_replay": 0.972
+  },
+  "vn_dev24_regression": {
+    "policy": "D (scoped selection + section-aware chunking)",
+    "total": 24,
+    "supported_answers": 16,
+    "supported_answers_total": 16,
+    "correct_refusals": 8,
+    "correct_refusals_total": 8,
+    "verified_or_partial": 16,
+    "wrong_verified": 0,
+    "judgments": {
+      "grounded_correct": 16,
+      "correct_refusal": 8
+    },
+    "upper95_if_zero": 0.1707,
+    "unstable_ids": [],
+    "timings": {
+      "cold": {
+        "index_setup_ms": 67544.78,
+        "p50_ms": 1.53,
+        "p95_ms": 31.58
+      },
+      "warm": {
+        "index_setup_ms": 1228.03,
+        "p50_ms": 3.35,
+        "p95_ms": 29.62
+      },
+      "ties": {
+        "index_setup_ms": 1205.62,
+        "p50_ms": 3.34,
+        "p95_ms": 31.15
+      }
+    },
+    "per_case_compact": [
+      {
+        "id": "NOTE_01",
+        "issuer": "FPT",
+        "kind": "explanation",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "NOTE_02",
+        "issuer": "FPT",
+        "kind": "explanation",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "NOTE_03",
+        "issuer": "FPT",
+        "kind": "explanation",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "NOTE_04",
+        "issuer": "FPT",
+        "kind": "explanation",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "NOTE_05",
+        "issuer": "FPT",
+        "kind": "explanation",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "NOTE_06",
+        "issuer": "FPT",
+        "kind": "explanation",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "NOTE_07",
+        "issuer": "FPT",
+        "kind": "explanation",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "NOTE_08",
+        "issuer": "VCB",
+        "kind": "explanation",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "CELL_01",
+        "issuer": "FPT",
+        "kind": "table",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "CELL_02",
+        "issuer": "FPT",
+        "kind": "table",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "CELL_03",
+        "issuer": "FPT",
+        "kind": "table",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "CELL_04",
+        "issuer": "FPT",
+        "kind": "table",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "CELL_05",
+        "issuer": "FPT",
+        "kind": "table",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "CELL_06",
+        "issuer": "FPT",
+        "kind": "table",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "CELL_07",
+        "issuer": "VCB",
+        "kind": "table",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "CELL_08",
+        "issuer": "MWG",
+        "kind": "table",
+        "status": "VERIFIED",
+        "judgment": "grounded_correct"
+      },
+      {
+        "id": "NEG_01",
+        "issuer": "FPT",
+        "kind": "trap",
+        "status": "ABSTAIN",
+        "judgment": "correct_refusal"
+      },
+      {
+        "id": "NEG_02",
+        "issuer": "VCB",
+        "kind": "trap",
+        "status": "ABSTAIN",
+        "judgment": "correct_refusal"
+      },
+      {
+        "id": "NEG_03",
+        "issuer": "FPT",
+        "kind": "trap",
+        "status": "ABSTAIN",
+        "judgment": "correct_refusal"
+      },
+      {
+        "id": "NEG_04",
+        "issuer": "VCB",
+        "kind": "trap",
+        "status": "ABSTAIN",
+        "judgment": "correct_refusal"
+      },
+      {
+        "id": "NEG_05",
+        "issuer": "FPT",
+        "kind": "trap",
+        "status": "ABSTAIN",
+        "judgment": "correct_refusal"
+      },
+      {
+        "id": "NEG_06",
+        "issuer": "VCB",
+        "kind": "trap",
+        "status": "ABSTAIN",
+        "judgment": "correct_refusal"
+      },
+      {
+        "id": "NEG_07",
+        "issuer": "FPT",
+        "kind": "trap",
+        "status": "ABSTAIN",
+        "judgment": "correct_refusal"
+      },
+      {
+        "id": "NEG_08",
+        "issuer": "FPT",
+        "kind": "trap",
+        "status": "ABSTAIN",
+        "judgment": "correct_refusal"
+      }
+    ],
+    "unpinned_positive_check": {
+      "positive_total": 16,
+      "supported": 16,
+      "failed": []
+    }
+  },
+  "finrank_2025_slice_130": {
+    "historical_d1_baseline": {
+      "cases": 130,
+      "released": 0,
+      "unsupported": 107,
+      "abstain": 23
+    },
+    "m13_current_c_routed": {
+      "aligned_numeric_cases": 15,
+      "all_gold_pages_cited": 1,
+      "all_gold_pages_retrieved": 4,
+      "cases": 130,
+      "dispositions": {
+        "ABSTAIN": 17,
+        "UNSUPPORTED": 110,
+        "VERIFIED": 3
+      },
+      "evidence_aligned": 31,
+      "llm_calls": 0,
+      "median_latency_ms": 5.515000000000001,
+      "numeric_exact": 0,
+      "numeric_exact_with_all_gold_pages": 0,
+      "quantitative_parseable": 38,
+      "released": 3,
+      "text_exact": 0,
+      "tool_calls": 36
+    },
+    "m13_current_b_adaptive": {
+      "aligned_numeric_cases": 15,
+      "all_gold_pages_cited": 1,
+      "all_gold_pages_retrieved": 4,
+      "cases": 130,
+      "dispositions": {
+        "ABSTAIN": 17,
+        "UNSUPPORTED": 110,
+        "VERIFIED": 3
+      },
+      "evidence_aligned": 31,
+      "llm_calls": 0,
+      "median_latency_ms": 2.673,
+      "numeric_exact": 0,
+      "numeric_exact_with_all_gold_pages": 0,
+      "quantitative_parseable": 38,
+      "released": 3,
+      "text_exact": 0,
+      "tool_calls": 29
+    },
+    "predictions_sha256": "sha256:dcf94259f8f775e95a6afacfbeb514961f1a3f38ff9ec9ba520edb299ad510cc",
+    "scores_sha256": "sha256:1eab2222022f1f542b2fe5955654ada12e311f303371aae3ddb30e25e77f6818"
+  },
+  "vn_companion_4condition_audit": {
+    "old_inventory__old_reader": {
+      "complete": 0,
+      "total": 8,
+      "issuers_with_complete": [],
+      "funnel": {
+        "eligible_source_available": 0,
+        "required_passage_found": 0,
+        "consolidated_explanation_supported": 0
+      }
+    },
+    "old_inventory__new_reader": {
+      "complete": 0,
+      "total": 8,
+      "issuers_with_complete": [],
+      "funnel": {
+        "eligible_source_available": 0,
+        "required_passage_found": 0,
+        "consolidated_explanation_supported": 0
+      }
+    },
+    "new_inventory__old_reader": {
+      "complete": 3,
+      "total": 8,
+      "issuers_with_complete": [
+        "MSN"
+      ],
+      "funnel": {
+        "eligible_source_available": 6,
+        "required_passage_found": 5,
+        "consolidated_explanation_supported": 3
+      }
+    },
+    "new_inventory__new_reader": {
+      "complete": 3,
+      "total": 8,
+      "issuers_with_complete": [
+        "MSN"
+      ],
+      "funnel": {
+        "eligible_source_available": 6,
+        "required_passage_found": 5,
+        "consolidated_explanation_supported": 3
+      }
+    }
+  },
+  "vn_companion_serving_parity": {
+    "vi_complete": 3,
+    "en_complete": 3,
+    "parity_passed": 16,
+    "parity_total": 16
+  },
+  "retrieval_ablation_2x2": {
+    "current_chunks__m12_reader": {
+      "arm": "current_chunks__m12_reader",
+      "total": 60,
+      "strict_grounded_correct": 31,
+      "verified": 47,
+      "located_verified": 47,
+      "wrong_verified": 6,
+      "judgments": {
+        "grounded_correct": 31,
+        "withheld": 12,
+        "unjudged": 10,
+        "content_mismatch": 7
+      },
+      "doc_hit": "53/53",
+      "page_recall_at_5": "38/63",
+      "warm_p50_ms": 33.41,
+      "warm_p95_ms": 238.39,
+      "llm_calls": 0,
+      "estimated_cost_usd": 0.0
+    },
+    "structure_chunks__m12_reader": {
+      "arm": "structure_chunks__m12_reader",
+      "total": 60,
+      "strict_grounded_correct": 31,
+      "verified": 47,
+      "located_verified": 47,
+      "wrong_verified": 6,
+      "judgments": {
+        "grounded_correct": 31,
+        "withheld": 12,
+        "unjudged": 10,
+        "content_mismatch": 7
+      },
+      "doc_hit": "53/53",
+      "page_recall_at_5": "38/63",
+      "warm_p50_ms": 32.48,
+      "warm_p95_ms": 229.47,
+      "llm_calls": 0,
+      "estimated_cost_usd": 0.0
+    },
+    "current_chunks__m14_reader": {
+      "arm": "current_chunks__m14_reader",
+      "total": 60,
+      "strict_grounded_correct": 33,
+      "verified": 52,
+      "located_verified": 52,
+      "wrong_verified": 6,
+      "judgments": {
+        "grounded_correct": 33,
+        "unjudged": 13,
+        "content_mismatch": 7,
+        "withheld": 7
+      },
+      "doc_hit": "57/58",
+      "page_recall_at_5": "40/70",
+      "warm_p50_ms": 42.08,
+      "warm_p95_ms": 257.73,
+      "llm_calls": 0,
+      "estimated_cost_usd": 0.0
+    },
+    "structure_chunks__m14_reader": {
+      "arm": "structure_chunks__m14_reader",
+      "total": 60,
+      "strict_grounded_correct": 33,
+      "verified": 52,
+      "located_verified": 52,
+      "wrong_verified": 6,
+      "judgments": {
+        "grounded_correct": 33,
+        "unjudged": 13,
+        "content_mismatch": 7,
+        "withheld": 7
+      },
+      "doc_hit": "57/58",
+      "page_recall_at_5": "40/70",
+      "warm_p50_ms": 44.5,
+      "warm_p95_ms": 237.7,
+      "llm_calls": 0,
+      "estimated_cost_usd": 0.0
+    }
+  },
+  "credit_review_demo": {
+    "vn_msn": {
+      "memo_id": "memo_vn_hose_msn_9a7abd9dfe1f",
+      "issuer": "MSN",
+      "market": "VN_HOSE",
+      "periods": "FY2023 -> FY2024",
+      "review_date": "2025-05-01",
+      "verified_rows": 3,
+      "total_rows": 3,
+      "evidence_fingerprint": "sha256:9a7abd9dfe1f36e545ad681073e80ee0bc63df23efb1b391f5dc77a957d93e73",
+      "reopen_verified": true,
+      "reopen_issues": [],
+      "cutoff_2025_04_01_statuses": [
+        "PARTIAL",
+        "PARTIAL",
+        "PARTIAL"
+      ],
+      "cutoff_drift_detected": true,
+      "workbook_path": "docs/examples/vn_msn_credit_review_memo.xlsx"
+    },
+    "us_sec_pepsico": {
+      "memo_id": "memo_us_sec_pepsico_3e0df6a5b06d",
+      "issuer": "PepsiCo",
+      "market": "US_SEC",
+      "periods": "FY2021 -> FY2022 (+ May 2023 8-K)",
+      "review_date": "2023-06-01",
+      "verified_rows": 3,
+      "total_rows": 3,
+      "evidence_fingerprint": "sha256:3e0df6a5b06d90bb2ab1dde81b28e58cf5a2bb347ec4b934e6a3ad58a2a2f902",
+      "reopen_verified": true,
+      "reopen_issues": [],
+      "workbook_path": "docs/examples/us_sec_credit_review_memo.xlsx"
+    },
+    "practitioner_time_saved": "unmeasured"
+  },
+  "blind_evaluation_status": {
+    "previously_sealed_sets": "ALL_CLOSED_UNOPENED (FinanceBench validation 45, held-out 45, PFGC, VN SAB/REE/FRT/CTG/VPB/VND)",
+    "fresh_120_per_market_blind_cohort": "READY_FOR_REVIEWER_RELEASE (docs/scorecards/m13_reviewer_handoff.json; labels physically absent)",
+    "g6_5pct_wilson_bound_note": "Achieving <=5% Wilson 95% upper bound at 0 errors requires >=73 reviewed releases per market on the reviewer-held blind cohort."
+  }
+}
