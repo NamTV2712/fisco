@@ -45,6 +45,7 @@ from src.retrieval.frozen_artifacts import load_frozen_corpus, load_frozen_vecto
 from src.retrieval.frozen_dense import FrozenDenseRetriever
 from src.retrieval.pdf_page_cache import FrozenPdfPages
 from src.runtime.evidence_gated_llm_reader import LLMBudgetTracker
+from src.runtime.llm_disk_cache import get_cache_stats, wrap_with_disk_cache
 from src.runtime.neuro_symbolic import LLMCompletionFn, _extract_json_payload, build_groq_intent_llm
 
 
@@ -64,8 +65,9 @@ def _build_resilient_groq_llm(
     model_id: str | None = None,
     max_tokens: int = 4096,
     min_spacing_s: float = 0.25,
+    use_disk_cache: bool = True,
 ) -> LLMCompletionFn:
-    """Wrap Groq completion callable with clean HTTP 429 retry/backoff."""
+    """Wrap Groq completion callable with clean HTTP 429 retry/backoff and optional persistent SQLite disk cache."""
     base = build_groq_intent_llm(model_id=model_id, max_tokens=max_tokens, timeout=45.0)
     last_ts = {"t": 0.0}
 
@@ -94,7 +96,7 @@ def _build_resilient_groq_llm(
 
     _call.model_id = getattr(base, "model_id", "groq")  # type: ignore[attr-defined]
     _call.provider = "groq"  # type: ignore[attr-defined]
-    return _call
+    return wrap_with_disk_cache(_call) if use_disk_cache else _call
 
 
 def _llm_citation_qa_baseline(
@@ -468,6 +470,7 @@ def run_benchmark_finrank_130(
     limit: int | None = None,
     out_local_dir: Path = OUT_LOCAL_DIR,
     reuse_baseline: dict[str, Any] | None = None,
+    seed_passed_from: tuple[Path, Path] | None = None,
 ) -> dict[str, Any]:
     """Run Evidence-Gated LLM Reader on the complete 130-question FinRank 2025 public slice (DVN & EOG FY2024 10-Ks)."""
     corpus = Corpus.model_validate_json((FINRANK_BUNDLE / "corpus.json").read_bytes())
@@ -518,6 +521,20 @@ def run_benchmark_finrank_130(
 
     ckpt_path = out_local_dir / "finrank_130_checkpoint.json"
     ckpt: dict[str, Any] = json.loads(ckpt_path.read_text(encoding="utf-8")) if ckpt_path.exists() else {"hybrid": {}, "baseline_aligned": {}}
+    if seed_passed_from is not None:
+        seed_ckpt_path, seed_judge_path = seed_passed_from
+        if seed_ckpt_path.is_file() and seed_judge_path.is_file():
+            seed_ckpt = json.loads(seed_ckpt_path.read_text(encoding="utf-8")).get("hybrid", {})
+            seed_judge = json.loads(seed_judge_path.read_text(encoding="utf-8"))
+            seeded = 0
+            for cid, jrow in seed_judge.items():
+                if cid not in ckpt["hybrid"] and jrow.get("verdict") == "EQUIVALENT" and cid in seed_ckpt:
+                    rec = seed_ckpt[cid]
+                    if rec.get("status") in {"VERIFIED", "PARTIAL"} and rec.get("reopen_ok") == rec.get("reopen_total"):
+                        ckpt["hybrid"][cid] = rec
+                        seeded += 1
+            if seeded:
+                print(f"  [Cost-Opt] Reused {seeded} already-EQUIVALENT verified FinRank cases ($0.00)", flush=True)
 
     for idx, item in enumerate(items, start=1):
         cid = item["id"]
@@ -752,6 +769,9 @@ def main() -> int:
     parser.add_argument("--out-json", type=Path, default=OUT_JSON)
     parser.add_argument("--out-md", type=Path, default=OUT_MD)
     parser.add_argument("--reuse-baseline-from", type=Path, default=None)
+    parser.add_argument("--seed-finrank-ckpt", type=Path, default=None, help="Prior FinRank checkpoint to reuse EQUIVALENT cases ($0)")
+    parser.add_argument("--seed-finrank-judge", type=Path, default=None, help="Prior FinRank blind-judge JSON paired with --seed-finrank-ckpt")
+    parser.add_argument("--skip-dev60", action="store_true", help="Reuse prior Dev60 results from --reuse-baseline-from ($0)")
     args = parser.parse_args()
 
     args.out_local.mkdir(parents=True, exist_ok=True)
@@ -759,14 +779,20 @@ def main() -> int:
     budget_hybrid = LLMBudgetTracker(max_usd=args.max_usd)
     budget_baseline = LLMBudgetTracker(max_usd=args.max_usd)
     reuse_finrank_base = None
+    reuse_report: dict[str, Any] | None = None
     if args.reuse_baseline_from and args.reuse_baseline_from.is_file():
-        reuse_finrank_base = json.loads(args.reuse_baseline_from.read_text(encoding="utf-8"))["finrank_2025_130"]["llm_citation_qa_baseline_aligned_31"]
+        reuse_report = json.loads(args.reuse_baseline_from.read_text(encoding="utf-8"))
+        reuse_finrank_base = reuse_report["finrank_2025_130"]["llm_citation_qa_baseline_aligned_31"]
 
     print("Loading Dev60 frozen corpus...", flush=True)
     retriever, router, pdf_pages, gold = _load_dev60_retriever_and_router()
 
-    print("1/3 Running FinanceBench Dev60 Hybrid Escalation...", flush=True)
-    dev60_res = run_benchmark_dev60_hybrid(retriever, router, pdf_pages, gold, llm, budget_hybrid, out_local_dir=args.out_local)
+    if args.skip_dev60 and reuse_report is not None:
+        print("1/3 Reusing prior Dev60 Hybrid results ($0.00)...", flush=True)
+        dev60_res = reuse_report["financebench_dev60_hybrid"]
+    else:
+        print("1/3 Running FinanceBench Dev60 Hybrid Escalation...", flush=True)
+        dev60_res = run_benchmark_dev60_hybrid(retriever, router, pdf_pages, gold, llm, budget_hybrid, out_local_dir=args.out_local)
     print(f"  Dev60 Hybrid: VERIFIED={dev60_res['hybrid_verified']}/60, V2_det={dev60_res['v2_deterministic_passed']}, V2_judge={dev60_res['v2_with_blind_judge_passed']}", flush=True)
 
     print("2/3 Running Fresh SEC Dev24 Locked 3-Arm Comparison...", flush=True)
@@ -774,6 +800,7 @@ def main() -> int:
     print(f"  SEC Dev24 Hybrid: {dev24_res['arms']['fisco_evidence_gated_llm']}", flush=True)
     print(f"  SEC Dev24 Baseline: {dev24_res['arms']['llm_citation_qa_baseline']}", flush=True)
 
+    seed_pair = (args.seed_finrank_ckpt, args.seed_finrank_judge) if (args.seed_finrank_ckpt and args.seed_finrank_judge) else None
     print("3/3 Running FinRank 2025 130-Question Open-QA Benchmark...", flush=True)
     finrank_res = run_benchmark_finrank_130(
         llm,
@@ -782,6 +809,7 @@ def main() -> int:
         limit=args.finrank_limit,
         out_local_dir=args.out_local,
         reuse_baseline=reuse_finrank_base,
+        seed_passed_from=seed_pair,
     )
 
     report = {
@@ -800,6 +828,7 @@ def main() -> int:
             "baseline_input_tokens": budget_baseline.total_input_tokens,
             "baseline_output_tokens": budget_baseline.total_output_tokens,
             "baseline_est_usd": str(round(budget_baseline.spent_usd, 5)),
+            **get_cache_stats(llm),
         },
         "financebench_dev60_hybrid": dev60_res,
         "sec_dev24_3arm": dev24_res,

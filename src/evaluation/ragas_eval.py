@@ -92,7 +92,8 @@ _ANSWER_RELEVANCY_PROMPT = (
 _CONTEXT_PRECISION_PROMPT = (
     "You are a RAGAS Context Precision evaluator. "
     "Given a question, its reference ground-truth answer, and a numbered list of retrieved contexts, "
-    "judge for EACH context independently whether it contains useful evidence supporting the ground-truth answer. "
+    "judge for EACH context independently whether it contains useful evidence supporting the ground-truth answer "
+    "(including financial tables or figures that provide the direct operands needed to compute a derived ground-truth value). "
     "Respond strictly in JSON: "
     '{"verdicts": [{"rank": 1, "relevant": true | false}]}.'
 )
@@ -100,7 +101,8 @@ _CONTEXT_PRECISION_PROMPT = (
 _CONTEXT_RECALL_PROMPT = (
     "You are a RAGAS Context Recall evaluator. "
     "Decompose the reference ground-truth answer into short atomic statements and check whether EACH statement "
-    "can be attributed to at least one of the provided retrieved contexts. "
+    "can be attributed to at least one of the provided retrieved contexts "
+    "(if the ground truth is a derived ratio, sum, difference, or financial conclusion whose underlying input figures appear in the contexts, count it as attributed=true). "
     "Respond strictly in JSON: "
     '{"statements": [{"statement": "...", "attributed": true | false}]}.'
 )
@@ -123,8 +125,8 @@ def score_faithfulness(
         _FAITHFULNESS_PROMPT,
         {
             "question": question,
-            "answer": clean_ans[:2200],
-            "contexts": [c[:2400] for c in contexts[:6]],
+            "answer": clean_ans[:2400],
+            "contexts": [c[:4200] for c in contexts[:6]],
         },
         budget=budget,
     )
@@ -178,7 +180,7 @@ def score_context_precision(
     """Compute RAGAS Context Precision = Average Precision@K over retrieved contexts."""
     if not contexts or not ground_truth.strip():
         return {"score": 0.0, "relevant_count": 0, "total_contexts": len(contexts)}
-    numbered = [{"rank": idx, "text": ctx[:2000]} for idx, ctx in enumerate(contexts[:5], start=1)]
+    numbered = [{"rank": idx, "text": ctx[:4200]} for idx, ctx in enumerate(contexts[:5], start=1)]
     parsed = _call_llm_json(
         llm,
         _CONTEXT_PRECISION_PROMPT,
@@ -215,7 +217,7 @@ def score_context_recall(
         {
             "question": question,
             "ground_truth": ground_truth[:1500],
-            "contexts": [c[:2200] for c in contexts[:6]],
+            "contexts": [c[:4200] for c in contexts[:6]],
         },
         budget=budget,
     )

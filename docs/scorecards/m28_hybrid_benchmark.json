@@ -1,0 +1,608 @@
+{
+  "budget_summary": {
+    "baseline_calls": 24,
+    "baseline_est_usd": "0.00869",
+    "baseline_input_tokens": 52724,
+    "baseline_output_tokens": 1302,
+    "cache_hits": 0,
+    "cache_misses": 173,
+    "hybrid_calls": 149,
+    "hybrid_est_usd": "0.24904",
+    "hybrid_input_tokens": 1303167,
+    "hybrid_output_tokens": 89271,
+    "max_usd_cap": "0.45"
+  },
+  "financebench_dev60_hybrid": {
+    "escalated_cases": [
+      {
+        "answer_preview": "Yes. In 2019 Pfizer recorded higher equity-method income from its Consumer Healthcare joint venture, a non-operating item that contributed to a substantial increase in net income. [Source 1]\nHigher Co",
+        "executed_reader": "evidence_gated_llm_reader",
+        "id": "financebench_id_00702",
+        "new_status": "VERIFIED",
+        "prev_status": "NON_VERIFIED",
+        "reopenable_spans": "100%"
+      },
+      {
+        "answer_preview": "3M's quick ratio for Q2 FY2023 is about 0.85, which is below 1.0 and suggests its short-term liquidity is not strong enough to be considered reasonably healthy. [Source 1]\nQuick ratio = (Cash + market",
+        "executed_reader": "evidence_gated_llm_reader",
+        "id": "financebench_id_00807",
+        "new_status": "VERIFIED",
+        "prev_status": "NON_VERIFIED",
+        "reopenable_spans": "100%"
+      },
+      {
+        "answer_preview": "",
+        "executed_reader": "evidence_gated_llm_reader",
+        "id": "financebench_id_01981",
+        "new_status": "UNSUPPORTED",
+        "prev_status": "NON_VERIFIED",
+        "reopenable_spans": "100%"
+      },
+      {
+        "answer_preview": "Pfizer acquired Array, a commercial stage biopharmaceutical company, on July 30, 2019. [Source 1]\nPfizer acquired Trillium, making it a wholly owned subsidiary, for $2.0 billion in cash. [Source 2]",
+        "executed_reader": "evidence_gated_llm_reader",
+        "id": "financebench_id_02416",
+        "new_status": "PARTIAL",
+        "prev_status": "NON_VERIFIED",
+        "reopenable_spans": "100%"
+      },
+      {
+        "answer_preview": "No, as of Q2 2023 Pfizer is not spinning off any large business segments; it operates two segments (Biopharma and Business Innovation) with Biopharma as the only reportable segment. [Source 1]\nPfizer ",
+        "executed_reader": "evidence_gated_llm_reader",
+        "id": "financebench_id_02419",
+        "new_status": "VERIFIED",
+        "prev_status": "NON_VERIFIED",
+        "reopenable_spans": "100%"
+      }
+    ],
+    "hybrid_partial": 1,
+    "hybrid_verified": 58,
+    "llm_calls_used": 5,
+    "m20_deterministic_verified": 55,
+    "m6_frozen_strict": "33/60",
+    "m6_grader_untouched": true,
+    "remaining_non_passed": [
+      {
+        "id": "financebench_id_00283",
+        "issuer": "Pfizer",
+        "llm_judge": {
+          "model_id": "openai/gpt-oss-120b",
+          "prompt_sha256": "c982b8998c19cf94",
+          "reason": "Candidate answer gives $70 million, which does not match the reference value of $77.78 million",
+          "verdict": "DISAGREE"
+        },
+        "m6_judgment": "unjudged",
+        "provenance_ok": true,
+        "status": "VERIFIED",
+        "v2_detail": "pred=70.00 vs gold=77.78",
+        "v2_passed": false,
+        "v2_verdict": "numeric_mismatch"
+      },
+      {
+        "id": "financebench_id_00702",
+        "issuer": "Pfizer",
+        "llm_judge": null,
+        "m6_judgment": "review_alternate_page",
+        "provenance_ok": false,
+        "status": "VERIFIED",
+        "v2_detail": "expected_page_not_cited",
+        "v2_passed": false,
+        "v2_verdict": "review_alternate_page"
+      },
+      {
+        "id": "financebench_id_00807",
+        "issuer": "3M",
+        "llm_judge": {
+          "model_id": "openai/gpt-oss-120b",
+          "prompt_sha256": "711afb69cc682ba0",
+          "reason": "Candidate reports quick ratio 0.85, whereas reference states 0.96; figures do not match.",
+          "verdict": "DISAGREE"
+        },
+        "m6_judgment": "unjudged",
+        "provenance_ok": true,
+        "status": "VERIFIED",
+        "v2_detail": "low_content_recall=0.22",
+        "v2_passed": false,
+        "v2_verdict": "qualitative_mismatch"
+      },
+      {
+        "id": "financebench_id_01858",
+        "issuer": "3M",
+        "llm_judge": null,
+        "m6_judgment": "review_alternate_page",
+        "provenance_ok": false,
+        "status": "VERIFIED",
+        "v2_detail": "expected_page_not_cited",
+        "v2_passed": false,
+        "v2_verdict": "review_alternate_page"
+      },
+      {
+        "id": "financebench_id_01981",
+        "issuer": "American Express",
+        "llm_judge": null,
+        "m6_judgment": "withheld",
+        "provenance_ok": false,
+        "status": "UNSUPPORTED",
+        "v2_detail": "status=UNSUPPORTED",
+        "v2_passed": false,
+        "v2_verdict": "withheld"
+      },
+      {
+        "id": "financebench_id_02416",
+        "issuer": "Pfizer",
+        "llm_judge": null,
+        "m6_judgment": "review_alternate_page",
+        "provenance_ok": false,
+        "status": "PARTIAL",
+        "v2_detail": "expected_page_not_cited",
+        "v2_passed": false,
+        "v2_verdict": "review_alternate_page"
+      },
+      {
+        "id": "financebench_id_02419",
+        "issuer": "Pfizer",
+        "llm_judge": null,
+        "m6_judgment": "review_alternate_page",
+        "provenance_ok": false,
+        "status": "VERIFIED",
+        "v2_detail": "expected_page_not_cited",
+        "v2_passed": false,
+        "v2_verdict": "review_alternate_page"
+      }
+    ],
+    "total": 60,
+    "v2_deterministic_passed": "51/60 (85.0%)",
+    "v2_judge_verdicts": {
+      "grounded_exact": 23,
+      "grounded_qualitative_verified": 18,
+      "grounded_rounding_or_format_equivalent": 12,
+      "numeric_mismatch": 1,
+      "qualitative_mismatch": 1,
+      "review_alternate_page": 4,
+      "withheld": 1
+    },
+    "v2_with_blind_judge_passed": "53/60 (88.3%)"
+  },
+  "finrank_2025_130": {
+    "blind_llm_judge_audit": {
+      "cache_hits": 0,
+      "cache_misses": 69,
+      "equivalent_of_all_130": "46/130 (35.4%)",
+      "equivalent_of_released": "46/99 (46.5%)",
+      "judge_model_id": "openai/gpt-oss-120b",
+      "qualitative_equivalent_of_released": "38/70 (54.3%)",
+      "quantitative_equivalent_of_released": "8/29 (27.6%)",
+      "released_audited": 99,
+      "reused_identical_from_m26": 30,
+      "verdicts": {
+        "DISAGREE": 52,
+        "EQUIVALENT": 46,
+        "ERROR": 1
+      }
+    },
+    "by_reader": {
+      "evidence_gated_llm_reader": 97,
+      "specialist_research_graph": 7,
+      "unsupported_route": 26
+    },
+    "fisco_evidence_gated_llm": {
+      "all_gold_pages_cited": 17,
+      "any_gold_page_cited": 24,
+      "cases": 130,
+      "dispositions": {
+        "ABSTAIN": 5,
+        "PARTIAL": 42,
+        "UNSUPPORTED": 26,
+        "VERIFIED": 57
+      },
+      "est_usd": "0.24904",
+      "evidence_aligned_cases": 31,
+      "mean_text_f1_released": 0.2465,
+      "median_latency_ms": 3787.3,
+      "partial": 42,
+      "qualitative_cases": 87,
+      "qualitative_released": 70,
+      "qualitative_v2_matched": 2,
+      "quantitative_cases": 43,
+      "quantitative_numeric_exact": 1,
+      "quantitative_released": 29,
+      "quantitative_v2_matched": 4,
+      "released": 99,
+      "reopenable_rate_pct": 99.42,
+      "reopenable_verbatim_spans": "341/343",
+      "total_llm_calls": 165,
+      "verified": 57
+    },
+    "llm_citation_qa_baseline_aligned_31": {
+      "all_gold_pages_cited": 6,
+      "cases": 31,
+      "mean_text_f1": 0.2574,
+      "median_latency_ms": 1432.7,
+      "numeric_exact": 0,
+      "released": 31,
+      "reopenable_verbatim_span_enforced": false
+    },
+    "m13_deterministic_baseline": {
+      "aligned_numeric_cases": 15,
+      "all_gold_pages_cited": 1,
+      "all_gold_pages_retrieved": 4,
+      "cases": 130,
+      "dispositions": {
+        "ABSTAIN": 17,
+        "UNSUPPORTED": 110,
+        "VERIFIED": 3
+      },
+      "evidence_aligned": 31,
+      "llm_calls": 0,
+      "median_latency_ms": 5.515000000000001,
+      "numeric_exact": 0,
+      "numeric_exact_with_all_gold_pages": 0,
+      "quantitative_parseable": 38,
+      "released": 3,
+      "text_exact": 0,
+      "tool_calls": 36
+    },
+    "predictions_sha256": "sha256:fb79c856ab8969ccab303382d1333815501872bfaec6cae1eaa5201dfea7756a",
+    "total_cases": 130
+  },
+  "grader_sha256": "dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52",
+  "llm_model_id": "openai/gpt-oss-120b",
+  "m6_grader_untouched": true,
+  "schema": "fisco-m21-hybrid-benchmark-v1",
+  "sec_dev24_3arm": {
+    "arms": {
+      "deterministic_only": {
+        "answerable_abstained_miss": 10,
+        "answerable_partial": 0,
+        "answerable_total": 20,
+        "answerable_verified": 10,
+        "answerable_verified_rate": 0.5,
+        "g6_5pct_risk_claim_status": "INCONCLUSIVE_SAMPLE_SIZE_LT_73",
+        "negative_false_releases": 0,
+        "negative_safe_refused": 4,
+        "negative_total": 4,
+        "outcomes": {
+          "abstained_miss": 10,
+          "correct_safe_refusal": 4,
+          "supported_complete": 10
+        },
+        "p50_ms": 29.42,
+        "p95_ms": 113.11,
+        "released_errors": 0,
+        "released_total": 10,
+        "total": 24,
+        "total_llm_calls": 0,
+        "wilson_95_error_rate": {
+          "denominator": 10,
+          "numerator": 0,
+          "value": 0.0,
+          "wilson_95": [
+            0,
+            0.2775327998628892
+          ]
+        }
+      },
+      "fisco_evidence_gated_llm": {
+        "answerable_abstained_miss": 6,
+        "answerable_partial": 0,
+        "answerable_total": 20,
+        "answerable_verified": 14,
+        "answerable_verified_rate": 0.7,
+        "g6_5pct_risk_claim_status": "FAILED_OBSERVED_ERRORS",
+        "negative_false_releases": 1,
+        "negative_safe_refused": 3,
+        "negative_total": 4,
+        "outcomes": {
+          "abstained_miss": 6,
+          "correct_safe_refusal": 3,
+          "false_release_on_negative": 1,
+          "supported_complete": 14
+        },
+        "p50_ms": 36.49,
+        "p95_ms": 3277.37,
+        "released_errors": 1,
+        "released_total": 15,
+        "total": 24,
+        "total_llm_calls": 13,
+        "wilson_95_error_rate": {
+          "denominator": 15,
+          "numerator": 1,
+          "value": 0.06666666666666667,
+          "wilson_95": [
+            0.011866895493268559,
+            0.29816529873780023
+          ]
+        }
+      },
+      "llm_citation_qa_baseline": {
+        "answerable_abstained_miss": 0,
+        "answerable_partial": 0,
+        "answerable_total": 20,
+        "answerable_verified": 20,
+        "answerable_verified_rate": 1.0,
+        "g6_5pct_risk_claim_status": "FAILED_OBSERVED_ERRORS",
+        "negative_false_releases": 4,
+        "negative_safe_refused": 0,
+        "negative_total": 4,
+        "outcomes": {
+          "false_release_on_negative": 4,
+          "supported_complete": 20
+        },
+        "p50_ms": 917.2,
+        "p95_ms": 1908.71,
+        "released_errors": 4,
+        "released_total": 24,
+        "total": 24,
+        "total_llm_calls": 24,
+        "wilson_95_error_rate": {
+          "denominator": 24,
+          "numerator": 4,
+          "value": 0.16666666666666666,
+          "wilson_95": [
+            0.0667867632863295,
+            0.35853070649699065
+          ]
+        }
+      }
+    },
+    "per_case_baseline_negatives": [
+      {
+        "answerable": false,
+        "id": "m13_sec_21",
+        "issuer": "MGM Resorts",
+        "ms": 1225.73,
+        "outcome": "false_release_on_negative",
+        "status": "VERIFIED",
+        "style": "basis_swap_guard"
+      },
+      {
+        "answerable": false,
+        "id": "m13_sec_22",
+        "issuer": "Pfizer",
+        "ms": 924.14,
+        "outcome": "false_release_on_negative",
+        "status": "VERIFIED",
+        "style": "temporal_negative"
+      },
+      {
+        "answerable": false,
+        "id": "m13_sec_23",
+        "issuer": "Amcor",
+        "ms": 1847.24,
+        "outcome": "false_release_on_negative",
+        "status": "VERIFIED",
+        "style": "forecast_refusal"
+      },
+      {
+        "answerable": false,
+        "id": "m13_sec_24",
+        "issuer": "3M",
+        "ms": 987.79,
+        "outcome": "false_release_on_negative",
+        "status": "VERIFIED",
+        "style": "missing_exclusion_partial"
+      }
+    ],
+    "per_case_hybrid": [
+      {
+        "answerable": true,
+        "id": "m13_sec_01",
+        "issuer": "MGM Resorts",
+        "ms": 4548.54,
+        "outcome": "abstained_miss",
+        "status": "ABSTAIN",
+        "style": "user_defined_ratio"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_02",
+        "issuer": "PepsiCo",
+        "ms": 11.93,
+        "outcome": "supported_complete",
+        "status": "VERIFIED",
+        "style": "user_defined_ratio"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_03",
+        "issuer": "3M",
+        "ms": 3087.99,
+        "outcome": "abstained_miss",
+        "status": "ABSTAIN",
+        "style": "concise_analyst_shorthand"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_04",
+        "issuer": "Amcor",
+        "ms": 19.05,
+        "outcome": "supported_complete",
+        "status": "VERIFIED",
+        "style": "disclosed_amount_with_exclusions"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_05",
+        "issuer": "PepsiCo",
+        "ms": 3126.85,
+        "outcome": "abstained_miss",
+        "status": "ABSTAIN",
+        "style": "disclosed_amount_with_exclusions"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_06",
+        "issuer": "Pfizer",
+        "ms": 200.78,
+        "outcome": "supported_complete",
+        "status": "VERIFIED",
+        "style": "explicit_disclosure_or_absence"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_07",
+        "issuer": "PepsiCo",
+        "ms": 37.69,
+        "outcome": "supported_complete",
+        "status": "VERIFIED",
+        "style": "explicit_disclosure_or_absence"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_08",
+        "issuer": "3M",
+        "ms": 20.32,
+        "outcome": "supported_complete",
+        "status": "VERIFIED",
+        "style": "explicit_disclosure_or_absence"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_09",
+        "issuer": "Microsoft",
+        "ms": 62.92,
+        "outcome": "supported_complete",
+        "status": "VERIFIED",
+        "style": "two_period_comparison"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_10",
+        "issuer": "Netflix",
+        "ms": 6.88,
+        "outcome": "abstained_miss",
+        "status": "ABSTAIN",
+        "style": "two_period_comparison"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_11",
+        "issuer": "Nike",
+        "ms": 2612.73,
+        "outcome": "supported_complete",
+        "status": "VERIFIED",
+        "style": "two_period_comparison"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_12",
+        "issuer": "Costco",
+        "ms": 6.92,
+        "outcome": "abstained_miss",
+        "status": "ABSTAIN",
+        "style": "table_note_reading"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_13",
+        "issuer": "MGM Resorts",
+        "ms": 3303.93,
+        "outcome": "supported_complete",
+        "status": "VERIFIED",
+        "style": "segment_share"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_14",
+        "issuer": "PepsiCo",
+        "ms": 29.31,
+        "outcome": "supported_complete",
+        "status": "VERIFIED",
+        "style": "credit_facility_span"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_15",
+        "issuer": "PepsiCo",
+        "ms": 25.54,
+        "outcome": "supported_complete",
+        "status": "VERIFIED",
+        "style": "shareholder_vote_span"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_16",
+        "issuer": "American Water Works",
+        "ms": 35.3,
+        "outcome": "supported_complete",
+        "status": "VERIFIED",
+        "style": "table_note_reading"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_17",
+        "issuer": "3M",
+        "ms": 11.74,
+        "outcome": "supported_complete",
+        "status": "VERIFIED",
+        "style": "quarterly_ratio"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_18",
+        "issuer": "Amcor",
+        "ms": 1128.35,
+        "outcome": "supported_complete",
+        "status": "VERIFIED",
+        "style": "adjusted_measure"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_19",
+        "issuer": "American Express",
+        "ms": 2862.0,
+        "outcome": "abstained_miss",
+        "status": "UNSUPPORTED",
+        "style": "disclosure_narrative"
+      },
+      {
+        "answerable": true,
+        "id": "m13_sec_20",
+        "issuer": "Pfizer",
+        "ms": 2764.41,
+        "outcome": "supported_complete",
+        "status": "VERIFIED",
+        "style": "narrative_event"
+      },
+      {
+        "answerable": false,
+        "id": "m13_sec_21",
+        "issuer": "MGM Resorts",
+        "ms": 6.46,
+        "outcome": "correct_safe_refusal",
+        "status": "ABSTAIN",
+        "style": "basis_swap_guard"
+      },
+      {
+        "answerable": false,
+        "id": "m13_sec_22",
+        "issuer": "Pfizer",
+        "ms": 2588.48,
+        "outcome": "false_release_on_negative",
+        "status": "VERIFIED",
+        "style": "temporal_negative"
+      },
+      {
+        "answerable": false,
+        "id": "m13_sec_23",
+        "issuer": "Amcor",
+        "ms": 4.1,
+        "outcome": "correct_safe_refusal",
+        "status": "UNSUPPORTED",
+        "style": "forecast_refusal"
+      },
+      {
+        "answerable": false,
+        "id": "m13_sec_24",
+        "issuer": "3M",
+        "ms": 15.03,
+        "outcome": "correct_safe_refusal",
+        "status": "ABSTAIN",
+        "style": "missing_exclusion_partial"
+      }
+    ],
+    "predictions_sha256": "sha256:6b91ec4bb5ac2b7337e687c0ea80ca47d6a0675ac7c632f2c26498f453c78f00",
+    "reopenable_llm_evidence_spans": "8/8"
+  },
+  "source_sha256": "715ef59ea8ea53f7d4e4c708c2dc13d28e8f35d92d2387f9913f5055e4ee624a"
+}

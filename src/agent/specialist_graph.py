@@ -469,9 +469,13 @@ class SpecialistResearchGraph:
                                 "status": disc_verification.disposition.value,
                             }
             cur_status = _execution_status(state.get("status", "ABSTAIN"), runtime.verification)
+            multipart_gap = (
+                cur_status == "VERIFIED"
+                and _has_uncovered_multipart_clause(question, str(state.get("answer") or ""))
+            )
             if (
                 self.enable_llm_fallback
-                and cur_status in {"UNSUPPORTED", "ABSTAIN", "PARTIAL"}
+                and (cur_status in {"UNSUPPORTED", "ABSTAIN", "PARTIAL"} or multipart_gap)
                 and self.retriever is not None
                 and self.router.corpus_map is not None
             ):
@@ -500,9 +504,18 @@ class SpecialistResearchGraph:
                 recorder.add("evidence_gated_llm_reader", llm_started, StageStatus.COMPLETE)
                 rank = {"UNSUPPORTED": 0, "ABSTAIN": 1, "REJECTED": 1, "PARTIAL": 2, "VERIFIED": 3}
                 new_status = llm_verification.disposition.value
-                if new_status in {"VERIFIED", "PARTIAL"} and rank.get(new_status, 0) > rank.get(cur_status, 0):
+                promote_multipart = (
+                    multipart_gap
+                    and new_status == "VERIFIED"
+                    and _clause_coverage_count(question, llm_answer) > _clause_coverage_count(question, str(state.get("answer") or ""))
+                )
+                if (new_status in {"VERIFIED", "PARTIAL"} and rank.get(new_status, 0) > rank.get(cur_status, 0)) or promote_multipart:
                     executed_reader = "evidence_gated_llm_reader"
-                    fallback_reason = f"deterministic_{cur_status.lower()}_escalated_to_evidence_gated_llm"
+                    fallback_reason = (
+                        "deterministic_multipart_gap_escalated_to_evidence_gated_llm"
+                        if promote_multipart
+                        else f"deterministic_{cur_status.lower()}_escalated_to_evidence_gated_llm"
+                    )
                     runtime.verification = llm_verification
                     state = {
                         **state,
@@ -1468,6 +1481,67 @@ def _render_calculation_entries(runtime: SpecialistRuntime) -> list[tuple[Derive
         revision = runtime.xbrl_revision_policy if runtime.require_structured_facts else None
         entries.append((calculation, calculation_sentence(calculation, citations, revision, runtime.requirements)))
     return entries
+
+
+_COMPOUND_FIN_PHRASES_RE = re.compile(
+    r"\b(?:oil\s*(?:&|and)\s*gas|property,?\s*plant\s*(?:&|and)\s*equipment|"
+    r"research\s*(?:&|and)\s*development|selling,?\s*general\s*(?:&|and)\s*administrative|"
+    r"cash\s*(?:&|and)\s*cash\s+equivalents|commitments\s*(?:&|and)\s*contingencies|"
+    r"acquisitions?\s*(?:&|and)\s*divestitures?|exploration\s*(?:&|and)\s*production|"
+    r"depreciation,?\s*depletion\s*(?:&|and)\s*amortization|depreciation\s*(?:&|and)\s*amortization|"
+    r"gathering,?\s*processing\s*(?:&|and)\s*(?:transportation|marketing)|"
+    r"interest,?\s*taxes|assets\s*(?:&|and)\s*liabilities|general\s*(?:&|and)\s*administrative|"
+    r"marketing\s*(?:&|and)\s*midstream|midstream\s*(?:&|and)\s*marketing|"
+    r"crude\s+oil\s*(?:&|and)\s*condensate|natural\s+gas\s*(?:&|and)\s*ngl)\b",
+    re.I,
+)
+
+_MULTIPART_METRIC_CUES = frozenset({
+    "price", "prices", "asking", "realized", "dividend", "dividends", "payout", "yield",
+    "buyback", "buybacks", "repurchase", "repurchases", "revenue", "sales", "margin",
+    "margins", "capex", "production", "volumes", "volume", "debt", "cash", "ebitda",
+    "ebitdax", "income", "earnings", "eps", "reserves", "inventory", "inventories",
+    "litigation", "lawsuit", "risk", "risks", "guidance", "ratio", "acreage", "tax",
+    "taxes", "cost", "costs", "expense", "expenses", "growth", "fcf", "fcfe", "roe",
+    "roic", "wacc", "leverage", "liquidity", "backlog", "segment", "segments", "bbls",
+    "boe", "barrels",
+})
+
+
+def _clause_metric_tokens(text: str) -> set[str]:
+    toks = set(re.findall(r"[a-z]{3,}", (text or "").casefold()))
+    return toks & _MULTIPART_METRIC_CUES
+
+
+def _has_uncovered_multipart_clause(question: str, answer: str) -> bool:
+    """Detect when a multi-part question ('X & Y' or 'X and Y') has a distinct metric clause omitted by the answer."""
+    core_q = question.split("Filing context:", 1)[0].strip()
+    masked = _COMPOUND_FIN_PHRASES_RE.sub(" ", core_q)
+    parts = [p.strip() for p in re.split(r"\s+(?:&|and)\s+", masked, flags=re.I) if p.strip()]
+    if len(parts) < 2:
+        return False
+    ans_toks = set(re.findall(r"[a-z]{3,}", (answer or "").casefold()))
+    if not ans_toks:
+        return False
+    clause_sets = [c for c in (_clause_metric_tokens(p) for p in parts) if c]
+    if len(clause_sets) < 2:
+        return False
+    distinct_clauses: list[set[str]] = []
+    for cs in clause_sets:
+        if not any(cs <= prev or prev <= cs for prev in distinct_clauses):
+            distinct_clauses.append(cs)
+    if len(distinct_clauses) < 2:
+        return False
+    covered = sum(1 for cs in distinct_clauses if cs & ans_toks)
+    return covered < len(distinct_clauses)
+
+
+def _clause_coverage_count(question: str, answer: str) -> int:
+    core_q = question.split("Filing context:", 1)[0].strip()
+    masked = _COMPOUND_FIN_PHRASES_RE.sub(" ", core_q)
+    parts = [p.strip() for p in re.split(r"\s+(?:&|and)\s+", masked, flags=re.I) if p.strip()]
+    ans_toks = set(re.findall(r"[a-z]{3,}", (answer or "").casefold()))
+    return sum(1 for p in parts if _clause_metric_tokens(p) & ans_toks)
 
 
 def _execution_status(status: str, verification: VerificationResult | None) -> str:

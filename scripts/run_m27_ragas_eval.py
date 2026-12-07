@@ -26,6 +26,7 @@ from src.evaluation.ragas_eval import (
 from src.retrieval.embedder import Embedder
 from src.retrieval.pdf_page_cache import FrozenPdfPages
 from src.runtime.evidence_gated_llm_reader import LLMBudgetTracker
+from src.runtime.llm_disk_cache import get_cache_stats
 
 
 DEFAULT_DEV60_HYBRID = Path(".local/milestones/m21-hybrid/dev60-hybrid-warm.json")
@@ -35,25 +36,60 @@ OUT_JSON = Path("docs/scorecards/m27_ragas_eval.json")
 OUT_MD = Path("docs/scorecards/m27_ragas_eval.md")
 
 
-def _extract_contexts_for_case(case: dict[str, Any], pdf_pages: FrozenPdfPages, max_contexts: int = 5) -> list[str]:
-    """Assemble deduplicated physical-page contexts starting from cited sources then ranked pages."""
+def _center_excerpt(body: str, anchors: list[str], *, max_chars: int = 4200) -> str:
+    """Return up to `max_chars` of `body`, centered around the first matching cited anchor if `body` is longer."""
+    if len(body) <= max_chars:
+        return body
+    low = body.casefold()
+    for anchor in anchors:
+        clean = " ".join((anchor or "").split()).strip()
+        if len(clean) < 3:
+            continue
+        pos = low.find(clean[:80].casefold())
+        if pos >= 0:
+            start = max(0, pos - max_chars // 3)
+            if start + max_chars > len(body):
+                start = max(0, len(body) - max_chars)
+            return body[start : start + max_chars]
+    return body[:max_chars]
+
+
+def _extract_contexts_for_case(
+    case: dict[str, Any],
+    pdf_pages: FrozenPdfPages,
+    max_contexts: int = 5,
+    *,
+    max_chars_per_context: int = 4200,
+) -> list[str]:
+    """Assemble deduplicated physical-page contexts centered on cited anchors, with RecoveredCover fallback."""
     seen: set[tuple[str, int]] = set()
     contexts: list[str] = []
 
-    def _add(doc: str | None, pg_0: int | None) -> None:
+    def _add(doc: str | None, pg_0: int | None, *, anchors: list[str] | None = None, fallback_text: str = "") -> None:
         if not doc or pg_0 is None or pg_0 < 0 or (doc, pg_0) in seen or len(contexts) >= max_contexts:
             return
         raw = pdf_pages.get(doc, pg_0)
         if raw and raw.strip():
             seen.add((doc, pg_0))
-            contexts.append(" ".join(raw.split())[:2600])
+            body = " ".join(raw.split())
+            contexts.append(_center_excerpt(body, anchors or [], max_chars=max_chars_per_context))
+        elif fallback_text and fallback_text.strip():
+            seen.add((doc, pg_0))
+            contexts.append(" ".join(fallback_text.split())[:max_chars_per_context])
 
-    # 1. Cited sources first (exact pages the answer is grounded in)
+    # 1. Cited sources first (exact pages the answer is grounded in, centered around cited value/row_label)
     for src in case.get("sources") or ():
         doc = src.get("document")
         pg = src.get("page")
+        val = str(src.get("value") or src.get("raw_value") or "").strip()
+        row_lbl = str(src.get("row_label") or "").strip()
+        sec_lbl = str(src.get("section") or "").strip()
+        anchors = [a for a in (val, row_lbl, sec_lbl) if a]
         if isinstance(doc, str) and isinstance(pg, int) and pg >= 1:
-            _add(doc, pg - 1)
+            _add(doc, pg - 1, anchors=anchors, fallback_text=val)
+        elif val and len(contexts) < max_contexts:
+            # Structured-only evidence (e.g. XBRL/cover fact with no physical page index)
+            contexts.append(" ".join(val.split())[:max_chars_per_context])
 
     # 2. Additional top ranked pages (for Context Precision@K & Context Recall)
     for rp in case.get("ranked_pages") or ():
@@ -107,13 +143,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dev60-path", type=Path, default=DEFAULT_DEV60_HYBRID)
     parser.add_argument("--dev24-path", type=Path, default=DEFAULT_DEV24_PREDS)
+    parser.add_argument("--out-local", type=Path, default=OUT_LOCAL)
+    parser.add_argument("--out-json", type=Path, default=OUT_JSON)
+    parser.add_argument("--out-md", type=Path, default=OUT_MD)
     parser.add_argument("--max-usd", type=Decimal, default=Decimal("0.25"))
     args = parser.parse_args()
 
     if grader_fingerprint() != M6_GRADER:
         raise RuntimeError("M6_GRADER fingerprint mismatch!")
 
-    OUT_LOCAL.mkdir(parents=True, exist_ok=True)
+    args.out_local.mkdir(parents=True, exist_ok=True)
     llm = _build_resilient_groq_llm(max_tokens=1536, min_spacing_s=0.15)
     budget = LLMBudgetTracker(max_usd=args.max_usd)
     embedder = Embedder(device="cpu", revision=P1_EMBEDDING_REVISION)
@@ -127,7 +166,9 @@ def main() -> int:
     # 1. FinanceBench Dev60 RAGAS 4-metric
     d60_raw = json.loads(args.dev60_path.read_text(encoding="utf-8"))
     d60_cases = d60_raw["arms"]["B"]["cases"]
-    ckpt_path = OUT_LOCAL / "m27_ragas_checkpoint.json"
+    ckpt_path = args.out_local / "ragas_checkpoint.json"
+    if not ckpt_path.exists() and (args.out_local / "m27_ragas_checkpoint.json").exists():
+        ckpt_path = args.out_local / "m27_ragas_checkpoint.json"
     ckpt: dict[str, Any] = json.loads(ckpt_path.read_text(encoding="utf-8")) if ckpt_path.exists() else {"dev60": {}, "dev24_hybrid": {}, "dev24_baseline": {}}
 
     for idx, case in enumerate(d60_cases, start=1):
@@ -206,6 +247,7 @@ def main() -> int:
             "input_tokens": budget.total_input_tokens,
             "output_tokens": budget.total_output_tokens,
             "est_usd": str(round(budget.spent_usd, 5)),
+            **get_cache_stats(llm),
         },
         "financebench_dev60_ragas": {
             "summary": summarize_ragas(d60_rows),
@@ -216,8 +258,8 @@ def main() -> int:
             "llm_citation_qa_baseline": summarize_ragas(d24_b_rows),
         },
     }
-    write_json_atomic(OUT_JSON, report)
-    OUT_MD.write_text(_render_md(report), encoding="utf-8")
+    write_json_atomic(args.out_json, report)
+    args.out_md.write_text(_render_md(report), encoding="utf-8")
     print(json.dumps({
         "dev60_ragas": report["financebench_dev60_ragas"]["summary"],
         "dev24_ragas": report["sec_dev24_ragas"],
