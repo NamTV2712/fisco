@@ -82,9 +82,9 @@ def test_safe_eval_decimal_steps_executes_multistep_and_blocks_unsafe_ast() -> N
     assert vals == [Decimal("20000"), Decimal("25000"), Decimal("5")]
     assert set(lits) == {Decimal("500"), Decimal("40"), Decimal("6000"), Decimal("1000"), Decimal("5000")}
 
-    # Must strictly reject function calls, imports, attribute access, or division by zero
+    # Must strictly reject arbitrary function calls, imports, attribute access, or division by zero
     assert _safe_eval_decimal_steps(["x = __import__('os').system('echo hi')"])[0] is None
-    assert _safe_eval_decimal_steps(["x = abs(-5)"])[0] is None
+    assert _safe_eval_decimal_steps(["x = eval('5')"])[0] is None
     assert _safe_eval_decimal_steps(["x = 10 / 0"])[0] is None
     assert _safe_eval_decimal_steps(["x = unknown_var + 1"])[0] is None
 

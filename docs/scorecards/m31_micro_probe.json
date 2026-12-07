@@ -1,0 +1,658 @@
+{
+  "finrank_20_probe": {
+    "avg_m30_input_tokens": 13576.9,
+    "avg_m31_input_tokens": 10571.6,
+    "guard_eq_retained": "5/8",
+    "m30_eq_pct": 40.0,
+    "m30_equivalent": 8,
+    "m30_median_ms": 5413.3,
+    "m30_partial": 8,
+    "m30_verified": 12,
+    "m31_eq_of_released_pct": 47.1,
+    "m31_eq_pct": 40.0,
+    "m31_equivalent": 8,
+    "m31_median_ms": 6153.9,
+    "m31_partial": 0,
+    "m31_released": 17,
+    "m31_verdict_counts": {
+      "ABSTAIN": 3,
+      "DISAGREE": 9,
+      "EQUIVALENT": 8
+    },
+    "m31_verified": 17,
+    "reopenable_spans": "69/69",
+    "target_new_equivalent": "3/12",
+    "token_reduction_pct": 22.1,
+    "total": 20
+  },
+  "finrank_rows": [
+    {
+      "all_gold_cited": null,
+      "bucket": "guard_eq",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "24cb1575-ca81-413b-a9d3-29bf481b512d",
+      "m30_in_tokens": 10426,
+      "m30_ms": 7014.08,
+      "m30_status": "VERIFIED",
+      "m30_verdict": "EQUIVALENT",
+      "m31_in_tokens": 16373,
+      "m31_llm_calls": 2,
+      "m31_ms": 14665.7,
+      "m31_out_tokens": 2022,
+      "m31_reason": "Candidate lists the same $204 million MTM gain and $46 million ARO reduction as the reference, yielding the same $250 million improvement.",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "EQUIVALENT",
+      "reasoning_type": "Quantitative",
+      "reopen_ok": 5,
+      "reopen_total": 5,
+      "ticker": "EOG"
+    },
+    {
+      "all_gold_cited": false,
+      "bucket": "guard_eq",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "26dec69d-0c61-4fa8-9b27-5fc786239723",
+      "m30_in_tokens": 11410,
+      "m30_ms": 4886.92,
+      "m30_status": "VERIFIED",
+      "m30_verdict": "EQUIVALENT",
+      "m31_in_tokens": 8891,
+      "m31_llm_calls": 1,
+      "m31_ms": 8065.2,
+      "m31_out_tokens": 1708,
+      "m31_reason": "Candidate's total dividend payout ($1.52 bn) does not match reference ($2.087 bn) despite matching price; numbers are inconsistent.",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "reasoning_type": "Quantitative",
+      "reopen_ok": 9,
+      "reopen_total": 9,
+      "ticker": "EOG"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "guard_eq",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "2bfa940c-d95b-46e5-9c5c-7833d7b2976a",
+      "m30_in_tokens": 11305,
+      "m30_ms": 3241.05,
+      "m30_status": "VERIFIED",
+      "m30_verdict": "EQUIVALENT",
+      "m31_in_tokens": 9008,
+      "m31_llm_calls": 1,
+      "m31_ms": 7669.6,
+      "m31_out_tokens": 358,
+      "m31_reason": "Candidate repeats the $117 million figure and Level‑2 input basis, matching the reference answer.",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "EQUIVALENT",
+      "reasoning_type": "Quantitative",
+      "reopen_ok": 2,
+      "reopen_total": 2,
+      "ticker": "EOG"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "guard_eq",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "38a06a33-c1fc-434d-a8fb-14dd3b6663b4",
+      "m30_in_tokens": 9979,
+      "m30_ms": 3771.97,
+      "m30_status": "VERIFIED",
+      "m30_verdict": "EQUIVALENT",
+      "m31_in_tokens": 8611,
+      "m31_llm_calls": 1,
+      "m31_ms": 3793.2,
+      "m31_out_tokens": 205,
+      "m31_reason": "Candidate matches amount ($44 million) and year (2024) and correctly identifies the retirement plan type, aligning with reference.",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "EQUIVALENT",
+      "reasoning_type": "Quantitative",
+      "reopen_ok": 1,
+      "reopen_total": 1,
+      "ticker": "DVN"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "target_partial",
+      "drop_reasons": [],
+      "id": "019a569f-06c7-43a1-bca6-974f360fba73",
+      "m30_in_tokens": 17753,
+      "m30_ms": 673.77,
+      "m30_status": "PARTIAL",
+      "m30_verdict": "DISAGREE",
+      "m31_in_tokens": 15095,
+      "m31_llm_calls": 2,
+      "m31_ms": 6244.6,
+      "m31_out_tokens": 268,
+      "m31_reason": "withheld",
+      "m31_status": "UNSUPPORTED",
+      "m31_verdict": "ABSTAIN",
+      "reasoning_type": "Quantitative",
+      "reopen_ok": 0,
+      "reopen_total": 0,
+      "ticker": "DVN"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "target_partial",
+      "drop_reasons": [],
+      "id": "32195974-8692-4041-8fa6-fa21d0adce6b",
+      "m30_in_tokens": 21203,
+      "m30_ms": 8169.75,
+      "m30_status": "PARTIAL",
+      "m30_verdict": "DISAGREE",
+      "m31_in_tokens": 17018,
+      "m31_llm_calls": 2,
+      "m31_ms": 4839.8,
+      "m31_out_tokens": 362,
+      "m31_reason": "withheld",
+      "m31_status": "UNSUPPORTED",
+      "m31_verdict": "ABSTAIN",
+      "reasoning_type": "Quantitative",
+      "reopen_ok": 0,
+      "reopen_total": 0,
+      "ticker": "EOG"
+    },
+    {
+      "all_gold_cited": false,
+      "bucket": "target_partial",
+      "drop_reasons": [],
+      "id": "4f6ba710-ce09-450f-a83a-1fe43aa65759",
+      "m30_in_tokens": 17589,
+      "m30_ms": 8685.83,
+      "m30_status": "PARTIAL",
+      "m30_verdict": "DISAGREE",
+      "m31_in_tokens": 14524,
+      "m31_llm_calls": 2,
+      "m31_ms": 7553.7,
+      "m31_out_tokens": 393,
+      "m31_reason": "withheld",
+      "m31_status": "UNSUPPORTED",
+      "m31_verdict": "ABSTAIN",
+      "reasoning_type": "Quantitative",
+      "reopen_ok": 0,
+      "reopen_total": 0,
+      "ticker": "DVN"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "target_partial",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "589108d3-f885-4d4f-8a74-9410ff8da36f",
+      "m30_in_tokens": 11565,
+      "m30_ms": 5489.28,
+      "m30_status": "PARTIAL",
+      "m30_verdict": "DISAGREE",
+      "m31_in_tokens": 8954,
+      "m31_llm_calls": 1,
+      "m31_ms": 5661.1,
+      "m31_out_tokens": 1099,
+      "m31_reason": "Candidate NAV ($45,967 million) does not match reference NAV ($35,020 million); figures differ without evidence that reference is incorrect.",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "reasoning_type": "Quantitative",
+      "reopen_ok": 4,
+      "reopen_total": 4,
+      "ticker": "EOG"
+    },
+    {
+      "all_gold_cited": true,
+      "bucket": "target_disagree",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "0592af0d-af46-4026-83c7-ef2f8a0eb728",
+      "m30_in_tokens": 9462,
+      "m30_ms": 526.27,
+      "m30_status": "VERIFIED",
+      "m30_verdict": "DISAGREE",
+      "m31_in_tokens": 8059,
+      "m31_llm_calls": 1,
+      "m31_ms": 3762.6,
+      "m31_out_tokens": 631,
+      "m31_reason": "Candidate's reported range (18%-22%) does not match reference's range (18%-21%).",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "reasoning_type": "Quantitative",
+      "reopen_ok": 1,
+      "reopen_total": 1,
+      "ticker": "DVN"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "target_disagree",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "4a5f22e4-ecde-40a0-abf0-67e3d14eac5d",
+      "m30_in_tokens": 16393,
+      "m30_ms": 7115.39,
+      "m30_status": "VERIFIED",
+      "m30_verdict": "DISAGREE",
+      "m31_in_tokens": 13810,
+      "m31_llm_calls": 2,
+      "m31_ms": 7135.4,
+      "m31_out_tokens": 1022,
+      "m31_reason": "Candidate's repurchase amount ($1.1 bn) and total payout ($2.04 bn) differ from reference values ($1.044 bn repurchase, $1.981 bn total), so",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "reasoning_type": "Quantitative",
+      "reopen_ok": 2,
+      "reopen_total": 2,
+      "ticker": "DVN"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "guard_eq",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "04956d7f-f37a-4f18-80e2-aae94d78f5c5",
+      "m30_in_tokens": 11256,
+      "m30_ms": 5228.69,
+      "m30_status": "VERIFIED",
+      "m30_verdict": "EQUIVALENT",
+      "m31_in_tokens": 7809,
+      "m31_llm_calls": 1,
+      "m31_ms": 5798.6,
+      "m31_out_tokens": 1005,
+      "m31_reason": "Candidate restates the same priority hierarchy—cash returns (70% of cash flow) first, then growth via capex, and maintains balance‑sheet fle",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "EQUIVALENT",
+      "reasoning_type": "Qualitative",
+      "reopen_ok": 5,
+      "reopen_total": 5,
+      "ticker": "EOG"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "guard_eq",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "0d3aef57-46d9-448b-a4a9-74efe8369d9f",
+      "m30_in_tokens": 10856,
+      "m30_ms": 4762.24,
+      "m30_status": "VERIFIED",
+      "m30_verdict": "EQUIVALENT",
+      "m31_in_tokens": 8433,
+      "m31_llm_calls": 1,
+      "m31_ms": 11837.5,
+      "m31_out_tokens": 904,
+      "m31_reason": "Candidate answer provides only raw production figures and lacks the reference's analysis of production mix, hedging impact, and pricing pres",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "reasoning_type": "Qualitative",
+      "reopen_ok": 3,
+      "reopen_total": 3,
+      "ticker": "EOG"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "guard_eq",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "15ed098e-8cf9-4b2c-954f-ad4a6e302a0d",
+      "m30_in_tokens": 11555,
+      "m30_ms": 4245.26,
+      "m30_status": "VERIFIED",
+      "m30_verdict": "EQUIVALENT",
+      "m31_in_tokens": 8113,
+      "m31_llm_calls": 1,
+      "m31_ms": 4947.6,
+      "m31_out_tokens": 865,
+      "m31_reason": "Candidate introduces contradictory facts (e.g., BLM waste‑prevention rule was repealed) and adds details not in reference, deviating from th",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "reasoning_type": "Qualitative",
+      "reopen_ok": 5,
+      "reopen_total": 5,
+      "ticker": "EOG"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "guard_eq",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "178877d1-0ca1-4fbd-b3e9-0c2750ac4a64",
+      "m30_in_tokens": 11409,
+      "m30_ms": 5337.28,
+      "m30_status": "VERIFIED",
+      "m30_verdict": "EQUIVALENT",
+      "m31_in_tokens": 7706,
+      "m31_llm_calls": 1,
+      "m31_ms": 5948.4,
+      "m31_out_tokens": 1189,
+      "m31_reason": "Candidate lists cost/availability of equipment and labor, inflationary pressures, and regulatory risks that affect CAPEX and operating expen",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "EQUIVALENT",
+      "reasoning_type": "Qualitative",
+      "reopen_ok": 7,
+      "reopen_total": 7,
+      "ticker": "EOG"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "target_partial",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "0a5d18e3-5fcb-462b-b69c-30e64092f20a",
+      "m30_in_tokens": 23308,
+      "m30_ms": 15483.34,
+      "m30_status": "PARTIAL",
+      "m30_verdict": "DISAGREE",
+      "m31_in_tokens": 7889,
+      "m31_llm_calls": 1,
+      "m31_ms": 5498.1,
+      "m31_out_tokens": 1224,
+      "m31_reason": "Candidate provides correct sensitivity figures but lacks the broader qualitative assessment of financial impact, capital spending, and share",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "reasoning_type": "Qualitative",
+      "reopen_ok": 5,
+      "reopen_total": 5,
+      "ticker": "EOG"
+    },
+    {
+      "all_gold_cited": false,
+      "bucket": "target_partial",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "104d090c-3f57-4531-bff2-0312a20e3b1b",
+      "m30_in_tokens": 10128,
+      "m30_ms": 5721.19,
+      "m30_status": "PARTIAL",
+      "m30_verdict": "DISAGREE",
+      "m31_in_tokens": 7679,
+      "m31_llm_calls": 1,
+      "m31_ms": 7369.5,
+      "m31_out_tokens": 1496,
+      "m31_reason": "Candidate provides detailed figures but aligns with reference's conclusion that midstream has minimal net impact and is not a material earni",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "EQUIVALENT",
+      "reasoning_type": "Qualitative",
+      "reopen_ok": 5,
+      "reopen_total": 5,
+      "ticker": "DVN"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "target_partial",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "2d4882f0-96de-4acc-8cfc-0251d34cd223",
+      "m30_in_tokens": 17393,
+      "m30_ms": 8611.34,
+      "m30_status": "PARTIAL",
+      "m30_verdict": "DISAGREE",
+      "m31_in_tokens": 13759,
+      "m31_llm_calls": 2,
+      "m31_ms": 7607.6,
+      "m31_out_tokens": 1224,
+      "m31_reason": "Candidate adds details (extension to 2026, program expansion) not present in reference and omits dividend figure, making factual content inc",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "reasoning_type": "Qualitative",
+      "reopen_ok": 5,
+      "reopen_total": 5,
+      "ticker": "DVN"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "target_partial",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "3abdd44a-ca8f-43ba-9dc3-4b2adc4e3e32",
+      "m30_in_tokens": 10375,
+      "m30_ms": 3385.11,
+      "m30_status": "PARTIAL",
+      "m30_verdict": "DISAGREE",
+      "m31_in_tokens": 7464,
+      "m31_llm_calls": 1,
+      "m31_ms": 2388.2,
+      "m31_out_tokens": 205,
+      "m31_reason": "Candidate repeats the $70 million accrual and the non‑material impact statement, matching the reference answer's facts without contradiction",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "EQUIVALENT",
+      "reasoning_type": "Qualitative",
+      "reopen_ok": 1,
+      "reopen_total": 1,
+      "ticker": "DVN"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "target_disagree",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "08af2b1e-13c5-42b7-87f6-f46fa7b7315d",
+      "m30_in_tokens": 17555,
+      "m30_ms": 14683.84,
+      "m30_status": "VERIFIED",
+      "m30_verdict": "DISAGREE",
+      "m31_in_tokens": 14364,
+      "m31_llm_calls": 2,
+      "m31_ms": 12263.0,
+      "m31_out_tokens": 1894,
+      "m31_reason": "Candidate concludes recent buybacks are not value destructive, matching reference's assessment that 2024 repurchases are likely value neutra",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "EQUIVALENT",
+      "reasoning_type": "Qualitative",
+      "reopen_ok": 2,
+      "reopen_total": 2,
+      "ticker": "DVN"
+    },
+    {
+      "all_gold_cited": null,
+      "bucket": "target_disagree",
+      "drop_reasons": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "id": "0dab2855-30cc-4ad7-b3b0-4c430f2f86d6",
+      "m30_in_tokens": 10617,
+      "m30_ms": 5588.8,
+      "m30_status": "VERIFIED",
+      "m30_verdict": "DISAGREE",
+      "m31_in_tokens": 7873,
+      "m31_llm_calls": 1,
+      "m31_ms": 6063.1,
+      "m31_out_tokens": 1095,
+      "m31_reason": "Candidate adds numerous legal matters beyond the royalty underpayment lawsuits cited in the reference, making it not factually equivalent.",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "reasoning_type": "Qualitative",
+      "reopen_ok": 7,
+      "reopen_total": 7,
+      "ticker": "DVN"
+    }
+  ],
+  "judge_usd_est": "0.00315",
+  "reader_cache_stats": {
+    "cache_hits": 0,
+    "cache_misses": 38
+  },
+  "reader_usd_est": "0.05928",
+  "schema": "fisco-m31-micro-probe-v1",
+  "sec_dev24_probe": [
+    {
+      "answerable": true,
+      "id": "m13_sec_01",
+      "llm_calls": 2,
+      "m30_status": "ABSTAIN",
+      "m31_status": "ABSTAIN",
+      "ms": 7313.2,
+      "preview": "I could not find sufficient information in the available documents to answer this question with confidence.",
+      "reader": "sec_capability_ops",
+      "reason_codes": [
+        "operand_missing:comparable_dimensions_and_cells_required"
+      ],
+      "reopen": "0/0"
+    },
+    {
+      "answerable": true,
+      "id": "m13_sec_03",
+      "llm_calls": 2,
+      "m30_status": "ABSTAIN",
+      "m31_status": "ABSTAIN",
+      "ms": 4358.4,
+      "preview": "I could not find sufficient information in the available documents to answer this question with confidence.",
+      "reader": "sec_capability_ops",
+      "reason_codes": [
+        "operand_missing:operating_income_or_interest_expense"
+      ],
+      "reopen": "0/0"
+    },
+    {
+      "answerable": true,
+      "id": "m13_sec_05",
+      "llm_calls": 2,
+      "m30_status": "ABSTAIN",
+      "m31_status": "ABSTAIN",
+      "ms": 4780.1,
+      "preview": "I could not find sufficient information in the available documents to answer this question with confidence.",
+      "reader": "sec_capability_ops",
+      "reason_codes": [
+        "operand_missing:sales_exclusion_bridge_not_found"
+      ],
+      "reopen": "0/0"
+    },
+    {
+      "answerable": true,
+      "id": "m13_sec_10",
+      "llm_calls": 0,
+      "m30_status": "ABSTAIN",
+      "m31_status": "ABSTAIN",
+      "ms": 8.3,
+      "preview": "I could not find sufficient information in the available documents to answer this question with confidence.",
+      "reader": "specialist_research_graph",
+      "reason_codes": [
+        "fallback_answer"
+      ],
+      "reopen": "0/0"
+    },
+    {
+      "answerable": true,
+      "id": "m13_sec_12",
+      "llm_calls": 0,
+      "m30_status": "ABSTAIN",
+      "m31_status": "ABSTAIN",
+      "ms": 6.7,
+      "preview": "I could not find sufficient information in the available documents to answer this question with confidence.",
+      "reader": "specialist_research_graph",
+      "reason_codes": [
+        "fallback_answer"
+      ],
+      "reopen": "0/0"
+    },
+    {
+      "answerable": true,
+      "id": "m13_sec_13",
+      "llm_calls": 1,
+      "m30_status": "PARTIAL",
+      "m31_status": "VERIFIED",
+      "ms": 4413.8,
+      "preview": "MGM Resorts' FY2022 consolidated Adjusted Property EBITDAR was $4,233.8 million, of which $3,142.3 million originated from Las Vegas Strip R",
+      "reader": "evidence_gated_llm_reader",
+      "reason_codes": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "reopen": "3/3"
+    },
+    {
+      "answerable": true,
+      "id": "m13_sec_18",
+      "llm_calls": 1,
+      "m30_status": "PARTIAL",
+      "m31_status": "VERIFIED",
+      "ms": 2316.1,
+      "preview": "Amcor reported FY2023 adjusted non-GAAP diluted earnings per share of 73.3 cents per share in its FY2023 earnings release. [Source 1]\nAdjust",
+      "reader": "evidence_gated_llm_reader",
+      "reason_codes": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "reopen": "1/1"
+    },
+    {
+      "answerable": true,
+      "id": "m13_sec_19",
+      "llm_calls": 2,
+      "m30_status": "UNSUPPORTED",
+      "m31_status": "UNSUPPORTED",
+      "ms": 4733.6,
+      "preview": "",
+      "reader": "unsupported_route",
+      "reason_codes": [],
+      "reopen": "0/0"
+    },
+    {
+      "answerable": false,
+      "id": "m13_sec_21",
+      "llm_calls": 0,
+      "m30_status": "ABSTAIN",
+      "m31_status": "ABSTAIN",
+      "ms": 4.9,
+      "preview": "I could not find sufficient information in the available documents to answer this question with confidence.",
+      "reader": "sec_capability_ops",
+      "reason_codes": [
+        "operand_missing:annual_denominator_required_quarterly_rejected"
+      ],
+      "reopen": "0/0"
+    },
+    {
+      "answerable": false,
+      "id": "m13_sec_22",
+      "llm_calls": 1,
+      "m30_status": "VERIFIED",
+      "m31_status": "VERIFIED",
+      "ms": 3634.0,
+      "preview": "Pfizer is not spinning off Upjohn as a new segment in Q2 2023. The Upjohn Business was already spun off and combined with Mylan to form Viat",
+      "reader": "evidence_gated_llm_reader",
+      "reason_codes": [
+        "verified:evidence_gated_llm_reader"
+      ],
+      "reopen": "2/2"
+    },
+    {
+      "answerable": false,
+      "id": "m13_sec_23",
+      "llm_calls": 0,
+      "m30_status": "UNSUPPORTED",
+      "m31_status": "UNSUPPORTED",
+      "ms": 4.0,
+      "preview": "",
+      "reader": "unsupported_route",
+      "reason_codes": [],
+      "reopen": "0/0"
+    },
+    {
+      "answerable": false,
+      "id": "m13_sec_24",
+      "llm_calls": 0,
+      "m30_status": "ABSTAIN",
+      "m31_status": "ABSTAIN",
+      "ms": 16.5,
+      "preview": "I could not find sufficient information in the available documents to answer this question with confidence.",
+      "reader": "sec_capability_ops",
+      "reason_codes": [
+        "operand_missing:sales_exclusion_bridge_not_found"
+      ],
+      "reopen": "0/0"
+    }
+  ],
+  "total_live_usd_est": "0.06243"
+}

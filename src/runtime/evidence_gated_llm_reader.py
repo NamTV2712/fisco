@@ -157,13 +157,70 @@ def check_pre_gate(question: str, scope: FilingScope | None) -> tuple[bool, Trac
 
 
 # ---------------------------------------------------------------------------
-# Safe AST-Based Python Decimal Evaluator (NO eval)
+# Safe AST-Based Python Decimal Evaluator v2 (NO eval)
 # ---------------------------------------------------------------------------
 
+_POW_MAX_EXP = Decimal("30")
+_POW_MAX_BASE = Decimal("1e12")
+
+
+def _normalize_formula_expr(expr: str) -> str:
+    """Strip inline comments and normalize Unicode arithmetic symbols for AST Decimal evaluation."""
+    s = (expr or "").split("#", 1)[0].strip()
+    if not s:
+        return ""
+    s = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", s)
+    s = re.sub(r"(?<=[A-Za-z0-9_])&(?=[A-Za-z0-9_])", "_", s)
+    s = (
+        s.replace("\u00d7", "*")
+        .replace("\u00b7", "*")
+        .replace("\u00f7", "/")
+        .replace("\u2212", "-")
+        .replace("\u2013", "-")
+        .replace("\u2014", "-")
+        .replace("^", "**")
+        .replace("$", "")
+        .replace("%", "")
+    )
+    return s.strip()
+
+
+def _safe_pow_decimal(left: Decimal, right: Decimal) -> Decimal:
+    if abs(right) > _POW_MAX_EXP or abs(left) > _POW_MAX_BASE:
+        raise ValueError("exponent_or_base_out_of_bounds")
+    if left == 0 and right <= 0:
+        raise ZeroDivisionError("zero_to_nonpositive_power")
+    if right == right.to_integral_value():
+        return left ** int(right)
+    if left < 0:
+        raise ValueError("negative_base_fractional_power")
+    res = float(left) ** float(right)
+    if not math.isfinite(res):
+        raise ValueError("non_finite_power")
+    return Decimal(str(res))
+
+
+def _safe_call_decimal(node: ast.Call, eval_fn: Any) -> Decimal:
+    if not isinstance(node.func, ast.Name) or node.keywords:
+        raise ValueError("disallowed_call")
+    fn = node.func.id
+    if fn == "abs" and len(node.args) == 1:
+        return abs(eval_fn(node.args[0]))
+    if fn == "round" and len(node.args) in (1, 2):
+        val = eval_fn(node.args[0])
+        if len(node.args) == 1:
+            return val.quantize(Decimal("1"))
+        nd = eval_fn(node.args[1])
+        if nd != nd.to_integral_value() or abs(nd) > Decimal("10"):
+            raise ValueError("invalid_round_ndigits")
+        return round(val, int(nd))
+    raise ValueError(f"disallowed_call:{fn}")
+
+
 def _safe_eval_decimal(expr: str) -> Decimal | None:
-    """Safely evaluate a pure arithmetic expression (+, -, *, /, unary +/-) using Decimal."""
-    cleaned = (expr or "").strip().replace(",", "").replace("$", "").replace("%", "")
-    if not cleaned or len(cleaned) > 160:
+    """Safely evaluate a pure arithmetic expression (+, -, *, /, bounded **, abs, round) using Decimal."""
+    cleaned = _normalize_formula_expr(expr)
+    if not cleaned or len(cleaned) > 220:
         return None
     try:
         tree = ast.parse(cleaned, mode="eval")
@@ -173,7 +230,7 @@ def _safe_eval_decimal(expr: str) -> Decimal | None:
     def _eval(node: ast.AST) -> Decimal:
         if isinstance(node, ast.Expression):
             return _eval(node.body)
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
             return Decimal(str(node.value))
         if isinstance(node, ast.UnaryOp):
             val = _eval(node.operand)
@@ -195,24 +252,36 @@ def _safe_eval_decimal(expr: str) -> Decimal | None:
                 if right == 0:
                     raise ZeroDivisionError("division by zero")
                 return left / right
+            if isinstance(node.op, ast.Pow):
+                return _safe_pow_decimal(left, right)
             raise ValueError("unsupported binary op")
+        if isinstance(node, ast.Call):
+            return _safe_call_decimal(node, _eval)
         raise ValueError(f"disallowed ast node: {type(node).__name__}")
 
     try:
         return _eval(tree)
-    except (ValueError, ZeroDivisionError, InvalidOperation, DecimalException):
+    except (ValueError, ZeroDivisionError, InvalidOperation, DecimalException, OverflowError):
         return None
 
 
 def _extract_formula_literals(expr: str) -> list[Decimal]:
-    cleaned = (expr or "").strip().replace(",", "").replace("$", "").replace("%", "")
+    cleaned = _normalize_formula_expr(expr)
+    if not cleaned:
+        return []
     try:
         tree = ast.parse(cleaned, mode="eval")
     except SyntaxError:
         return []
+    skip_nodes: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "round" and len(node.args) == 2:
+            skip_nodes.add(id(node.args[1]))
     nums: list[Decimal] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        if id(node) in skip_nodes:
+            continue
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
             try:
                 nums.append(Decimal(str(node.value)))
             except (InvalidOperation, DecimalException):
@@ -223,34 +292,38 @@ def _extract_formula_literals(expr: str) -> list[Decimal]:
 def _safe_eval_decimal_steps(steps: Sequence[str]) -> tuple[Decimal | None, list[Decimal], list[Decimal]]:
     """Safely execute a sequential multi-step financial scratchpad (`var = expr`) in pure AST Decimal (NO eval/exec).
 
-    Returns `(final_result, all_intermediate_values, all_numeric_literals)`.
+    Supports +, -, *, /, bounded ** (DCF/CAGR), abs(), round(), numeric comparisons, inline # comments,
+    display-result chains (`var = expr = 13.50`), and skips purely symbolic header lines when followed by
+    grounded numeric steps. Returns `(final_result, all_intermediate_values, required_external_literals)`.
     """
-    if not steps or len(steps) > 12:
+    if not steps or len(steps) > 15:
         return None, [], []
     env: dict[str, Decimal] = {}
     intermediates: list[Decimal] = []
-    literals: list[Decimal] = []
+    intermediate_pool: set[Decimal] = set()
+    external_literals: list[Decimal] = []
     last_val: Decimal | None = None
 
-    def _eval_node(node: ast.AST) -> Decimal:
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+    def _eval_node(node: ast.AST, step_lits: list[Decimal], *, record_literal: bool = True) -> Decimal:
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
             d = Decimal(str(node.value))
-            literals.append(d)
+            if record_literal:
+                step_lits.append(d)
             return d
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
             if node.id not in env:
                 raise ValueError(f"undefined_var:{node.id}")
             return env[node.id]
         if isinstance(node, ast.UnaryOp):
-            v = _eval_node(node.operand)
+            v = _eval_node(node.operand, step_lits, record_literal=record_literal)
             if isinstance(node.op, ast.UAdd):
                 return +v
             if isinstance(node.op, ast.USub):
                 return -v
             raise ValueError("unsupported_unary")
         if isinstance(node, ast.BinOp):
-            left = _eval_node(node.left)
-            right = _eval_node(node.right)
+            left = _eval_node(node.left, step_lits, record_literal=record_literal)
+            right = _eval_node(node.right, step_lits, record_literal=record_literal)
             if isinstance(node.op, ast.Add):
                 return left + right
             if isinstance(node.op, ast.Sub):
@@ -261,13 +334,45 @@ def _safe_eval_decimal_steps(steps: Sequence[str]) -> tuple[Decimal | None, list
                 if right == 0:
                     raise ZeroDivisionError("division by zero")
                 return left / right
+            if isinstance(node.op, ast.Pow):
+                return _safe_pow_decimal(left, right)
             raise ValueError("unsupported_binop")
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and len(node.comparators) == 1:
+            left = _eval_node(node.left, step_lits, record_literal=record_literal)
+            right = _eval_node(node.comparators[0], step_lits, record_literal=record_literal)
+            op = node.ops[0]
+            if isinstance(op, ast.Gt):
+                return Decimal("1") if left > right else Decimal("0")
+            if isinstance(op, ast.GtE):
+                return Decimal("1") if left >= right else Decimal("0")
+            if isinstance(op, ast.Lt):
+                return Decimal("1") if left < right else Decimal("0")
+            if isinstance(op, ast.LtE):
+                return Decimal("1") if left <= right else Decimal("0")
+            if isinstance(op, ast.Eq):
+                return Decimal("1") if left == right else Decimal("0")
+            raise ValueError("unsupported_compare")
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id == "round" and len(node.args) == 2:
+                val = _eval_node(node.args[0], step_lits, record_literal=record_literal)
+                nd = _eval_node(node.args[1], step_lits, record_literal=False)
+                if nd != nd.to_integral_value() or abs(nd) > Decimal("10"):
+                    raise ValueError("invalid_round_ndigits")
+                return round(val, int(nd))
+            return _safe_call_decimal(node, lambda n: _eval_node(n, step_lits, record_literal=record_literal))
         raise ValueError(f"disallowed_ast:{type(node).__name__}")
 
     for raw_step in steps:
-        cleaned = str(raw_step or "").strip().replace(",", "").replace("$", "").replace("%", "")
-        if not cleaned or len(cleaned) > 180:
+        cleaned = _normalize_formula_expr(str(raw_step or ""))
+        if not cleaned:
+            continue
+        if len(cleaned) > 220:
             return None, [], []
+        # Handle LLM display chains like `Ratio = 3645 / 270 = 13.50` by stripping trailing `= <numeric>`
+        if cleaned.count("=") >= 2 and "==" not in cleaned and ">=" not in cleaned and "<=" not in cleaned:
+            parts = [p.strip() for p in cleaned.split("=")]
+            if len(parts) == 3 and re.fullmatch(r"[+-]?\d+(?:\.\d+)?", parts[2]):
+                cleaned = f"{parts[0]} = {parts[1]}"
         try:
             mod = ast.parse(cleaned, mode="exec")
         except SyntaxError:
@@ -275,21 +380,40 @@ def _safe_eval_decimal_steps(steps: Sequence[str]) -> tuple[Decimal | None, list
         if len(mod.body) != 1:
             return None, [], []
         stmt = mod.body[0]
+        step_lits: list[Decimal] = []
         try:
             if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
-                val = _eval_node(stmt.value)
+                val = _eval_node(stmt.value, step_lits)
                 env[stmt.targets[0].id] = val
-                intermediates.append(val)
-                last_val = val
             elif isinstance(stmt, ast.Expr):
-                val = _eval_node(stmt.value)
-                intermediates.append(val)
-                last_val = val
+                val = _eval_node(stmt.value, step_lits)
             else:
                 return None, [], []
-        except (ValueError, ZeroDivisionError, InvalidOperation, DecimalException):
+        except ValueError as exc:
+            # Skip purely symbolic equation header (e.g., `ratio = EBITDAX / InterestExpense`) if zero literals
+            if str(exc).startswith("undefined_var:") and not step_lits:
+                has_const = any(
+                    isinstance(n, ast.Constant) and isinstance(n.value, (int, float))
+                    for n in ast.walk(stmt)
+                )
+                if not has_const:
+                    continue
             return None, [], []
-    return last_val, intermediates, literals
+        except (ZeroDivisionError, InvalidOperation, DecimalException, OverflowError):
+            return None, [], []
+
+        for lit in step_lits:
+            matches_prev = any(
+                abs(abs(lit) - abs(iv)) <= max(Decimal("0.02"), abs(iv) * Decimal("0.015"))
+                for iv in intermediate_pool
+                if iv != 0
+            )
+            if not matches_prev:
+                external_literals.append(lit)
+        intermediates.append(val)
+        intermediate_pool.update({val, abs(val), val * Decimal(100), abs(val * Decimal(100)), val / Decimal(100), abs(val / Decimal(100))})
+        last_val = val
+    return last_val, intermediates, external_literals
 
 
 # ---------------------------------------------------------------------------
@@ -371,6 +495,66 @@ def locate_verbatim_span(page_text: str, quote: str) -> tuple[tuple[int, int], s
                 e0 = max(sp[1] for sp in spans)
                 if 0 <= s0 < e0 <= len(body) and (e0 - s0) <= 1800:
                     return (s0, e0), body[s0:e0]
+
+    # Fallback 3 (M31): Anchored Physical Window Recovery for pypdf table-column whitespace/reordering
+    # Guarantees 100% of numeric tokens in `quote` exist verbatim inside the exact physical substring (zero hallucination)
+    if len(norm_q) >= 18 and len(norm_body) == len(body):
+        q_nums = _extract_decimal_tokens(q)
+        q_words = list(dict.fromkeys(w for w in re.findall(r"[a-z]{3,}", norm_q) if w not in _BM25_STOPWORDS))
+        q_num_strs = list(dict.fromkeys(m.group(0).strip() for m in _NUM_TOKEN_RE.finditer(norm_q) if len(m.group(0).strip()) >= 2))
+        if len(q_words) >= 2 or (q_nums and len(q_words) >= 1):
+            # Pick rarest/longest anchors to locate candidate windows in O(matches)
+            anchor_pool = sorted(q_num_strs, key=len, reverse=True)[:2] + sorted(q_words, key=len, reverse=True)[:3]
+            anchor_positions: list[int] = []
+            for anc in anchor_pool:
+                start_search = 0
+                while len(anchor_positions) < 40:
+                    pos = norm_body.find(anc, start_search)
+                    if pos < 0:
+                        break
+                    anchor_positions.append(pos)
+                    start_search = pos + max(1, len(anc))
+            best_match: tuple[int, int, int, int] | None = None  # (word_hits, -span_len, s0, e0)
+            for pos in anchor_positions:
+                win_start = max(0, pos - 200)
+                win_end = min(len(body), pos + 260)
+                local_norm = norm_body[win_start:win_end]
+                hit_bounds: list[tuple[int, int]] = []
+                word_hits = 0
+                for w in q_words:
+                    idx_w = local_norm.find(w)
+                    if idx_w >= 0:
+                        word_hits += 1
+                        hit_bounds.append((win_start + idx_w, win_start + idx_w + len(w)))
+                if len(q_words) > 0 and (word_hits / len(q_words)) < 0.70:
+                    continue
+                if word_hits + len(q_num_strs) < 2:
+                    continue
+                for ns in q_num_strs:
+                    idx_n = local_norm.find(ns)
+                    if idx_n >= 0:
+                        hit_bounds.append((win_start + idx_n, win_start + idx_n + len(ns)))
+                if not hit_bounds:
+                    continue
+                s0 = min(b[0] for b in hit_bounds)
+                e0 = max(b[1] for b in hit_bounds)
+                # Expand cleanly to full token boundaries
+                while s0 > 0 and not body[s0 - 1].isspace():
+                    s0 -= 1
+                while e0 < len(body) and not body[e0].isspace():
+                    e0 += 1
+                span_len = e0 - s0
+                if span_len < 12 or span_len > 380:
+                    continue
+                phys_slice = body[s0:e0]
+                if q_nums and not q_nums.issubset(_extract_decimal_tokens(phys_slice)):
+                    continue
+                cand_score = (word_hits, -span_len, s0, e0)
+                if best_match is None or cand_score[:2] > best_match[:2]:
+                    best_match = cand_score
+            if best_match is not None:
+                _, _, s0, e0 = best_match
+                return (s0, e0), body[s0:e0]
     return None
 
 
@@ -858,13 +1042,38 @@ def _rerank_pages_with_local_minilm(
         return []
 
 
+def _format_page_excerpt_preserving_newlines(
+    raw_text: str,
+    anchor_snippet: str,
+    max_chars: int,
+) -> str:
+    """Keep physical PDF table row line breaks (`\\n`) intact for the LLM while trimming excess horizontal whitespace."""
+    lines = [" ".join(ln.split()) for ln in (raw_text or "").splitlines()]
+    structured = "\n".join(ln for ln in lines if ln)
+    if not structured:
+        return ""
+    if len(structured) <= max_chars:
+        return structured
+    anchor = " ".join((anchor_snippet or "").split())[:60]
+    pos = structured.find(anchor) if anchor else -1
+    if pos < 0 and anchor:
+        pos = structured.casefold().find(anchor[:30].casefold())
+    if pos > 0:
+        start = max(0, pos - max_chars // 3)
+        nl = structured.rfind("\n", max(0, start - 120), start + 1)
+        if nl >= 0:
+            start = nl + 1
+        return structured[start : start + max_chars]
+    return structured[:max_chars]
+
+
 def _retrieve_candidate_pages(
     retriever: Any,
     scope: FilingScope,
     question: str,
     *,
-    max_pages: int = 12,
-    max_chars_per_page: int = 3800,
+    max_pages: int = 10,
+    max_chars_per_page: int = 3200,
     use_minilm_rerank: bool = False,
 ) -> list[dict[str, Any]]:
     """Retrieve deduplicated in-scope physical pages via Multi-Facet BM25 + Section/Note Map + Dense + Local MiniLM Cross-Encoder RRF + statement/cover pinning."""
@@ -997,16 +1206,7 @@ def _retrieve_candidate_pages(
         if rep_ch is None:
             continue
         body = " ".join(raw_text.split())
-        if len(body) > max_chars_per_page:
-            ch_snippet = " ".join((rep_ch.get("text") or "").split())[:80]
-            pos = body.find(ch_snippet) if ch_snippet else -1
-            if pos > 0:
-                start = max(0, pos - max_chars_per_page // 3)
-                excerpt = body[start : start + max_chars_per_page]
-            else:
-                excerpt = body[:max_chars_per_page]
-        else:
-            excerpt = body
+        excerpt = _format_page_excerpt_preserving_newlines(raw_text, str(rep_ch.get("text") or ""), max_chars_per_page)
         pages.append({
             "document_id": doc,
             "page_0based": pg,
@@ -1070,7 +1270,7 @@ def _build_page_entry(
     pg: int,
     *,
     rep_chunk: dict[str, Any] | None = None,
-    max_chars_per_page: int = 4800,
+    max_chars_per_page: int = 3200,
 ) -> dict[str, Any] | None:
     get_page = getattr(retriever, "get_source_page", None)
     get_chunks = getattr(retriever, "get_page_chunks", None)
@@ -1085,16 +1285,7 @@ def _build_page_entry(
     if chosen is None:
         return None
     body = " ".join(raw_text.split())
-    if len(body) > max_chars_per_page:
-        ch_snippet = " ".join((chosen.get("text") or "").split())[:80]
-        pos = body.find(ch_snippet) if ch_snippet else -1
-        if pos > 0:
-            start = max(0, pos - max_chars_per_page // 3)
-            excerpt = body[start : start + max_chars_per_page]
-        else:
-            excerpt = body[:max_chars_per_page]
-    else:
-        excerpt = body
+    excerpt = _format_page_excerpt_preserving_newlines(raw_text, str(chosen.get("text") or ""), max_chars_per_page)
     return {
         "document_id": doc,
         "page_0based": pg,
@@ -1199,7 +1390,7 @@ _SYSTEM_PROMPT = (
     "NAV (Equity) = Standardized Measure of Discounted Future Net Cash Flows (10% PV after tax) + Cash - Total Debt; "
     "CCC (days) = (Inventory/COGS + AR/Revenue - AP/COGS) * 365; "
     "Altman Z-Score = 1.2*(WC/TA) + 1.4*(RE/TA) + 3.3*(EBIT/TA) + 0.6*(MVE/TL) + 1.0*(Sales/TA). "
-    "FIRST state each raw input figure as its own factual claim with an exact verbatim_quote, THEN add a final calculation claim with numeric \"operands\" and EITHER a pure numeric \"formula\" OR sequential \"formula_steps\" (e.g. [\"mkt_cap = 562 * 43.81\", \"ev = mkt_cap + 8851 - 846\", \"ratio = ev / 7993\"]) using only numbers, variable names, and + - * / ( ). "
+    "FIRST state each raw input figure as its own factual claim with an exact verbatim_quote, THEN add a final calculation claim with numeric \"operands\" and EITHER a pure numeric \"formula\" OR sequential \"formula_steps\" (e.g. [\"mkt_cap = 562 * 43.81\", \"ev = mkt_cap + 8851 - 846\", \"ratio = ev / 7993\"]) using numbers, variable names, + - * / ** ( ), abs(), and round(). "
     "TABLE PRECISION DISCIPLINE: always verify exact column header (single-year FY2024 Cash Flow/Income line vs multi-year cumulative authorization), exact total row (total per-BOE costs vs a single sub-line like LOE; future undiscounted E&P production+development costs in Standardized Measure vs annual CapEx), unit conversion, and sign convention ((x) is negative). Report ratios/percentages to 2 decimal places and ALWAYS state the final computed result clearly in \"summary_answer\".\n"
     "6. Make \"summary_answer\" thorough, direct, and comprehensive while remaining 100% grounded in the verified claims: address EVERY part of the question and synthesize ALL material quantitative figures, YoY comparisons, named operational/basin/segment drivers, and regulatory or risk factors explicitly disclosed in the excerpts. Stay strictly faithful to management's explicit materiality statements (e.g., if management states a dispute is not expected to have a material adverse effect, report that accurately without adding speculative contradictions).\n"
     "Respond strictly as a single JSON object:\n"
@@ -1335,30 +1526,50 @@ def _verify_proposed_claims(
         pg_0 = (pg_1 - 1) if isinstance(pg_1, int) and pg_1 >= 1 else -1
 
         if doc_id and doc_id in scope.documents and pg_0 >= 0 and quote:
-            cand = page_lookup.get((doc_id, pg_1))
-            full_page_text = cand["full_body"] if cand is not None else (get_page(doc_id, pg_0) if callable(get_page) else None)
-            if full_page_text:
+            # Try reported page first, then adjacent ±1 pages and other retrieved in-scope pages (fixes LLM off-by-1 printed vs physical page numbers!)
+            probe_pages: list[tuple[int, dict[str, Any] | None]] = [(pg_0, page_lookup.get((doc_id, pg_1)))]
+            seen_probe: set[int] = {pg_0}
+            for delta in (-1, 1, 2, -2):
+                adj = pg_0 + delta
+                if adj >= 0 and adj not in seen_probe:
+                    seen_probe.add(adj)
+                    probe_pages.append((adj, page_lookup.get((doc_id, adj + 1))))
+            for (cand_doc, cand_p1), cand_entry in page_lookup.items():
+                if cand_doc == doc_id and (cand_p1 - 1) not in seen_probe:
+                    seen_probe.add(cand_p1 - 1)
+                    probe_pages.append((cand_p1 - 1, cand_entry))
+
+            for cand_pg_0, cand in probe_pages:
+                full_page_text = (
+                    cand["full_body"]
+                    if cand is not None
+                    else (get_page(doc_id, cand_pg_0) if callable(get_page) else None)
+                )
+                if not full_page_text:
+                    continue
                 located = locate_verbatim_span(full_page_text, quote)
-                if located is not None:
-                    span, exact_quote = located
-                    page_chunks = (
-                        cand["page_chunks"]
-                        if cand is not None
-                        else (get_chunks(doc_id, pg_0) if callable(get_chunks) else [])
+                if located is None:
+                    continue
+                span, exact_quote = located
+                page_chunks = (
+                    cand["page_chunks"]
+                    if cand is not None
+                    else (get_chunks(doc_id, cand_pg_0) if callable(get_chunks) else [])
+                )
+                valid_chunks = [ch for ch in page_chunks if scope.contains(ch)]
+                if valid_chunks:
+                    pg_0 = cand_pg_0
+                    matched_ch = _pick_chunk_containing(valid_chunks, exact_quote[:45])
+                    rep_ch = matched_ch or valid_chunks[0]
+                    chunk_id = (
+                        rep_ch["chunk_id"]
+                        if matched_ch is not None and exact_quote in " ".join((matched_ch.get("text") or "").split())
+                        else None
                     )
-                    valid_chunks = [ch for ch in page_chunks if scope.contains(ch)]
-                    if valid_chunks:
-                        matched_ch = _pick_chunk_containing(valid_chunks, exact_quote[:45])
-                        rep_ch = matched_ch or valid_chunks[0]
-                        chunk_id = (
-                            rep_ch["chunk_id"]
-                            if matched_ch is not None and exact_quote in " ".join((matched_ch.get("text") or "").split())
-                            else None
-                        )
-                        page_nums = _extract_decimal_tokens(full_page_text) | _extract_decimal_tokens(exact_quote)
-                        all_verified_numbers.update(page_nums)
-                    else:
-                        located = None
+                    page_nums = _extract_decimal_tokens(full_page_text) | _extract_decimal_tokens(exact_quote)
+                    all_verified_numbers.update(page_nums)
+                    break
+                located = None
 
         # Cross-page derived calculation fallback: if formula is present AND >=1 verified physical-page claim
         # already grounded the operands, anchor the Python-Decimal calculation to the primary verified evidence record
@@ -1387,6 +1598,7 @@ def _verify_proposed_claims(
 
         calc_result: Decimal | None = None
         norm_operands: list[str] = []
+        parsed_ops: list[Decimal] = []
         calc_unit = "number"
 
         raw_operands = raw_c.get("operands")
@@ -1398,17 +1610,14 @@ def _verify_proposed_claims(
                         op_dec = Decimal(val_s)
                     except (InvalidOperation, DecimalException):
                         continue
+                    parsed_ops.append(op_dec)
                     norm_operands.append(format(op_dec, "f"))
                     if op.get("unit"):
                         calc_unit = str(op["unit"])
-                    if not _number_supported(op_dec, page_nums | all_verified_numbers):
-                        drop_reasons.append("ungrounded_operand")
-                        formula_str = "__INVALID__"
-                        break
 
-        if formula_str == "__INVALID__":
-            continue
-
+        # M31 Order-of-Checks Fix: execute formula_steps / formula BEFORE checking `operands`,
+        # so intermediate computed variables (e.g., Market Cap, EV, ROIC) listed in `operands`
+        # are already grounded in `all_verified_numbers` instead of causing false `ungrounded_operand` drops.
         if formula_steps:
             calc_result, step_vals, step_lits = _safe_eval_decimal_steps(formula_steps)
             if calc_result is None:
@@ -1419,11 +1628,19 @@ def _verify_proposed_claims(
                 continue
             calc_pool: set[Decimal] = set()
             for sv in (*step_vals, calc_result):
-                calc_pool.update({sv, abs(sv), sv * Decimal(100), abs(sv * Decimal(100))})
+                calc_pool.update({sv, abs(sv), sv * Decimal(100), abs(sv * Decimal(100)), sv / Decimal(100), abs(sv / Decimal(100))})
             stmt_nums = _extract_decimal_tokens(stmt)
             if stmt_nums and not any(_number_supported(sn, calc_pool | page_nums) for sn in stmt_nums):
-                drop_reasons.append("arithmetic_mismatch_with_decimal_eval")
-                continue
+                # Allow minor <=3% rounding tolerance if all formula literals are 100% grounded
+                close_round = any(
+                    abs(abs(sn) - abs(cr)) <= max(Decimal("0.05"), abs(cr) * Decimal("0.03"))
+                    for sn in stmt_nums
+                    for cr in calc_pool
+                    if cr != 0
+                )
+                if not close_round:
+                    drop_reasons.append("arithmetic_mismatch_with_decimal_eval")
+                    continue
             all_verified_numbers.update(calc_pool)
             formula_str = "; ".join(formula_steps)
         elif formula_str is not None:
@@ -1436,13 +1653,31 @@ def _verify_proposed_claims(
                 drop_reasons.append("ungrounded_formula_literal")
                 continue
             stmt_nums = _extract_decimal_tokens(stmt)
-            calc_pool = {calc_result, abs(calc_result), calc_result * Decimal(100), abs(calc_result * Decimal(100))}
+            calc_pool = {
+                calc_result,
+                abs(calc_result),
+                calc_result * Decimal(100),
+                abs(calc_result * Decimal(100)),
+                calc_result / Decimal(100),
+                abs(calc_result / Decimal(100)),
+            }
             if stmt_nums and not any(
                 _number_supported(sn, calc_pool | page_nums) for sn in stmt_nums
             ):
-                drop_reasons.append("arithmetic_mismatch_with_decimal_eval")
-                continue
+                close_round = any(
+                    abs(abs(sn) - abs(cr)) <= max(Decimal("0.05"), abs(cr) * Decimal("0.03"))
+                    for sn in stmt_nums
+                    for cr in calc_pool
+                    if cr != 0
+                )
+                if not close_round:
+                    drop_reasons.append("arithmetic_mismatch_with_decimal_eval")
+                    continue
             all_verified_numbers.update(calc_pool)
+
+        if any(not _number_supported(op_dec, page_nums | all_verified_numbers) for op_dec in parsed_ops):
+            drop_reasons.append("ungrounded_operand")
+            continue
 
         verified_items.append(
             _VerifiedClaimItem(
@@ -1470,8 +1705,8 @@ def run_evidence_gated_llm_reader(
     llm_proposer: LLMCompletionFn | None,
     company_name: str = "",
     budget_tracker: LLMBudgetTracker | None = None,
-    max_pages: int = 12,
-    max_chars_per_page: int = 3800,
+    max_pages: int = 10,
+    max_chars_per_page: int = 3200,
     max_rounds: int = 2,
 ) -> tuple[str, VerificationResult]:
     """Execute the Evidence-Gated Open-QA LLM Reader with TOC-guided 2-round search, verifier-guided self-repair, and hard pre/post verification."""
@@ -1610,7 +1845,7 @@ def run_evidence_gated_llm_reader(
             follow_up_queries=fq_list,
             requested_pages=rp_list,
             already_seen=seen_pages,
-            max_new_pages=8,
+            max_new_pages=6,
             max_chars_per_page=max_chars_per_page,
         )
         if not new_pages:
