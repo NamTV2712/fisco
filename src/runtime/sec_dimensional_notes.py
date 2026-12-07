@@ -66,7 +66,7 @@ def _complete_regions(retriever, scope, table, col, period) -> tuple[list[_CellR
     return members, total
 
 
-def _segment_operation(match, retriever, scope, table):
+def _segment_operation(match, retriever, scope, table, company: str = ""):
     year = match.fiscal_year
     basis = "quarter" if match.quarter else "annual"
     col = _column(table, year, basis, "value")
@@ -85,7 +85,8 @@ def _segment_operation(match, retriever, scope, table):
             return None
         winner = ranked[0]
         percentage = winner.amount / total.amount * Decimal(100)
-        text = (f"{winner.row_label} contributed {percentage.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)}% "
+        prefix = f"For {company} in {match.periods[0]}, " if company else ""
+        text = (f"{prefix}{winner.row_label} contributed {percentage.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)}% "
                 "of consolidated adjusted EBITDAR, the largest share among the disclosed regions.")
         return _result(match, [winner, total, *(cell for cell in now if cell != winner)], percentage, text)
     prev_col = _column(table, year - 1, basis, "value")
@@ -113,7 +114,8 @@ def _segment_operation(match, retriever, scope, table):
         return _result(match, proof, change, winner.row_label)
     display = abs(change).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
     passages = _annual_revenue_highlights(retriever, scope, table.document, year, changes)
-    return _result(match, proof, change, f"{winner.row_label} had the largest year-over-year revenue decline, {display}%.",
+    prefix = f"For {company} in FY{year}, " if company else ""
+    return _result(match, proof, change, f"{prefix}{winner.row_label} had the largest year-over-year revenue decline, {display}%.",
                    passages=passages)
 
 
@@ -155,7 +157,7 @@ def _annual_revenue_highlights(retriever, scope, document, year, changes):
     return tuple(result)
 
 
-def _organic_operation(match, retriever, scope, table):
+def _organic_operation(match, retriever, scope, table, company: str = ""):
     if table.columns[0].year != match.fiscal_year or match.quarter is not None:
         return None
     groups = []
@@ -184,7 +186,8 @@ def _organic_operation(match, retriever, scope, table):
     proof = [cell for organic, _, actual in groups for cell in [organic, *actual]]
     trend = "declined" if winner.amount < 0 else "increased" if winner.amount > 0 else "was flat"
     amount = f" {abs(winner.amount)}%" if winner.amount else ""
-    text = (f"{winner.row_label}'s issuer-reported organic sales {trend}{amount}. It also had the weakest "
+    prefix = f"For {company} in FY{match.fiscal_year}, " if company else ""
+    text = (f"{prefix}{winner.row_label}'s issuer-reported organic sales {trend}{amount}. It also had the weakest "
             f"change excluding acquisitions and divestitures, {change}% with currency effects included.")
     return _result(match, proof, change, text, formula="reported total sales change − acquisitions − divestitures")
 
@@ -200,7 +203,7 @@ def _note_definition(retriever, scope, document, page, measure) -> _NotePassage 
     return None
 
 
-def _adjusted_measure(match, retriever, scope, table):
+def _adjusted_measure(match, retriever, scope, table, company: str = ""):
     measure = match.direction_query
     col = _column(table, match.fiscal_year, "quarter" if match.quarter else "annual", measure)
     if col is None:
@@ -250,7 +253,8 @@ def _adjusted_measure(match, retriever, scope, table):
     if not (first_bridge["verified"] and second_bridge["verified"]):
         return None
     unit = f"{table.currency} {table.scale.rstrip('s')}"
-    text = f"The issuer reported adjusted {measure} of {table.currency} {adjusted.amount:,} {table.scale.rstrip('s')} for {period}."
+    subject = company or "The issuer"
+    text = f"{subject} reported adjusted {measure} of {table.currency} {adjusted.amount:,} {table.scale.rstrip('s')} for {period}."
     return _result(match, [adjusted, gaap, *before, base, *adjustments], adjusted.amount, text,
                    unit=unit, passages=(definition,),
                    formula="check reported subtotal against GAAP net income and bridge; subtotal + signed adjustments")
@@ -284,7 +288,7 @@ def execute_dimensional_note(match: CapabilityMatch, retriever: Any, scope: Fili
         operation = _organic_operation
     else:
         operation = _segment_operation
-    proposals = [result for table in tables if (result := operation(match, retriever, narrowed, table)) is not None]
+    proposals = [result for table in tables if (result := operation(match, retriever, narrowed, table, company)) is not None]
     if len(proposals) == 1:
         return proposals[0]
     stop = TraceStopCategory.EVIDENCE_CONFLICTING if proposals else TraceStopCategory.OPERAND_MISSING

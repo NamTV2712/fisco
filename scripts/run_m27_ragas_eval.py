@@ -36,8 +36,14 @@ OUT_JSON = Path("docs/scorecards/m27_ragas_eval.json")
 OUT_MD = Path("docs/scorecards/m27_ragas_eval.md")
 
 
+def _format_structured_page(raw: str) -> str:
+    """Preserve physical PDF table row newlines (`\\n`) while collapsing excess horizontal whitespace."""
+    lines = [" ".join(ln.split()) for ln in (raw or "").splitlines()]
+    return "\n".join(ln for ln in lines if ln)
+
+
 def _center_excerpt(body: str, anchors: list[str], *, max_chars: int = 4200) -> str:
-    """Return up to `max_chars` of `body`, centered around the first matching cited anchor if `body` is longer."""
+    """Return up to `max_chars` of `body`, centered around the first matching cited anchor (line-aware) if longer."""
     if len(body) <= max_chars:
         return body
     low = body.casefold()
@@ -46,10 +52,15 @@ def _center_excerpt(body: str, anchors: list[str], *, max_chars: int = 4200) -> 
         if len(clean) < 3:
             continue
         pos = low.find(clean[:80].casefold())
+        if pos < 0 and len(clean) > 28:
+            pos = low.find(clean[:28].casefold())
         if pos >= 0:
             start = max(0, pos - max_chars // 3)
             if start + max_chars > len(body):
                 start = max(0, len(body) - max_chars)
+            nl = body.rfind("\n", max(0, start - 100), start + 1)
+            if nl >= 0:
+                start = nl + 1
             return body[start : start + max_chars]
     return body[:max_chars]
 
@@ -61,23 +72,29 @@ def _extract_contexts_for_case(
     *,
     max_chars_per_context: int = 4200,
 ) -> list[str]:
-    """Assemble deduplicated physical-page contexts centered on cited anchors, with RecoveredCover fallback."""
+    """Assemble tight, table-preserving (`\\n`) evidence contexts from cited sources (falling back to ranked_pages only when uncited)."""
     seen: set[tuple[str, int]] = set()
     contexts: list[str] = []
 
     def _add(doc: str | None, pg_0: int | None, *, anchors: list[str] | None = None, fallback_text: str = "") -> None:
         if not doc or pg_0 is None or pg_0 < 0 or (doc, pg_0) in seen or len(contexts) >= max_contexts:
             return
+        header = f"[Filing: {doc} | Page {pg_0 + 1}]\n"
         raw = pdf_pages.get(doc, pg_0)
         if raw and raw.strip():
             seen.add((doc, pg_0))
-            body = " ".join(raw.split())
-            contexts.append(_center_excerpt(body, anchors or [], max_chars=max_chars_per_context))
+            body = _format_structured_page(raw)
+            contexts.append(header + _center_excerpt(body, anchors or [], max_chars=max_chars_per_context - len(header)))
         elif fallback_text and fallback_text.strip():
             seen.add((doc, pg_0))
-            contexts.append(" ".join(fallback_text.split())[:max_chars_per_context])
+            contexts.append(header + _format_structured_page(fallback_text)[: max_chars_per_context - len(header)])
 
-    # 1. Cited sources first (exact pages the answer is grounded in, centered around cited value/row_label)
+    # Group all anchors per cited physical page so centering captures the strongest table/value cue on that page
+    page_anchors: dict[tuple[str, int], list[str]] = {}
+    page_fallbacks: dict[tuple[str, int], str] = {}
+    cited_order: list[tuple[str, int]] = []
+    structured_extras: list[str] = []
+
     for src in case.get("sources") or ():
         doc = src.get("document")
         pg = src.get("page")
@@ -86,22 +103,36 @@ def _extract_contexts_for_case(
         sec_lbl = str(src.get("section") or "").strip()
         anchors = [a for a in (val, row_lbl, sec_lbl) if a]
         if isinstance(doc, str) and isinstance(pg, int) and pg >= 1:
-            _add(doc, pg - 1, anchors=anchors, fallback_text=val)
-        elif val and len(contexts) < max_contexts:
-            # Structured-only evidence (e.g. XBRL/cover fact with no physical page index)
-            contexts.append(" ".join(val.split())[:max_chars_per_context])
+            key = (doc, pg - 1)
+            if key not in page_anchors:
+                page_anchors[key] = []
+                cited_order.append(key)
+            page_anchors[key].extend(anchors)
+            if val and key not in page_fallbacks:
+                page_fallbacks[key] = val
+        elif val:
+            label = " | ".join(x for x in (str(doc or ""), sec_lbl, row_lbl, val) if x)
+            structured_extras.append(label[:max_chars_per_context])
 
-    # 2. Additional top ranked pages (for Context Precision@K & Context Recall)
-    for rp in case.get("ranked_pages") or ():
-        if isinstance(rp, str) and "#p" in rp:
-            doc, pstr = rp.rsplit("#p", 1)
-            if pstr.isdigit():
-                _add(doc, int(pstr))
-        elif isinstance(rp, dict):
-            doc = rp.get("document") or rp.get("doc_name")
-            pg = rp.get("page_number")
-            if isinstance(doc, str) and isinstance(pg, int):
-                _add(doc, pg)
+    # 1. Exact cited physical pages first (tight evidence set actually used to generate & verify the answer)
+    for doc, pg_0 in cited_order:
+        _add(doc, pg_0, anchors=page_anchors[(doc, pg_0)], fallback_text=page_fallbacks.get((doc, pg_0), ""))
+    for extra in structured_extras:
+        if len(contexts) < max_contexts and extra not in contexts:
+            contexts.append(extra)
+
+    # 2. Only fall back to top ranked_pages when the case had NO cited sources (e.g. abstentions)
+    if not contexts:
+        for rp in (case.get("ranked_pages") or ())[:3]:
+            if isinstance(rp, str) and "#p" in rp:
+                doc, pstr = rp.rsplit("#p", 1)
+                if pstr.isdigit():
+                    _add(doc, int(pstr))
+            elif isinstance(rp, dict):
+                doc = rp.get("document") or rp.get("doc_name")
+                pg = rp.get("page_number")
+                if isinstance(doc, str) and isinstance(pg, int):
+                    _add(doc, pg)
     return contexts
 
 

@@ -173,7 +173,11 @@ def try_answer_frozen_sec_margin_variance(
                 srcs = [_source(r.line, i, "applicability_evidence", header=r.header.locator())
                         for i, r in enumerate(cues, 1)]
                 refs = " ".join(f"{r.label} [Source {i}]" for i, r in enumerate(cues, 1))
-                answer = f"{metric} is not reported on this financial institution's income statement. It reports {refs}."
+                company_lbl = (groups[doc, page][0].get("company") or scope.entity or "this company").strip()
+                answer = (
+                    f"For {company_lbl} in FY{spec.target_year}, {metric.lower()} is not reported on this financial "
+                    f"institution's income statement. It reports {refs}."
+                )
                 return dict(base, status="VERIFIED", first_stop_stage="verified", conditional_metric_applicable=False,
                             answer=answer, sources=srcs, parts={
                                 "applicability_gate": {"status": "VERIFIED", "applicable": False, "sources": srcs},
@@ -205,7 +209,9 @@ def try_answer_frozen_sec_margin_variance(
             continue
         prior, current = operands
         change = _compute_change(prior, current, language="en")
-        answer = (f"{metric} changed from {prior.format_display(language='en')} in FY{spec.prior_year} [Source 1] "
+        company_lbl = (groups[doc, page][0].get("company") or scope.entity or "").strip()
+        subj = f"{company_lbl}'s {metric.lower()}" if company_lbl else metric
+        answer = (f"{subj} changed from {prior.format_display(language='en')} in FY{spec.prior_year} [Source 1] "
                   f"to {current.format_display(language='en')} in FY{spec.target_year} [Source 2] "
                   f"({change['delta_display']}, {change['delta_bps_display']}).")
         parts = {k: {"status": "VERIFIED", "sources": list(srcs)} for k in ("operands", "calculation")}

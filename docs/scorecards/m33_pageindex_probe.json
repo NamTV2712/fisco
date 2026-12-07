@@ -1,0 +1,203 @@
+{
+  "amex_retention_check": [
+    {
+      "ans": "",
+      "calls": 2,
+      "id": "m13_sec_19",
+      "reopen": "0/0",
+      "status": "UNSUPPORTED"
+    },
+    {
+      "ans": "American Express retained and grew its card membership in 2022, with total cards-in-force rising 10% to 133.3 million and proprietary cards-in-force increasing 7% to 76.7 million, ",
+      "calls": 2,
+      "id": "financebench_id_01981",
+      "reopen": "2/2",
+      "status": "VERIFIED"
+    }
+  ],
+  "combined_probe_20_equivalent_est": "10/20 (50.0%)",
+  "failed_m31_retested": 12,
+  "m33_statuses": {
+    "PARTIAL": 1,
+    "UNSUPPORTED": 3,
+    "VERIFIED": 8
+  },
+  "m33_verdicts": {
+    "ABSTAIN": 3,
+    "DISAGREE": 7,
+    "EQUIVALENT": 2
+  },
+  "newly_won_equivalent": 2,
+  "rerun_rows": [
+    {
+      "bucket": "guard_eq",
+      "id": "26dec69d-0c61-4fa8-9b27-5fc786239723",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "m33_in_tokens": 9110,
+      "m33_llm_calls": 1,
+      "m33_reason": "Candidate's dividend payout ($539 million) does not match reference's $2,087 million, so the answers are not financially equivalent.",
+      "m33_status": "VERIFIED",
+      "m33_verdict": "DISAGREE",
+      "ms": 6687.5,
+      "reasoning_type": "Quantitative",
+      "reopen": "2/2"
+    },
+    {
+      "bucket": "target_partial",
+      "id": "019a569f-06c7-43a1-bca6-974f360fba73",
+      "m31_status": "UNSUPPORTED",
+      "m31_verdict": "ABSTAIN",
+      "m33_in_tokens": 14698,
+      "m33_llm_calls": 2,
+      "m33_reason": "Candidate answer does not provide an EV/DACF calculation or value, thus does not match the reference answer of 5.20x.",
+      "m33_status": "PARTIAL",
+      "m33_verdict": "DISAGREE",
+      "ms": 21847.7,
+      "reasoning_type": "Quantitative",
+      "reopen": "7/7"
+    },
+    {
+      "bucket": "target_partial",
+      "id": "32195974-8692-4041-8fa6-fa21d0adce6b",
+      "m31_status": "UNSUPPORTED",
+      "m31_verdict": "ABSTAIN",
+      "m33_in_tokens": 16491,
+      "m33_llm_calls": 2,
+      "m33_reason": "withheld",
+      "m33_status": "UNSUPPORTED",
+      "m33_verdict": "ABSTAIN",
+      "ms": 7724.9,
+      "reasoning_type": "Quantitative",
+      "reopen": "0/0"
+    },
+    {
+      "bucket": "target_partial",
+      "id": "4f6ba710-ce09-450f-a83a-1fe43aa65759",
+      "m31_status": "UNSUPPORTED",
+      "m31_verdict": "ABSTAIN",
+      "m33_in_tokens": 7803,
+      "m33_llm_calls": 1,
+      "m33_reason": "Candidate EPS ($3.82) differs from reference EPS ($1.81) and uses inconsistent financial figures; not equivalent.",
+      "m33_status": "VERIFIED",
+      "m33_verdict": "DISAGREE",
+      "ms": 9661.0,
+      "reasoning_type": "Quantitative",
+      "reopen": "5/5"
+    },
+    {
+      "bucket": "target_partial",
+      "id": "589108d3-f885-4d4f-8a74-9410ff8da36f",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "m33_in_tokens": 9422,
+      "m33_llm_calls": 1,
+      "m33_reason": "Candidate NAV ($45.97 bn) does not match reference NAV ($35.02 bn); figures are inconsistent",
+      "m33_status": "VERIFIED",
+      "m33_verdict": "DISAGREE",
+      "ms": 7031.7,
+      "reasoning_type": "Quantitative",
+      "reopen": "4/4"
+    },
+    {
+      "bucket": "target_disagree",
+      "id": "0592af0d-af46-4026-83c7-ef2f8a0eb728",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "m33_in_tokens": 15985,
+      "m33_llm_calls": 2,
+      "m33_reason": "Candidate reports a 22% tax rate for FY2022, exceeding the reference's maximum of 21%, so the ranges do not match.",
+      "m33_status": "VERIFIED",
+      "m33_verdict": "DISAGREE",
+      "ms": 9764.0,
+      "reasoning_type": "Quantitative",
+      "reopen": "1/1"
+    },
+    {
+      "bucket": "target_disagree",
+      "id": "4a5f22e4-ecde-40a0-abf0-67e3d14eac5d",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "m33_in_tokens": 13367,
+      "m33_llm_calls": 2,
+      "m33_reason": "Candidate correctly states the same dividend ($937M) and share repurchase ($1,044M) amounts and sums them to $1.981B, matching the reference",
+      "m33_status": "VERIFIED",
+      "m33_verdict": "EQUIVALENT",
+      "ms": 8514.8,
+      "reasoning_type": "Quantitative",
+      "reopen": "2/2"
+    },
+    {
+      "bucket": "guard_eq",
+      "id": "0d3aef57-46d9-448b-a4a9-74efe8369d9f",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "m33_in_tokens": 8497,
+      "m33_llm_calls": 1,
+      "m33_reason": "Candidate provides raw production figures and hedging details but does not address the qualitative impact on pricing pressure, cash‑flow sta",
+      "m33_status": "VERIFIED",
+      "m33_verdict": "DISAGREE",
+      "ms": 7356.7,
+      "reasoning_type": "Qualitative",
+      "reopen": "6/6"
+    },
+    {
+      "bucket": "guard_eq",
+      "id": "15ed098e-8cf9-4b2c-954f-ad4a6e302a0d",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "m33_in_tokens": 15993,
+      "m33_llm_calls": 2,
+      "m33_reason": "withheld",
+      "m33_status": "UNSUPPORTED",
+      "m33_verdict": "ABSTAIN",
+      "ms": 5649.5,
+      "reasoning_type": "Qualitative",
+      "reopen": "0/0"
+    },
+    {
+      "bucket": "target_partial",
+      "id": "0a5d18e3-5fcb-462b-b69c-30e64092f20a",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "m33_in_tokens": 16657,
+      "m33_llm_calls": 2,
+      "m33_reason": "Candidate uses the same $1 price sensitivity figures as the reference and applies them correctly to estimate impacts, providing a consistent",
+      "m33_status": "VERIFIED",
+      "m33_verdict": "EQUIVALENT",
+      "ms": 9406.6,
+      "reasoning_type": "Qualitative",
+      "reopen": "3/3"
+    },
+    {
+      "bucket": "target_partial",
+      "id": "2d4882f0-96de-4acc-8cfc-0251d34cd223",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "m33_in_tokens": 14042,
+      "m33_llm_calls": 2,
+      "m33_reason": "withheld",
+      "m33_status": "UNSUPPORTED",
+      "m33_verdict": "ABSTAIN",
+      "ms": 9513.9,
+      "reasoning_type": "Qualitative",
+      "reopen": "0/0"
+    },
+    {
+      "bucket": "target_disagree",
+      "id": "0dab2855-30cc-4ad7-b3b0-4c430f2f86d6",
+      "m31_status": "VERIFIED",
+      "m31_verdict": "DISAGREE",
+      "m33_in_tokens": 8171,
+      "m33_llm_calls": 1,
+      "m33_reason": "Candidate adds numerous legal issues beyond the royalty underpayment lawsuits cited in the reference, so it is not factually equivalent.",
+      "m33_status": "VERIFIED",
+      "m33_verdict": "DISAGREE",
+      "ms": 7498.0,
+      "reasoning_type": "Qualitative",
+      "reopen": "7/7"
+    }
+  ],
+  "schema": "fisco-m33-pageindex-probe-v1",
+  "total_live_usd_est": "0.03638"
+}

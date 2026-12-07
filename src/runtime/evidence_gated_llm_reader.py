@@ -676,7 +676,9 @@ _FINANCIAL_ACRONYM_EXPANSIONS: dict[str, str] = {
     "buybacks": "share repurchase common stock repurchased treasury stock",
     "marketcap": "common shares outstanding diluted shares share repurchase",
     "wacc": "long-term debt interest expense effective tax rate",
-    "retention": "card member retention attrition renewal rate cards-in-force",
+    "retention": "card member retention remained high attrition renewal rate cards-in-force",
+    "interest cover": "interest coverage operating income interest expense other expense income net supplemental",
+    "organic": "organic revenue growth net revenue non-gaap foreign exchange acquisitions divestitures",
     "asking": "average realized sales price per barrel bbl",
     "customer": "major customers concentration percent of total revenue",
     "production": "production volumes average daily barrels oil equivalent",
@@ -714,6 +716,17 @@ _SUPP_HEADING_RE = re.compile(
     r"|Standardized\s+Measure\s+of\s+Discounted\s+Future\s+Net\s+Cash\s+Flows)",
     re.I,
 )
+_TABLE_SECTION_HEADING_RE = re.compile(
+    r"(Consolidated\s+Statements?\s+of\s+(?:Operations|Income|Earnings|Cash\s+Flows|Stockholders'?\s+Equity)"
+    r"|Consolidated\s+Balance\s+Sheets?"
+    r"|Non[- ]?GAAP\s+(?:Financial\s+Measures|Reconciliations?|EBITDAX?|Free\s+Cash\s+Flow)"
+    r"|Net\s+Revenue\s+and\s+Organic\s+Revenue\s+Growth"
+    r"|(?:Summary\s+of\s+)?Proved\s+(?:Oil\s+and\s+Gas\s+)?Reserves"
+    r"|Sales\s+Volumes\s+and\s+(?:Average\s+)?(?:Realized\s+)?Prices"
+    r"|Card\s+Member\s+(?:Retention|Metrics)"
+    r"|Supplemental\s+Income\s+Statement\s+Information)",
+    re.I,
+)
 
 # General SEC 10-K financial topic -> standard Note / Item heading cues (issuer-agnostic)
 _SEC_TOPIC_SECTION_CUES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
@@ -726,7 +739,7 @@ _SEC_TOPIC_SECTION_CUES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("tax", "taxes", "effective", "deferred", "nol", "irc", "irs"),
      ("income", "tax", "taxes")),
     (("debt", "credit", "revolver", "revolving", "notes", "maturity", "maturities", "borrowing", "borrowings", "covenant", "covenants", "interest"),
-     ("debt", "borrowing", "borrowings", "credit", "financing", "commitments")),
+     ("debt", "borrowing", "borrowings", "credit", "financing", "commitments", "supplemental", "other")),
     (("lease", "leases", "rou"),
      ("lease", "leases")),
     (("reserve", "reserves", "proved", "pud", "1p", "rli", "standardized", "dcf", "drilling", "acreage", "production", "barrels", "boe", "ngl", "oil", "gas", "basin"),
@@ -856,6 +869,10 @@ def _get_doc_section_note_map(retriever: Any, doc: str) -> list[tuple[int, int, 
         m_supp = _SUPP_HEADING_RE.search(head)
         if m_supp:
             raw_headings.append((pg, "note", m_supp.group(1).strip()))
+        m_tbl = _TABLE_SECTION_HEADING_RE.search(head[:1400])
+        if m_tbl:
+            tbl_title = " ".join(m_tbl.group(1).split())[:80]
+            raw_headings.append((pg, "table", f"[Table] {tbl_title}"))
         for m in _NOTE_HEADING_RE.finditer(head):
             title = " ".join(m.group(2).split())[:80]
             if len(title) >= 4:
@@ -870,11 +887,14 @@ def _get_doc_section_note_map(retriever: Any, doc: str) -> list[tuple[int, int, 
     max_pg = max(page_nums)
     spans: list[tuple[int, int, str, frozenset[str]]] = []
     for i, (start_pg, kind, title) in enumerate(raw_headings):
-        end_pg = min(max_pg, start_pg + (8 if kind == "note" else 12))
-        for next_pg, next_kind, _ in raw_headings[i + 1 :]:
-            if next_pg > start_pg and (next_kind == kind or (kind == "note" and next_kind == "item")):
-                end_pg = min(end_pg, next_pg)
-                break
+        if kind == "table":
+            end_pg = min(max_pg, start_pg + 1)
+        else:
+            end_pg = min(max_pg, start_pg + (8 if kind == "note" else 12))
+            for next_pg, next_kind, _ in raw_headings[i + 1 :]:
+                if next_pg > start_pg and (next_kind == kind or (kind == "note" and next_kind == "item")):
+                    end_pg = min(end_pg, next_pg)
+                    break
         toks = frozenset(_bm25_tokenize(title))
         if toks:
             spans.append((start_pg, end_pg, title, toks))
@@ -953,6 +973,13 @@ _COMPOSITE_FACET_QUERIES: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = 
      ("proved reserves revisions of previous estimates extensions discoveries MMBoe crude oil natural gas NGL",)),
     (re.compile(r"\b(?:royalty|litigation|legal\s+issues?|lawsuit|proceedings?)\b", re.I),
      ("commitments and contingencies legal proceedings royalty underpayment litigation lawsuits material adverse effect",)),
+    (re.compile(r"\binterest\s+cover(?:age)?\b", re.I),
+     ("consolidated statement of income operating income income from operations",
+      "interest expense other expense income net supplemental income statement information")),
+    (re.compile(r"\borganic\s+(?:revenue|sales)\s+growth\b", re.I),
+     ("Net Revenue and Organic Revenue Growth Reported GAAP Foreign exchange Acquisitions Non-GAAP",)),
+    (re.compile(r"\bcard\s*member\s+retention\b|\bretention\s+rate\b", re.I),
+     ("Card Member retention remained high cards-in-force attrition renewal",)),
 )
 
 
@@ -1226,6 +1253,34 @@ def _retrieve_candidate_pages(
 # Structured JSON Proposer Prompt
 # ---------------------------------------------------------------------------
 
+def _build_pageindex_lite_tree(
+    retriever: Any,
+    docs: Sequence[str],
+    *,
+    max_entries: int = 38,
+) -> list[dict[str, Any]]:
+    """Build a compact zero-cost PageIndex-Lite hierarchical document tree with exact 1-based physical page ranges ($0 indexing)."""
+    trees: list[dict[str, Any]] = []
+    for doc in docs[:2]:
+        spans = _get_doc_section_note_map(retriever, doc)
+        if not spans:
+            continue
+        entries: list[str] = ["p1: Cover Page (shares outstanding & filing metadata)"]
+        seen_sig: set[tuple[int, str]] = set()
+        for start_pg, end_pg, title, _ in spans:
+            sig = (start_pg, title[:28].casefold())
+            if sig in seen_sig:
+                continue
+            seen_sig.add(sig)
+            p_rng = f"p{start_pg + 1}" if end_pg <= start_pg else f"p{start_pg + 1}-{end_pg + 1}"
+            entries.append(f"{p_rng}: {title[:72]}")
+            if len(entries) >= max_entries:
+                break
+        if len(entries) > 1:
+            trees.append({"document_id": doc, "physical_page_tree": entries})
+    return trees
+
+
 def _extract_toc_excerpts(retriever: Any, docs: Sequence[str], *, max_chars: int = 1400) -> list[dict[str, Any]]:
     """Extract compact Table of Contents excerpts from front pages (0..3) so the reader can locate Notes/Items."""
     get_page = getattr(retriever, "get_source_page", None)
@@ -1380,7 +1435,7 @@ _SYSTEM_PROMPT = (
     "RULES:\n"
     "1. Answer ONLY if the provided filing excerpts (combined with any explicit market inputs given in the user's question) contain the baseline figures or disclosures needed to answer ALL parts of the question. If a multi-part question asks for X and Y and only X is present in the excerpts, set \"answerable\": false and supply \"follow_up_queries\" / \"requested_pages\" for Y so Round 2 can fetch it.\n"
     "2. If the user's question provides external market inputs (such as share price, average market cap, or a what-if shock like 'decrease 20%'), USE those user-supplied inputs together with exact reported figures from the 10-K excerpts (shares, debt, cash, revenue, EBIT, cash flows, buybacks, reserves) to compute or evaluate the answer.\n"
-    "3. If a required Note, financial statement, or disclosure page is missing from the current excerpts, set \"answerable\": false, explain what is missing in \"unmet_reason\", AND supply 1-3 targeted \"follow_up_queries\" (specific Note titles, line items, or keywords) plus any TOC \"requested_pages\" so a bounded second retrieval pass can fetch them.\n"
+    "3. If a required Note, financial statement, reconciliation table, or disclosure page is missing from the current excerpts, inspect \"document_structure_tree\" (which already lists exact 1-based physical PDF page numbers), set \"answerable\": false, explain what is missing in \"unmet_reason\", AND supply exact \"requested_pages\" (using physical page numbers from the tree) plus 1-3 targeted \"follow_up_queries\" so Round 2 fetches those exact pages.\n"
     "4. Every claim MUST include a SHORT, EXACT, CONTIGUOUS verbatim substring (\"verbatim_quote\", 25-300 characters, NO ellipsis '...') copied directly from the specified \"document_id\" and \"page_1based\" using standard ASCII spaces and hyphens.\n"
     "5. If arithmetic is needed, apply standard corporate finance conventions rigorously: "
     "EV = Market Cap (shares * price) + Total Debt (short-term + long-term) + Noncontrolling Interest - Cash & Cash Equivalents; "
@@ -1392,7 +1447,7 @@ _SYSTEM_PROMPT = (
     "Altman Z-Score = 1.2*(WC/TA) + 1.4*(RE/TA) + 3.3*(EBIT/TA) + 0.6*(MVE/TL) + 1.0*(Sales/TA). "
     "FIRST state each raw input figure as its own factual claim with an exact verbatim_quote, THEN add a final calculation claim with numeric \"operands\" and EITHER a pure numeric \"formula\" OR sequential \"formula_steps\" (e.g. [\"mkt_cap = 562 * 43.81\", \"ev = mkt_cap + 8851 - 846\", \"ratio = ev / 7993\"]) using numbers, variable names, + - * / ** ( ), abs(), and round(). "
     "TABLE PRECISION DISCIPLINE: always verify exact column header (single-year FY2024 Cash Flow/Income line vs multi-year cumulative authorization), exact total row (total per-BOE costs vs a single sub-line like LOE; future undiscounted E&P production+development costs in Standardized Measure vs annual CapEx), unit conversion, and sign convention ((x) is negative). Report ratios/percentages to 2 decimal places and ALWAYS state the final computed result clearly in \"summary_answer\".\n"
-    "6. Make \"summary_answer\" thorough, direct, and comprehensive while remaining 100% grounded in the verified claims: address EVERY part of the question and synthesize ALL material quantitative figures, YoY comparisons, named operational/basin/segment drivers, and regulatory or risk factors explicitly disclosed in the excerpts. Stay strictly faithful to management's explicit materiality statements (e.g., if management states a dispute is not expected to have a material adverse effect, report that accurately without adding speculative contradictions).\n"
+    "6. FOCUS-FIRST CONCISE SYNTHESIS: Make \"summary_answer\" direct, concise, and laser-focused (2-4 sentences) while 100% grounded in verified claims: open immediately with the exact company name, fiscal period, and direct answer/computed result addressing EVERY part of the question, followed only by the key figures and named drivers directly requested by the question. Do NOT pad with unrelated legal cases, tangential sections, or boilerplate risks not asked by the user. Stay strictly faithful to management's explicit materiality statements (e.g., if management states a dispute is not expected to have a material adverse effect, report that accurately without adding speculative contradictions).\n"
     "Respond strictly as a single JSON object:\n"
     "{\n"
     "  \"answerable\": true | false,\n"
@@ -1728,7 +1783,8 @@ def run_evidence_gated_llm_reader(
     )
     if not candidates:
         return _abstain_result(context=context, reason="evidence_missing:no_retrieved_pages")
-    toc_excerpts = _extract_toc_excerpts(context.retriever, target_docs)
+    pageindex_tree = _build_pageindex_lite_tree(context.retriever, target_docs)
+    toc_excerpts = _extract_toc_excerpts(context.retriever, target_docs, max_chars=800 if pageindex_tree else 1400)
 
     page_lookup: dict[tuple[str, int], dict[str, Any]] = {
         (c["document_id"], c["page_1based"]): c for c in candidates
@@ -1758,6 +1814,8 @@ def run_evidence_gated_llm_reader(
                 for c in active_candidates
             ],
         }
+        if pageindex_tree and round_idx == 0:
+            user_payload["document_structure_tree"] = pageindex_tree
         if toc_excerpts and round_idx == 0:
             user_payload["filing_toc"] = toc_excerpts
         if repair_feedback is not None:

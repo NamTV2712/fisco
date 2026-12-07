@@ -919,9 +919,9 @@ def _execute_financial_note(
         refs = " ".join(f"[Source {i}]" for i in range(1, len(proof) + 1))
         displayed = pct.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
         if table.family == "short_term_investments":
-            statement = f"{winner.row_label} was the largest short-term investment category, at {displayed}% of the disclosed total."
+            statement = f"For {company_name} in {period}, {winner.row_label} was the largest short-term investment category, at {displayed}% of the disclosed total."
         else:
-            statement = f"{winner.row_label} made up {displayed}% of the closing restructuring liability."
+            statement = f"For {company_name} as of {period}, {winner.row_label} made up {displayed}% of the closing restructuring liability."
             if not requested_member:
                 statement += " It was the largest component."
         proposals.append({

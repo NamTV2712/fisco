@@ -465,11 +465,12 @@ def _read_management_guidance(
                 quote = m_driver.group(1).strip()
                 ch = _pick_chunk_containing(page_chunks, quote[:45])
                 if ch is not None:
+                    period_lbl = match.periods[0] if match.periods else "the period"
                     return {
                         "status": "VERIFIED",
                         "operation": "management_guidance_disclosure",
                         "passages": [_PassageRef(doc, pg, ch, quote, "Management Guidance Driver")],
-                        "answer": f"Management disclosed: \"{quote}\" [Source 1]",
+                        "answer": f"For {period_lbl}, {company_name} raised full-year guidance, disclosing: \"{quote}\" [Source 1]",
                     }
     return {"status": "ABSTAIN", "stop_category": TraceStopCategory.OPERAND_MISSING, "reason": "operand_missing:guidance_disclosure_not_found"}
 

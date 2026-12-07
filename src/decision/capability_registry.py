@@ -483,7 +483,7 @@ def detect_capability_operation(question: str) -> CapabilityMatch | None:
         ):
             op, section = "segment_ebitdar_share", "segment_ebitdar"
         elif re.search(r"\badjusted\s+(?:non[- ]?gaap\s+)?(?:EBITDA|EBIT)\b", text, re.I) and not re.search(
-            r"\b(?:coverage|margin|ratio|excluding|segment|change|growth)\b", text, re.I,
+            r"\b(?:coverage|cover|margin|ratio|excluding|segment|change|growth|divided\s+by|interest\s+expense)\b", text, re.I,
         ):
             op, section = "adjusted_performance_measure", "adjusted_measures"
         elif re.search(r"\b(?:segment|region|geographic)\b", text, re.I) and re.search(

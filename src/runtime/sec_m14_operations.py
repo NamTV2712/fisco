@@ -850,9 +850,9 @@ def _execute_management_expected_payment(
         refs_str = "[Source 1] [Source 2]" if len(passages_out) == 2 else "[Source 1]"
         rem_disp = f"{remaining:g}" if remaining == remaining.to_integral_value() else f"{remaining:.2f}"
         answer = (
-            f"Management explicitly disclosed expected total separation costs of USD {total:g} {unit_word} ({passages_out[0].text}), "
+            f"{company_name} management explicitly disclosed expected total separation costs of USD {total:g} {unit_word} ({passages_out[0].text}), "
             f"of which approximately {incurred_pct:g}% had already been incurred. {refs_str}\n"
-            f"The remaining expected future payment disclosed by management is USD {rem_disp} {unit_word} "
+            f"For {company_name}, the remaining expected future payment disclosed by management is USD {rem_disp} {unit_word} "
             f"({total:g} × (1 - {incurred_pct:g}%)). {refs_str}"
         )
         return {

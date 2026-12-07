@@ -1,0 +1,689 @@
+{
+  "budget_summary": {
+    "est_usd": "0.08298",
+    "judge_cache": {
+      "cache_hits": 47,
+      "cache_misses": 192
+    },
+    "reader_cache": {
+      "cache_hits": 0,
+      "cache_misses": 10
+    },
+    "total_calls": 246
+  },
+  "dev60_accuracy": {
+    "m6_strict": 33,
+    "v2_det": 54,
+    "v2_judge": 55,
+    "verified": 60
+  },
+  "financebench_dev60_ragas": {
+    "cases": [
+      {
+        "answer_relevancy": 0.7784,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00070",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.7174,
+        "context_count": 1,
+        "context_precision": 0.0,
+        "context_recall": 0.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00283",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.7915,
+        "context_count": 5,
+        "context_precision": 0.8333,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00302",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8474,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00382",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8139,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00407",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.4961,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00476",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.808,
+        "context_count": 3,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00499",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8822,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00552",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8566,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 0.75,
+        "id": "financebench_id_00684",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.6744,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 0.4,
+        "id": "financebench_id_00702",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8998,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00705",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8386,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00720",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.7273,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00723",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.601,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00724",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8063,
+        "context_count": 2,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00735",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.7885,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 0.8889,
+        "id": "financebench_id_00799",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.6226,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00807",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.9509,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00882",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.7883,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_00941",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8775,
+        "context_count": 2,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01009",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.6703,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01028",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.781,
+        "context_count": 2,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01079",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8372,
+        "context_count": 5,
+        "context_precision": 0.9167,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01148",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8898,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01163",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.7446,
+        "context_count": 5,
+        "context_precision": 0.75,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01226",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.9029,
+        "context_count": 5,
+        "context_precision": 0.75,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01254",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8896,
+        "context_count": 2,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01328",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.9546,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01351",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.861,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01474",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8319,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01476",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8695,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01482",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8118,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01858",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.7316,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01865",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8245,
+        "context_count": 1,
+        "context_precision": 0.0,
+        "context_recall": 1.0,
+        "faithfulness": 0.6667,
+        "id": "financebench_id_01911",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.6984,
+        "context_count": 3,
+        "context_precision": 0.8333,
+        "context_recall": 1.0,
+        "faithfulness": 0.5,
+        "id": "financebench_id_01912",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8765,
+        "context_count": 2,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01928",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.7935,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01930",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.6429,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 0.8,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01935",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8678,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 0.0,
+        "id": "financebench_id_01936",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.5817,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01964",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.763,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_01981",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8015,
+        "context_count": 3,
+        "context_precision": 0.5833,
+        "context_recall": 1.0,
+        "faithfulness": 0.8889,
+        "id": "financebench_id_02416",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.861,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 0.4,
+        "id": "financebench_id_02419",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.894,
+        "context_count": 2,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_03029",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.912,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_03282",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8718,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_03531",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.7971,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_03620",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8018,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_03849",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8157,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_03882",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8239,
+        "context_count": 5,
+        "context_precision": 0.9167,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_04080",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8917,
+        "context_count": 2,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_04171",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8838,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_04209",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8191,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_04254",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8135,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_04302",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.7872,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_04458",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8371,
+        "context_count": 5,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_04481",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.7611,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_04672",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8135,
+        "context_count": 1,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_04700",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.8913,
+        "context_count": 3,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_04980",
+        "released": true,
+        "status": "VERIFIED"
+      },
+      {
+        "answer_relevancy": 0.866,
+        "context_count": 2,
+        "context_precision": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "id": "financebench_id_05718",
+        "released": true,
+        "status": "VERIFIED"
+      }
+    ],
+    "summary": {
+      "answer_relevancy_all": 0.8056,
+      "answer_relevancy_on_released": 0.8056,
+      "context_precision_all": 0.9431,
+      "context_recall_all": 0.98,
+      "faithfulness_on_released": 0.9416,
+      "released_cases": 60,
+      "total_cases": 60
+    }
+  },
+  "grader_sha256": "dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52",
+  "m33_01981_update": {
+    "m6": "review_alternate_page",
+    "ragas": {
+      "AR": 0.763,
+      "CP": 1.0,
+      "CR": 1.0,
+      "F": 1.0
+    },
+    "status": "VERIFIED",
+    "usd": "0.00333",
+    "v2": "review_alternate_page",
+    "v2_passed": false
+  },
+  "m6_grader_untouched": true,
+  "patch_contextual_header_usd": "0.01174",
+  "schema": "fisco-m32-ragas-and-dev24-v1",
+  "sec_dev24_4_fixed_probe": [
+    {
+      "answer_preview": "mgm resorts international's FY2022 Adjusted EBIT was USD -1,935,362 thousand (Adjusted EBITDAR 3,497,254 minus lease rent expense 1,950,566 minus D&A 3,482,050). [Source 1] [Source",
+      "id": "m13_sec_01",
+      "llm_calls": 0,
+      "ms": 53.3,
+      "reader": "sec_capability_ops",
+      "reopen": "4/4",
+      "status": "VERIFIED"
+    },
+    {
+      "answer_preview": "3M's interest coverage ratio improved from FY2021 to FY2022. FY2021 coverage was 15.95x (operating income $7,369 M ÷ net interest expense $462 M). FY2022 coverage rose to 16.56x (o",
+      "id": "m13_sec_03",
+      "llm_calls": 1,
+      "ms": 8798.6,
+      "reader": "evidence_gated_llm_reader",
+      "reopen": "3/3",
+      "status": "VERIFIED"
+    },
+    {
+      "answer_preview": "PepsiCo reported FY2022 organic revenue growth of 14%, which excludes the effects of foreign exchange translation and acquisitions/divestitures. [Source 1] | FY2022 organic revenue g",
+      "id": "m13_sec_05",
+      "llm_calls": 1,
+      "ms": 3517.5,
+      "reader": "evidence_gated_llm_reader",
+      "reopen": "1/1",
+      "status": "VERIFIED"
+    },
+    {
+      "answer_preview": "",
+      "id": "m13_sec_19",
+      "llm_calls": 2,
+      "ms": 4078.9,
+      "reader": "unsupported_route",
+      "reopen": "0/0",
+      "status": "UNSUPPORTED"
+    }
+  ],
+  "source_sha256": "732d6ffebd4dc2605223085bfd2bbe6cc5cc7f06e5671f89ff70c303bd6647c2"
+}
