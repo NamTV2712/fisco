@@ -283,6 +283,8 @@ def run_benchmark_dev60_hybrid(
     gold: dict[str, dict[str, Any]],
     llm: LLMCompletionFn,
     budget: LLMBudgetTracker,
+    *,
+    out_local_dir: Path = OUT_LOCAL_DIR,
 ) -> dict[str, Any]:
     """Run M20 deterministic first (0 LLM calls on 55 VERIFIED) -> escalate ONLY non-VERIFIED cases."""
     m20 = json.loads(M20_WARM_PATH.read_text(encoding="utf-8"))
@@ -337,12 +339,12 @@ def run_benchmark_dev60_hybrid(
         **m20,
         "arms": {arm_key: {**m20["arms"][arm_key], "cases": updated_cases}},
     }
-    write_json_atomic(OUT_LOCAL_DIR / "dev60-hybrid-warm.json", hybrid_warm)
+    write_json_atomic(out_local_dir / "dev60-hybrid-warm.json", hybrid_warm)
 
     v2_det = _score_dev60_cases(updated_cases, gold, pdf_pages, router, llm_judge_fn=None)
     v2_judge = _score_dev60_cases(updated_cases, gold, pdf_pages, router, llm_judge_fn=llm)
-    write_json_atomic(OUT_LOCAL_DIR / "dev60-hybrid-v2-det.json", v2_det)
-    write_json_atomic(OUT_LOCAL_DIR / "dev60-hybrid-v2-judge.json", v2_judge)
+    write_json_atomic(out_local_dir / "dev60-hybrid-v2-det.json", v2_det)
+    write_json_atomic(out_local_dir / "dev60-hybrid-v2-judge.json", v2_judge)
 
     return {
         "total": 60,
@@ -368,6 +370,8 @@ def run_benchmark_sec_dev24(
     llm: LLMCompletionFn,
     budget_hybrid: LLMBudgetTracker,
     budget_baseline: LLMBudgetTracker,
+    *,
+    out_local_dir: Path = OUT_LOCAL_DIR,
 ) -> dict[str, Any]:
     """Locked 3-arm comparison on Fresh SEC Dev24 (20 answerable + 4 negative traps)."""
     cases = json.loads(DEV24_SEC.read_text(encoding="utf-8"))["cases"]
@@ -427,7 +431,7 @@ def run_benchmark_sec_dev24(
         preds["llm_citation_qa_baseline"][cid] = base_res
 
     pred_receipt_sha = canonical_sha256(preds)
-    write_json_atomic(OUT_LOCAL_DIR / "sec-dev24-3arm-predictions.json", {"predictions_sha256": pred_receipt_sha, "predictions": preds})
+    write_json_atomic(out_local_dir / "sec-dev24-3arm-predictions.json", {"predictions_sha256": pred_receipt_sha, "predictions": preds})
 
     scored = {
         arm: _score_dev24_predictions(cases, arm_preds)
@@ -456,6 +460,8 @@ def run_benchmark_finrank_130(
     budget_baseline: LLMBudgetTracker,
     *,
     limit: int | None = None,
+    out_local_dir: Path = OUT_LOCAL_DIR,
+    reuse_baseline: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run Evidence-Gated LLM Reader on the complete 130-question FinRank 2025 public slice (DVN & EOG FY2024 10-Ks)."""
     corpus = Corpus.model_validate_json((FINRANK_BUNDLE / "corpus.json").read_bytes())
@@ -504,7 +510,7 @@ def run_benchmark_finrank_130(
         llm_budget_tracker=budget_hybrid,
     )
 
-    ckpt_path = OUT_LOCAL_DIR / "finrank_130_checkpoint.json"
+    ckpt_path = out_local_dir / "finrank_130_checkpoint.json"
     ckpt: dict[str, Any] = json.loads(ckpt_path.read_text(encoding="utf-8")) if ckpt_path.exists() else {"hybrid": {}, "baseline_aligned": {}}
 
     for idx, item in enumerate(items, start=1):
@@ -542,7 +548,7 @@ def run_benchmark_finrank_130(
                 "ms": ms,
             }
 
-        if gold_pages and cid not in ckpt["baseline_aligned"]:
+        if reuse_baseline is None and gold_pages and cid not in ckpt["baseline_aligned"]:
             b_res = _llm_citation_qa_baseline(
                 question=q,
                 retriever=retriever,
@@ -561,7 +567,7 @@ def run_benchmark_finrank_130(
             print(f"[FinRank {idx}/{len(items)}] hybrid_released={rel_n} spent=${budget_hybrid.spent_usd:.4f}", flush=True)
 
     pred_sha = canonical_sha256(ckpt["hybrid"])
-    write_json_atomic(OUT_LOCAL_DIR / "finrank-130-hybrid-predictions.json", {"predictions_sha256": pred_sha, "predictions": ckpt["hybrid"]})
+    write_json_atomic(out_local_dir / "finrank-130-hybrid-predictions.json", {"predictions_sha256": pred_sha, "predictions": ckpt["hybrid"]})
 
     scored_rows: list[dict[str, Any]] = []
     for item in items:
@@ -646,7 +652,7 @@ def run_benchmark_finrank_130(
             "median_latency_ms": round(median(r["ms"] for r in scored_rows), 1) if scored_rows else 0.0,
             "est_usd": str(round(budget_hybrid.spent_usd, 5)),
         },
-        "llm_citation_qa_baseline_aligned_31": {
+        "llm_citation_qa_baseline_aligned_31": reuse_baseline if reuse_baseline is not None else {
             "cases": len(base_rows),
             "released": sum(1 for r in base_rows if r["released"]),
             "numeric_exact": sum(1 for r in base_rows if r["numeric_exact"]),
@@ -721,29 +727,43 @@ def _render_md(report: dict[str, Any]) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default=None, help="Groq model override (defaults to GENERATOR_MODEL_ID)")
-    parser.add_argument("--max-usd", type=Decimal, default=Decimal("0.50"))
+    parser.add_argument("--max-usd", type=Decimal, default=Decimal("0.80"))
     parser.add_argument("--finrank-limit", type=int, default=None)
+    parser.add_argument("--out-local", type=Path, default=OUT_LOCAL_DIR)
+    parser.add_argument("--out-json", type=Path, default=OUT_JSON)
+    parser.add_argument("--out-md", type=Path, default=OUT_MD)
+    parser.add_argument("--reuse-baseline-from", type=Path, default=None)
     args = parser.parse_args()
 
-    OUT_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
+    args.out_local.mkdir(parents=True, exist_ok=True)
     llm = _build_resilient_groq_llm(model_id=args.model)
     budget_hybrid = LLMBudgetTracker(max_usd=args.max_usd)
     budget_baseline = LLMBudgetTracker(max_usd=args.max_usd)
+    reuse_finrank_base = None
+    if args.reuse_baseline_from and args.reuse_baseline_from.is_file():
+        reuse_finrank_base = json.loads(args.reuse_baseline_from.read_text(encoding="utf-8"))["finrank_2025_130"]["llm_citation_qa_baseline_aligned_31"]
 
     print("Loading Dev60 frozen corpus...", flush=True)
     retriever, router, pdf_pages, gold = _load_dev60_retriever_and_router()
 
     print("1/3 Running FinanceBench Dev60 Hybrid Escalation...", flush=True)
-    dev60_res = run_benchmark_dev60_hybrid(retriever, router, pdf_pages, gold, llm, budget_hybrid)
+    dev60_res = run_benchmark_dev60_hybrid(retriever, router, pdf_pages, gold, llm, budget_hybrid, out_local_dir=args.out_local)
     print(f"  Dev60 Hybrid: VERIFIED={dev60_res['hybrid_verified']}/60, V2_det={dev60_res['v2_deterministic_passed']}, V2_judge={dev60_res['v2_with_blind_judge_passed']}", flush=True)
 
     print("2/3 Running Fresh SEC Dev24 Locked 3-Arm Comparison...", flush=True)
-    dev24_res = run_benchmark_sec_dev24(retriever, router, pdf_pages, llm, budget_hybrid, budget_baseline)
+    dev24_res = run_benchmark_sec_dev24(retriever, router, pdf_pages, llm, budget_hybrid, budget_baseline, out_local_dir=args.out_local)
     print(f"  SEC Dev24 Hybrid: {dev24_res['arms']['fisco_evidence_gated_llm']}", flush=True)
     print(f"  SEC Dev24 Baseline: {dev24_res['arms']['llm_citation_qa_baseline']}", flush=True)
 
     print("3/3 Running FinRank 2025 130-Question Open-QA Benchmark...", flush=True)
-    finrank_res = run_benchmark_finrank_130(llm, budget_hybrid, budget_baseline, limit=args.finrank_limit)
+    finrank_res = run_benchmark_finrank_130(
+        llm,
+        budget_hybrid,
+        budget_baseline,
+        limit=args.finrank_limit,
+        out_local_dir=args.out_local,
+        reuse_baseline=reuse_finrank_base,
+    )
 
     report = {
         "schema": "fisco-m21-hybrid-benchmark-v1",
@@ -766,8 +786,8 @@ def main() -> int:
         "sec_dev24_3arm": dev24_res,
         "finrank_2025_130": finrank_res,
     }
-    write_json_atomic(OUT_JSON, report)
-    OUT_MD.write_text(_render_md(report), encoding="utf-8")
+    write_json_atomic(args.out_json, report)
+    args.out_md.write_text(_render_md(report), encoding="utf-8")
     print(json.dumps({
         "dev60_verified": dev60_res["hybrid_verified"],
         "dev60_v2_det": dev60_res["v2_deterministic_passed"],

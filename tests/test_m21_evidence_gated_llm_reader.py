@@ -75,6 +75,15 @@ def test_safe_eval_decimal_and_verbatim_locator() -> None:
     assert page[span[0]:span[1]] == slice_text
     assert "98.2%" in slice_text
 
+    # M24: Handle Groq Unicode non-breaking hyphen (\u2011), narrow no-break space (\u202f), and pypdf table spaces
+    table_page = "Long-term debt, net $ 14,738 million at 2.93 % effective interest rate for cards-in-force."
+    q_groq = "Long\u2011term debt, net $14,738\u202fmillion at 2.93% effective interest rate for cards\u2011in\u2011force"
+    found2 = locate_verbatim_span(table_page, q_groq)
+    assert found2 is not None
+    span2, slice2 = found2
+    assert table_page[span2[0]:span2[1]] == slice2
+    assert "14,738" in slice2 and "2.93 %" in slice2
+
 
 def test_pre_gates_block_with_zero_llm_calls() -> None:
     calls = {"n": 0}
