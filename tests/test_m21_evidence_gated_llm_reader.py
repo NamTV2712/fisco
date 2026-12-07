@@ -152,8 +152,9 @@ def test_evidence_gated_verified_with_decimal_calc_and_counterfactual_withdrawal
     assert res.usage.llm_calls == 1
     assert len(res.calculations) == 1
     assert res.calculations[0].result == Decimal("25")
-    assert len(res.ledger_snapshot.evidence_records) >= 1
-    ev = res.ledger_snapshot.evidence_records[0]
+    cited_evs = [r for r in res.ledger_snapshot.evidence_records if r.evidence_id in set(res.citation_evidence_ids)]
+    assert len(cited_evs) >= 1
+    ev = cited_evs[0]
     assert ev.page == 15 and ev.page_text_span is not None
     page_body = " ".join(pages[("ACME_2023_10K", 14)].split())
     assert page_body[ev.page_text_span[0]:ev.page_text_span[1]] == quote
@@ -225,3 +226,61 @@ def test_post_verifier_rejects_hallucinated_quote_and_wrong_math_and_smuggled_su
     ).run("What was Acme Corp's joint venture gain in FY2023?")
     assert res_b.status in {"UNSUPPORTED", "ABSTAIN"}
     assert called["n"] == 0
+
+
+def test_two_round_toc_guided_followup_and_ellipsis_span() -> None:
+    note_quote = "In FY2023, Acme Corp completed the Alpha separation and recorded a non-operating gain of $310 million."
+    pages = {
+        ("ACME_2023_10K", 0): "FORM 10-K\nAcme Corp\nTable of Contents\nItem 1. Business ... 3\nItem 7. MD&A ... 20\nItem 8. Financial Statements ... 40\nNote 14 - Subsidiary Separation ... 42",
+        ("ACME_2023_10K", 4): "Item 1. General overview of Acme Corp operations across global manufacturing sites.",
+        ("ACME_2023_10K", 41): f"Note 14 - Subsidiary Separation. {note_quote} Tax impacts were immaterial.",
+    }
+    calls = {"n": 0}
+
+    def _two_round_proposer(sys_p: str, usr_p: str) -> str:
+        calls["n"] += 1
+        payload = json.loads(usr_p)
+        if payload.get("retrieval_round") == 1:
+            assert "filing_toc" in payload
+            return json.dumps({
+                "answerable": False,
+                "unmet_reason": "Note 14 Subsidiary Separation is not in Round-1 excerpts",
+                "follow_up_queries": ["Note 14 Subsidiary Separation non-operating gain"],
+                "requested_pages": [{"document_id": "ACME_2023_10K", "page_1based": 42}],
+                "claims": [],
+            })
+        return json.dumps({
+            "answerable": True,
+            "summary_answer": "Acme Corp recorded a $310 million non-operating gain from the Alpha separation.",
+            "claims": [{
+                "statement": "Acme Corp recorded a $310 million non-operating gain from the Alpha separation.",
+                "document_id": "ACME_2023_10K",
+                "page_1based": 42,
+                "verbatim_quote": "In FY2023, Acme Corp completed the Alpha separation ... recorded a non-operating gain of $310 million",
+            }],
+        })
+
+    # Stub retriever returns only page 4 in Round 1 and omits page 41 from chunks so BM25 cannot see it until Round 2 TOC page request!
+    class _Round1MissRetriever(_StubPageRetriever):
+        def __init__(self, all_pages: dict[tuple[str, int], str], company_by_doc: dict[str, str]):
+            super().__init__(all_pages, company_by_doc)
+            self._all_chunks = list(self.chunks)
+            self.chunks = [c for c in self._all_chunks if c["page_number"] != 41]
+
+        def retrieve(self, query: str, *, top_k: int = 10, document_ids: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+            return [c for c in self.chunks if c["page_number"] == 4][:top_k]
+
+        def get_page_chunks(self, doc: str, page: int) -> list[dict[str, Any]]:
+            return [c for c in self._all_chunks if c["document_id"] == doc and c["page_number"] == page]
+
+    ret = _Round1MissRetriever(pages, {"ACME_2023_10K": "Acme Corp"})
+    router = ComplexityRouter(CorpusMap.from_chunks(ret._all_chunks))
+    graph = SpecialistResearchGraph(router=router, retriever=ret, enable_llm_fallback=True, llm_proposer=_two_round_proposer)
+    res = graph.run("What unusual one-time profit did Acme Corp book in FY2023?")
+    assert res.status == "VERIFIED"
+    assert calls["n"] == 2
+    assert res.usage.llm_calls == 2
+    assert "$310 million" in res.answer
+    cited_evs = [r for r in res.ledger_snapshot.evidence_records if r.evidence_id in set(res.citation_evidence_ids)]
+    assert cited_evs and cited_evs[0].page == 42 and cited_evs[0].page_text_span is not None
+

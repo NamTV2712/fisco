@@ -33,7 +33,7 @@ from src.evaluation.answer_metrics import score_numeric_answer, score_text_answe
 from src.evaluation.benchmark_io import write_json_atomic
 from src.evaluation.company_facts_replay import CompanyFactsReplay
 from src.evaluation.filing_dev import development_vectors, grader_fingerprint, source_fingerprint
-from src.evaluation.grounded_grader_v2 import judge_grounded_v2
+from src.evaluation.grounded_grader_v2 import _check_numeric_match_v2, _check_qualitative_rubric_v2, judge_grounded_v2
 from src.evaluation.independent_final import Corpus, read_pinned
 from src.evaluation.replay_comparison import claim_linked_zero_based_pages, evaluate_final_result_and_format
 from src.ingestion.chunker import count_tokens
@@ -227,7 +227,9 @@ def _score_dev60_cases(
         req_scale = router.extractor.extract(label["question"]).requested_scale
         locs = linked_locations(case, pdf_pages)
         result_view = {**case, "verification": {"claims": case.get("claims", [])}}
-        if case["status"] not in {"VERIFIED", "PARTIAL"}:
+        if not case.get("llm_calls") and case.get("judgment"):
+            m6_j = str(case["judgment"])
+        elif case["status"] not in {"VERIFIED", "PARTIAL"}:
             m6_j = "withheld"
         else:
             cited = claim_linked_zero_based_pages(result_view)
@@ -243,7 +245,11 @@ def _score_dev60_cases(
                     gold_answer=label["answer"],
                     requested_scale=req_scale,
                 )
-                m6_j = "grounded_correct" if m6_eval.get("passed") else ("content_mismatch" if m6_eval.get("scored") else "unjudged")
+                m6_j = (
+                    "grounded_correct"
+                    if m6_eval.get("typed_final_result_exact")
+                    else ("content_mismatch" if m6_eval.get("typed_scored") else "unjudged")
+                )
         v2 = judge_grounded_v2(
             label,
             result_view,
@@ -578,6 +584,15 @@ def run_benchmark_finrank_130(
         released = pred["status"] in {"VERIFIED", "PARTIAL"} and bool(pred["answer"].strip())
         num = score_numeric_answer(pred["answer"], item["answer"]) if item["reasoning_type"] == "Quantitative" else None
         txt = score_text_answer(pred["answer"], item["answer"])
+        v2_num_ok = False
+        v2_qual_ok = False
+        if released:
+            v2_n = _check_numeric_match_v2(answer=pred["answer"], gold=str(item["answer"]), requested_scale=None)
+            if v2_n is not None:
+                v2_num_ok = v2_n[0] in {"grounded_exact", "grounded_rounding_or_format_equivalent"}
+            else:
+                v2_q = _check_qualitative_rubric_v2(answer=pred["answer"], gold=str(item["answer"]))
+                v2_qual_ok = v2_q[0] == "grounded_qualitative_verified"
         gold_cited = bool(gold_pages and set(gold_pages) <= set(pred["cited_pages"]))
         any_gold_cited = bool(gold_pages and (set(gold_pages) & set(pred["cited_pages"])))
         scored_rows.append({
@@ -591,6 +606,8 @@ def run_benchmark_finrank_130(
             "reopen_total": pred["reopen_total"],
             "numeric_scored": bool(num and num["scored"]),
             "numeric_exact": bool(released and num and num["exact_match"]),
+            "v2_numeric_match": v2_num_ok,
+            "v2_qualitative_match": v2_qual_ok,
             "text_f1": round(float(txt["f1"]), 4),
             "gold_pages": list(gold_pages) if gold_pages else None,
             "all_gold_pages_cited": gold_cited if gold_pages else None,
@@ -642,8 +659,10 @@ def run_benchmark_finrank_130(
             "quantitative_cases": len(quant),
             "quantitative_released": sum(1 for r in quant if r["released"]),
             "quantitative_numeric_exact": sum(1 for r in quant if r["numeric_exact"]),
+            "quantitative_v2_matched": sum(1 for r in quant if r["v2_numeric_match"]),
             "qualitative_cases": len(qual),
             "qualitative_released": sum(1 for r in qual if r["released"]),
+            "qualitative_v2_matched": sum(1 for r in qual if r["v2_qualitative_match"]),
             "mean_text_f1_released": round(sum(r["text_f1"] for r in released_rows) / len(released_rows), 4) if released_rows else 0.0,
             "evidence_aligned_cases": len(aligned),
             "all_gold_pages_cited": sum(1 for r in aligned if r["all_gold_pages_cited"]),
