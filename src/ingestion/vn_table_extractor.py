@@ -554,8 +554,13 @@ def _infer_scanned_column_headers(
                 return hdr, f"FY{yr}", as_of
             return hdr, f"AS_OF_{as_of}", as_of
         folded = _fold_upper(hdr)
+        # Fallback: standalone fiscal year in column header (e.g. '2024 VND ...' or '2023 VND ...')
+        m_yr = re.search(r"\b(20\d{2})\b", hdr)
         if is_closing or "CUOI" in folded or "CUI" in folded:
             if not statement_as_of:
+                if m_yr:
+                    yr = m_yr.group(1)
+                    return (hdr or yr), f"FY{yr}", f"{yr}-12-31"
                 return (hdr or "Số cuối kỳ"), "UNRESOLVED_PERIOD", ""
             end_d = statement_as_of
             yr = end_d[:4]
@@ -564,6 +569,9 @@ def _infer_scanned_column_headers(
             return (hdr or "Số cuối kỳ"), pl, end_d
         # Opening / prior year balance
         if not statement_as_of:
+            if m_yr:
+                yr = m_yr.group(1)
+                return (hdr or yr), f"FY{yr}", f"{yr}-12-31"
             return (hdr or "Số đầu năm"), "UNRESOLVED_PERIOD", ""
         base_yr = int(statement_as_of[:4])
         if "DAU NAM" in folded or "DU NAM" in folded or "DAU" in folded:
@@ -579,16 +587,41 @@ def _infer_scanned_column_headers(
     ]
 
 
+_B01_ANCHOR_CODES = frozenset({
+    "100", "110", "120", "130", "140", "150", "200", "210", "220", "240", "250", "260",
+    "270", "300", "310", "330", "400", "410", "440",
+})
+
+
+def _crop_agrees_with_full(full_val: Decimal | None, crop_hyp: Any) -> tuple[bool, str]:
+    """Compare full-page OCR value vs padded single-cell crop re-OCR, handling adjacent-column edge digit bleed."""
+    if full_val is None:
+        return False, "ocr_unparseable_value"
+    if crop_hyp.parsed_value is not None and crop_hyp.parsed_value == full_val:
+        return True, "ocr_full_vs_crop_agree"
+    # Handle padded crop clipping 1-2 stray space-separated digits from a neighboring column
+    # (e.g. '61.823.889.921.880 6' or '8 17.910.675.072.988') or OCR dot/comma confusion in crop text
+    raw_crop = str(getattr(crop_hyp, "raw_text", "") or "")
+    if raw_crop and not getattr(crop_hyp, "blurred_or_occluded", False):
+        for tok in re.findall(r"\(?-?\d{1,3}(?:[.,]\d{3})+\)?", raw_crop):
+            parsed_tok = parse_vietnamese_number(tok, convention="vi_dot_thousands")
+            if parsed_tok.value is not None and parsed_tok.value == full_val:
+                return True, "ocr_full_vs_crop_agree_edge_trimmed"
+    if crop_hyp.parsed_value is not None:
+        return False, f"ocr_full_vs_crop_mismatch:{full_val}!={crop_hyp.parsed_value}"
+    return False, "ocr_unparseable_value"
+
+
 def parse_and_verify_scanned_balance_sheet_page(
     page_result: VnOcrPageResult,
     *,
     full_pil_img: Any,
     ocr_engine: Any,
     content_sha256: str,
-    target_codes: Sequence[str] = ("300", "400", "440"),
+    target_codes: Sequence[str] = ("100", "200", "270", "300", "400", "440"),
     min_confidence: float = 0.90,
 ) -> tuple[list[VnCellOrSpanRecord], list[VasEquationCheck]]:
-    """Parse a scanned balance sheet OCR page, split merged multi-column boxes, cross-verify every cell via crop re-OCR, and check exact VND equation `440 = 300 + 400`."""
+    """Parse a scanned balance sheet OCR page (left OR middle Mã số column), split merged multi-column boxes, cross-verify every cell via crop re-OCR, and check exact VND equations (`270 = 100 + 200`, `440 = 300 + 400`)."""
     boxes = page_result.boxes
     w_pt = page_result.page_width_pt
     h_pt = page_result.page_height_pt
@@ -612,17 +645,38 @@ def parse_and_verify_scanned_balance_sheet_page(
     c1_x0, c1_x1, c1_hdr, c1_period, c1_end = cols[1]
     col_mid_x = (c0_x1 + c1_x0) / 2.0
 
-    # Find ALL 3-digit VAS line codes in the left "Mã số" column so row bands never bleed into next rows
-    all_code_boxes = sorted(
-        [
-            b
-            for b in boxes
-            if b.bbox_pdf[0] < w_pt * 0.25
-            and b.bbox_pdf[1] > h_pt * 0.16
-            and re.fullmatch(r"\d{3}(?:\.\d[a-z]?)?", b.text.strip())
-        ],
-        key=lambda b: b.bbox_pdf[1],
-    )
+    # Dynamically locate the vertical `Mã số` column cluster (left for EY, middle for KPMG/PwC/Deloitte)
+    code_candidates = [
+        b
+        for b in boxes
+        if b.bbox_pdf[0] < min(w_pt * 0.64, c0_x0 - 8.0)
+        and b.bbox_pdf[1] > h_pt * 0.14
+        and re.fullmatch(r"\d{3}(?:\.\d[a-z]?)?", b.text.strip())
+    ]
+    clusters: list[list[VnOcrBox]] = []
+    for cb in sorted(code_candidates, key=lambda b: (b.bbox_pdf[0] + b.bbox_pdf[2]) / 2.0):
+        cx = (cb.bbox_pdf[0] + cb.bbox_pdf[2]) / 2.0
+        placed = False
+        for cl in clusters:
+            cl_x = sum((x.bbox_pdf[0] + x.bbox_pdf[2]) / 2.0 for x in cl) / len(cl)
+            if abs(cx - cl_x) <= 18.0:
+                cl.append(cb)
+                placed = True
+                break
+        if not placed:
+            clusters.append([cb])
+
+    best_cluster: list[VnOcrBox] = []
+    best_score = (-1, -1)
+    for cl in clusters:
+        distinct = {b.text.strip() for b in cl}
+        anchor_hits = len(distinct & _B01_ANCHOR_CODES)
+        sc = (anchor_hits, len(distinct))
+        if sc > best_score:
+            best_score = sc
+            best_cluster = cl
+    all_code_boxes = sorted(best_cluster, key=lambda b: b.bbox_pdf[1])
+    code_is_middle = bool(all_code_boxes and (sum((b.bbox_pdf[0] + b.bbox_pdf[2]) / 2.0 for b in all_code_boxes) / len(all_code_boxes)) > w_pt * 0.25)
     target_set = set(target_codes)
     extracted_raw: list[dict[str, Any]] = []
     cells_by_col: dict[int, dict[tuple[str, str], Decimal]] = {0: {}, 1: {}}
@@ -637,13 +691,16 @@ def parse_and_verify_scanned_balance_sheet_page(
         band_top = code_y0 - row_h * 0.55
         band_bot = min(next_y0 - row_h * 0.20, code_y1 + row_h * 2.8)
 
-        # Row label
+        # Row label (to the left of Mã số for KPMG/PwC/Deloitte middle-column, or right of Mã số for EY left-column)
         label_parts = [
             b.text
             for b in sorted(boxes, key=lambda x: (x.bbox_pdf[1], x.bbox_pdf[0]))
             if band_top <= (b.bbox_pdf[1] + b.bbox_pdf[3]) / 2.0 <= band_bot
-            and b.bbox_pdf[0] > cb.bbox_pdf[2] + 2.0
-            and b.bbox_pdf[2] < c0_x0 - 15.0
+            and (
+                (b.bbox_pdf[2] < cb.bbox_pdf[0] - 2.0)
+                if code_is_middle
+                else (b.bbox_pdf[0] > cb.bbox_pdf[2] + 2.0 and b.bbox_pdf[2] < c0_x0 - 15.0)
+            )
         ]
         row_label = normalize_ws(" ".join(label_parts)) or f"Mã số {code}"
 
@@ -721,15 +778,9 @@ def parse_and_verify_scanned_balance_sheet_page(
             if was_split:
                 checks.append("merged_multicolumn_split_reocr")
 
-            disagree = False
-            if full_parsed.value is None or crop_hyp.parsed_value is None:
-                checks.append("ocr_unparseable_value")
-                disagree = True
-            elif full_parsed.value != crop_hyp.parsed_value:
-                checks.append(f"ocr_full_vs_crop_mismatch:{full_parsed.value}!={crop_hyp.parsed_value}")
-                disagree = True
-            else:
-                checks.append("ocr_full_vs_crop_agree")
+            agree, agree_check = _crop_agrees_with_full(full_parsed.value, crop_hyp)
+            checks.append(agree_check)
+            disagree = not agree
 
             if crop_hyp.blurred_or_occluded:
                 checks.append("ocr_occluded_or_blurred")
@@ -1157,15 +1208,9 @@ def parse_and_verify_scanned_income_statement_page(
             if was_split:
                 checks.append("merged_multicolumn_split_reocr")
 
-            disagree = False
-            if full_parsed.value is None or crop_hyp.parsed_value is None:
-                checks.append("ocr_unparseable_value")
-                disagree = True
-            elif full_parsed.value != crop_hyp.parsed_value:
-                checks.append(f"ocr_full_vs_crop_mismatch:{full_parsed.value}!={crop_hyp.parsed_value}")
-                disagree = True
-            else:
-                checks.append("ocr_full_vs_crop_agree")
+            agree, agree_check = _crop_agrees_with_full(full_parsed.value, crop_hyp)
+            checks.append(agree_check)
+            disagree = not agree
 
             if crop_hyp.blurred_or_occluded:
                 checks.append("ocr_occluded_or_blurred")
@@ -1414,6 +1459,7 @@ def extract_and_verify_pdf_tables(
 
             probe_candidates = ocr_candidate_pages[:max_scanned_probe_pages]
             found_b01 = False
+            found_b01_assets = False
             found_b02 = False
             found_bank_b03 = False
             ctck_b02_pages: list[tuple[VnOcrPageResult, Any]] = []
@@ -1507,12 +1553,12 @@ def extract_and_verify_pdf_tables(
                     ctck_b02_pages.append((page_res, full_pil))
                     if len(ctck_b02_pages) >= 2:
                         break
-                elif stmt_kind == "B01" and not found_b01:
-                    # Stage B: probe y=[14%..32%] band at 115 DPI to check off-BS & Liabilities/Equity (code 300)
+                elif stmt_kind == "B01" and not (found_b01 and found_b01_assets):
+                    # Stage B: probe y=[14%..36%] band at 115 DPI to check Assets (100/200/270) vs Liabilities/Equity (300/400/440)
                     pil_probe, w_pt, h_pt, rot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=115.0)
                     pw, ph = pil_probe.size
                     band_y0 = int(ph * 0.14)
-                    band_y1 = int(ph * 0.32)
+                    band_y1 = int(ph * 0.36)
                     band_crop = pil_probe.crop((0, band_y0, pw, band_y1))
                     probe_res = ocr_engine.read_pil_image(
                         band_crop,
@@ -1529,10 +1575,14 @@ def extract_and_verify_pdf_tables(
                     if _detect_statement_kind_from_header(probe_text) != "B01":
                         continue
 
-                    has_300 = any(b.text.strip() == "300" for b in probe_res.boxes) or bool(
-                        re.search(r"N.?\s*PH.?I\s*TR|NGU.?N\s*V.?N", _fold_upper(probe_text))
+                    folded_probe = _fold_upper(probe_text)
+                    has_300 = any(b.text.strip() in {"300", "400", "440"} for b in probe_res.boxes) or bool(
+                        re.search(r"N.?\s*PH.?I\s*TR|NGU.?N\s*V.?N", folded_probe)
                     )
-                    if not has_300:
+                    has_100 = any(b.text.strip() in {"100", "200", "270"} for b in probe_res.boxes) or bool(
+                        re.search(r"T.?I\s*S.?N\s*NG.?N\s*H.?N|T.?I\s*S.?N\s*D.?I\s*H.?N|T.?NG\s*C.?NG\s*T.?I\s*S.?N", folded_probe)
+                    )
+                    if not ((has_300 and not found_b01) or (has_100 and not found_b01_assets)):
                         continue
 
                     full_pil, fw_pt, fh_pt, frot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=180.0)
@@ -1559,13 +1609,16 @@ def extract_and_verify_pdf_tables(
                         full_pil_img=full_pil,
                         ocr_engine=ocr_engine,
                         content_sha256=pdf_sha,
-                        target_codes=("300", "400", "440"),
+                        target_codes=("100", "200", "270", "300", "400", "440"),
                     )
                     if recs:
                         all_records.extend(recs)
                         all_equations.extend(eq.to_dict() for eq in eqs)
-                        found_b01 = True
-                        if found_b02:
+                        if any(r.line_code in {"300", "400", "440"} for r in recs):
+                            found_b01 = True
+                        if any(r.line_code in {"100", "200", "270"} for r in recs):
+                            found_b01_assets = True
+                        if found_b01 and found_b01_assets and found_b02:
                             break
                 elif stmt_kind == "B02" and not found_b02:
                     full_pil, fw_pt, fh_pt, frot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=180.0)

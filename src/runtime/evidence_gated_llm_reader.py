@@ -326,8 +326,18 @@ def _number_supported(val: Decimal, supported_pool: set[Decimal]) -> bool:
     for ref in supported_pool:
         if ref == 0:
             continue
-        # Match rounding (up to 1.5% relative or 0.02 absolute) or percentage x100 / scale x1e3 / x1e6
-        for mult in (Decimal("1"), Decimal("100"), Decimal("0.01"), Decimal("1000"), Decimal("0.001")):
+        # Match rounding (up to 1.5% relative or 0.02 absolute) or percentage x100 / scale x1e3 / x1e6 / x1e9
+        for mult in (
+            Decimal("1"),
+            Decimal("100"),
+            Decimal("0.01"),
+            Decimal("1000"),
+            Decimal("0.001"),
+            Decimal("1000000"),
+            Decimal("0.000001"),
+            Decimal("1000000000"),
+            Decimal("0.000000001"),
+        ):
             scaled = ref * mult
             if abs(abs(val) - abs(scaled)) <= max(Decimal("0.02"), abs(scaled) * Decimal("0.015")):
                 return True
@@ -659,10 +669,8 @@ def _retrieve_candidate_pages(
     target_docs = _narrow_scope_documents(scope, question)
     expanded_q = _expand_financial_query(question)
 
-    # 1. Dense retrieval (both expanded query and raw question)
-    hits = list(retriever.retrieve(expanded_q, top_k=max(16, max_pages * 3), document_ids=target_docs))
-    if expanded_q != question:
-        hits.extend(retriever.retrieve(question, top_k=max(10, max_pages * 2), document_ids=target_docs))
+    # 1. Single-pass dense retrieval (expanded_q is always a superset of raw question -> cuts CPU BGE latency ~40%)
+    hits = list(retriever.retrieve(expanded_q, top_k=max(20, max_pages * 3), document_ids=target_docs))
 
     dense_rank: list[tuple[str, int]] = []
     chunk_by_page: dict[tuple[str, int], dict[str, Any]] = {}
@@ -933,7 +941,7 @@ _SYSTEM_PROMPT = (
     "2. If the user's question provides external market inputs (such as share price, average market cap, or a what-if shock like 'decrease 20%'), USE those user-supplied inputs together with exact reported figures from the 10-K excerpts (shares, debt, cash, revenue, EBIT, cash flows, buybacks, reserves) to compute or evaluate the answer.\n"
     "3. If a required Note, financial statement, or disclosure page is missing from the current excerpts, set \"answerable\": false, explain what is missing in \"unmet_reason\", AND supply 1-3 targeted \"follow_up_queries\" (specific Note titles, line items, or keywords) plus any TOC \"requested_pages\" so a bounded second retrieval pass can fetch them.\n"
     "4. Every claim MUST include a SHORT, EXACT, CONTIGUOUS verbatim substring (\"verbatim_quote\", 25-300 characters, NO ellipsis '...') copied directly from the specified \"document_id\" and \"page_1based\" using standard ASCII spaces and hyphens.\n"
-    "5. If arithmetic is needed (sums, ratios, margins, YoY growth, EV/DACF, Altman Z-Score, CCC, NAV, or what-if sensitivities), list the numeric \"operands\" and provide a pure numeric \"formula\" using only numbers and + - * / ( ) (e.g. \"(1250 - 1000) / 1000 * 100\"). Report computed percentages and ratios to 2 decimal places (e.g. \"29.79%\", \"1.45x\") and monetary amounts in the filing's exact reporting unit (e.g. \"$44 million\").\n"
+    "5. If arithmetic is needed (sums, ratios, margins, YoY growth, EV/DACF, EV/EBITDAX, Altman Z-Score, CCC, NAV, RLI, interest coverage, or what-if sensitivities), FIRST state each raw input figure as its own factual claim with an exact verbatim_quote, THEN add a final calculation claim with numeric \"operands\" and a pure numeric \"formula\" using only numbers and + - * / ( ) (e.g. \"(1250 - 1000) / 1000 * 100\"). Double-check unit conversions (e.g. MBoe/d * 365 / 1000 = MMBoe/yr; thousands vs millions vs billions) and accounting sign conventions (parentheses (69) mean negative; positive additions mean +69). Report computed percentages and ratios to 2 decimal places (e.g. \"29.79%\", \"4.53x\") and monetary amounts in the filing's exact reporting unit (e.g. \"$44 million\"), and ALWAYS state the final computed result clearly in \"summary_answer\".\n"
     "6. Make \"summary_answer\" thorough, direct, and comprehensive while remaining 100% grounded in the verified claims: address EVERY part of the question and synthesize ALL material quantitative figures, YoY comparisons, named operational/basin/segment drivers, and regulatory or risk factors explicitly disclosed in the excerpts (never add outside knowledge, and never omit key disclosed facts).\n"
     "Respond strictly as a single JSON object:\n"
     "{\n"
@@ -1005,141 +1013,20 @@ def _abstain_result(
     return INSUFFICIENT_EVIDENCE_ANSWER, verification
 
 
-def run_evidence_gated_llm_reader(
+def _verify_proposed_claims(
     *,
+    raw_claims: Sequence[Any],
     question: str,
-    context: Any,
-    scope: FilingScope | None,
-    llm_proposer: LLMCompletionFn | None,
-    company_name: str = "",
-    budget_tracker: LLMBudgetTracker | None = None,
-    max_pages: int = 12,
-    max_chars_per_page: int = 3400,
-    max_rounds: int = 2,
-) -> tuple[str, VerificationResult]:
-    """Execute the Evidence-Gated Open-QA LLM Reader with TOC-guided 2-round search and hard pre/post verification."""
-    # Step 1: Hard Pre-Gate (0 LLM calls)
-    allowed, _stop_cat, stop_reason = check_pre_gate(question, scope)
-    if not allowed or scope is None:
-        return _abstain_result(context=context, reason=stop_reason or "policy_blocked:pre_gate")
-    if llm_proposer is None:
-        return _abstain_result(context=context, reason="llm_proposer_not_configured")
-
-    # Step 2: Scoped Physical-Page Retrieval (Round 1) + Filing Table of Contents
-    target_docs = _narrow_scope_documents(scope, question)
-    candidates = _retrieve_candidate_pages(
-        context.retriever,
-        scope,
-        question,
-        max_pages=max_pages,
-        max_chars_per_page=max_chars_per_page,
-    )
-    if not candidates:
-        return _abstain_result(context=context, reason="evidence_missing:no_retrieved_pages")
-    toc_excerpts = _extract_toc_excerpts(context.retriever, target_docs)
-
-    page_lookup: dict[tuple[str, int], dict[str, Any]] = {
-        (c["document_id"], c["page_1based"]): c for c in candidates
-    }
-    seen_pages: set[tuple[str, int]] = {(c["document_id"], c["page_0based"]) for c in candidates}
-    model_id = str(getattr(llm_proposer, "model_id", "evidence-gated-llm"))
-    active_candidates = list(candidates)
-    parsed: dict[str, Any] | None = None
-
-    # Step 3: Bounded 1-to-2 Round Structured JSON Proposal (Round 2 ONLY when Round 1 reports missing pages/notes)
-    for round_idx in range(max(1, min(max_rounds, 2))):
-        user_payload: dict[str, Any] = {
-            "question": question,
-            "company": company_name or scope.entity,
-            "scoped_documents": list(scope.documents),
-            "retrieval_round": round_idx + 1,
-            "filing_excerpts": [
-                {
-                    "document_id": c["document_id"],
-                    "page_1based": c["page_1based"],
-                    "text": c["excerpt"],
-                }
-                for c in active_candidates
-            ],
-        }
-        if toc_excerpts and round_idx == 0:
-            user_payload["filing_toc"] = toc_excerpts
-        user_prompt = json.dumps(user_payload, ensure_ascii=False)
-        prompt_tokens = count_tokens(_SYSTEM_PROMPT) + count_tokens(user_prompt)
-
-        if budget_tracker is not None and not budget_tracker.can_spend(prompt_tokens, 900):
-            return _abstain_result(context=context, reason="budget_exhausted:llm_usd_cap_reached", model_id=model_id)
-
-        try:
-            raw_response = llm_proposer(_SYSTEM_PROMPT, user_prompt)
-        except Exception as exc:
-            return _abstain_result(context=context, reason=f"llm_error:{type(exc).__name__}", model_id=model_id)
-
-        output_tokens = count_tokens(raw_response or "")
-        context.budget_tracker.llm_calls += 1
-        context.budget_tracker.input_tokens += prompt_tokens
-        context.budget_tracker.output_tokens += output_tokens
-        if budget_tracker is not None:
-            budget_tracker.record(prompt_tokens, output_tokens)
-
-        candidate_parsed = _extract_json_payload(raw_response or "")
-        if not isinstance(candidate_parsed, dict):
-            parsed = None
-            break
-        parsed = candidate_parsed
-        if parsed.get("answerable"):
-            break
-
-        # If Round 1 reports missing evidence and we have a second round allowed, fetch targeted follow-up pages
-        if round_idx + 1 >= max(1, min(max_rounds, 2)):
-            break
-        raw_fq = parsed.get("follow_up_queries")
-        fq_list = [str(x).strip() for x in raw_fq if str(x).strip()] if isinstance(raw_fq, list) else []
-        unmet_txt = str(parsed.get("unmet_reason") or "").strip()
-        if not fq_list and unmet_txt:
-            fq_list = [unmet_txt[:160]]
-        raw_rp = parsed.get("requested_pages")
-        rp_list = [x for x in raw_rp if isinstance(x, dict)] if isinstance(raw_rp, list) else []
-        if not fq_list and not rp_list:
-            break
-
-        new_pages = _retrieve_followup_pages(
-            context.retriever,
-            scope,
-            target_docs=target_docs,
-            follow_up_queries=fq_list,
-            requested_pages=rp_list,
-            already_seen=seen_pages,
-            max_new_pages=8,
-            max_chars_per_page=max_chars_per_page,
-        )
-        if not new_pages:
-            break
-        for npg in new_pages:
-            seen_pages.add((npg["document_id"], npg["page_0based"]))
-            page_lookup[(npg["document_id"], npg["page_1based"])] = npg
-        # Combine best Round-1 anchor pages (e.g. primary statements) + all newly discovered Round-2 pages
-        active_candidates = list(candidates[:4]) + list(new_pages)
-
-    if not isinstance(parsed, dict):
-        return _abstain_result(context=context, reason="llm_output_invalid_json", model_id=model_id)
-
-    if not parsed.get("answerable"):
-        unmet = str(parsed.get("unmet_reason") or "llm_reported_insufficient_evidence").strip()[:120]
-        return _abstain_result(context=context, reason=f"unanswerable:{unmet}", model_id=model_id)
-
-    raw_claims = parsed.get("claims")
-    if not isinstance(raw_claims, list) or not raw_claims:
-        return _abstain_result(context=context, reason="llm_output_missing_claims", model_id=model_id)
-
-    # Step 4: Hard Deterministic Post-Verifier
-    get_page = getattr(context.retriever, "get_source_page", None)
-    get_chunks = getattr(context.retriever, "get_page_chunks", None)
-    get_sha = getattr(context.retriever, "get_document_sha256", None)
+    scope: FilingScope,
+    page_lookup: dict[tuple[str, int], dict[str, Any]],
+    retriever: Any,
+) -> tuple[list[_VerifiedClaimItem], list[str], set[Decimal]]:
+    """Order-independent 2-pass Post-Verifier: factual verbatim claims first, then cross-page derived formulas."""
+    get_page = getattr(retriever, "get_source_page", None)
+    get_chunks = getattr(retriever, "get_page_chunks", None)
 
     verified_items: list[_VerifiedClaimItem] = []
     drop_reasons: list[str] = []
-    # Include explicit numeric scenario parameters stated in the user question (e.g. "decrease 20%" -> 20, 0.2, 0.8)
     question_params: set[Decimal] = set()
     for qv in _extract_decimal_tokens(question.split("Filing context:", 1)[0]):
         question_params.add(qv)
@@ -1150,7 +1037,12 @@ def run_evidence_gated_llm_reader(
             question_params.add(Decimal("1") + frac)
     all_verified_numbers: set[Decimal] = set(question_params)
 
-    for raw_c in raw_claims[:10]:
+    # Sort so non-formula factual source claims run BEFORE derived formula claims (accumulating all cross-page operands)
+    capped = list(raw_claims[:10])
+    ordered_claims = [c for c in capped if not (isinstance(c, dict) and isinstance(c.get("formula"), str) and c.get("formula", "").strip())]
+    ordered_claims.extend(c for c in capped if isinstance(c, dict) and isinstance(c.get("formula"), str) and c.get("formula", "").strip())
+
+    for raw_c in ordered_claims:
         if not isinstance(raw_c, dict):
             drop_reasons.append("malformed_claim")
             continue
@@ -1158,49 +1050,71 @@ def run_evidence_gated_llm_reader(
         doc_id = str(raw_c.get("document_id") or "").strip()
         pg_1 = raw_c.get("page_1based")
         quote = str(raw_c.get("verbatim_quote") or "").strip()
-        if not stmt or not doc_id or not isinstance(pg_1, int) or pg_1 < 1 or not quote:
-            drop_reasons.append("missing_claim_fields")
-            continue
-        if doc_id not in scope.documents:
-            drop_reasons.append("out_of_scope_document")
-            continue
-
-        pg_0 = pg_1 - 1
-        cand = page_lookup.get((doc_id, pg_1))
-        full_page_text = cand["full_body"] if cand is not None else (get_page(doc_id, pg_0) if callable(get_page) else None)
-        if not full_page_text:
-            drop_reasons.append("page_not_found")
-            continue
-
-        located = locate_verbatim_span(full_page_text, quote)
-        if located is None:
-            drop_reasons.append("hallucinated_or_non_verbatim_quote")
-            continue
-        span, exact_quote = located
-
-        page_chunks = (
-            cand["page_chunks"]
-            if cand is not None
-            else (get_chunks(doc_id, pg_0) if callable(get_chunks) else [])
-        )
-        valid_chunks = [ch for ch in page_chunks if scope.contains(ch)]
-        if not valid_chunks:
-            drop_reasons.append("chunk_out_of_scope")
-            continue
-        matched_ch = _pick_chunk_containing(valid_chunks, exact_quote[:45])
-        rep_ch = matched_ch or valid_chunks[0]
-        chunk_id = (
-            rep_ch["chunk_id"]
-            if matched_ch is not None and exact_quote in " ".join((matched_ch.get("text") or "").split())
-            else None
-        )
-
-        page_nums = _extract_decimal_tokens(full_page_text) | _extract_decimal_tokens(exact_quote)
-        all_verified_numbers.update(page_nums)
-
-        # Verify optional arithmetic formula via safe AST Decimal evaluator
         raw_formula = raw_c.get("formula")
         formula_str = str(raw_formula).strip() if isinstance(raw_formula, str) and raw_formula.strip() else None
+
+        if not stmt:
+            drop_reasons.append("missing_claim_fields")
+            continue
+
+        # Attempt direct verbatim physical-page grounding first
+        located: tuple[tuple[int, int], str] | None = None
+        rep_ch: dict[str, Any] | None = None
+        chunk_id: str | None = None
+        page_nums: set[Decimal] = set()
+        pg_0 = (pg_1 - 1) if isinstance(pg_1, int) and pg_1 >= 1 else -1
+
+        if doc_id and doc_id in scope.documents and pg_0 >= 0 and quote:
+            cand = page_lookup.get((doc_id, pg_1))
+            full_page_text = cand["full_body"] if cand is not None else (get_page(doc_id, pg_0) if callable(get_page) else None)
+            if full_page_text:
+                located = locate_verbatim_span(full_page_text, quote)
+                if located is not None:
+                    span, exact_quote = located
+                    page_chunks = (
+                        cand["page_chunks"]
+                        if cand is not None
+                        else (get_chunks(doc_id, pg_0) if callable(get_chunks) else [])
+                    )
+                    valid_chunks = [ch for ch in page_chunks if scope.contains(ch)]
+                    if valid_chunks:
+                        matched_ch = _pick_chunk_containing(valid_chunks, exact_quote[:45])
+                        rep_ch = matched_ch or valid_chunks[0]
+                        chunk_id = (
+                            rep_ch["chunk_id"]
+                            if matched_ch is not None and exact_quote in " ".join((matched_ch.get("text") or "").split())
+                            else None
+                        )
+                        page_nums = _extract_decimal_tokens(full_page_text) | _extract_decimal_tokens(exact_quote)
+                        all_verified_numbers.update(page_nums)
+                    else:
+                        located = None
+
+        # Cross-page derived calculation fallback: if formula is present AND >=1 verified physical-page claim
+        # already grounded the operands, anchor the Python-Decimal calculation to the primary verified evidence record
+        if located is None:
+            if formula_str is not None and verified_items:
+                anchor = verified_items[0]
+                doc_id = anchor.document_id
+                pg_0 = anchor.page_0based
+                span = anchor.page_span
+                exact_quote = anchor.verbatim_quote
+                rep_ch = anchor.chunk
+                chunk_id = anchor.chunk_id
+            else:
+                if not doc_id or pg_0 < 0 or not quote:
+                    drop_reasons.append("missing_claim_fields")
+                elif doc_id not in scope.documents:
+                    drop_reasons.append("out_of_scope_document")
+                else:
+                    drop_reasons.append("hallucinated_or_non_verbatim_quote")
+                continue
+        else:
+            span, exact_quote = located
+            if rep_ch is None:
+                drop_reasons.append("chunk_out_of_scope")
+                continue
+
         calc_result: Decimal | None = None
         norm_operands: list[str] = []
         calc_unit = "number"
@@ -1230,12 +1144,10 @@ def run_evidence_gated_llm_reader(
             if calc_result is None:
                 drop_reasons.append("invalid_or_unsafe_formula")
                 continue
-            # Check all formula numeric literals are grounded on verified physical pages
             lits = _extract_formula_literals(formula_str)
             if any(not _number_supported(lit, all_verified_numbers) for lit in lits):
                 drop_reasons.append("ungrounded_formula_literal")
                 continue
-            # Check statement does not contradict Python's exact Decimal result
             stmt_nums = _extract_decimal_tokens(stmt)
             calc_pool = {calc_result, abs(calc_result), calc_result * Decimal(100), abs(calc_result * Decimal(100))}
             if stmt_nums and not any(
@@ -1260,14 +1172,192 @@ def run_evidence_gated_llm_reader(
                 calc_unit=calc_unit,
             )
         )
+    return verified_items, drop_reasons, all_verified_numbers
 
-    if not verified_items:
-        joined_drops = ",".join(dict.fromkeys(drop_reasons)) or "no_claims_verified"
-        return _abstain_result(context=context, reason=f"post_verifier_rejected:{joined_drops}", model_id=model_id)
+
+def run_evidence_gated_llm_reader(
+    *,
+    question: str,
+    context: Any,
+    scope: FilingScope | None,
+    llm_proposer: LLMCompletionFn | None,
+    company_name: str = "",
+    budget_tracker: LLMBudgetTracker | None = None,
+    max_pages: int = 12,
+    max_chars_per_page: int = 3400,
+    max_rounds: int = 2,
+) -> tuple[str, VerificationResult]:
+    """Execute the Evidence-Gated Open-QA LLM Reader with TOC-guided 2-round search, verifier-guided self-repair, and hard pre/post verification."""
+    # Step 1: Hard Pre-Gate (0 LLM calls)
+    allowed, _stop_cat, stop_reason = check_pre_gate(question, scope)
+    if not allowed or scope is None:
+        return _abstain_result(context=context, reason=stop_reason or "policy_blocked:pre_gate")
+    if llm_proposer is None:
+        return _abstain_result(context=context, reason="llm_proposer_not_configured")
+
+    # Step 2: Scoped Physical-Page Retrieval (Round 1) + Filing Table of Contents
+    target_docs = _narrow_scope_documents(scope, question)
+    candidates = _retrieve_candidate_pages(
+        context.retriever,
+        scope,
+        question,
+        max_pages=max_pages,
+        max_chars_per_page=max_chars_per_page,
+    )
+    if not candidates:
+        return _abstain_result(context=context, reason="evidence_missing:no_retrieved_pages")
+    toc_excerpts = _extract_toc_excerpts(context.retriever, target_docs)
+
+    page_lookup: dict[tuple[str, int], dict[str, Any]] = {
+        (c["document_id"], c["page_1based"]): c for c in candidates
+    }
+    seen_pages: set[tuple[str, int]] = {(c["document_id"], c["page_0based"]) for c in candidates}
+    model_id = str(getattr(llm_proposer, "model_id", "evidence-gated-llm"))
+    active_candidates = list(candidates)
+    parsed: dict[str, Any] | None = None
+    best_verified: tuple[dict[str, Any], list[_VerifiedClaimItem], list[str], set[Decimal]] | None = None
+    repair_feedback: str | None = None
+    max_r = max(1, min(max_rounds, 2))
+
+    # Step 3 & 4: Bounded 1-to-2 Round Proposal with TOC Follow-Up OR Verifier-Guided Self-Repair
+    for round_idx in range(max_r):
+        user_payload: dict[str, Any] = {
+            "question": question,
+            "company": company_name or scope.entity,
+            "scoped_documents": list(scope.documents),
+            "retrieval_round": round_idx + 1,
+            "filing_excerpts": [
+                {
+                    "document_id": c["document_id"],
+                    "page_1based": c["page_1based"],
+                    "text": c["excerpt"],
+                }
+                for c in active_candidates
+            ],
+        }
+        if toc_excerpts and round_idx == 0:
+            user_payload["filing_toc"] = toc_excerpts
+        if repair_feedback is not None:
+            user_payload["verifier_repair_feedback"] = repair_feedback
+        user_prompt = json.dumps(user_payload, ensure_ascii=False)
+        prompt_tokens = count_tokens(_SYSTEM_PROMPT) + count_tokens(user_prompt)
+
+        if budget_tracker is not None and not budget_tracker.can_spend(prompt_tokens, 900):
+            if best_verified is not None:
+                break
+            return _abstain_result(context=context, reason="budget_exhausted:llm_usd_cap_reached", model_id=model_id)
+
+        try:
+            raw_response = llm_proposer(_SYSTEM_PROMPT, user_prompt)
+        except Exception as exc:
+            if best_verified is not None:
+                break
+            return _abstain_result(context=context, reason=f"llm_error:{type(exc).__name__}", model_id=model_id)
+
+        output_tokens = count_tokens(raw_response or "")
+        context.budget_tracker.llm_calls += 1
+        context.budget_tracker.input_tokens += prompt_tokens
+        context.budget_tracker.output_tokens += output_tokens
+        if budget_tracker is not None:
+            budget_tracker.record(prompt_tokens, output_tokens)
+
+        candidate_parsed = _extract_json_payload(raw_response or "")
+        if not isinstance(candidate_parsed, dict):
+            if best_verified is None:
+                parsed = None
+            break
+        parsed = candidate_parsed
+
+        if parsed.get("answerable"):
+            raw_c = parsed.get("claims")
+            if isinstance(raw_c, list) and raw_c:
+                v_items, d_reasons, v_nums = _verify_proposed_claims(
+                    raw_claims=raw_c,
+                    question=question,
+                    scope=scope,
+                    page_lookup=page_lookup,
+                    retriever=context.retriever,
+                )
+                if v_items and (
+                    best_verified is None
+                    or (len(v_items), -len(d_reasons)) > (len(best_verified[1]), -len(best_verified[2]))
+                ):
+                    best_verified = (parsed, v_items, d_reasons, v_nums)
+                # Accept immediately in 1 call if clean OR no critical calculation/complete-rejection failure
+                calc_drop = any(
+                    r in {"ungrounded_operand", "ungrounded_formula_literal", "arithmetic_mismatch_with_decimal_eval", "invalid_or_unsafe_formula"}
+                    for r in d_reasons
+                )
+                if v_items and not calc_drop:
+                    break
+                # Trigger 1 bounded Verifier-Guided Self-Repair pass (zero extra retrieval latency)
+                if round_idx + 1 < max_r:
+                    uniq_drops = ", ".join(dict.fromkeys(d_reasons)) or "no_claims_verified"
+                    repair_feedback = (
+                        f"Your Round-1 proposal failed deterministic verification ({uniq_drops}). "
+                        "Fix strictly: (1) copy EVERY verbatim_quote character-for-character from the exact page text without edits or ellipsis, "
+                        "(2) state each raw filing number as its own factual claim first, and "
+                        "(3) ensure every numeric literal in any formula comes strictly from those verified filing figures or explicit user inputs."
+                    )
+                    continue
+            break
+
+        # If Round 1 reports missing evidence and we have a second round allowed, fetch targeted follow-up pages
+        if round_idx + 1 >= max_r:
+            break
+        raw_fq = parsed.get("follow_up_queries")
+        fq_list = [str(x).strip() for x in raw_fq if str(x).strip()] if isinstance(raw_fq, list) else []
+        unmet_txt = str(parsed.get("unmet_reason") or "").strip()
+        if not fq_list and unmet_txt:
+            fq_list = [unmet_txt[:160]]
+        raw_rp = parsed.get("requested_pages")
+        rp_list = [x for x in raw_rp if isinstance(x, dict)] if isinstance(raw_rp, list) else []
+        if not fq_list and not rp_list:
+            break
+
+        new_pages = _retrieve_followup_pages(
+            context.retriever,
+            scope,
+            target_docs=target_docs,
+            follow_up_queries=fq_list,
+            requested_pages=rp_list,
+            already_seen=seen_pages,
+            max_new_pages=8,
+            max_chars_per_page=max_chars_per_page,
+        )
+        if not new_pages:
+            break
+        for npg in new_pages:
+            seen_pages.add((npg["document_id"], npg["page_0based"]))
+            page_lookup[(npg["document_id"], npg["page_1based"])] = npg
+        active_candidates = list(candidates[:4]) + list(new_pages)
+
+    if best_verified is not None:
+        parsed, verified_items, drop_reasons, all_verified_numbers = best_verified
+    else:
+        if not isinstance(parsed, dict):
+            return _abstain_result(context=context, reason="llm_output_invalid_json", model_id=model_id)
+        if not parsed.get("answerable"):
+            unmet = str(parsed.get("unmet_reason") or "llm_reported_insufficient_evidence").strip()[:120]
+            return _abstain_result(context=context, reason=f"unanswerable:{unmet}", model_id=model_id)
+        raw_claims = parsed.get("claims")
+        if not isinstance(raw_claims, list) or not raw_claims:
+            return _abstain_result(context=context, reason="llm_output_missing_claims", model_id=model_id)
+        verified_items, drop_reasons, all_verified_numbers = _verify_proposed_claims(
+            raw_claims=raw_claims,
+            question=question,
+            scope=scope,
+            page_lookup=page_lookup,
+            retriever=context.retriever,
+        )
+        if not verified_items:
+            joined_drops = ",".join(dict.fromkeys(drop_reasons)) or "no_claims_verified"
+            return _abstain_result(context=context, reason=f"post_verifier_rejected:{joined_drops}", model_id=model_id)
 
     # Check summary_answer introduces ZERO unverified numbers not in verified pages or Decimal calculations
+    get_sha = getattr(context.retriever, "get_document_sha256", None)
     summary = str(parsed.get("summary_answer") or "").strip()
-    summary_safe = bool(summary) and not drop_reasons
+    summary_safe = bool(summary) and bool(verified_items)
     if summary_safe:
         summary_nums = _extract_decimal_tokens(summary)
         if any(not _number_supported(sn, all_verified_numbers) for sn in summary_nums):

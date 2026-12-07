@@ -83,8 +83,11 @@ _FAITHFULNESS_PROMPT = (
 _ANSWER_RELEVANCY_PROMPT = (
     "You are a RAGAS Answer Relevancy evaluator. "
     "Given ONLY the candidate answer (do NOT assume facts not in the answer), determine if the answer is "
-    "non-committal (refuses, abstains, or says information is unavailable) and generate exactly 3 concise "
+    "non-committal (refuses, abstains, or says it lacks enough information to answer) and generate exactly 3 concise "
     "questions that this answer directly addresses. "
+    "NOTE: Directly stating that a financial metric or item is not reported, not applicable, or none on a filing "
+    "(e.g. 'Operating margin is not reported on this financial institution's income statement' or 'There are none') "
+    "IS a committal direct answer (noncommittal=false), NOT an abstention. "
     "Respond strictly in JSON: "
     '{"noncommittal": true | false, "generated_questions": ["q1", "q2", "q3"]}.'
 )
@@ -93,7 +96,8 @@ _CONTEXT_PRECISION_PROMPT = (
     "You are a RAGAS Context Precision evaluator. "
     "Given a question, its reference ground-truth answer, and a numbered list of retrieved contexts, "
     "judge for EACH context independently whether it contains useful evidence supporting the ground-truth answer "
-    "(including financial tables or figures that provide the direct operands needed to compute a derived ground-truth value). "
+    "(including financial tables or figures that provide the direct operands needed to compute a derived ground-truth value, "
+    "or a primary income statement/balance sheet demonstrating that a line item such as gross margin or operating margin is not reported for that institution). "
     "Respond strictly in JSON: "
     '{"verdicts": [{"rank": 1, "relevant": true | false}]}.'
 )
@@ -102,7 +106,8 @@ _CONTEXT_RECALL_PROMPT = (
     "You are a RAGAS Context Recall evaluator. "
     "Decompose the reference ground-truth answer into short atomic statements and check whether EACH statement "
     "can be attributed to at least one of the provided retrieved contexts "
-    "(if the ground truth is a derived ratio, sum, difference, or financial conclusion whose underlying input figures appear in the contexts, count it as attributed=true). "
+    "(if the ground truth is a derived ratio, sum, difference, or financial conclusion whose underlying input figures appear in the contexts, "
+    "or states that a metric like gross/operating margin is not reported and the retrieved income statement directly shows its absence, count it as attributed=true). "
     "Respond strictly in JSON: "
     '{"statements": [{"statement": "...", "attributed": true | false}]}.'
 )

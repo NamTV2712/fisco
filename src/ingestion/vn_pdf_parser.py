@@ -256,6 +256,9 @@ def parse_vietnamese_number(
         elif _EN_DECIMAL_ONLY_RE.fullmatch(work):
             norm = work
             used_conv = "en_comma_thousands"
+        elif re.fullmatch(r"\d{1,3}(?:[.,]\d{3}){2,}", work):
+            # Scanned Vietnamese VND integer where 1 interior dot thousands separator was OCR'd as a comma (e.g. '18,874.658.707.398')
+            norm = work.replace(".", "").replace(",", "")
         else:
             return ParsedVnNumber(raw_text=raw_text, status="unparseable", value=None, convention=used_conv)
     else:

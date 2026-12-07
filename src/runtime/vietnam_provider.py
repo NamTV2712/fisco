@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -1164,6 +1164,35 @@ class VietnamVasProvider:
                 selected.append(originals[0] if originals else items[0])
             else:
                 selected.append(items[-1])
+
+        # VAS Balance Sheet Accounting Identity: Total Assets (code 270) === Total Liabilities & Equity (code 440 = 300 + 400).
+        # If total_assets was requested and a verified 440 fact exists for a period lacking 270, derive total_assets cleanly.
+        if wanted_metrics and "total_assets" in wanted_metrics:
+            have_assets_periods = {(f.fiscal_period, f.period_end or "") for f in selected if f.metric_id == "total_assets"}
+            for fact in candidate_facts:
+                if fact.metric_id != "total_liabilities_and_equity":
+                    continue
+                if not active_sid and fact.issuer_id != resolved.issuer_id:
+                    continue
+                if wanted_periods is not None and not _period_matches_request(fact.fiscal_period, fact.period_end or "", wanted_periods):
+                    continue
+                if not active_sid and fact.filing_date and fact.filing_date > cutoff_iso:
+                    continue
+                if requested_scope == "parent" and fact.reporting_scope not in {"parent", "separate"}:
+                    continue
+                if requested_scope == "consolidated" and fact.reporting_scope not in {"consolidated", "group"}:
+                    continue
+                pkey = (fact.fiscal_period, fact.period_end or "")
+                if pkey in have_assets_periods:
+                    continue
+                have_assets_periods.add(pkey)
+                selected.append(
+                    replace(
+                        fact,
+                        metric_id="total_assets",
+                        label=f"{fact.label} (VAS identity: Tổng Tài sản [270] = Tổng Nguồn vốn [440])",
+                    )
+                )
         return selected
 
     def open_cited_evidence(
