@@ -62,11 +62,11 @@ OUT_MD = Path("docs/scorecards/m21_hybrid_benchmark.md")
 def _build_resilient_groq_llm(
     *,
     model_id: str | None = None,
-    max_tokens: int = 1200,
+    max_tokens: int = 4096,
     min_spacing_s: float = 0.25,
 ) -> LLMCompletionFn:
     """Wrap Groq completion callable with clean HTTP 429 retry/backoff."""
-    base = build_groq_intent_llm(model_id=model_id, max_tokens=max_tokens, timeout=30.0)
+    base = build_groq_intent_llm(model_id=model_id, max_tokens=max_tokens, timeout=45.0)
     last_ts = {"t": 0.0}
 
     def _call(system_prompt: str, user_prompt: str) -> str:

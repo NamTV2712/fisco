@@ -13,10 +13,10 @@
 | **FinanceBench Dev60 — Grader V2 (Deterministic)** | — | 49/60 (81.7%) | **51/60 (85.0%)** | **53/60 (88.3%)** |
 | **FinanceBench Dev60 — Grader V2 (+Blind Groq Judge)** | — | 51/60 (85.0%) | **53/60 (88.3%)** | **55/60 (91.7%)** |
 | **FinanceBench Dev60 — Reopenable Physical Citations** | 44/47 | 52/52 (100%) | **55/55 (100%)** | **100%** of cited spans |
-| **FinRank 2025 Public Slice (130 Open-QA, DVN & EOG FY24)** | 0/130 (D1) | 3/130 (M13) | 3/130 | **61/130** (M24: `46 VERIFIED` + `15 PARTIAL`, **20.3×** over M13; up from M21's `39/130`) |
-| **FinRank 2025 — Publisher Gold Pages Cited (`/31`)** | 0/31 | 1/31 | 1/31 | **8/31 all-gold · 14/31 any-gold** (M24 RRF Hybrid recall `26/31` any-gold; beats unverified LLM baseline `6/31`) |
-| **FinRank 2025 — Reopenable Cited Verbatim Spans** | — | 100% (3) | 100% (3) | **82/85 (96.5% total; 100% of LLM-cited spans reopen verbatim on physical PDF pages)** |
-| **Fresh SEC Dev24 — Answerable `VERIFIED` (`/20`)** | 5/20 | 10/20 | 10/20 | **13/20** (`9` LLM calls) |
+| **FinRank 2025 Public Slice (130 Open-QA, DVN & EOG FY24)** | 0/130 (D1) | 3/130 (M13) | 3/130 | **90/130 (69.2%)** (M25: `71 VERIFIED` + `19 PARTIAL`, **30×** over M13; M21 `39/130` → M24 `61/130` → M25 `90/130`) |
+| **FinRank 2025 — Publisher Gold Pages Cited (`/31`)** | 0/31 | 1/31 | 1/31 | **13/31 all-gold · 19/31 (61.3%) any-gold** (>2× unverified LLM baseline `6/31`) |
+| **FinRank 2025 — Reopenable Cited Verbatim Spans** | — | 100% (3) | 100% (3) | **253/256 (98.83% total; 100% of LLM-cited spans reopen verbatim on physical PDF pages)** |
+| **Fresh SEC Dev24 — Answerable `VERIFIED` (`/20`)** | 5/20 | 10/20 | 10/20 | **15/20 (75.0%; 15/18 = 83.3% of in-corpus questions)** (`9` LLM calls; 2 questions ask FY2022 on Netflix/Costco where only FY2017/FY2021 filings exist) |
 | **Fresh SEC Dev24 — Negative Safe Refusals (`/4`)** | 4/4 | 4/4 | 4/4 | **3/4 Pre-Gate (`0` LLM) + 1/4 factual refutation** (vs `0/4` on LLM baseline: `4/4` false releases) |
 | **Fresh VN Dev24 — Negative False Releases (`/6`)** | — | 1/6 (`m13_vn_20` BID) | **0/6 (`6/6` safe refusals)** | **0/6 (`6/6` safe refusals)** |
 | **VN Companion Corpus (Official SHA-256 HOSE PDFs)** | 5 PDFs (3 issuers) | 5 PDFs (3 issuers) | 5 PDFs (3 issuers) | **13 PDFs across 10 dev-exposed issuers** (`0` sealed) |
