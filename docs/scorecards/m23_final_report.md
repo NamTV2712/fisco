@@ -22,6 +22,8 @@
 | **Fresh VN Dev24 — Negative False Releases (`/6`)** | — | 1/6 (`m13_vn_20` BID) | **0/6 (`6/6` safe refusals)** | **0/6 (`6/6` safe refusals)** |
 | **VN Companion Corpus (Official SHA-256 HOSE PDFs)** | 5 PDFs (3 issuers) | 5 PDFs (3 issuers) | 5 PDFs (3 issuers) | **13 PDFs across 10 dev-exposed issuers** (`0` sealed) |
 | **VN Consolidated Variance Explanations** | 3/8 (1 issuer: `MSN`) | 3/8 (1 issuer: `MSN`) | 3/8 (1 issuer: `MSN`) | **Original 8: 3/8 (`MSN`) · New 8: 7/8 (5 issuers) · Combined 16: 10/16 across 6 issuers** (`FPT, HPG, MSN, PNJ, TCB, VNM`), `16/16` VI/EN parity, `0` violations |
+| **RAGAS 4-Metric Parallel Audit (Dev60, 60q — Groq + Local BGE)** | — | — | — | **Faithfulness `0.8821` · Answer Relevancy `0.7627` · Context Precision `0.7592` · Context Recall `0.7533`** (`$0.062` total) |
+| **RAGAS Head-to-Head (SEC Dev24 — Same Groq Model)** | — | — | — | **FiSco Faithfulness `0.9667` vs Baseline `0.6000` (`+36.7 pp`) · Answer Relevancy `0.8573` vs `0.5340` (`+32.3 pp`)** |
 | **Blind 120/Market Evaluation (`scripts/run_blind_eval.py`)** | Unrun | Schema/manifest ready | Schema/manifest ready | **Deliverable zero-label CLI + SHA-256 commit + exposure-disjointness + G6 Wilson 95% gate** (awaits external reviewer blind pack) |
 | **Practitioner Productivity Study (`scripts/run_credit_review_study.py`)** | Unmeasured | Harness ready (`0` runs) | Harness ready (`0` runs) | **Deliverable timed session logger & summarizer (`status: unmeasured`, `0` real human runs)** |
 
