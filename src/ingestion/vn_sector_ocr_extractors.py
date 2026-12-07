@@ -770,14 +770,11 @@ def parse_and_verify_scanned_securities_b02_pages(
                     checks.append("single_cell_crop_reocr")
                     crop_raw = crop_hyp.raw_text
                     eff_conf = min(full_conf, crop_hyp.confidence)
-                    if full_parsed.value is None or crop_hyp.parsed_value is None:
-                        checks.append("ocr_unparseable_value")
-                        disagree = True
-                    elif full_parsed.value != crop_hyp.parsed_value:
-                        checks.append(f"ocr_full_vs_crop_mismatch:{full_parsed.value}!={crop_hyp.parsed_value}")
-                        disagree = True
-                    else:
-                        checks.append("ocr_full_vs_crop_agree")
+                    from src.ingestion.vn_table_extractor import _crop_agrees_with_full
+
+                    agree, agree_check = _crop_agrees_with_full(full_parsed.value, crop_hyp)
+                    checks.append(agree_check)
+                    disagree = not agree
                     if crop_hyp.blurred_or_occluded:
                         checks.append("ocr_occluded_or_blurred")
                         disagree = True
@@ -826,19 +823,29 @@ def parse_and_verify_scanned_securities_b02_pages(
         opex_parts = tuple(sorted(_CTCK_OPEX_PARTS & set(vm)))
         if "40" in vm and len(opex_parts) >= 2:
             eq_specs.append(("B02_CTCK_OPEX", "40 = sum(OperatingExpenseParts)", "40", opex_parts))
-        op_parts = tuple(k for k in ("20", "40", "50", "60", "62") if k in vm)
+        op_parts = tuple(k for k in ("20", "40", "50", "60", "61", "62") if k in vm)
         if "70" in vm and {"20", "40", "62"}.issubset(vm):
-            eq_specs.append(("B02_CTCK_OP_PROFIT", "70 = 20 + 40 + 50 + 60 + 62", "70", op_parts))
+            eq_specs.append(("B02_CTCK_OP_PROFIT", "70 = 20 - 40 + 50 - 60 + 61 - 62", "70", op_parts))
         if "90" in vm and "70" in vm and "80" in vm:
             eq_specs.append(("B02_CTCK_PBT", "90 = 70 + 80", "90", ("70", "80")))
         if "200" in vm and "90" in vm and "100" in vm:
-            eq_specs.append(("B02_CTCK_NI", "200 = 90 + 100", "200", ("90", "100")))
+            eq_specs.append(("B02_CTCK_NI", "200 = 90 - 100", "200", ("90", "100")))
 
+        _CTCK_EXPENSE_CODES = frozenset({"40", "60", "62", "100"})
         for eq_id, formula, lhs_c, rhs_cs in eq_specs:
             lhs = vm[lhs_c]
-            rhs = sum((vm[rc] for rc in rhs_cs), Decimal(0))
-            residual = lhs - rhs
+            rhs_signed = sum((vm[rc] for rc in rhs_cs), Decimal(0))
             tol = Decimal("0") if unit_mult_global == Decimal("1") else unit_mult_global
+            if eq_id in {"B02_CTCK_OP_PROFIT", "B02_CTCK_NI"}:
+                # TT210/TT334 auditors print expense/tax lines (40, 60, 62, 100) either as negative '(x)' OR positive 'x'
+                rhs_pos_exp = sum(
+                    (-abs(vm[rc]) if rc in _CTCK_EXPENSE_CODES else vm[rc] for rc in rhs_cs),
+                    Decimal(0),
+                )
+                rhs = rhs_signed if abs(lhs - rhs_signed) <= abs(lhs - rhs_pos_exp) else rhs_pos_exp
+            else:
+                rhs = rhs_signed
+            residual = lhs - rhs
             ok = abs(residual) <= tol
             chk = VasEquationCheck(
                 equation_id=eq_id,

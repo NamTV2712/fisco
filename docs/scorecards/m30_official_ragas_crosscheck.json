@@ -1,0 +1,11 @@
+{
+  "ragas_library": "official",
+  "model_id": "openai/gpt-oss-120b",
+  "count": 15,
+  "summary": {
+    "faithfulness": 0.7938,
+    "answer_relevancy": NaN,
+    "context_precision": 0.687,
+    "context_recall": 0.6333
+  }
+}

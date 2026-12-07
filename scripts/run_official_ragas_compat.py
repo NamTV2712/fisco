@@ -81,13 +81,17 @@ def export_ragas_rows(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dev60-path", type=Path, default=DEFAULT_DEV60_HYBRID)
+    parser.add_argument("--input-rows", type=Path, default=None, help="Pre-exported RAGAS JSON rows (lets .venv-eval run without FiSco runtime deps)")
     parser.add_argument("--limit", type=int, default=15, help="Sample size to keep official ragas API spend low")
     parser.add_argument("--out-json", type=Path, default=DEFAULT_OUT_JSON)
-    parser.add_argument("--export-only", action="store_true", help="Export RAGAS JSONL dataset without calling official ragas")
+    parser.add_argument("--export-only", action="store_true", help="Export RAGAS JSON dataset without calling official ragas")
     args = parser.parse_args()
 
     load_shared_dotenv(ROOT_ENV)
-    rows = export_ragas_rows(args.dev60_path, limit=args.limit)
+    if args.input_rows is not None and args.input_rows.is_file():
+        rows = json.loads(args.input_rows.read_text(encoding="utf-8"))["rows"][: args.limit]
+    else:
+        rows = export_ragas_rows(args.dev60_path, limit=args.limit)
     args.out_json.parent.mkdir(parents=True, exist_ok=True)
 
     if args.export_only:
@@ -102,7 +106,11 @@ def main() -> int:
         from ragas import evaluate  # type: ignore[import-not-found]
         from ragas.embeddings import LangchainEmbeddingsWrapper  # type: ignore[import-not-found]
         from ragas.llms import LangchainLLMWrapper  # type: ignore[import-not-found]
-        from ragas.metrics import answer_relevancy, context_precision, context_recall, faithfulness  # type: ignore[import-not-found]
+        try:
+            from ragas.metrics import answer_relevancy, context_precision, context_recall, faithfulness  # type: ignore[import-not-found]
+        except ImportError:
+            from ragas.metrics import AnswerRelevancy, ContextPrecision, ContextRecall, Faithfulness  # type: ignore[import-not-found]
+            faithfulness, answer_relevancy, context_precision, context_recall = Faithfulness(), AnswerRelevancy(), ContextPrecision(), ContextRecall()
     except ImportError as exc:
         print(
             "Official `ragas` package is not installed in this Python environment "
@@ -110,7 +118,8 @@ def main() -> int:
             "To run official `ragas` without conflicting with FiSco's `.venv`, install in an isolated venv:\n"
             "  uv venv .venv-eval\n"
             "  uv pip install --python .venv-eval ragas datasets langchain-groq langchain-huggingface\n"
-            "  .venv-eval/Scripts/python.exe scripts/run_official_ragas_compat.py --limit 15\n"
+            "  .venv/Scripts/python.exe scripts/run_official_ragas_compat.py --export-only --limit 15 --out-json .local/milestones/m30-ragas/official_rows.json\n"
+            "  .venv-eval/Scripts/python.exe scripts/run_official_ragas_compat.py --input-rows .local/milestones/m30-ragas/official_rows.json --limit 15\n"
             "Or run FiSco's built-in zero-conflict RAGAS 4-metric evaluator directly:\n"
             "  .venv/Scripts/python.exe scripts/run_m27_ragas_eval.py"
         )
@@ -121,14 +130,16 @@ def main() -> int:
     if not api_key:
         raise RuntimeError("GROQ_API_KEY not found in environment or root .env")
 
-    llm = LangchainLLMWrapper(ChatGroq(api_key=api_key, model=model_id, temperature=0))
-    emb = LangchainEmbeddingsWrapper(HuggingFaceEmbeddings(model_name="BAAI/bge-large-en-v1.5"))
+    llm = LangchainLLMWrapper(ChatGroq(api_key=api_key, model=model_id, temperature=0, max_tokens=2048))
+    emb = LangchainEmbeddingsWrapper(
+        HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
+    )
     ds = Dataset.from_list([
         {
-            "question": r["user_input"],
-            "answer": r["response"],
-            "contexts": r["retrieved_contexts"],
-            "ground_truth": r["reference"],
+            "user_input": r["user_input"],
+            "response": r["response"],
+            "retrieved_contexts": r["retrieved_contexts"],
+            "reference": r["reference"],
         }
         for r in rows
     ])
@@ -138,8 +149,18 @@ def main() -> int:
         llm=llm,
         embeddings=emb,
     )
-    summary = {k: float(v) for k, v in dict(result).items()} if hasattr(result, "items") else {"result": str(result)}
-    args.out_json.write_text(json.dumps({"model_id": model_id, "count": len(rows), "summary": summary}, indent=2), encoding="utf-8")
+    if hasattr(result, "to_pandas"):
+        df = result.to_pandas()
+        summary = {
+            col: round(float(df[col].dropna().mean()), 4)
+            for col in df.columns
+            if col in {"faithfulness", "answer_relevancy", "context_precision", "context_recall"}
+        }
+    elif hasattr(result, "items"):
+        summary = {k: float(v) for k, v in dict(result).items()}
+    else:
+        summary = {"result": str(result)}
+    args.out_json.write_text(json.dumps({"ragas_library": "official", "model_id": model_id, "count": len(rows), "summary": summary}, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
     return 0
 

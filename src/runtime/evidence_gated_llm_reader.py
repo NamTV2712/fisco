@@ -63,9 +63,17 @@ _FORECAST_REQUEST_RE = re.compile(
 
 _DISCLOSED_FORWARD_EXEMPTION_RE = re.compile(
     r"\b(?:guidance|management\s+expect|expected\s+to\s+(?:pay|contribute|incur)|"
-    r"expected\s+(?:future|o&g|oil|gas|production|effective|tax|capital)|"
+    r"expected\s+(?:future|o&g|oil|gas|production|effective|tax|capital|ebit)|"
     r"future\s+(?:e&p|development|production|cash\s+flows?|1p|net\s+cash)|"
-    r"maturit(?:y|ies)|contractual\s+obligations?|scheduled\s+payments?|outlook\s+disclosed|in\s+dcf)\b",
+    r"maturit(?:y|ies)|contractual\s+obligations?|scheduled\s+payments?|outlook\s+disclosed|"
+    r"in\s+dcf|dcf\s+model|given\s+the\s+following|reinvestment\s+rate)\b",
+    re.I,
+)
+
+_COVER_SHARE_COUNT_NEXT_YR_RE = re.compile(
+    r"(?:\b(?:common\s+stock|shares?)\b.{0,50}\b(?:outstanding|issued)\b|\b(?:outstanding|issued)\b.{0,30}\b(?:common\s+stock|shares?)\b)"
+    r".{0,60}\b(?:jan|feb|mar|january|february|march)\b"
+    r"|\b(?:jan|feb|mar|january|february|march)\b.{0,40}\b(?:common\s+stock|shares?|outstanding)\b",
     re.I,
 )
 
@@ -134,11 +142,17 @@ def check_pre_gate(question: str, scope: FilingScope | None) -> tuple[bool, Trac
         core_q = question.split("Filing context:", 1)[0]
         core_years = [int(m.group(1)) for m in _YEAR_MENTION_RE.finditer(core_q)]
         if core_years and max(core_years) > max_doc_year:
-            return (
-                False,
-                TraceStopCategory.ELIGIBLE_FILING_MISSING,
-                f"eligible_filing_missing:requested_year_{max(core_years)}_exceeds_scoped_max_{max_doc_year}",
+            # Every FY(N) Form 10-K is filed in Feb/Mar of (N+1) and reports cover-page shares outstanding as of that date
+            is_cover_share_date = (
+                max(core_years) == max_doc_year + 1
+                and bool(_COVER_SHARE_COUNT_NEXT_YR_RE.search(core_q))
             )
+            if not is_cover_share_date:
+                return (
+                    False,
+                    TraceStopCategory.ELIGIBLE_FILING_MISSING,
+                    f"eligible_filing_missing:requested_year_{max(core_years)}_exceeds_scoped_max_{max_doc_year}",
+                )
     return True, None, None
 
 
@@ -204,6 +218,78 @@ def _extract_formula_literals(expr: str) -> list[Decimal]:
             except (InvalidOperation, DecimalException):
                 continue
     return nums
+
+
+def _safe_eval_decimal_steps(steps: Sequence[str]) -> tuple[Decimal | None, list[Decimal], list[Decimal]]:
+    """Safely execute a sequential multi-step financial scratchpad (`var = expr`) in pure AST Decimal (NO eval/exec).
+
+    Returns `(final_result, all_intermediate_values, all_numeric_literals)`.
+    """
+    if not steps or len(steps) > 12:
+        return None, [], []
+    env: dict[str, Decimal] = {}
+    intermediates: list[Decimal] = []
+    literals: list[Decimal] = []
+    last_val: Decimal | None = None
+
+    def _eval_node(node: ast.AST) -> Decimal:
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            d = Decimal(str(node.value))
+            literals.append(d)
+            return d
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id not in env:
+                raise ValueError(f"undefined_var:{node.id}")
+            return env[node.id]
+        if isinstance(node, ast.UnaryOp):
+            v = _eval_node(node.operand)
+            if isinstance(node.op, ast.UAdd):
+                return +v
+            if isinstance(node.op, ast.USub):
+                return -v
+            raise ValueError("unsupported_unary")
+        if isinstance(node, ast.BinOp):
+            left = _eval_node(node.left)
+            right = _eval_node(node.right)
+            if isinstance(node.op, ast.Add):
+                return left + right
+            if isinstance(node.op, ast.Sub):
+                return left - right
+            if isinstance(node.op, ast.Mult):
+                return left * right
+            if isinstance(node.op, ast.Div):
+                if right == 0:
+                    raise ZeroDivisionError("division by zero")
+                return left / right
+            raise ValueError("unsupported_binop")
+        raise ValueError(f"disallowed_ast:{type(node).__name__}")
+
+    for raw_step in steps:
+        cleaned = str(raw_step or "").strip().replace(",", "").replace("$", "").replace("%", "")
+        if not cleaned or len(cleaned) > 180:
+            return None, [], []
+        try:
+            mod = ast.parse(cleaned, mode="exec")
+        except SyntaxError:
+            return None, [], []
+        if len(mod.body) != 1:
+            return None, [], []
+        stmt = mod.body[0]
+        try:
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+                val = _eval_node(stmt.value)
+                env[stmt.targets[0].id] = val
+                intermediates.append(val)
+                last_val = val
+            elif isinstance(stmt, ast.Expr):
+                val = _eval_node(stmt.value)
+                intermediates.append(val)
+                last_val = val
+            else:
+                return None, [], []
+        except (ValueError, ZeroDivisionError, InvalidOperation, DecimalException):
+            return None, [], []
+    return last_val, intermediates, literals
 
 
 # ---------------------------------------------------------------------------
@@ -652,15 +738,136 @@ def _section_note_boost_pages(
     return [k for k, _ in ranked[:14]]
 
 
+_COVER_PAGE_HINT_RE = re.compile(
+    r"\b(?:common\s+stock\s+outstanding|shares?\s+outstanding|total\s+outstanding\s+common|"
+    r"market\s*cap|ev/dacf|ev/ebitda|ev/ebitdax|ev/production|ev/1p|altman|z-score|beneish|m-score|per\s+common\s+share|nav\b|wacc\b|eva\b)\b",
+    re.I,
+)
+
+# General multi-hop corporate finance sub-query decomposition ($0 deterministic, issuer-agnostic)
+_COMPOSITE_FACET_QUERIES: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
+    (re.compile(r"\b(?:rli|reserve\s+life|production\s+to\s+1p)\b", re.I),
+     ("proved reserves summary MMBoe crude oil natural gas NGL total proved",
+      "sales volumes average daily production MBoed MBbld MMcfd barrels per day")),
+    (re.compile(r"\b(?:ev/dacf|ev/ebitdax|ev/ebitda|ev/production|ev/1p|enterprise\s+value)\b", re.I),
+     ("consolidated balance sheets cash and cash equivalents long-term debt total debt",
+      "consolidated statements of cash flows operating activities interest expense exploration",
+      "common stock outstanding shares cover page diluted")),
+    (re.compile(r"\b(?:altman|z-score|beneish|m-score)\b", re.I),
+     ("consolidated balance sheets current assets current liabilities retained earnings total assets total liabilities",
+      "consolidated statements of operations revenue operating income depreciation SG&A")),
+    (re.compile(r"\b(?:ccc|cash\s+conversion)\b", re.I),
+     ("consolidated balance sheets accounts receivable inventories accounts payable",
+      "consolidated statements of operations total operating revenues cost of sales")),
+    (re.compile(r"\b(?:nav\b|net\s+asset\s+value|standardized\s+measure|future\s+e&p|1p\s+cf)\b", re.I),
+     ("standardized measure discounted future net cash flows future development production costs income taxes",
+      "consolidated balance sheets cash long-term debt")),
+    (re.compile(r"\b(?:asking\s+price|realized\s+price|costs?\s+of\s+crude|per\s+boe)\b", re.I),
+     ("sales volumes and prices average realized prices crude oil natural gas NGL $/Bbl MBoed MBbld",
+      "unit costs per Boe lease operating gathering processing transportation production taxes DD&A G&A")),
+    (re.compile(r"\b(?:1p\s+revisions?|reserve\s+revisions?|portfolio\s+diversification)\b", re.I),
+     ("proved reserves revisions of previous estimates extensions discoveries MMBoe crude oil natural gas NGL",)),
+    (re.compile(r"\b(?:royalty|litigation|legal\s+issues?|lawsuit|proceedings?)\b", re.I),
+     ("commitments and contingencies legal proceedings royalty underpayment litigation lawsuits material adverse effect",)),
+)
+
+
+def _decompose_financial_facets(question: str) -> list[str]:
+    """Decompose multi-part or composite-ratio financial questions into focused sub-queries ($0 deterministic)."""
+    core = question.split("Filing context:", 1)[0].strip()
+    facets: list[str] = []
+    for pat, sub_qs in _COMPOSITE_FACET_QUERIES:
+        if pat.search(core):
+            facets.extend(sub_qs)
+    # Also split explicit multi-part '&' questions into separate facet queries
+    if " & " in core:
+        for part in core.split(" & "):
+            p = part.strip(" ?.,;")
+            if len(p) >= 8:
+                facets.append(_expand_financial_query(p))
+    # Deduplicate preserving order (cap at 4 facets for sub-10ms latency)
+    out: list[str] = []
+    seen: set[str] = set()
+    for f in facets:
+        key = f.casefold()
+        if key not in seen:
+            seen.add(key)
+            out.append(f)
+    return out[:4]
+
+
+_MINILM_CE_LOADED = False
+_MINILM_CE_MODEL: Any = None
+
+
+def _rerank_pages_with_local_minilm(
+    query: str,
+    candidate_keys: Sequence[tuple[str, int]],
+    retriever: Any,
+    q_toks: set[str],
+    *,
+    max_candidates: int = 20,
+) -> list[tuple[str, int]]:
+    """Rerank top candidate pages using the local pinned MiniLM Cross-Encoder ($0, fail-safe fallback)."""
+    global _MINILM_CE_LOADED, _MINILM_CE_MODEL
+    if not candidate_keys or not hasattr(retriever, "pdf_pages"):
+        return []
+    if not _MINILM_CE_LOADED:
+        _MINILM_CE_LOADED = True
+        try:
+            from src.runtime.mda_driver_rag import _get_real_minilm_reranker
+
+            _MINILM_CE_MODEL = _get_real_minilm_reranker()
+        except Exception:
+            _MINILM_CE_MODEL = None
+    if _MINILM_CE_MODEL is None:
+        return []
+
+    get_page = getattr(retriever, "get_source_page", None)
+    if not callable(get_page):
+        return []
+    pairs: list[tuple[str, str]] = []
+    valid_keys: list[tuple[str, int]] = []
+    for doc, pg in candidate_keys[:max_candidates]:
+        raw = get_page(doc, pg) or ""
+        if not raw.strip():
+            continue
+        body = " ".join(raw.split())
+        # Select highest lexical-density 900-char window on the page for cross-encoder scoring
+        if len(body) > 950:
+            best_pos, best_hits = 0, -1
+            step = 350
+            for pos in range(0, min(len(body), 4500), step):
+                win_toks = set(_bm25_tokenize(body[pos : pos + 950]))
+                h = len(win_toks & q_toks)
+                if h > best_hits:
+                    best_hits = h
+                    best_pos = pos
+            snippet = body[best_pos : best_pos + 950]
+        else:
+            snippet = body
+        pairs.append((query, snippet))
+        valid_keys.append((doc, pg))
+    if not pairs:
+        return []
+    try:
+        scores = _MINILM_CE_MODEL.predict(pairs, show_progress_bar=False)
+        ranked = sorted(zip(valid_keys, scores, strict=True), key=lambda x: float(x[1]), reverse=True)
+        return [k for k, _ in ranked]
+    except Exception:
+        return []
+
+
 def _retrieve_candidate_pages(
     retriever: Any,
     scope: FilingScope,
     question: str,
     *,
     max_pages: int = 12,
-    max_chars_per_page: int = 3400,
+    max_chars_per_page: int = 3800,
+    use_minilm_rerank: bool = False,
 ) -> list[dict[str, Any]]:
-    """Retrieve deduplicated in-scope physical pages via RRF(Page BM25 + 10-K Section/Note Boost + Dense) + statement pin."""
+    """Retrieve deduplicated in-scope physical pages via Multi-Facet BM25 + Section/Note Map + Dense + Local MiniLM Cross-Encoder RRF + statement/cover pinning."""
     get_page = getattr(retriever, "get_source_page", None)
     get_chunks = getattr(retriever, "get_page_chunks", None)
     if not callable(get_page) or not hasattr(retriever, "retrieve"):
@@ -668,6 +875,7 @@ def _retrieve_candidate_pages(
 
     target_docs = _narrow_scope_documents(scope, question)
     expanded_q = _expand_financial_query(question)
+    core_q = question.split("Filing context:", 1)[0].strip()
 
     # 1. Single-pass dense retrieval (expanded_q is always a superset of raw question -> cuts CPU BGE latency ~40%)
     hits = list(retriever.retrieve(expanded_q, top_k=max(20, max_pages * 3), document_ids=target_docs))
@@ -691,7 +899,11 @@ def _retrieve_candidate_pages(
     # 2b. 10-K Section & Footnote Structure Map boost (general SEC Item/Note awareness)
     section_rank = _section_note_boost_pages(retriever, target_docs, expanded_q, bm25_score_map)
 
-    # 3. Reciprocal Rank Fusion (BM25 + Dense + Section/Note Structure Map)
+    # 2c. Multi-Facet Sub-Query BM25 ($0 deterministic decomposition for multi-hop financial ratios & '&' questions)
+    facet_queries = _decompose_financial_facets(question)
+    facet_rankings = [_bm25_rank_pages(retriever, target_docs, fq)[:12] for fq in facet_queries]
+
+    # 3. Reciprocal Rank Fusion (BM25 + Dense + Section/Note Map + Multi-Facet Sub-Queries)
     rrf: dict[tuple[str, int], float] = defaultdict(float)
     for rank, (_, doc, pg) in enumerate(bm25_hits[:30], start=1):
         rrf[(doc, pg)] += 1.35 / (20.0 + rank)
@@ -699,6 +911,17 @@ def _retrieve_candidate_pages(
         rrf[key] += 1.0 / (20.0 + rank)
     for rank, key in enumerate(section_rank[:14], start=1):
         rrf[key] += 1.25 / (16.0 + rank)
+    for f_hits in facet_rankings:
+        for rank, (_, doc, pg) in enumerate(f_hits[:10], start=1):
+            rrf[(doc, pg)] += 1.15 / (15.0 + rank)
+
+    pre_ce_keys = [k for k, _ in sorted(rrf.items(), key=lambda x: x[1], reverse=True)]
+
+    # 3b. Optional local pinned MiniLM Cross-Encoder reranking (opt-in; MS-MARCO web-trained model can downrank dense tables)
+    if use_minilm_rerank:
+        ce_rank = _rerank_pages_with_local_minilm(core_q, pre_ce_keys, retriever, set(_bm25_tokenize(expanded_q)), max_candidates=20)
+        for rank, key in enumerate(ce_rank, start=1):
+            rrf[key] += 0.55 / (22.0 + rank)
 
     ranked_keys = [k for k, _ in sorted(rrf.items(), key=lambda x: x[1], reverse=True)]
 
@@ -709,13 +932,14 @@ def _retrieve_candidate_pages(
             if adj >= 0 and (doc, adj) not in ranked_keys[:max_pages] and bm25_score_map.get((doc, adj), 0.0) > 0.0:
                 continuation_keys.append((doc, adj))
 
-    # 5. Primary Consolidated Financial Statement pinning (Income Statement + Balance Sheet + Cash Flows)
-    # Essential for composite metrics (Altman Z-Score, EV/DACF, CCC, ROIC, Inventory/Sales, CapEx/Prod).
+    # 5. Primary Consolidated Financial Statement + Cover Page (shares outstanding) pinning
     stmt_keys: list[tuple[str, int]] = []
+    if _COVER_PAGE_HINT_RE.search(core_q) and target_docs:
+        stmt_keys.append((target_docs[0], 0))
     pdf_pages = getattr(retriever, "pdf_pages", None)
     if pdf_pages is not None and hasattr(pdf_pages, "statements") and _STATEMENT_METRIC_HINT_RE.search(expanded_q):
         stmt_cands: list[tuple[int, float, str, int]] = []
-        seen_st: set[tuple[str, int]] = set()
+        seen_st: set[tuple[str, int]] = set(stmt_keys)
         primary_title_re = re.compile(
             r"consolidated\s+statements?\s+of\s+(?:operations|income|earnings|cash\s+flows)|consolidated\s+balance\s+sheets?",
             re.I,
@@ -728,18 +952,27 @@ def _retrieve_candidate_pages(
                     is_primary = 1 if primary_title_re.search(head_txt) else 0
                     stmt_cands.append((is_primary, bm25_score_map.get((doc, pg), 0.0), doc, pg))
         stmt_cands.sort(key=lambda x: (x[0], x[1]), reverse=True)
-        stmt_keys = [(doc, pg) for _, _, doc, pg in stmt_cands[:3]]
+        stmt_keys.extend((doc, pg) for _, _, doc, pg in stmt_cands[:3])
 
-    # Keep top-8 RRF slots intact and append up to 1 continuation + up to 3 primary consolidated statements (max 11 pages)
+    # Keep top-7 RRF slots intact + top-1 from each distinct multi-hop facet + 1 continuation + primary statements/cover
+    facet_anchor_keys: list[tuple[str, int]] = []
+    for f_hits in facet_rankings:
+        if f_hits:
+            facet_anchor_keys.append((f_hits[0][1], f_hits[0][2]))
+
     selected: list[tuple[str, int]] = []
     seen: set[tuple[str, int]] = set()
-    primary_budget = max(min(max_pages, 8), max_pages - 3)
+    primary_budget = max(min(max_pages, 7), max_pages - 5)
     for k in ranked_keys:
         if k not in seen:
             seen.add(k)
             selected.append(k)
         if len(selected) >= primary_budget:
             break
+    for k in facet_anchor_keys:
+        if k not in seen and len(selected) < max_pages:
+            seen.add(k)
+            selected.append(k)
     for k in continuation_keys[:1]:
         if k not in seen and len(selected) < max_pages:
             seen.add(k)
@@ -778,6 +1011,7 @@ def _retrieve_candidate_pages(
             "document_id": doc,
             "page_0based": pg,
             "page_1based": pg + 1,
+            "section_header": _page_section_label(retriever, doc, pg),
             "full_body": body,
             "excerpt": excerpt,
             "rep_chunk": rep_ch,
@@ -814,6 +1048,21 @@ def _extract_toc_excerpts(retriever: Any, docs: Sequence[str], *, max_chars: int
     return tocs
 
 
+def _page_section_label(retriever: Any, doc: str, pg: int) -> str:
+    """Return a concise Contextual Section/Note header for `(doc, pg)` from the 10-K Structure Map ($0)."""
+    if pg == 0:
+        return "Cover Page"
+    spans = _get_doc_section_note_map(retriever, doc)
+    # Prefer the most specific (narrowest / Note-level) span covering `pg`
+    best: tuple[int, str] | None = None
+    for start_pg, end_pg, title, _ in spans:
+        if start_pg <= pg <= end_pg:
+            width = end_pg - start_pg
+            if best is None or width < best[0]:
+                best = (width, title)
+    return best[1] if best is not None else "Filing Body"
+
+
 def _build_page_entry(
     retriever: Any,
     scope: FilingScope,
@@ -821,7 +1070,7 @@ def _build_page_entry(
     pg: int,
     *,
     rep_chunk: dict[str, Any] | None = None,
-    max_chars_per_page: int = 3200,
+    max_chars_per_page: int = 4800,
 ) -> dict[str, Any] | None:
     get_page = getattr(retriever, "get_source_page", None)
     get_chunks = getattr(retriever, "get_page_chunks", None)
@@ -850,6 +1099,7 @@ def _build_page_entry(
         "document_id": doc,
         "page_0based": pg,
         "page_1based": pg + 1,
+        "section_header": _page_section_label(retriever, doc, pg),
         "full_body": body,
         "excerpt": excerpt,
         "rep_chunk": chosen,
@@ -941,8 +1191,17 @@ _SYSTEM_PROMPT = (
     "2. If the user's question provides external market inputs (such as share price, average market cap, or a what-if shock like 'decrease 20%'), USE those user-supplied inputs together with exact reported figures from the 10-K excerpts (shares, debt, cash, revenue, EBIT, cash flows, buybacks, reserves) to compute or evaluate the answer.\n"
     "3. If a required Note, financial statement, or disclosure page is missing from the current excerpts, set \"answerable\": false, explain what is missing in \"unmet_reason\", AND supply 1-3 targeted \"follow_up_queries\" (specific Note titles, line items, or keywords) plus any TOC \"requested_pages\" so a bounded second retrieval pass can fetch them.\n"
     "4. Every claim MUST include a SHORT, EXACT, CONTIGUOUS verbatim substring (\"verbatim_quote\", 25-300 characters, NO ellipsis '...') copied directly from the specified \"document_id\" and \"page_1based\" using standard ASCII spaces and hyphens.\n"
-    "5. If arithmetic is needed (sums, ratios, margins, YoY growth, EV/DACF, EV/EBITDAX, Altman Z-Score, CCC, NAV, RLI, interest coverage, or what-if sensitivities), FIRST state each raw input figure as its own factual claim with an exact verbatim_quote, THEN add a final calculation claim with numeric \"operands\" and a pure numeric \"formula\" using only numbers and + - * / ( ) (e.g. \"(1250 - 1000) / 1000 * 100\"). Double-check unit conversions (e.g. MBoe/d * 365 / 1000 = MMBoe/yr; thousands vs millions vs billions) and accounting sign conventions (parentheses (69) mean negative; positive additions mean +69). Report computed percentages and ratios to 2 decimal places (e.g. \"29.79%\", \"4.53x\") and monetary amounts in the filing's exact reporting unit (e.g. \"$44 million\"), and ALWAYS state the final computed result clearly in \"summary_answer\".\n"
-    "6. Make \"summary_answer\" thorough, direct, and comprehensive while remaining 100% grounded in the verified claims: address EVERY part of the question and synthesize ALL material quantitative figures, YoY comparisons, named operational/basin/segment drivers, and regulatory or risk factors explicitly disclosed in the excerpts (never add outside knowledge, and never omit key disclosed facts).\n"
+    "5. If arithmetic is needed, apply standard corporate finance conventions rigorously: "
+    "EV = Market Cap (shares * price) + Total Debt (short-term + long-term) + Noncontrolling Interest - Cash & Cash Equivalents; "
+    "EBITDAX = Operating Income + DD&A + Exploration Expenses; "
+    "DACF = Operating Cash Flow + Interest Expense (or After-Tax Interest + Exploration); "
+    "RLI (years) = Total Proved Reserves (MMBoe) / Annual Production (MMBoe = daily MBoe/d * 365 / 1000); "
+    "NAV (Equity) = Standardized Measure of Discounted Future Net Cash Flows (10% PV after tax) + Cash - Total Debt; "
+    "CCC (days) = (Inventory/COGS + AR/Revenue - AP/COGS) * 365; "
+    "Altman Z-Score = 1.2*(WC/TA) + 1.4*(RE/TA) + 3.3*(EBIT/TA) + 0.6*(MVE/TL) + 1.0*(Sales/TA). "
+    "FIRST state each raw input figure as its own factual claim with an exact verbatim_quote, THEN add a final calculation claim with numeric \"operands\" and EITHER a pure numeric \"formula\" OR sequential \"formula_steps\" (e.g. [\"mkt_cap = 562 * 43.81\", \"ev = mkt_cap + 8851 - 846\", \"ratio = ev / 7993\"]) using only numbers, variable names, and + - * / ( ). "
+    "TABLE PRECISION DISCIPLINE: always verify exact column header (single-year FY2024 Cash Flow/Income line vs multi-year cumulative authorization), exact total row (total per-BOE costs vs a single sub-line like LOE; future undiscounted E&P production+development costs in Standardized Measure vs annual CapEx), unit conversion, and sign convention ((x) is negative). Report ratios/percentages to 2 decimal places and ALWAYS state the final computed result clearly in \"summary_answer\".\n"
+    "6. Make \"summary_answer\" thorough, direct, and comprehensive while remaining 100% grounded in the verified claims: address EVERY part of the question and synthesize ALL material quantitative figures, YoY comparisons, named operational/basin/segment drivers, and regulatory or risk factors explicitly disclosed in the excerpts. Stay strictly faithful to management's explicit materiality statements (e.g., if management states a dispute is not expected to have a material adverse effect, report that accurately without adding speculative contradictions).\n"
     "Respond strictly as a single JSON object:\n"
     "{\n"
     "  \"answerable\": true | false,\n"
@@ -957,7 +1216,8 @@ _SYSTEM_PROMPT = (
     "      \"page_1based\": 1,\n"
     "      \"verbatim_quote\": \"exact contiguous substring copied from that page without ellipsis\",\n"
     "      \"operands\": [{\"label\": \"name\", \"value\": \"123.4\", \"unit\": \"USD million\"}],\n"
-    "      \"formula\": null\n"
+    "      \"formula\": null,\n"
+    "      \"formula_steps\": null\n"
     "    }\n"
     "  ]\n"
     "}"
@@ -1037,10 +1297,17 @@ def _verify_proposed_claims(
             question_params.add(Decimal("1") + frac)
     all_verified_numbers: set[Decimal] = set(question_params)
 
-    # Sort so non-formula factual source claims run BEFORE derived formula claims (accumulating all cross-page operands)
+    # Sort so non-formula factual source claims run BEFORE derived formula/scratchpad claims (accumulating all cross-page operands)
+    def _is_calc_claim(c: Any) -> bool:
+        if not isinstance(c, dict):
+            return False
+        has_f = isinstance(c.get("formula"), str) and bool(c.get("formula", "").strip())
+        has_s = isinstance(c.get("formula_steps"), list) and any(str(x).strip() for x in c.get("formula_steps", ()))
+        return has_f or has_s
+
     capped = list(raw_claims[:10])
-    ordered_claims = [c for c in capped if not (isinstance(c, dict) and isinstance(c.get("formula"), str) and c.get("formula", "").strip())]
-    ordered_claims.extend(c for c in capped if isinstance(c, dict) and isinstance(c.get("formula"), str) and c.get("formula", "").strip())
+    ordered_claims = [c for c in capped if not _is_calc_claim(c)]
+    ordered_claims.extend(c for c in capped if _is_calc_claim(c))
 
     for raw_c in ordered_claims:
         if not isinstance(raw_c, dict):
@@ -1052,6 +1319,9 @@ def _verify_proposed_claims(
         quote = str(raw_c.get("verbatim_quote") or "").strip()
         raw_formula = raw_c.get("formula")
         formula_str = str(raw_formula).strip() if isinstance(raw_formula, str) and raw_formula.strip() else None
+        raw_steps = raw_c.get("formula_steps")
+        formula_steps = [str(s).strip() for s in raw_steps if str(s).strip()] if isinstance(raw_steps, list) else []
+        has_calc = (formula_str is not None) or bool(formula_steps)
 
         if not stmt:
             drop_reasons.append("missing_claim_fields")
@@ -1093,7 +1363,7 @@ def _verify_proposed_claims(
         # Cross-page derived calculation fallback: if formula is present AND >=1 verified physical-page claim
         # already grounded the operands, anchor the Python-Decimal calculation to the primary verified evidence record
         if located is None:
-            if formula_str is not None and verified_items:
+            if has_calc and verified_items:
                 anchor = verified_items[0]
                 doc_id = anchor.document_id
                 pg_0 = anchor.page_0based
@@ -1139,7 +1409,24 @@ def _verify_proposed_claims(
         if formula_str == "__INVALID__":
             continue
 
-        if formula_str is not None:
+        if formula_steps:
+            calc_result, step_vals, step_lits = _safe_eval_decimal_steps(formula_steps)
+            if calc_result is None:
+                drop_reasons.append("invalid_or_unsafe_formula")
+                continue
+            if any(not _number_supported(lit, all_verified_numbers) for lit in step_lits):
+                drop_reasons.append("ungrounded_formula_literal")
+                continue
+            calc_pool: set[Decimal] = set()
+            for sv in (*step_vals, calc_result):
+                calc_pool.update({sv, abs(sv), sv * Decimal(100), abs(sv * Decimal(100))})
+            stmt_nums = _extract_decimal_tokens(stmt)
+            if stmt_nums and not any(_number_supported(sn, calc_pool | page_nums) for sn in stmt_nums):
+                drop_reasons.append("arithmetic_mismatch_with_decimal_eval")
+                continue
+            all_verified_numbers.update(calc_pool)
+            formula_str = "; ".join(formula_steps)
+        elif formula_str is not None:
             calc_result = _safe_eval_decimal(formula_str)
             if calc_result is None:
                 drop_reasons.append("invalid_or_unsafe_formula")
@@ -1184,7 +1471,7 @@ def run_evidence_gated_llm_reader(
     company_name: str = "",
     budget_tracker: LLMBudgetTracker | None = None,
     max_pages: int = 12,
-    max_chars_per_page: int = 3400,
+    max_chars_per_page: int = 3800,
     max_rounds: int = 2,
 ) -> tuple[str, VerificationResult]:
     """Execute the Evidence-Gated Open-QA LLM Reader with TOC-guided 2-round search, verifier-guided self-repair, and hard pre/post verification."""
@@ -1230,6 +1517,7 @@ def run_evidence_gated_llm_reader(
                 {
                     "document_id": c["document_id"],
                     "page_1based": c["page_1based"],
+                    "section_header": c.get("section_header") or "Filing Body",
                     "text": c["excerpt"],
                 }
                 for c in active_candidates
