@@ -179,8 +179,10 @@ def test_reader_end_to_end_with_formula_steps_scratchpad_and_section_header() ->
     )
     assert ver.disposition.value == "VERIFIED"
     assert "5.00x" in ans
-    assert len(ctx.calculations) == 1
-    assert ctx.calculations[0].result == Decimal("5")
+    # Commit 2 multi-step Ledger provenance: 3 intermediate step calculations + 1 final calculation
+    assert len(ctx.calculations) == 4
+    assert ctx.calculations[-1].result == Decimal("5")
+    assert len(ctx.calculations[-1].depends_on_calculation_ids) == 3
 
 
 def test_tt334_securities_expense_sign_convention_handles_positive_expenses() -> None:

@@ -1,0 +1,4377 @@
+{
+  "by_issuer": {
+    "DVN": {
+      "replayable_scored_c": 26,
+      "requires_live_inference": 34,
+      "retained_accurate": 23,
+      "wrong_to_right": 2
+    },
+    "EOG": {
+      "b_safety_downgraded": 3,
+      "b_safety_downgraded_smoke_m37": 1,
+      "replayable_scored_c": 21,
+      "requires_live_inference": 49,
+      "retained_accurate": 17
+    }
+  },
+  "dev60_frozen_m6_replay": {
+    "evidence_class": "offline_replay",
+    "internal_verified_count": "59/60",
+    "m6_drift": 0,
+    "m6_frozen_strict_replayed": "33/60",
+    "m6_frozen_strict_stored": "33/60",
+    "m6_grader_fingerprint": "dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52",
+    "m6_replayed_breakdown": {
+      "content_mismatch": 7,
+      "grounded_correct": 33,
+      "review_alternate_page": 2,
+      "unjudged": 17,
+      "withheld": 1
+    },
+    "source_predictions": ".local/milestones/m32-ragas/dev60-m32-hybrid-warm.json",
+    "total_cases": 60,
+    "v2_candidate_scope_note": "Full-60 V2 re-evaluation on da04392/Commit 3 requires_live_inference for un-replayed open-QA cases; 55/60, 56/60, 57/60 remain projected, not measured.",
+    "v2_measured_m32_deterministic": "54/60",
+    "v2_measured_m32_judge": "55/60"
+  },
+  "finrank_130_totals": {
+    "accuracy_gain_wrong_to_right": 2,
+    "accuracy_regressions_right_to_wrong": 0,
+    "b_false_blocks_on_passing_controls": 0,
+    "net_accuracy_gain": 2,
+    "qual_c_coverage": "29/87",
+    "qual_c_replayable_accurate": "29/29",
+    "qualitative_total": 87,
+    "quant_a_baseline_accurate": "11/43",
+    "quant_c_coverage": "18/43",
+    "quant_c_replayable_accurate": "13/18",
+    "quantitative_total": 43,
+    "replay_coverage_ratio": "47/130",
+    "replayable_scored_total": 47,
+    "requires_live_inference_count": 83,
+    "safety_risk_reduction_b_m30_downgraded": 3,
+    "safety_risk_reduction_b_m37_and_smoke_false_verified_caught": 1,
+    "total_cases": 130
+  },
+  "generated_at_utc": "2026-12-08T16:04:57.069816+00:00",
+  "git_sha": "94f4b973393a6253a762a1af325d36eeb7487829",
+  "historical_baseline_sha": "da043920e1ebf75e885105844d7576c6002ac46a",
+  "hosted_calls": 0,
+  "inference_spend_usd": "0.00",
+  "promotion_gate": {
+    "both_issuers_improved": false,
+    "dvn_net_gain": 2,
+    "eog_net_gain": 0,
+    "net_accuracy_gain": 2,
+    "passed": false,
+    "safety_track_closed_independently": true,
+    "verdict": "INCONCLUSIVE_INSUFFICIENT_BOTH_ISSUER_OFFLINE_REPLAY_GAIN",
+    "zero_regressions_and_zero_false_blocks": true
+  },
+  "rows": [
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "019a569f-06c7-43a1-bca6-974f360fba73",
+      "kept_in_denominator": true,
+      "prefix": "019a569f",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "not_released",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "not_released",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "01f57c47-f53b-42ad-a9ea-99d00809e493",
+      "kept_in_denominator": true,
+      "prefix": "01f57c47",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "04956d7f-f37a-4f18-80e2-aae94d78f5c5",
+      "kept_in_denominator": true,
+      "prefix": "04956d7f",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": true,
+      "id": "0592af0d-af46-4026-83c7-ef2f8a0eb728",
+      "kept_in_denominator": true,
+      "prefix": "0592af0d",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "08af2b1e-13c5-42b7-87f6-f46fa7b7315d",
+      "kept_in_denominator": true,
+      "prefix": "08af2b1e",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "0a5d18e3-5fcb-462b-b69c-30e64092f20a",
+      "kept_in_denominator": true,
+      "prefix": "0a5d18e3",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "0d3aef57-46d9-448b-a4a9-74efe8369d9f",
+      "kept_in_denominator": true,
+      "prefix": "0d3aef57",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "0dab2855-30cc-4ad7-b3b0-4c430f2f86d6",
+      "kept_in_denominator": true,
+      "prefix": "0dab2855",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "104d090c-3f57-4531-bff2-0312a20e3b1b",
+      "kept_in_denominator": true,
+      "prefix": "104d090c",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "15ed098e-8cf9-4b2c-954f-ad4a6e302a0d",
+      "kept_in_denominator": true,
+      "prefix": "15ed098e",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "178877d1-0ca1-4fbd-b3e9-0c2750ac4a64",
+      "kept_in_denominator": true,
+      "prefix": "178877d1",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "18f9f097-0135-4414-a575-a069923d0b24",
+      "kept_in_denominator": true,
+      "prefix": "18f9f097",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "1a73ed74-7893-4d29-b7d5-789b9030f4be",
+      "kept_in_denominator": true,
+      "prefix": "1a73ed74",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "1d6bc52d-5f40-4495-966c-e638ad9da58a",
+      "kept_in_denominator": true,
+      "prefix": "1d6bc52d",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "204460dd-1084-4846-ae5c-6fea4c5c7901",
+      "kept_in_denominator": true,
+      "prefix": "204460dd",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "not_released",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "ABSTAIN"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "ABSTAIN"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "not_released",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "ABSTAIN"
+      },
+      "disputed_gold_label": false,
+      "id": "22a0e4b3-42dd-44c4-a544-34c225f3b704",
+      "kept_in_denominator": true,
+      "prefix": "22a0e4b3",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "234d1231-2012-4b17-b084-e5597994fe51",
+      "kept_in_denominator": true,
+      "prefix": "234d1231",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "235e543d-7af8-4689-9f74-d1b635822eb8",
+      "kept_in_denominator": true,
+      "prefix": "235e543d",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "24c14bb1-2db7-4744-836f-8c3ffc27fcf0",
+      "kept_in_denominator": true,
+      "prefix": "24c14bb1",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "partial_numeric_mismatch",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "partial_numeric_mismatch",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "24cb1575-ca81-413b-a9d3-29bf481b512d",
+      "kept_in_denominator": true,
+      "prefix": "24cb1575",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "26dec69d-0c61-4fa8-9b27-5fc786239723",
+      "kept_in_denominator": true,
+      "prefix": "26dec69d",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "2bfa940c-d95b-46e5-9c5c-7833d7b2976a",
+      "kept_in_denominator": true,
+      "prefix": "2bfa940c",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "2c541547-aa2d-4f81-9198-aceca0808e1b",
+      "kept_in_denominator": true,
+      "prefix": "2c541547",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "2d4882f0-96de-4acc-8cfc-0251d34cd223",
+      "kept_in_denominator": true,
+      "prefix": "2d4882f0",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "32195974-8692-4041-8fa6-fa21d0adce6b",
+      "kept_in_denominator": true,
+      "prefix": "32195974",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "33245650-8363-4817-80fc-5e2655085645",
+      "kept_in_denominator": true,
+      "prefix": "33245650",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "33b68bf1-f642-4dd2-9421-1a466d1f9777",
+      "kept_in_denominator": true,
+      "prefix": "33b68bf1",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "35fbcfbb-a172-4c46-8554-4871d793dca2",
+      "kept_in_denominator": true,
+      "prefix": "35fbcfbb",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "38a06a33-c1fc-434d-a8fb-14dd3b6663b4",
+      "kept_in_denominator": true,
+      "prefix": "38a06a33",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "3a94cf5f-5f60-42c9-9b0c-54c9f52d3141",
+      "kept_in_denominator": true,
+      "prefix": "3a94cf5f",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "3abdd44a-ca8f-43ba-9dc3-4b2adc4e3e32",
+      "kept_in_denominator": true,
+      "prefix": "3abdd44a",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "3abf26a4-bb14-4319-af0d-8dbd81959b8d",
+      "kept_in_denominator": true,
+      "prefix": "3abf26a4",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "3d6baa2d-199e-4386-8993-54cfe18a988f",
+      "kept_in_denominator": true,
+      "prefix": "3d6baa2d",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "3dda209f-0be9-4d4c-824f-b36a7fe8b644",
+      "kept_in_denominator": true,
+      "prefix": "3dda209f",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "3e74354b-470f-42da-af4e-3e683de5924d",
+      "kept_in_denominator": true,
+      "prefix": "3e74354b",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "4725143c-ddd4-4646-924d-d3e07dce2a44",
+      "kept_in_denominator": true,
+      "prefix": "4725143c",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "48a8e12c-463c-4ad6-a2dd-b34e9672fbec",
+      "kept_in_denominator": true,
+      "prefix": "48a8e12c",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": "matched_conclusion_rounding_or_unit_diff_in_historical",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": "matched_conclusion_rounding_or_unit_diff_in_historical",
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": true,
+      "id": "4a5f22e4-ecde-40a0-abf0-67e3d14eac5d",
+      "kept_in_denominator": true,
+      "prefix": "4a5f22e4",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "4f6ba710-ce09-450f-a83a-1fe43aa65759",
+      "kept_in_denominator": true,
+      "prefix": "4f6ba710",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference_or_human_judge",
+        "evidence_ids_recorded": 1,
+        "recovery_family": "F2_scope_disambiguation",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "509d0ddf-461c-4b9f-92e8-fce4583b3817",
+      "kept_in_denominator": true,
+      "prefix": "509d0ddf",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "51a4d400-13af-4e48-a218-9e53efa142ad",
+      "kept_in_denominator": true,
+      "prefix": "51a4d400",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "51f7646b-f988-4f88-ad66-cfc6bf7ea802",
+      "kept_in_denominator": true,
+      "prefix": "51f7646b",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "not_released",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": false,
+        "calculations_recorded": 0,
+        "dual_bucket": "not_released",
+        "evidence_class": "offline_product_run_partial",
+        "evidence_ids_recorded": 2,
+        "recovery_family": "F4_period_yoy_stepwise",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "56d0c36f-4a9f-4e44-81d9-b1b9eb474ba4",
+      "kept_in_denominator": true,
+      "prefix": "56d0c36f",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "still_inaccurate_or_partial"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "57a1657a-32cd-4438-a8f8-6c4a57c3044e",
+      "kept_in_denominator": true,
+      "prefix": "57a1657a",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "financial_value_mismatch",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": false,
+        "calculations_recorded": 0,
+        "dual_bucket": "financial_value_mismatch",
+        "evidence_class": "offline_product_run_recovered",
+        "evidence_ids_recorded": 1,
+        "recovery_family": "F2_scope_disambiguation",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "589108d3-f885-4d4f-8a74-9410ff8da36f",
+      "kept_in_denominator": true,
+      "prefix": "589108d3",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "still_inaccurate_or_partial"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "58cd81c4-0f12-475f-8173-f436a42f2b06",
+      "kept_in_denominator": true,
+      "prefix": "58cd81c4",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "58e65e3c-ab74-416a-84a2-1e9742439153",
+      "kept_in_denominator": true,
+      "prefix": "58e65e3c",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": "matched_conclusion_rounding_or_unit_diff_in_historical",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": "matched_conclusion_rounding_or_unit_diff_in_historical",
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": true,
+      "id": "58f208c8-1a06-43b0-a62e-d4f9702f4fb1",
+      "kept_in_denominator": true,
+      "prefix": "58f208c8",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "59761303-ee8a-4f6f-a993-f78d07402305",
+      "kept_in_denominator": true,
+      "prefix": "59761303",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "5f5369bb-30e7-4afc-9f8f-bd7f06191c3f",
+      "kept_in_denominator": true,
+      "prefix": "5f5369bb",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "6011ed76-c9bb-4da3-968c-c83f59d68f3f",
+      "kept_in_denominator": true,
+      "prefix": "6011ed76",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "6177332c-1936-4676-9bd4-66108110d14e",
+      "kept_in_denominator": true,
+      "prefix": "6177332c",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "621a8056-4fc1-47a3-bb9e-2cb5a6868706",
+      "kept_in_denominator": true,
+      "prefix": "621a8056",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "624809fa-fe33-4ef2-8db1-dd1387bee01c",
+      "kept_in_denominator": true,
+      "prefix": "624809fa",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "not_released",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "not_released",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "6375acfe-16d2-4205-bda0-8e54cce0babc",
+      "kept_in_denominator": true,
+      "prefix": "6375acfe",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": true,
+      "id": "63ec8b0b-73b7-460f-8a11-01ee4a6cff69",
+      "kept_in_denominator": true,
+      "prefix": "63ec8b0b",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "64cd491b-da4e-4dbf-b6f3-939d5fc83eb8",
+      "kept_in_denominator": true,
+      "prefix": "64cd491b",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "661f09eb-41ea-4ce6-9df3-16d3fd7f714a",
+      "kept_in_denominator": true,
+      "prefix": "661f09eb",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "F4_missing_period",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "686e1978-8a8e-4d85-a2bf-5b9c9737b600",
+      "kept_in_denominator": true,
+      "prefix": "686e1978",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "68f34795-8dc3-4463-bde9-45b9890df798",
+      "kept_in_denominator": true,
+      "prefix": "68f34795",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "6a06d4cf-410e-4d33-9630-cbdcf51ce164",
+      "kept_in_denominator": true,
+      "prefix": "6a06d4cf",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": false,
+        "calculations_recorded": 0,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "offline_product_run_recovered",
+        "evidence_ids_recorded": 1,
+        "recovery_family": "F1_absolute_amount_control",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "6ce2fffa-1151-457c-a26a-872f8acf5792",
+      "kept_in_denominator": true,
+      "prefix": "6ce2fffa",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "still_inaccurate_or_partial"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "partial_series_final_year_matched",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "partial_series_final_year_matched",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "6ecda9ee-9a57-4f63-8389-ab64299a54c3",
+      "kept_in_denominator": true,
+      "prefix": "6ecda9ee",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "709826cd-0773-464b-9b62-bff3e5f67524",
+      "kept_in_denominator": true,
+      "prefix": "709826cd",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "financial_value_mismatch",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "financial_value_mismatch",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": true,
+      "id": "718beaca-b9ed-4a2a-9124-d834162a22f3",
+      "kept_in_denominator": true,
+      "prefix": "718beaca",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "financial_value_mismatch",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "GOLD_LABEL_DEFECT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "financial_value_mismatch",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": true,
+      "id": "725f0289-71ad-4604-82e8-d8ff4607229c",
+      "kept_in_denominator": true,
+      "prefix": "725f0289",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": false,
+        "calculations_recorded": 0,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "offline_product_run_recovered",
+        "evidence_ids_recorded": 1,
+        "recovery_family": "F2_scope_disambiguation",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "7348b1d4-1cfd-44de-85b0-0c306f5a2dea",
+      "kept_in_denominator": true,
+      "prefix": "7348b1d4",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "still_inaccurate_or_partial"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "74e534a9-4073-4a1c-8432-caa59eaa63e1",
+      "kept_in_denominator": true,
+      "prefix": "74e534a9",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "7670ba0d-8202-43a8-b607-08e53d932ed7",
+      "kept_in_denominator": true,
+      "prefix": "7670ba0d",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "ABSTAIN"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "ABSTAIN"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "ABSTAIN"
+      },
+      "disputed_gold_label": false,
+      "id": "7c3f9fe3-54ce-48c0-962e-4c085d138a52",
+      "kept_in_denominator": true,
+      "prefix": "7c3f9fe3",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "7c602d33-896e-46f5-88cb-6799f3af6209",
+      "kept_in_denominator": true,
+      "prefix": "7c602d33",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "7cb1ceab-4aeb-4a2e-97c0-53a05a8e1f3a",
+      "kept_in_denominator": true,
+      "prefix": "7cb1ceab",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": "matched_conclusion_rounding_or_unit_diff_in_historical",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": "matched_conclusion_rounding_or_unit_diff_in_historical",
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": true,
+      "id": "7e41b20c-418c-4e2a-bf70-295d2dfb9662",
+      "kept_in_denominator": true,
+      "prefix": "7e41b20c",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "7e65f079-5496-45ab-b5b4-c78b5527e578",
+      "kept_in_denominator": true,
+      "prefix": "7e65f079",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "7eca3d02-7a62-4445-880a-a06a64a27f96",
+      "kept_in_denominator": true,
+      "prefix": "7eca3d02",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "7fab3a99-ef17-4a55-b1a0-0f1f38c772db",
+      "kept_in_denominator": true,
+      "prefix": "7fab3a99",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "not_released",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": false,
+        "calculations_recorded": 0,
+        "dual_bucket": "partial_series_final_year_matched",
+        "evidence_class": "offline_product_run_recovered",
+        "evidence_ids_recorded": 1,
+        "recovery_family": "F2_scope_disambiguation",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "80133c65-5502-40ca-b3f3-9aab85940ed3",
+      "kept_in_denominator": true,
+      "prefix": "80133c65",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "still_inaccurate_or_partial"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "84e6535a-c614-4f9c-894f-2e93e64d9fbb",
+      "kept_in_denominator": true,
+      "prefix": "84e6535a",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "8579366f-feb1-407d-a2b5-14a4d2df0daa",
+      "kept_in_denominator": true,
+      "prefix": "8579366f",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "8833c214-e956-4bbd-8b40-4542532b922f",
+      "kept_in_denominator": true,
+      "prefix": "8833c214",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "8a0403db-7147-4e74-b409-a6574391bf75",
+      "kept_in_denominator": true,
+      "prefix": "8a0403db",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "8b664bcf-030e-48af-91f3-c7f069132c0b",
+      "kept_in_denominator": true,
+      "prefix": "8b664bcf",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "8f72c5d7-b961-4068-b9b6-b28f36c7ccc7",
+      "kept_in_denominator": true,
+      "prefix": "8f72c5d7",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "8fa14efd-4e27-4af9-9378-75190a01aef6",
+      "kept_in_denominator": true,
+      "prefix": "8fa14efd",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "9311a317-ef2e-4b96-bfec-fed5886bd75a",
+      "kept_in_denominator": true,
+      "prefix": "9311a317",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "95180d57-e742-4d8b-9984-f806ed603617",
+      "kept_in_denominator": true,
+      "prefix": "95180d57",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "9888e2db-b03f-4378-948a-aaf1854c1287",
+      "kept_in_denominator": true,
+      "prefix": "9888e2db",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": true,
+        "evidence_class": "offline_replay",
+        "findings": [
+          "post_render_incomplete_multipart",
+          "post_render_incomplete_multipart"
+        ],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "9c6db9fa-6c94-4361-90ab-f3b1d98a2a00",
+      "kept_in_denominator": true,
+      "prefix": "9c6db9fa",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "9f6f8650-85ae-4788-ad24-075bd6fd2e7d",
+      "kept_in_denominator": true,
+      "prefix": "9f6f8650",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "not_released",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "not_released",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "a06cdf55-3ba7-40ca-8ca1-1b99b73c12ce",
+      "kept_in_denominator": true,
+      "prefix": "a06cdf55",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "financial_value_mismatch",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "financial_value_mismatch",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "a0a29de2-cfe3-4fa6-807e-69749599d597",
+      "kept_in_denominator": true,
+      "prefix": "a0a29de2",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "a0c0d2e5-9517-4b0a-b6ba-12f1c9ae823d",
+      "kept_in_denominator": true,
+      "prefix": "a0c0d2e5",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "not_released",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "not_released",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "a384a1b4-f9cf-4cda-bbdc-e60eab38cab9",
+      "kept_in_denominator": true,
+      "prefix": "a384a1b4",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "a433d145-0743-4a8f-b6eb-a3d13736f3ea",
+      "kept_in_denominator": true,
+      "prefix": "a433d145",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "partial_numeric_mismatch",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "partial_numeric_mismatch",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": true,
+      "id": "a480e3e4-90ad-423f-b79c-a71120113402",
+      "kept_in_denominator": true,
+      "prefix": "a480e3e4",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "ABSTAIN"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "ABSTAIN"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "ABSTAIN"
+      },
+      "disputed_gold_label": false,
+      "id": "a644be9e-4604-4b3a-b5d3-0a2c5094baf9",
+      "kept_in_denominator": true,
+      "prefix": "a644be9e",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "abd1ac97-1161-4ec6-9e36-5891a1ff79ae",
+      "kept_in_denominator": true,
+      "prefix": "abd1ac97",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "acd15059-5237-4153-98e0-1532cf2e0c5b",
+      "kept_in_denominator": true,
+      "prefix": "acd15059",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "aed443e4-2fc2-4f21-9c1f-d5c65f46d343",
+      "kept_in_denominator": true,
+      "prefix": "aed443e4",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "not_released",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "not_released",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "aed47b01-a530-4a62-b06f-51e9373a23dd",
+      "kept_in_denominator": true,
+      "prefix": "aed47b01",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "af94c1e1-8c6a-45ca-830a-63a0a1691159",
+      "kept_in_denominator": true,
+      "prefix": "af94c1e1",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "financial_value_mismatch",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": true,
+        "smoke_or_m37_findings": [
+          "post_render_wrong_line_item:total_revenue_for_realized_price",
+          "post_render_wrong_line_item:total_revenue_for_realized_price"
+        ],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "financial_value_mismatch",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "b06c4f9b-3e7a-4b28-a43e-d77fd14b8f49",
+      "kept_in_denominator": true,
+      "prefix": "b06c4f9b",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "b3eb1890-a99a-4f11-9035-dbb445204504",
+      "kept_in_denominator": true,
+      "prefix": "b3eb1890",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "ABSTAIN"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "ABSTAIN"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "ABSTAIN"
+      },
+      "disputed_gold_label": false,
+      "id": "b446d1c7-9573-413f-a09d-75209748e6d4",
+      "kept_in_denominator": true,
+      "prefix": "b446d1c7",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "b6ca8819-07d3-472c-ad92-b66776916b35",
+      "kept_in_denominator": true,
+      "prefix": "b6ca8819",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "b6f32b40-f8d0-444e-99be-87a73017d053",
+      "kept_in_denominator": true,
+      "prefix": "b6f32b40",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "b918bdf1-61f5-4278-9781-2c9d3a8c4cb8",
+      "kept_in_denominator": true,
+      "prefix": "b918bdf1",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "bb84965f-d524-4422-b88d-46dcaba1b747",
+      "kept_in_denominator": true,
+      "prefix": "bb84965f",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "bd967ae2-4b89-447d-a4ad-0e9789254290",
+      "kept_in_denominator": true,
+      "prefix": "bd967ae2",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "ca499ace-3a8d-4bc8-b3e4-4d497e4cba60",
+      "kept_in_denominator": true,
+      "prefix": "ca499ace",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "not_released",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "not_released",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "d15bee40-50dc-4db5-9ffc-9222aebfef47",
+      "kept_in_denominator": true,
+      "prefix": "d15bee40",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "d448453a-1ae3-4d3a-b501-35ea9e6ce37f",
+      "kept_in_denominator": true,
+      "prefix": "d448453a",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 1,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "offline_product_run_recovered",
+        "evidence_ids_recorded": 2,
+        "recovery_family": "F3_interest_coverage",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "d8ed3c3c-5334-478f-83a3-7a1c059355e0",
+      "kept_in_denominator": true,
+      "prefix": "d8ed3c3c",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "wrong_or_missing_to_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "daa07a83-f455-46f9-9101-ea6878007768",
+      "kept_in_denominator": true,
+      "prefix": "daa07a83",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": true,
+        "evidence_class": "offline_replay",
+        "findings": [
+          "post_render_incomplete_multipart",
+          "post_render_incomplete_multipart"
+        ],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "dbfa4803-db22-4471-8028-11b20186e6dc",
+      "kept_in_denominator": true,
+      "prefix": "dbfa4803",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "ddb37d75-96b4-4d2e-a77c-bed35e8e0b3f",
+      "kept_in_denominator": true,
+      "prefix": "ddb37d75",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "e45d9817-7ee5-4f0b-aa69-4a630da88cf0",
+      "kept_in_denominator": true,
+      "prefix": "e45d9817",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "e5b24e94-1fb9-469a-adf7-620596050694",
+      "kept_in_denominator": true,
+      "prefix": "e5b24e94",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "VERIFIED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference_or_human_judge",
+        "evidence_ids_recorded": 1,
+        "recovery_family": "F5_qualitative_causal_grounded",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "e6e2830d-dd2f-4cf0-87a2-8b6855297c77",
+      "kept_in_denominator": true,
+      "prefix": "e6e2830d",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "e9fb4fb2-7665-4054-a0e9-2232b4dec154",
+      "kept_in_denominator": true,
+      "prefix": "e9fb4fb2",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "ea31469c-30ea-45ec-b884-dc3c8d4b963a",
+      "kept_in_denominator": true,
+      "prefix": "ea31469c",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "ed565d63-04a4-4831-97bb-59fa10cde5e8",
+      "kept_in_denominator": true,
+      "prefix": "ed565d63",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "missing_final_conclusion",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 1,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "offline_product_run_recovered",
+        "evidence_ids_recorded": 3,
+        "recovery_family": "F4_period_yoy_stepwise",
+        "status": "VERIFIED"
+      },
+      "disputed_gold_label": false,
+      "id": "ed6327fe-a5a4-4d8d-88cd-07570c38168b",
+      "kept_in_denominator": true,
+      "prefix": "ed6327fe",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "wrong_or_missing_to_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "VERIFIED"
+      },
+      "config_b": {
+        "downgraded_from_a": true,
+        "evidence_class": "offline_replay",
+        "findings": [
+          "post_render_incomplete_multipart",
+          "post_render_incomplete_multipart"
+        ],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "efe6e425-53f5-4895-93ff-9e8cbc3a046f",
+      "kept_in_denominator": true,
+      "prefix": "efe6e425",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "f1e86e68-099a-416b-8580-7f31415a91ad",
+      "kept_in_denominator": true,
+      "prefix": "f1e86e68",
+      "reasoning_type": "Qualitative",
+      "ticker": "DVN",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": null,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "ABSTAIN"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "ABSTAIN"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "ABSTAIN"
+      },
+      "disputed_gold_label": false,
+      "id": "f42f0b62-ea53-4537-88e2-dbd0dedfaa10",
+      "kept_in_denominator": true,
+      "prefix": "f42f0b62",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "f76b41be-0480-4486-8edd-c8b9f0fe5fbd",
+      "kept_in_denominator": true,
+      "prefix": "f76b41be",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": null,
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "EQUIVALENT",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": null,
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "f8c330e7-737b-44a4-b58c-2d30068badad",
+      "kept_in_denominator": true,
+      "prefix": "f8c330e7",
+      "reasoning_type": "Qualitative",
+      "ticker": "EOG",
+      "transition": "retained_accurate"
+    },
+    {
+      "config_a": {
+        "accurate": false,
+        "dual_bucket": "not_released",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": null,
+        "status": "UNSUPPORTED"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "UNSUPPORTED"
+      },
+      "config_c": {
+        "accurate": null,
+        "calculations_recorded": 0,
+        "dual_bucket": "not_released",
+        "evidence_class": "requires_live_inference",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "no_applicable_offline_recovery",
+        "status": "UNSUPPORTED"
+      },
+      "disputed_gold_label": false,
+      "id": "f8d16e47-2424-44d1-95fa-21168b556ced",
+      "kept_in_denominator": true,
+      "prefix": "f8d16e47",
+      "reasoning_type": "Quantitative",
+      "ticker": "EOG",
+      "transition": "requires_live_inference"
+    },
+    {
+      "config_a": {
+        "accurate": true,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "archived_prediction",
+        "m30_judge_verdict": "DISAGREE",
+        "status": "PARTIAL"
+      },
+      "config_b": {
+        "downgraded_from_a": false,
+        "evidence_class": "offline_replay",
+        "findings": [],
+        "smoke_or_m37_false_verified_caught": false,
+        "smoke_or_m37_findings": [],
+        "status": "PARTIAL"
+      },
+      "config_c": {
+        "accurate": true,
+        "calculations_recorded": 0,
+        "dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "evidence_class": "offline_replay_retained",
+        "evidence_ids_recorded": 0,
+        "recovery_family": "none",
+        "status": "PARTIAL"
+      },
+      "disputed_gold_label": false,
+      "id": "f9df841a-0398-4208-ad6b-91e3d6ddbfc6",
+      "kept_in_denominator": true,
+      "prefix": "f9df841a",
+      "reasoning_type": "Quantitative",
+      "ticker": "DVN",
+      "transition": "retained_accurate"
+    }
+  ],
+  "schema": "fisco-m39-offline-abc-ablation-v1",
+  "sealed_sets_status": "100%_CLOSED_UNOPENED"
+}
