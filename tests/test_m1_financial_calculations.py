@@ -147,6 +147,12 @@ class _StubStatementRetriever:
     def get_source_page(self, document: str, page: int) -> str | None:
         return self._pages.get((document, page))
 
+    def get_page_chunks(self, document: str, page: int) -> list[dict]:
+        return [c for c in self._chunks if c["document_id"] == document and c["page_number"] == page]
+
+    def get_document_sha256(self, document: str) -> str:
+        return "sha256:" + "a" * 64
+
 
 def _chunk(
     *,
@@ -360,19 +366,59 @@ def test_requested_exclusions_amcor_withheld_never_releases_gaap_revenue():
     """.strip()
     chunks = [_chunk(chunk_id="amcr-is", doc_name=doc, company="Amcor", ticker="AMCR", year=2023, page=50, text=amcor_is)]
     extractor = EvidenceRequirementExtractor.from_document_rows(chunks)
-    question = (
+    graph = _graph_for(chunks, {(doc, 50): amcor_is})
+
+    # Case 1 (Out-of-capability exclusion): undocumented custom rebates -> extractor & graph BOTH UNSUPPORTED, never GAAP 14,694
+    q_unsupported = (
+        "How much was the Real change in Sales for AMCOR in FY 2023 vs FY 2022, "
+        "if we exclude undocumented customer rebates and custom marketing spend?"
+    )
+    req_unsup = extractor.extract(q_unsupported)
+    assert req_unsup.requested_exclusions
+    assert not req_unsup.supported
+    assert "requested_exclusions_not_supported" in req_unsup.unsupported_reasons
+    res_unsup = graph.run(q_unsupported)
+    assert res_unsup.status == "UNSUPPORTED"
+    assert "14,694" not in res_unsup.answer
+
+    # Case 2 (Supported exclusion capability, missing reconciliation bridge table):
+    # extractor & graph agree it is a supported M14 bridge operation -> ABSTAIN (never releases GAAP 14,694)
+    q_bridge = (
         "How much was the Real change in Sales for AMCOR in FY 2023 vs FY 2022, "
         "if we exclude the impact of FX movement, passthrough costs and one-off items?"
     )
-    req = extractor.extract(question)
-    assert req.requested_exclusions
-    assert not req.supported
-    assert "requested_exclusions_not_supported" in req.unsupported_reasons
+    req_bridge = extractor.extract(q_bridge)
+    assert req_bridge.requested_exclusions
+    assert req_bridge.supported
+    res_missing = graph.run(q_bridge)
+    assert res_missing.status == "ABSTAIN"
+    assert "14,694" not in res_missing.answer
 
-    graph = _graph_for(chunks, {(doc, 50): amcor_is})
-    res = graph.run(question)
-    assert res.status == "UNSUPPORTED"
-    assert "14,694" not in res.answer
+    # Case 3 (Supported exclusion capability WITH complete reconciliation bridge table): VERIFIED with Decimal result & citations
+    bridge_doc = "AMCOR_2023Q4_EARNINGS"
+    amcor_bridge = """\
+Components of Fiscal 2023 Net Sales growth
+                                        Three Months Ended June 30                  Twelve Months Ended June 30
+ ($ million)                        Flexibles   Rigid Packaging   Total         Flexibles   Rigid Packaging   Total
+ Net sales fiscal year 2023             2,777               897   3,673            11,154             3,540  14,694
+ Net sales fiscal year 2022             2,967               942   3,909            11,151             3,393  14,544
+ Reported Growth %                        (6)               (5)     (6)                 —                 4       1
+ FX %                                       1               (1)       —               (4)               (1)     (3)
+ Constant Currency Growth %               (7)               (4)     (6)                 4                 5       4
+ Raw Material Pass Through %                1                 —       1                 5                 8       5
+ Items affecting comparability %          (3)                 —     (2)               (2)                 —     (1)
+ Comparable Constant Currency             (5)               (4)     (5)                 1               (3)       —
+ Growth %
+"""
+    bridge_chunks = [
+        *chunks,
+        _chunk(chunk_id="amcr-bridge", doc_name=bridge_doc, company="Amcor", ticker="AMCR", year=2023, page=9, text=amcor_bridge),
+    ]
+    graph_full = _graph_for(bridge_chunks, {(doc, 50): amcor_is, (bridge_doc, 9): amcor_bridge})
+    res_full = graph_full.run(q_bridge)
+    assert res_full.status == "VERIFIED"
+    assert "0%" in res_full.answer
+    assert "14,694" not in res_full.answer
 
 
 def test_adjusted_ebitda_is_not_treated_as_unadjusted_ebitda():

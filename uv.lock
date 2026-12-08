@@ -371,9 +371,11 @@ dependencies = [
     { name = "lxml" },
     { name = "numpy" },
     { name = "openpyxl" },
+    { name = "pillow" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pypdf", extra = ["crypto"] },
+    { name = "pypdfium2" },
     { name = "python-dotenv" },
     { name = "qdrant-client" },
     { name = "rank-bm25" },
@@ -402,7 +404,6 @@ mcp = [
 vn-ocr = [
     { name = "paddleocr" },
     { name = "paddlepaddle" },
-    { name = "pypdfium2" },
 ]
 
 [package.dev-dependencies]
@@ -430,11 +431,12 @@ requires-dist = [
     { name = "openpyxl", specifier = ">=3.1.5,<4" },
     { name = "paddleocr", marker = "extra == 'vn-ocr'", specifier = "==3.7.0" },
     { name = "paddlepaddle", marker = "extra == 'vn-ocr'", specifier = "==3.3.1" },
+    { name = "pillow", specifier = ">=10.0" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'enterprise'", specifier = ">=3.2,<4" },
     { name = "pydantic", specifier = "==2.10.6" },
     { name = "pydantic-settings", specifier = "==2.7.1" },
     { name = "pypdf", extras = ["crypto"], specifier = "==7.0.0" },
-    { name = "pypdfium2", marker = "extra == 'vn-ocr'", specifier = "==5.15.2" },
+    { name = "pypdfium2", specifier = "==5.15.2" },
     { name = "python-dotenv", specifier = "==1.2.2" },
     { name = "qdrant-client", specifier = "==1.18.0" },
     { name = "rank-bm25", specifier = "==0.2.2" },

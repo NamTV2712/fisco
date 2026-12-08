@@ -113,6 +113,11 @@ _CONTEXT_RECALL_PROMPT = (
 )
 
 
+def _strict_bool(value: Any) -> bool | None:
+    """Return bool ONLY when value is strictly a Python bool (never coerce strings like 'false' -> True)."""
+    return value if type(value) is bool else None
+
+
 def score_faithfulness(
     *,
     question: str,
@@ -121,10 +126,10 @@ def score_faithfulness(
     llm: LLMCompletionFn,
     budget: LLMBudgetTracker | None = None,
 ) -> dict[str, Any]:
-    """Compute RAGAS Faithfulness = supported_statements / total_statements."""
+    """Compute RAGAS Faithfulness = supported_statements / total_statements with strict boolean verdict checks."""
     clean_ans = re.sub(r"\[Source\s+\d+\]", "", answer or "").strip()
     if not clean_ans or not contexts:
-        return {"score": None, "supported": 0, "total": 0}
+        return {"score": None, "supported": 0, "total": 0, "invalid_verdict_count": 0}
     parsed = _call_llm_json(
         llm,
         _FAITHFULNESS_PROMPT,
@@ -137,10 +142,29 @@ def score_faithfulness(
     )
     stmts = parsed.get("statements")
     if not isinstance(stmts, list) or not stmts:
-        return {"score": None, "supported": 0, "total": 0}
-    supported = sum(1 for s in stmts if isinstance(s, dict) and bool(s.get("supported")))
-    total = len(stmts)
-    return {"score": round(supported / total, 4), "supported": supported, "total": total}
+        return {"score": None, "supported": 0, "total": 0, "invalid_verdict_count": 1}
+    supported = 0
+    valid_total = 0
+    invalid = 0
+    for s in stmts:
+        if not isinstance(s, dict):
+            invalid += 1
+            continue
+        verdict = _strict_bool(s.get("supported"))
+        if verdict is None:
+            invalid += 1
+            continue
+        valid_total += 1
+        if verdict:
+            supported += 1
+    if valid_total == 0:
+        return {"score": None, "supported": 0, "total": 0, "invalid_verdict_count": invalid}
+    return {
+        "score": round(supported / valid_total, 4),
+        "supported": supported,
+        "total": valid_total,
+        "invalid_verdict_count": invalid,
+    }
 
 
 def score_answer_relevancy(
@@ -154,23 +178,32 @@ def score_answer_relevancy(
     """Compute RAGAS Answer Relevancy = mean cosine_sim(embed(question), embed(q_gen_i)) * (0 if noncommittal else 1)."""
     clean_ans = re.sub(r"\[Source\s+\d+\]", "", answer or "").strip()
     if not clean_ans:
-        return {"score": 0.0, "noncommittal": True, "generated_questions": []}
+        return {"score": 0.0, "noncommittal": True, "generated_questions": [], "invalid_verdict_count": 0}
     parsed = _call_llm_json(
         llm,
         _ANSWER_RELEVANCY_PROMPT,
         {"answer": clean_ans[:2000]},
         budget=budget,
     )
-    noncommittal = bool(parsed.get("noncommittal", False))
+    raw_nc = parsed.get("noncommittal")
+    nc_strict = _strict_bool(raw_nc)
+    invalid = 0 if nc_strict is not None else 1
+    noncommittal = nc_strict if nc_strict is not None else True
     gen_qs = [str(q).strip() for q in (parsed.get("generated_questions") or []) if str(q).strip()][:3]
     if noncommittal or not gen_qs:
-        return {"score": 0.0, "noncommittal": True, "generated_questions": gen_qs}
+        return {
+            "score": 0.0,
+            "noncommittal": True,
+            "generated_questions": gen_qs,
+            "invalid_verdict_count": invalid,
+        }
     q_vec = embed_fn(question)
     sims = [cosine_similarity(q_vec, embed_fn(gq)) for gq in gen_qs]
     return {
         "score": round(sum(sims) / len(sims), 4),
         "noncommittal": False,
         "generated_questions": gen_qs,
+        "invalid_verdict_count": invalid,
     }
 
 
@@ -182,9 +215,16 @@ def score_context_precision(
     llm: LLMCompletionFn,
     budget: LLMBudgetTracker | None = None,
 ) -> dict[str, Any]:
-    """Compute RAGAS Context Precision = Average Precision@K over retrieved contexts."""
+    """Compute RAGAS Context Precision = Average Precision@K with strict rank & boolean validation."""
     if not contexts or not ground_truth.strip():
-        return {"score": 0.0, "relevant_count": 0, "total_contexts": len(contexts)}
+        return {
+            "score": 0.0,
+            "relevant_count": 0,
+            "total_contexts": len(contexts),
+            "invalid_verdict_count": 0,
+            "duplicate_rank_count": 0,
+            "out_of_range_rank_count": 0,
+        }
     numbered = [{"rank": idx, "text": ctx[:4200]} for idx, ctx in enumerate(contexts[:5], start=1)]
     parsed = _call_llm_json(
         llm,
@@ -194,14 +234,47 @@ def score_context_precision(
     )
     verdicts = parsed.get("verdicts")
     if not isinstance(verdicts, list):
-        return {"score": 0.0, "relevant_count": 0, "total_contexts": len(numbered)}
-    by_rank = {int(v["rank"]): bool(v.get("relevant")) for v in verdicts if isinstance(v, dict) and "rank" in v}
+        return {
+            "score": 0.0,
+            "relevant_count": 0,
+            "total_contexts": len(numbered),
+            "invalid_verdict_count": len(numbered),
+            "duplicate_rank_count": 0,
+            "out_of_range_rank_count": 0,
+        }
+    by_rank: dict[int, bool] = {}
+    invalid = 0
+    dup_ranks = 0
+    oor_ranks = 0
+    for v in verdicts:
+        if not isinstance(v, dict):
+            invalid += 1
+            continue
+        raw_rank = v.get("rank")
+        if type(raw_rank) is not int:
+            invalid += 1
+            continue
+        if raw_rank < 1 or raw_rank > len(numbered):
+            oor_ranks += 1
+            continue
+        rel = _strict_bool(v.get("relevant"))
+        if rel is None:
+            invalid += 1
+            continue
+        if raw_rank in by_rank:
+            dup_ranks += 1
+            continue
+        by_rank[raw_rank] = rel
+    missing = len(numbered) - len(by_rank)
     flags = [by_rank.get(i, False) for i in range(1, len(numbered) + 1)]
     return {
         "score": round(average_precision_at_k(flags), 4),
         "relevant_count": sum(flags),
         "total_contexts": len(flags),
         "flags": flags,
+        "invalid_verdict_count": invalid + max(0, missing),
+        "duplicate_rank_count": dup_ranks,
+        "out_of_range_rank_count": oor_ranks,
     }
 
 
@@ -215,7 +288,7 @@ def score_context_recall(
 ) -> dict[str, Any]:
     """Compute RAGAS Context Recall = attributed_ground_truth_statements / total_ground_truth_statements."""
     if not contexts or not ground_truth.strip():
-        return {"score": 0.0, "attributed": 0, "total": 0}
+        return {"score": 0.0, "attributed": 0, "total": 0, "invalid_verdict_count": 0}
     parsed = _call_llm_json(
         llm,
         _CONTEXT_RECALL_PROMPT,
@@ -228,10 +301,29 @@ def score_context_recall(
     )
     stmts = parsed.get("statements")
     if not isinstance(stmts, list) or not stmts:
-        return {"score": 0.0, "attributed": 0, "total": 0}
-    attributed = sum(1 for s in stmts if isinstance(s, dict) and bool(s.get("attributed")))
-    total = len(stmts)
-    return {"score": round(attributed / total, 4), "attributed": attributed, "total": total}
+        return {"score": 0.0, "attributed": 0, "total": 0, "invalid_verdict_count": 1}
+    attributed = 0
+    valid_total = 0
+    invalid = 0
+    for s in stmts:
+        if not isinstance(s, dict):
+            invalid += 1
+            continue
+        attr = _strict_bool(s.get("attributed"))
+        if attr is None:
+            invalid += 1
+            continue
+        valid_total += 1
+        if attr:
+            attributed += 1
+    if valid_total == 0:
+        return {"score": 0.0, "attributed": 0, "total": 0, "invalid_verdict_count": invalid}
+    return {
+        "score": round(attributed / valid_total, 4),
+        "attributed": attributed,
+        "total": valid_total,
+        "invalid_verdict_count": invalid,
+    }
 
 
 @dataclass(frozen=True)

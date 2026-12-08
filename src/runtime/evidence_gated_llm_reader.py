@@ -22,7 +22,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from decimal import Decimal, DecimalException, InvalidOperation
+from decimal import Decimal, DecimalException, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Literal, Sequence
 
 from src.decision.capability_registry import TraceStopCategory
@@ -95,22 +95,33 @@ class LLMBudgetTracker:
     """Cumulative USD and call-count guard across a run or benchmark session."""
 
     max_usd: Decimal = Decimal("0.50")
-    input_cost_per_million_usd: Decimal = Decimal("0.15")
-    output_cost_per_million_usd: Decimal = Decimal("0.60")
+    input_cost_per_million_usd: Decimal = Decimal("0.33")
+    output_cost_per_million_usd: Decimal = Decimal("0.71")
     total_calls: int = 0
+    live_calls: int = 0
+    cache_hits: int = 0
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     spent_usd: Decimal = field(default_factory=lambda: Decimal("0"))
+    shared_parent: LLMBudgetTracker | None = None
 
     def can_spend(self, estimated_input_tokens: int = 4000, estimated_output_tokens: int = 800) -> bool:
         est = (
             Decimal(estimated_input_tokens) * self.input_cost_per_million_usd
             + Decimal(estimated_output_tokens) * self.output_cost_per_million_usd
         ) / Decimal(1_000_000)
+        if self.shared_parent is not None and not self.shared_parent.can_spend(estimated_input_tokens, estimated_output_tokens):
+            return False
         return (self.spent_usd + est) <= self.max_usd
 
-    def record(self, input_tokens: int, output_tokens: int) -> Decimal:
+    def record(self, input_tokens: int, output_tokens: int, *, cache_hit: bool = False) -> Decimal:
         self.total_calls += 1
+        if cache_hit:
+            self.cache_hits += 1
+            if self.shared_parent is not None:
+                self.shared_parent.record(0, 0, cache_hit=True)
+            return Decimal("0")
+        self.live_calls += 1
         self.total_input_tokens += max(0, input_tokens)
         self.total_output_tokens += max(0, output_tokens)
         cost = (
@@ -118,6 +129,8 @@ class LLMBudgetTracker:
             + Decimal(max(0, output_tokens)) * self.output_cost_per_million_usd
         ) / Decimal(1_000_000)
         self.spent_usd += cost
+        if self.shared_parent is not None:
+            self.shared_parent.record(input_tokens, output_tokens, cache_hit=False)
         return cost
 
 
@@ -162,6 +175,26 @@ def check_pre_gate(question: str, scope: FilingScope | None) -> tuple[bool, Trac
 
 _POW_MAX_EXP = Decimal("30")
 _POW_MAX_BASE = Decimal("1e12")
+_AST_MAX_NODES = 64
+_AST_MAX_DEPTH = 12
+FRACTIONAL_POWER_PRECISION_POLICY = "decimal_28digit_ln_exp_round_half_up_1e-12"
+
+
+def _validate_ast_bounds(node: ast.AST, *, max_nodes: int = _AST_MAX_NODES, max_depth: int = _AST_MAX_DEPTH) -> None:
+    """Enforce deterministic AST node-count and nesting-depth bounds before evaluating any formula."""
+    nodes = 0
+
+    def _walk(cur: ast.AST, depth: int) -> None:
+        nonlocal nodes
+        nodes += 1
+        if nodes > max_nodes:
+            raise ValueError("ast_node_limit_exceeded")
+        if depth > max_depth:
+            raise ValueError("ast_depth_limit_exceeded")
+        for child in ast.iter_child_nodes(cur):
+            _walk(child, depth + 1)
+
+    _walk(node, 0)
 
 
 def _normalize_formula_expr(expr: str) -> str:
@@ -186,6 +219,7 @@ def _normalize_formula_expr(expr: str) -> str:
 
 
 def _safe_pow_decimal(left: Decimal, right: Decimal) -> Decimal:
+    """Evaluate bounded power in pure Decimal (exact integer pow; 28-digit Decimal ln/exp for fractional CAGR)."""
     if abs(right) > _POW_MAX_EXP or abs(left) > _POW_MAX_BASE:
         raise ValueError("exponent_or_base_out_of_bounds")
     if left == 0 and right <= 0:
@@ -194,10 +228,13 @@ def _safe_pow_decimal(left: Decimal, right: Decimal) -> Decimal:
         return left ** int(right)
     if left < 0:
         raise ValueError("negative_base_fractional_power")
-    res = float(left) ** float(right)
-    if not math.isfinite(res):
+    if left == 0:
+        return Decimal("0")
+    # Pure Decimal exp(right * ln(left)) avoids binary float drift on CAGR / fractional exponents
+    exact = (right * left.ln()).exp()
+    if not exact.is_finite():
         raise ValueError("non_finite_power")
-    return Decimal(str(res))
+    return exact.quantize(Decimal("0.000000000001"), rounding=ROUND_HALF_UP)
 
 
 def _safe_call_decimal(node: ast.Call, eval_fn: Any) -> Decimal:
@@ -224,7 +261,8 @@ def _safe_eval_decimal(expr: str) -> Decimal | None:
         return None
     try:
         tree = ast.parse(cleaned, mode="eval")
-    except SyntaxError:
+        _validate_ast_bounds(tree)
+    except (SyntaxError, ValueError):
         return None
 
     def _eval(node: ast.AST) -> Decimal:
@@ -375,7 +413,8 @@ def _safe_eval_decimal_steps(steps: Sequence[str]) -> tuple[Decimal | None, list
                 cleaned = f"{parts[0]} = {parts[1]}"
         try:
             mod = ast.parse(cleaned, mode="exec")
-        except SyntaxError:
+            _validate_ast_bounds(mod)
+        except (SyntaxError, ValueError):
             return None, [], []
         if len(mod.body) != 1:
             return None, [], []
@@ -1835,12 +1874,15 @@ def run_evidence_gated_llm_reader(
                 break
             return _abstain_result(context=context, reason=f"llm_error:{type(exc).__name__}", model_id=model_id)
 
-        output_tokens = count_tokens(raw_response or "")
+        usage_info = getattr(llm_proposer, "last_usage", None) or {}
+        is_cache_hit = bool(usage_info.get("cache_hit", False))
+        actual_in_tok = int(usage_info["prompt_tokens"]) if isinstance(usage_info.get("prompt_tokens"), int) and usage_info["prompt_tokens"] > 0 else prompt_tokens
+        output_tokens = int(usage_info["completion_tokens"]) if isinstance(usage_info.get("completion_tokens"), int) and usage_info["completion_tokens"] > 0 else count_tokens(raw_response or "")
         context.budget_tracker.llm_calls += 1
-        context.budget_tracker.input_tokens += prompt_tokens
+        context.budget_tracker.input_tokens += actual_in_tok
         context.budget_tracker.output_tokens += output_tokens
         if budget_tracker is not None:
-            budget_tracker.record(prompt_tokens, output_tokens)
+            budget_tracker.record(actual_in_tok, output_tokens, cache_hit=is_cache_hit)
 
         candidate_parsed = _extract_json_payload(raw_response or "")
         if not isinstance(candidate_parsed, dict):

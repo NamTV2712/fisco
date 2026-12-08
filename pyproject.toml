@@ -12,9 +12,11 @@ dependencies = [
     "lxml==6.1.1",
     "numpy==2.3.5",
     "openpyxl>=3.1.5,<4",
+    "pillow>=10.0",
     "pydantic==2.10.6",
     "pydantic-settings==2.7.1",
     "pypdf[crypto]==7.0.0",
+    "pypdfium2==5.15.2",
     "python-dotenv==1.2.2",
     "qdrant-client==1.18.0",
     "rank-bm25==0.2.2",
@@ -32,7 +34,6 @@ mcp = ["mcp>=1.9.0,<2"]
 vn-ocr = [
     "paddleocr==3.7.0",
     "paddlepaddle==3.3.1",
-    "pypdfium2==5.15.2",
 ]
 enterprise = [
     "authlib>=1.6,<2",

@@ -94,3 +94,26 @@ jobs:
       - name: Run PostgreSQL pilot integration, 60-intent EN/VI qualification, and LibreOffice staging suite
         run: |
           uv run --offline --locked --extra enterprise python -m pytest -v --tb=short tests/test_m13_enterprise_pilot.py tests/test_p4_staging_pilot_qualification.py tests/test_p4_whole_question_release.py tests/test_p4_definitions_and_grader.py tests/test_p4_wired_calculations.py
+
+  vn-ocr-real:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Install locked VN OCR dependencies (PaddleOCR + PDFium)
+        run: |
+          python -m pip install uv==0.11.28
+          uv sync --locked --python 3.12 --extra vn-ocr
+          uv pip check
+      - name: Run real VN OCR & narrative crop verification suite
+        run: |
+          uv run --offline --locked --extra vn-ocr python -m pytest -v --tb=short tests/test_pr4_ocr_narrative_index.py tests/test_vn_real_ocr_and_e2e.py

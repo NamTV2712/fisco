@@ -428,8 +428,12 @@ _CAPITAL_INTENSIVE_RE = re.compile(
     re.I,
 )
 _EXCLUSION_BRIDGE_RE = re.compile(
-    r"\b(?:exclude|excluding)\b.{0,120}\b(?:fx|foreign\s+currency|pass[- ]?through|one[- ]?off|comparability|acquisitions?|rebates?)\b"
+    r"\b(?:exclude|excluding)\b.{0,120}\b(?:fx|foreign\s+(?:currency|exchange)|pass[- ]?through|one[- ]?off|comparability|acquisitions?|divestitures?)\b"
     r"|\borganic\s+(?:revenue|sales)\s+growth\b.{0,80}\b(?:exclude|excluding)\b",
+    re.I,
+)
+_UNSUPPORTED_CUSTOM_EXCLUSION_RE = re.compile(
+    r"\b(?:exclude|excluding)\b.{0,120}\b(?:undocumented|custom\s+adjustment|marketing\s+spend|customer\s+rebates?|rebates?)\b",
     re.I,
 )
 _MGMT_EXPECTED_PAYMENT_RE = re.compile(
@@ -524,7 +528,12 @@ def detect_capability_operation(question: str) -> CapabilityMatch | None:
             )
 
     # M14 Operation 2: disclosed amount or growth change with explicit exclusions
-    if not _FORECAST_REQUEST_RE.search(text) and _EXCLUSION_BRIDGE_RE.search(text) and periods:
+    if (
+        not _FORECAST_REQUEST_RE.search(text)
+        and _EXCLUSION_BRIDGE_RE.search(text)
+        and not _UNSUPPORTED_CUSTOM_EXCLUSION_RE.search(text)
+        and periods
+    ):
         return CapabilityMatch(
             operation_id="disclosed_amount_with_exclusions",
             periods=periods,

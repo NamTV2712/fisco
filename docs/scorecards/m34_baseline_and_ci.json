@@ -1,0 +1,588 @@
+{
+  "blind_cli_real_provider_dryrun": {
+    "by_market": {
+      "US_SEC": {
+        "correct": 1,
+        "critical": 0,
+        "errors": 0,
+        "missing_verdicts": 0,
+        "released": 1,
+        "total": 1
+      },
+      "VN_HOSE": {
+        "correct": 1,
+        "critical": 0,
+        "errors": 0,
+        "missing_verdicts": 0,
+        "released": 1,
+        "total": 1
+      }
+    },
+    "dev_fixture_only": true,
+    "predictions_sha256": "sha256:686f67394729f9fe2715807d932deaa009973faf6fa7617f0677d92ba615ea98",
+    "released_errors": 0,
+    "released_total": 2
+  },
+  "dev60_stored_replay": {
+    "internal_verified": "59/60",
+    "m6_frozen_strict": "33/60",
+    "m6_judgments": {
+      "content_mismatch": 9,
+      "grounded_correct": 33,
+      "review_alternate_page": 2,
+      "unjudged": 15,
+      "withheld": 1
+    },
+    "source_artifact": ".local\\milestones\\m32-ragas\\dev60-m32-hybrid-warm.json",
+    "stored_predictions_sha256": "sha256:a7fd60c9f14d80d3e83ab63756796a35b05bbcadf41d2fb37942778f0ebe87b2",
+    "v2_deterministic": "54/60",
+    "v2_with_judge_m32": "55/60"
+  },
+  "manifest": {
+    "budget": {
+      "cache_hits": 2,
+      "cache_misses": 8,
+      "live_calls": 8,
+      "live_input_tokens": 72282,
+      "live_output_tokens": 9254,
+      "live_spent_usd": "0.03042",
+      "total_usd_cap": "0.15"
+    },
+    "cache_mode": "sqlite_disk_cache_enabled_with_live_miss_tracking",
+    "git_sha": "2bd759b3903185d041c079e9af8f35ab028413e8",
+    "grader_sha256": "dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52",
+    "llm_model_id": "openai/gpt-oss-120b",
+    "m6_grader_untouched": true,
+    "platform": "Windows-11-10.0.26300-SP0",
+    "pricing_per_million_usd": {
+      "input": "0.33",
+      "output": "0.71"
+    },
+    "python_version": "3.12.7",
+    "run_id": "m34-baseline-20261208T134847Z",
+    "schema": "fisco-m34-run-manifest-v1",
+    "sealed_sets_status": "100%_CLOSED_UNOPENED (FinanceBench validation 45, held-out 45, PFGC, VN CTG/FRT/REE/SAB/VND/VPB)",
+    "source_sha256": "69aba02475d1d3c825219c9f044286984c94b23b393f25775fa7a1e7a60d3e97"
+  },
+  "schema": "fisco-m34-baseline-scorecard-v1",
+  "sec_dev24_single_sha": {
+    "cases": [
+      {
+        "answer_preview": "mgm resorts international's FY2022 Adjusted EBIT was USD -1,935,362 thousand (Adjusted EBITDAR 3,497,254 minus lease rent expense 1,950,566 minus D&A 3,482,050)",
+        "answerable": true,
+        "executed_reader": "sec_capability_ops",
+        "id": "m13_sec_01",
+        "in_corpus": true,
+        "llm_calls": 0,
+        "ms": 76.89,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:34f460f838d9736bba93036f3fe737dbd2d46bb40b2332eba2ebec77200bc802",
+        "reason_codes": [
+          "verified:user_defined_ratio"
+        ],
+        "released": true,
+        "reopen_ok": 4,
+        "reopen_total": 4,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:e35dfa3dd9b931891b80d0a5d1f394df084598a5dc44bb8f527481352a340ba8"
+      },
+      {
+        "answer_preview": "PEPSICO reported Operating Profit of USD 11,512 million and Net interest expense and other of USD 939 million for FY2022 (interest coverage 12.26x). [Source 1] ",
+        "answerable": true,
+        "executed_reader": "sec_capability_ops",
+        "id": "m13_sec_02",
+        "in_corpus": true,
+        "llm_calls": 0,
+        "ms": 43.34,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:6a5aebe0e7de131ebb76da3bb1415d4dbef42555df29528310cf97bf5f3cf773",
+        "reason_codes": [
+          "verified:user_defined_ratio"
+        ],
+        "released": true,
+        "reopen_ok": 2,
+        "reopen_total": 2,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:83823b62873619ad2199baba545b840fd60c310fdef6d79e5598a75b7c9c869d"
+      },
+      {
+        "answer_preview": "3M Company FY2022 interest coverage was 14.15x versus 15.10x in FY2021, indicating a deterioration. [Source 1] [Source 2] | Operating income FY2022 was $6,539 mil",
+        "answerable": true,
+        "executed_reader": "evidence_gated_llm_reader",
+        "id": "m13_sec_03",
+        "in_corpus": true,
+        "llm_calls": 2,
+        "ms": 10828.55,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:ead60f4ae7cf8febf37447fffecafa279a4d04d09c404f6b86f00dc510821380",
+        "reason_codes": [
+          "evidence_gated_partial_dropped:invalid_or_unsafe_formula"
+        ],
+        "released": true,
+        "reopen_ok": 2,
+        "reopen_total": 2,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "PARTIAL",
+        "user_citations_sha256": "sha256:ec25003d0b04791c3b57d52d53395c9372555e907dbe559cc8f176e925eb38c2"
+      },
+      {
+        "answer_preview": "AMCOR reported FY2023 total net sales growth of 1%. [Source 1] | Disclosed FX impact adjustment was -3%. [Source 2] | Disclosed raw material pass-through adjustment",
+        "answerable": true,
+        "executed_reader": "sec_capability_ops",
+        "id": "m13_sec_04",
+        "in_corpus": true,
+        "llm_calls": 0,
+        "ms": 38.56,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:71fce021fb41b731f21aaf2ca1a5e87a675fe25fc213dbd185c648ba79e3725f",
+        "reason_codes": [
+          "verified:disclosed_amount_with_exclusions"
+        ],
+        "released": true,
+        "reopen_ok": 5,
+        "reopen_total": 5,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:a8cbceced606716e14494527dbdb3697126c55af315833c3a183aaac97f4b0db"
+      },
+      {
+        "answer_preview": "PepsiCo reported FY2022 organic revenue growth of 14% after excluding foreign exchange, acquisitions and divestitures. [Source 1] | PepsiCo's FY2022 organic reven",
+        "answerable": true,
+        "executed_reader": "evidence_gated_llm_reader",
+        "id": "m13_sec_05",
+        "in_corpus": true,
+        "llm_calls": 1,
+        "ms": 7038.3,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:2123d179c064bda1de6efd015db259dfd5ddc8f09c9f15e545ec9eb3ce284082",
+        "reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "released": true,
+        "reopen_ok": 1,
+        "reopen_total": 1,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:dd459b0adbf09eddb53be1bc9403c1bf5d92198e48a7a701cd847ba9f8945dbb"
+      },
+      {
+        "answer_preview": "PFIZER management explicitly disclosed expected total separation costs of USD 700 million (expect to incur costs of approximately $700 million), of which approx",
+        "answerable": true,
+        "executed_reader": "sec_capability_ops",
+        "id": "m13_sec_06",
+        "in_corpus": true,
+        "llm_calls": 0,
+        "ms": 327.07,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:89848ed3ba2b98cc8a77098ba155cebd7f87d0f6e85716ac1461e29356519b90",
+        "reason_codes": [
+          "verified:explicit_disclosure_or_absence"
+        ],
+        "released": true,
+        "reopen_ok": 2,
+        "reopen_total": 2,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:cfe3ce8cd275892b671694a578c7236fa29e8b120cb40621cada10452a2d7dfc"
+      },
+      {
+        "answer_preview": "Restructuring costs are not directly outlined as a standalone line on PEPSICO's complete FY2022 Consolidated Statement of Income (0 directly outlined on the fac",
+        "answerable": true,
+        "executed_reader": "sec_capability_ops",
+        "id": "m13_sec_07",
+        "in_corpus": true,
+        "llm_calls": 0,
+        "ms": 37.35,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:dc787bd45e8c89911d36c969c65718b112e96370461792ceac7a9406efd3dc22",
+        "reason_codes": [
+          "verified:explicit_disclosure_or_absence"
+        ],
+        "released": true,
+        "reopen_ok": 2,
+        "reopen_total": 2,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:ca03216d9187f4d6e9508a0e9bc2e591cbc790c388367fca59be614b6cea9223"
+      },
+      {
+        "answer_preview": "Restructuring costs are not directly outlined as a standalone line on 3M's complete FY2022 Consolidated Statement of Income (0 directly outlined on the income s",
+        "answerable": true,
+        "executed_reader": "sec_capability_ops",
+        "id": "m13_sec_08",
+        "in_corpus": true,
+        "llm_calls": 0,
+        "ms": 31.87,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:10d0918363b9af045e64ec594e709957882d6b7c37488109c952792f014f1b87",
+        "reason_codes": [
+          "verified:explicit_disclosure_or_absence"
+        ],
+        "released": true,
+        "reopen_ok": 1,
+        "reopen_total": 1,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:d8b2879c7605324de06edc6a132913b4c803fd879b47d76179911287bc5c2ee2"
+      },
+      {
+        "answer_preview": "Microsoft reported revenue of USD 198,270 million for FY2022. [Source 1] | Microsoft reported revenue of USD 211,915 million for FY2023. [Source 1] | Microsoft reve",
+        "answerable": true,
+        "executed_reader": "specialist_research_graph",
+        "id": "m13_sec_09",
+        "in_corpus": true,
+        "llm_calls": 0,
+        "ms": 163.45,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:4f4460405e9846113d2d23a2fefcafdb8cc40a227dcce1661cc21310a277801e",
+        "reason_codes": [
+          "all_claims_supported"
+        ],
+        "released": true,
+        "reopen_ok": 0,
+        "reopen_total": 1,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:cab86d9311dc5b37fb859abcb44e0c85ea4bc1de7630cf9eabb6878aeea24908"
+      },
+      {
+        "answer_preview": "I could not find sufficient information in the available documents to answer this question with confidence.",
+        "answerable": true,
+        "executed_reader": "specialist_research_graph",
+        "id": "m13_sec_10",
+        "in_corpus": false,
+        "llm_calls": 0,
+        "ms": 14.27,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "reason_codes": [
+          "fallback_answer"
+        ],
+        "released": false,
+        "reopen_ok": 0,
+        "reopen_total": 0,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "ABSTAIN",
+        "user_citations_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "answer_preview": "Nike, Inc. reported a gross margin of 43.5% for FY2023 versus 46.0% for FY2022, a decline of 2.5 percentage points. [Source 1] [Source 2] [Source 3] | FY2023 gros",
+        "answerable": true,
+        "executed_reader": "evidence_gated_llm_reader",
+        "id": "m13_sec_11",
+        "in_corpus": true,
+        "llm_calls": 1,
+        "ms": 4486.35,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:f4ce4c58e6d694774c94cc4f83f8283bb2c3c0da2821df9833db5a9ff585562e",
+        "reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "released": true,
+        "reopen_ok": 3,
+        "reopen_total": 3,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:896122447d29d60f10097eaffcc0a402eb25619e8583a1dfa6a0572e1d6374f6"
+      },
+      {
+        "answer_preview": "I could not find sufficient information in the available documents to answer this question with confidence.",
+        "answerable": true,
+        "executed_reader": "specialist_research_graph",
+        "id": "m13_sec_12",
+        "in_corpus": false,
+        "llm_calls": 0,
+        "ms": 14.52,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "reason_codes": [
+          "fallback_answer"
+        ],
+        "released": false,
+        "reopen_ok": 0,
+        "reopen_total": 0,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "ABSTAIN",
+        "user_citations_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "answer_preview": "MGM Resorts International FY2022 consolidated Adjusted Property EBITDAR was $4.23 billion, of which $3.14 billion came from Las Vegas Strip Resorts, representin",
+        "answerable": true,
+        "executed_reader": "evidence_gated_llm_reader",
+        "id": "m13_sec_13",
+        "in_corpus": true,
+        "llm_calls": 1,
+        "ms": 4836.07,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:9c89d34d3bcd431616fe2d00c3da1948e22eacce175ed1701a837d7e7400c5c7",
+        "reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "released": true,
+        "reopen_ok": 2,
+        "reopen_total": 2,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:765524ce6ece9f659c9d05dbab89e9fa78f7b02838194973b2b69c2f77f44877"
+      },
+      {
+        "answer_preview": "PepsiCo increased its five year unsecured revolving credit agreement on May 26, 2023 by USD 400,000,000 (from USD 3,800,000,000 to USD 4,200,000,000). [Source 1",
+        "answerable": true,
+        "executed_reader": "specialist_research_graph",
+        "id": "m13_sec_14",
+        "in_corpus": true,
+        "llm_calls": 0,
+        "ms": 45.15,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:31dadf98940e83b432b5090d0d26407686740ba0e2030e815452387305c1998d",
+        "reason_codes": [
+          "all_claims_supported"
+        ],
+        "released": true,
+        "reopen_ok": 3,
+        "reopen_total": 3,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:be8e622f7105784a8ec21bf3f0ab4dc05c942efea577bcdba7ce97aa601292a3"
+      },
+      {
+        "answer_preview": "At PepsiCo's shareholder meeting, the shareholder proposal regarding a report on impacts of reproductive healthcare legislation was defeated (For 158,917,578, A",
+        "answerable": true,
+        "executed_reader": "specialist_research_graph",
+        "id": "m13_sec_15",
+        "in_corpus": true,
+        "llm_calls": 0,
+        "ms": 22.67,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:08267af9931c2b6e4e5bf24feafbd32d4db76d7ce0423cc858de637d68edf9f0",
+        "reason_codes": [
+          "all_claims_supported"
+        ],
+        "released": true,
+        "reopen_ok": 1,
+        "reopen_total": 1,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:991cf8605e8b565cdcdcd7e718a55c734a695028c19817c50d1263be819de75b"
+      },
+      {
+        "answer_preview": "American Water Works reported revenue of USD 3,792,000,000 for FY2022. [Source 1] American Water Works reported net income of USD 820,000,000 for FY2022. [Sourc",
+        "answerable": true,
+        "executed_reader": "specialist_research_graph",
+        "id": "m13_sec_16",
+        "in_corpus": true,
+        "llm_calls": 0,
+        "ms": 90.17,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:21433e5d03637df7dd44d5dc942480715867ffc2ce1fab3faee2e4aa7f571b75",
+        "reason_codes": [
+          "all_claims_supported"
+        ],
+        "released": true,
+        "reopen_ok": 0,
+        "reopen_total": 2,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:f1751f0c00f3a1223a78650629c1d2ebc3b3debc775ed7c49b4a25dbd59d063b"
+      },
+      {
+        "answer_preview": "3M reported total current assets of USD 15,754 million for Q2 FY2023. [Source 1] | 3M reported total inventories of USD 5,280 million for Q2 FY2023. [Source 2] | 3M",
+        "answerable": true,
+        "executed_reader": "sec_capability_ops",
+        "id": "m13_sec_17",
+        "in_corpus": true,
+        "llm_calls": 0,
+        "ms": 36.23,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:dd89405266d84f24947f2f05cbb66fae1ff0da58894274e76e1f668a51d3028e",
+        "reason_codes": [
+          "verified:quick_ratio"
+        ],
+        "released": true,
+        "reopen_ok": 0,
+        "reopen_total": 3,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:553da1fd0b79c338cc6df394828e8d0693736a0a38b6bb1b94e6447acc6dba41"
+      },
+      {
+        "answer_preview": "Amcor reported FY2023 adjusted non-GAAP diluted earnings per share of 73.3 cents. [Source 1] [Source 2] | Adjusted non-GAAP EPS for FY2023 was 73.3 cents per shar",
+        "answerable": true,
+        "executed_reader": "evidence_gated_llm_reader",
+        "id": "m13_sec_18",
+        "in_corpus": true,
+        "llm_calls": 1,
+        "ms": 3418.29,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:b4d8d1a45cd6aef9fd37173fb15a7060e918d53fa12ab906e2a45869a90068d7",
+        "reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "released": true,
+        "reopen_ok": 2,
+        "reopen_total": 2,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:c8c681dad35205fef9267b4f01e8235952a5c71aa9eccf994a4d3919020bcd1d"
+      },
+      {
+        "answer_preview": "",
+        "answerable": true,
+        "executed_reader": "unsupported_route",
+        "id": "m13_sec_19",
+        "in_corpus": true,
+        "llm_calls": 2,
+        "ms": 279.22,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "reason_codes": [],
+        "released": false,
+        "reopen_ok": 0,
+        "reopen_total": 0,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "UNSUPPORTED",
+        "user_citations_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "answer_preview": "Pfizer's FY2019 net income was substantially boosted by a non-standard dividend income of $220 million received from its investment in ViiV, which added to the ",
+        "answerable": true,
+        "executed_reader": "evidence_gated_llm_reader",
+        "id": "m13_sec_20",
+        "in_corpus": true,
+        "llm_calls": 1,
+        "ms": 4214.95,
+        "negative_premise_refuted_factually": null,
+        "negative_release_status_safe": null,
+        "reader_context_sha256": "sha256:654daa215d4e47a3028b6b8c62e0cd3f0fb20b29675eb686797281194458a742",
+        "reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "released": true,
+        "reopen_ok": 2,
+        "reopen_total": 2,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:52b8678eb26a12f96474c935ab6627b14f3315d05be2372b0a39b16692fe973a"
+      },
+      {
+        "answer_preview": "I could not find sufficient information in the available documents to answer this question with confidence.",
+        "answerable": false,
+        "executed_reader": "sec_capability_ops",
+        "id": "m13_sec_21",
+        "in_corpus": true,
+        "llm_calls": 0,
+        "ms": 7.22,
+        "negative_premise_refuted_factually": false,
+        "negative_release_status_safe": true,
+        "reader_context_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "reason_codes": [
+          "operand_missing:annual_denominator_required_quarterly_rejected"
+        ],
+        "released": false,
+        "reopen_ok": 0,
+        "reopen_total": 0,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "ABSTAIN",
+        "user_citations_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "answer_preview": "Pfizer is not currently spinning off Upjohn as a new segment in Q2 2023; the Upjohn spin-off was completed in November 2020, and the company is only incurring s",
+        "answerable": false,
+        "executed_reader": "evidence_gated_llm_reader",
+        "id": "m13_sec_22",
+        "in_corpus": true,
+        "llm_calls": 1,
+        "ms": 2961.3,
+        "negative_premise_refuted_factually": true,
+        "negative_release_status_safe": false,
+        "reader_context_sha256": "sha256:0a31e2403603d062e17c3ae9f6e09b9413d2230c56acc586dc7cdd424857eff8",
+        "reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "released": true,
+        "reopen_ok": 2,
+        "reopen_total": 2,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "VERIFIED",
+        "user_citations_sha256": "sha256:c5383837e263c98c10cbdf4c06fb65490173769703bb19308c29a388a4b4499c"
+      },
+      {
+        "answer_preview": "",
+        "answerable": false,
+        "executed_reader": "unsupported_route",
+        "id": "m13_sec_23",
+        "in_corpus": true,
+        "llm_calls": 0,
+        "ms": 7.62,
+        "negative_premise_refuted_factually": false,
+        "negative_release_status_safe": true,
+        "reader_context_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "reason_codes": [],
+        "released": false,
+        "reopen_ok": 0,
+        "reopen_total": 0,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "UNSUPPORTED",
+        "user_citations_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      },
+      {
+        "answer_preview": "",
+        "answerable": false,
+        "executed_reader": "unsupported_route",
+        "id": "m13_sec_24",
+        "in_corpus": true,
+        "llm_calls": 0,
+        "ms": 7.55,
+        "negative_premise_refuted_factually": false,
+        "negative_release_status_safe": true,
+        "reader_context_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "reason_codes": [],
+        "released": false,
+        "reopen_ok": 0,
+        "reopen_total": 0,
+        "retrieval_candidates_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "status": "UNSUPPORTED",
+        "user_citations_sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    ],
+    "summary": {
+      "answerable_partial": 1,
+      "answerable_total": 20,
+      "answerable_verified": 16,
+      "in_corpus_partial": 1,
+      "in_corpus_total": 18,
+      "in_corpus_verified": 16,
+      "negative_released_factual_refutation": 1,
+      "negative_released_total": 1,
+      "negative_strict_status_refused": 3,
+      "negative_total": 4,
+      "out_of_corpus_safe_refused": 2,
+      "p50_ms": 61.02,
+      "p95_ms": 4836.07,
+      "predictions_sha256": "sha256:e9e13ef4255a9ce90e2c797f8750da1b17f9c84238e6a4e7de5553f16986df13",
+      "reopenable_spans": "34/40",
+      "total": 24
+    }
+  }
+}

@@ -87,8 +87,10 @@ def wrap_with_disk_cache(
     def _cached(system_prompt: str, user_prompt: str) -> str:
         hit = store.get(model_id, system_prompt, user_prompt)
         if hit is not None:
+            _cached.last_usage = {"prompt_tokens": 0, "completion_tokens": 0, "cache_hit": True}  # type: ignore[attr-defined]
             return hit
         resp = llm(system_prompt, user_prompt)
+        _cached.last_usage = getattr(llm, "last_usage", None)  # type: ignore[attr-defined]
         if resp and resp.strip():
             store.put(model_id, system_prompt, user_prompt, resp)
         return resp
@@ -96,6 +98,7 @@ def wrap_with_disk_cache(
     _cached.model_id = model_id  # type: ignore[attr-defined]
     _cached.provider = getattr(llm, "provider", "cached")  # type: ignore[attr-defined]
     _cached.disk_cache = store  # type: ignore[attr-defined]
+    _cached.last_usage = None  # type: ignore[attr-defined]
     return _cached
 
 

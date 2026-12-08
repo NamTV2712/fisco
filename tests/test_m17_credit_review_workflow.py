@@ -92,7 +92,7 @@ def test_export_credit_review_workbook_writes_live_excel_formulas(tmp_path: Path
     assert set(wb.sheetnames) == {"Credit_Review_Memo", "Evidence_Audit_Trail", "Reviewer_Signoff"}
     ws = wb["Credit_Review_Memo"]
     assert ws["E11"].value == "=D11-C11"
-    assert ws["F11"].value == "=IF(C11=0,0,(D11-C11)/ABS(C11))"
+    assert ws["F11"].value == '=IF(C11=0,"N/A (prior=0)",IF(C11<0,"N/A (negative prior)",(D11-C11)/C11))'
     ws_rev = wb["Reviewer_Signoff"]
     assert ws_rev["B6"].value == '=IF(B5=Credit_Review_Memo!B7,"MATCH","DRIFT_DETECTED")'
     assert ws_rev["B5"].value == memo.evidence_fingerprint

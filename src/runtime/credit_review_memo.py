@@ -220,7 +220,7 @@ def export_credit_review_workbook(memo: CreditReviewMemo, out_path: Path) -> Pat
         f"Prior ({memo.request.prior_period})",
         f"Current ({memo.request.current_period})",
         "Abs Delta (Formula)",
-        "Pct / pp Delta (Formula)",
+        "Pct / bps Delta (Formula)",
         "Unit",
         "Status",
         "Disclosed Management Explanation",
@@ -243,9 +243,19 @@ def export_credit_review_workbook(memo: CreditReviewMemo, out_path: Path) -> Pat
         if isinstance(prior_num, float) and isinstance(curr_num, float):
             ws.cell(row=r, column=5, value=f"=D{r}-C{r}")
             if row.unit in {"%", "pp"}:
-                ws.cell(row=r, column=6, value=f"=D{r}-C{r}")
+                ws.cell(row=r, column=5).number_format = '0.00" pp"'
+                ws.cell(row=r, column=6, value=f"=(D{r}-C{r})*100")
+                ws.cell(row=r, column=6).number_format = '0" bps"'
+            elif row.unit == "bps":
+                ws.cell(row=r, column=5).number_format = '0" bps"'
+                ws.cell(row=r, column=6, value=f"=(D{r}-C{r})/100")
+                ws.cell(row=r, column=6).number_format = '0.00" pp"'
             else:
-                ws.cell(row=r, column=6, value=f"=IF(C{r}=0,0,(D{r}-C{r})/ABS(C{r}))")
+                ws.cell(
+                    row=r,
+                    column=6,
+                    value=f'=IF(C{r}=0,"N/A (prior=0)",IF(C{r}<0,"N/A (negative prior)",(D{r}-C{r})/C{r}))',
+                )
                 ws.cell(row=r, column=6).number_format = "0.00%"
         else:
             ws.cell(row=r, column=5, value=row.abs_delta or "")

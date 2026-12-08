@@ -61,6 +61,7 @@ def build_groq_intent_llm(
     client: Any = None,
     max_tokens: int = 1536,
     timeout: float = 20.0,
+    reasoning_effort: str | None = None,
 ) -> LLMCompletionFn:
     """Build a bounded, deterministic (temperature=0) Groq JSON completion callable for NLU compilation.
 
@@ -98,16 +99,26 @@ def build_groq_intent_llm(
             "top_p": 1,
             "max_tokens": max_tokens,
         }
+        if reasoning_effort:
+            kwargs["reasoning_effort"] = reasoning_effort
         try:
             resp = cli.chat.completions.create(response_format={"type": "json_object"}, **kwargs)
         except Exception:
+            kwargs.pop("reasoning_effort", None)
             # Some hosted/mock clients do not accept response_format; retry once without it.
             resp = cli.chat.completions.create(**kwargs)
+        usage = getattr(resp, "usage", None)
+        _complete.last_usage = {  # type: ignore[attr-defined]
+            "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0) if usage is not None else None,
+            "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0) if usage is not None else None,
+            "cache_hit": False,
+        }
         content = resp.choices[0].message.content or ""
         return str(content)
 
     _complete.model_id = resolved_model  # type: ignore[attr-defined]
     _complete.provider = "groq"  # type: ignore[attr-defined]
+    _complete.last_usage = None  # type: ignore[attr-defined]
     return _complete
 
 

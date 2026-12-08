@@ -78,7 +78,9 @@ def _build_resilient_groq_llm(
         for attempt in range(5):
             try:
                 last_ts["t"] = time.perf_counter()
-                return base(system_prompt, user_prompt)
+                out = base(system_prompt, user_prompt)
+                _call.last_usage = getattr(base, "last_usage", None)  # type: ignore[attr-defined]
+                return out
             except Exception as exc:
                 msg = str(exc)
                 if attempt == 4:
@@ -96,6 +98,7 @@ def _build_resilient_groq_llm(
 
     _call.model_id = getattr(base, "model_id", "groq")  # type: ignore[attr-defined]
     _call.provider = "groq"  # type: ignore[attr-defined]
+    _call.last_usage = None  # type: ignore[attr-defined]
     return wrap_with_disk_cache(_call) if use_disk_cache else _call
 
 
@@ -776,8 +779,9 @@ def main() -> int:
 
     args.out_local.mkdir(parents=True, exist_ok=True)
     llm = _build_resilient_groq_llm(model_id=args.model)
-    budget_hybrid = LLMBudgetTracker(max_usd=args.max_usd)
-    budget_baseline = LLMBudgetTracker(max_usd=args.max_usd)
+    total_budget = LLMBudgetTracker(max_usd=args.max_usd)
+    budget_hybrid = LLMBudgetTracker(max_usd=args.max_usd, shared_parent=total_budget)
+    budget_baseline = LLMBudgetTracker(max_usd=args.max_usd, shared_parent=total_budget)
     reuse_finrank_base = None
     reuse_report: dict[str, Any] | None = None
     if args.reuse_baseline_from and args.reuse_baseline_from.is_file():

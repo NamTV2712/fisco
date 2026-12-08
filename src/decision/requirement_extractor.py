@@ -600,7 +600,11 @@ class EvidenceRequirementExtractor:
         if narrative_driver is not None and not periods:
             unsupported_reasons.append("narrative_driver_requires_explicit_fiscal_period")
         if exclusions and not (len(metrics) == 1 and metrics[0].metric_id == ENERGY_METRIC):
-            unsupported_reasons.append("requested_exclusions_not_supported")
+            from src.decision.capability_registry import detect_capability_operation
+
+            cap_match = detect_capability_operation(question)
+            if cap_match is None or cap_match.operation_id != "disclosed_amount_with_exclusions":
+                unsupported_reasons.append("requested_exclusions_not_supported")
         if (any(metric.metric_id in {"revenue", "contract_revenue"} for metric in metrics)
                 and _GEOGRAPHIC_REVENUE_SCOPE.search(question)):
             unsupported_reasons.append("geographic_revenue_scope_not_supported")
