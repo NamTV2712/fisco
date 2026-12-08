@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Literal
@@ -352,3 +352,185 @@ def build_practitioner_study_harness() -> dict[str, Any]:
             "disclosure": "No human credit analysts ran the timing protocol in this automated engineering cycle; analyst time saved is reported strictly as unmeasured.",
         },
     }
+
+
+class MetricRevisionDelta(BaseModel):
+    """Side-by-side comparison of one credit-memo metric between an approved memo and a newly filed document (M40)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    metric_id: str = Field(min_length=1)
+    change_kind: Literal["unchanged", "numeric_changed", "disclosure_only_changed", "added_or_removed"]
+    old_prior_value: str | None = None
+    new_prior_value: str | None = None
+    old_current_value: str | None = None
+    new_current_value: str | None = None
+    old_status: str | None = None
+    new_status: str | None = None
+    disclosure_changed: bool = False
+    old_sources: tuple[SourceLocator, ...] = ()
+    new_sources: tuple[SourceLocator, ...] = ()
+
+
+class MemoRevisionComparison(BaseModel):
+    """Audit-preserving next-period / restatement reconciliation artifact (M40)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    schema_version: str = "fisco-memo-revision-diff-v1"
+    decision: Literal[
+        "NOOP_DUPLICATE_FILING",
+        "DEFERRED_POST_CUTOFF",
+        "DRAFT_CREATED_NUMERIC_CHANGE",
+        "DRAFT_CREATED_DISCLOSURE_ONLY",
+    ]
+    preserved_approved_memo: CreditReviewMemo
+    new_draft_memo: CreditReviewMemo | None = None
+    impacted_metric_ids: tuple[str, ...] = ()
+    metric_deltas: tuple[MetricRevisionDelta, ...] = ()
+    old_filing_sha256: str | None = None
+    new_filing_sha256: str | None = None
+    new_filing_published_at: str | None = None
+    review_cutoff_as_of: str = Field(min_length=1)
+
+
+def reconcile_memo_with_new_filing(
+    approved_memo: CreditReviewMemo,
+    candidate_request: CreditReviewRequest,
+    candidate_rows: tuple[CreditReviewMetricRow, ...],
+    *,
+    new_filing_published_at: str,
+    new_filing_sha256: str,
+    prior_filing_sha256: str | None = None,
+) -> MemoRevisionComparison:
+    """Reconcile an approved memo against a newly arrived filing or restatement without mutating the approved record.
+
+    Handles all 4 M40 operational scenarios deterministically:
+      1. Post-cutoff revision (`new_filing_published_at > candidate_request.knowledge_as_of`): DEFERRED_POST_CUTOFF
+      2. Duplicate filing (same hash + unchanged values/disclosures): NOOP_DUPLICATE_FILING
+      3. Numeric restatement / next-period change: DRAFT_CREATED_NUMERIC_CHANGE (unapproved new draft + side-by-side sources)
+      4. Disclosure-only change (numbers identical, explanation/notes updated): DRAFT_CREATED_DISCLOSURE_ONLY
+    """
+    if approved_memo.approval is None or approved_memo.approval.decision != "APPROVED":
+        raise ValueError("reconcile_memo_with_new_filing requires an APPROVED baseline memo")
+
+    pub_date = date.fromisoformat(str(new_filing_published_at)[:10])
+    cutoff_date = date.fromisoformat(str(candidate_request.knowledge_as_of)[:10])
+
+    # Scenario 1: Post-cutoff revision MUST NOT alter or create a draft under the earlier knowledge_as_of
+    if pub_date > cutoff_date:
+        return MemoRevisionComparison(
+            decision="DEFERRED_POST_CUTOFF",
+            preserved_approved_memo=approved_memo,
+            new_draft_memo=None,
+            impacted_metric_ids=(),
+            metric_deltas=(),
+            old_filing_sha256=prior_filing_sha256,
+            new_filing_sha256=new_filing_sha256,
+            new_filing_published_at=new_filing_published_at,
+            review_cutoff_as_of=candidate_request.knowledge_as_of,
+        )
+
+    old_by_id = {r.metric_id: r for r in approved_memo.rows}
+    new_by_id = {r.metric_id: r for r in candidate_rows}
+    ordered_ids = tuple(dict.fromkeys([*old_by_id.keys(), *new_by_id.keys()]))
+
+    deltas: list[MetricRevisionDelta] = []
+    impacted: list[str] = []
+    any_numeric_change = False
+    any_disclosure_change = False
+
+    for mid in ordered_ids:
+        old_r = old_by_id.get(mid)
+        new_r = new_by_id.get(mid)
+        if old_r is None or new_r is None:
+            any_numeric_change = True
+            impacted.append(mid)
+            deltas.append(
+                MetricRevisionDelta(
+                    metric_id=mid,
+                    change_kind="added_or_removed",
+                    old_prior_value=old_r.prior_value if old_r else None,
+                    new_prior_value=new_r.prior_value if new_r else None,
+                    old_current_value=old_r.current_value if old_r else None,
+                    new_current_value=new_r.current_value if new_r else None,
+                    old_status=old_r.status if old_r else None,
+                    new_status=new_r.status if new_r else None,
+                    disclosure_changed=True,
+                    old_sources=old_r.source_locators if old_r else (),
+                    new_sources=new_r.source_locators if new_r else (),
+                )
+            )
+            continue
+
+        num_changed = (
+            old_r.prior_value != new_r.prior_value
+            or old_r.current_value != new_r.current_value
+            or old_r.status != new_r.status
+        )
+        old_disc = tuple((m.scope, m.quoted_span) for m in old_r.disclosed_reasons)
+        new_disc = tuple((m.scope, m.quoted_span) for m in new_r.disclosed_reasons)
+        disc_changed = old_disc != new_disc
+
+        if num_changed:
+            kind: Literal["unchanged", "numeric_changed", "disclosure_only_changed", "added_or_removed"] = "numeric_changed"
+            any_numeric_change = True
+            impacted.append(mid)
+        elif disc_changed:
+            kind = "disclosure_only_changed"
+            any_disclosure_change = True
+            impacted.append(mid)
+        else:
+            kind = "unchanged"
+
+        deltas.append(
+            MetricRevisionDelta(
+                metric_id=mid,
+                change_kind=kind,
+                old_prior_value=old_r.prior_value,
+                new_prior_value=new_r.prior_value,
+                old_current_value=old_r.current_value,
+                new_current_value=new_r.current_value,
+                old_status=old_r.status,
+                new_status=new_r.status,
+                disclosure_changed=disc_changed,
+                old_sources=old_r.source_locators,
+                new_sources=new_r.source_locators,
+            )
+        )
+
+    # Scenario 2: Duplicate filing (same hash or zero numeric/disclosure changes)
+    if (not any_numeric_change and not any_disclosure_change) or (
+        prior_filing_sha256 is not None
+        and prior_filing_sha256 == new_filing_sha256
+        and not any_numeric_change
+        and not any_disclosure_change
+    ):
+        return MemoRevisionComparison(
+            decision="NOOP_DUPLICATE_FILING",
+            preserved_approved_memo=approved_memo,
+            new_draft_memo=None,
+            impacted_metric_ids=(),
+            metric_deltas=tuple(deltas),
+            old_filing_sha256=prior_filing_sha256,
+            new_filing_sha256=new_filing_sha256,
+            new_filing_published_at=new_filing_published_at,
+            review_cutoff_as_of=candidate_request.knowledge_as_of,
+        )
+
+    # Scenario 3 & 4: Create brand-new unapproved draft memo while preserving approved memo immutably
+    new_draft = build_credit_review_memo(candidate_request, candidate_rows)
+    decision: Literal["DRAFT_CREATED_NUMERIC_CHANGE", "DRAFT_CREATED_DISCLOSURE_ONLY"] = (
+        "DRAFT_CREATED_NUMERIC_CHANGE" if any_numeric_change else "DRAFT_CREATED_DISCLOSURE_ONLY"
+    )
+    return MemoRevisionComparison(
+        decision=decision,
+        preserved_approved_memo=approved_memo,
+        new_draft_memo=new_draft,
+        impacted_metric_ids=tuple(impacted),
+        metric_deltas=tuple(deltas),
+        old_filing_sha256=prior_filing_sha256,
+        new_filing_sha256=new_filing_sha256,
+        new_filing_published_at=new_filing_published_at,
+        review_cutoff_as_of=candidate_request.knowledge_as_of,
+    )

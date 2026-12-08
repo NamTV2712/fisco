@@ -29,8 +29,8 @@ def test_format_page_excerpt_preserves_table_row_newlines() -> None:
     lines = out.splitlines()
     assert len(lines) == 4
     assert lines[0] == "Consolidated Statements of Operations"
-    assert lines[2] == "Total revenues $ 15,821 $ 15,244"
-    assert lines[3] == "Operating income 4,724 4,912"
+    assert lines[2] == "Total revenues | $ 15,821 | $ 15,244"
+    assert lines[3] == "Operating income | 4,724 | 4,912"
 
 
 def test_ast_decimal_v2_pow_comments_unicode_abs_round() -> None:
