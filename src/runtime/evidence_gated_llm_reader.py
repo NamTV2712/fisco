@@ -29,10 +29,22 @@ from src.decision.capability_registry import TraceStopCategory
 from src.decision.models import CoverageStatus, DecisionAction, DecisionResult, EvidenceCoverage, EvidenceFinding
 from src.generation.answer_generator import AnswerGenerationResult
 from src.ingestion.chunker import count_tokens
-from src.ledger.models import DerivedCalculation, EvidenceRecord, EvidenceSourceType, GeneratedClaim
+from src.ledger.models import (
+    CalculationInputTerm,
+    CalculationStepTrace,
+    DerivedCalculation,
+    EvidenceRecord,
+    EvidenceSourceType,
+    GeneratedClaim,
+)
 from src.research.filing_scope import FilingScope
 from src.runtime.neuro_symbolic import LLMCompletionFn, _extract_json_payload
 from src.runtime.sec_disclosure_reader import _pick_chunk_containing
+from src.verification.conclusion_verifier import (
+    PostRenderClaimInput,
+    resolve_unified_disposition,
+    verify_rendered_conclusion,
+)
 from src.verification.models import (
     CitationStatus,
     ClaimAssessment,
@@ -335,22 +347,35 @@ def _extract_formula_literals(expr: str) -> list[Decimal]:
     return nums
 
 
-def _safe_eval_decimal_steps(steps: Sequence[str]) -> tuple[Decimal | None, list[Decimal], list[Decimal]]:
-    """Safely execute a sequential multi-step financial scratchpad (`var = expr`) in pure AST Decimal (NO eval/exec).
+@dataclass(frozen=True)
+class _ExecutedFormulaStep:
+    step_index: int
+    target_var: str | None
+    expression: str
+    result: Decimal
+    var_deps: tuple[str, ...]
+    literals: tuple[Decimal, ...]
 
-    Supports +, -, *, /, bounded ** (DCF/CAGR), abs(), round(), numeric comparisons, inline # comments,
-    display-result chains (`var = expr = 13.50`), and skips purely symbolic header lines when followed by
-    grounded numeric steps. Returns `(final_result, all_intermediate_values, required_external_literals)`.
-    """
+
+def _trace_decimal_steps(
+    steps: Sequence[str],
+) -> tuple[Decimal | None, list[_ExecutedFormulaStep], list[Decimal]]:
+    """Execute sequential pure-AST Decimal steps and return (final_result, executed_step_traces, external_literals)."""
     if not steps or len(steps) > 15:
         return None, [], []
     env: dict[str, Decimal] = {}
-    intermediates: list[Decimal] = []
+    executed: list[_ExecutedFormulaStep] = []
     intermediate_pool: set[Decimal] = set()
     external_literals: list[Decimal] = []
     last_val: Decimal | None = None
 
-    def _eval_node(node: ast.AST, step_lits: list[Decimal], *, record_literal: bool = True) -> Decimal:
+    def _eval_node(
+        node: ast.AST,
+        step_lits: list[Decimal],
+        step_vars: list[str],
+        *,
+        record_literal: bool = True,
+    ) -> Decimal:
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
             d = Decimal(str(node.value))
             if record_literal:
@@ -359,17 +384,19 @@ def _safe_eval_decimal_steps(steps: Sequence[str]) -> tuple[Decimal | None, list
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
             if node.id not in env:
                 raise ValueError(f"undefined_var:{node.id}")
+            if node.id not in step_vars:
+                step_vars.append(node.id)
             return env[node.id]
         if isinstance(node, ast.UnaryOp):
-            v = _eval_node(node.operand, step_lits, record_literal=record_literal)
+            v = _eval_node(node.operand, step_lits, step_vars, record_literal=record_literal)
             if isinstance(node.op, ast.UAdd):
                 return +v
             if isinstance(node.op, ast.USub):
                 return -v
             raise ValueError("unsupported_unary")
         if isinstance(node, ast.BinOp):
-            left = _eval_node(node.left, step_lits, record_literal=record_literal)
-            right = _eval_node(node.right, step_lits, record_literal=record_literal)
+            left = _eval_node(node.left, step_lits, step_vars, record_literal=record_literal)
+            right = _eval_node(node.right, step_lits, step_vars, record_literal=record_literal)
             if isinstance(node.op, ast.Add):
                 return left + right
             if isinstance(node.op, ast.Sub):
@@ -384,8 +411,8 @@ def _safe_eval_decimal_steps(steps: Sequence[str]) -> tuple[Decimal | None, list
                 return _safe_pow_decimal(left, right)
             raise ValueError("unsupported_binop")
         if isinstance(node, ast.Compare) and len(node.ops) == 1 and len(node.comparators) == 1:
-            left = _eval_node(node.left, step_lits, record_literal=record_literal)
-            right = _eval_node(node.comparators[0], step_lits, record_literal=record_literal)
+            left = _eval_node(node.left, step_lits, step_vars, record_literal=record_literal)
+            right = _eval_node(node.comparators[0], step_lits, step_vars, record_literal=record_literal)
             op = node.ops[0]
             if isinstance(op, ast.Gt):
                 return Decimal("1") if left > right else Decimal("0")
@@ -400,12 +427,12 @@ def _safe_eval_decimal_steps(steps: Sequence[str]) -> tuple[Decimal | None, list
             raise ValueError("unsupported_compare")
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id == "round" and len(node.args) == 2:
-                val = _eval_node(node.args[0], step_lits, record_literal=record_literal)
-                nd = _eval_node(node.args[1], step_lits, record_literal=False)
+                val = _eval_node(node.args[0], step_lits, step_vars, record_literal=record_literal)
+                nd = _eval_node(node.args[1], step_lits, step_vars, record_literal=False)
                 if nd != nd.to_integral_value() or abs(nd) > Decimal("10"):
                     raise ValueError("invalid_round_ndigits")
                 return round(val, int(nd))
-            return _safe_call_decimal(node, lambda n: _eval_node(n, step_lits, record_literal=record_literal))
+            return _safe_call_decimal(node, lambda n: _eval_node(n, step_lits, step_vars, record_literal=record_literal))
         raise ValueError(f"disallowed_ast:{type(node).__name__}")
 
     for raw_step in steps:
@@ -414,12 +441,10 @@ def _safe_eval_decimal_steps(steps: Sequence[str]) -> tuple[Decimal | None, list
             continue
         if len(cleaned) > 240:
             return None, [], []
-        # Strip leading descriptive colon prefix like `FY2022: 6539 / 462`
         if ":" in cleaned:
             lhs_colon, rhs_colon = cleaned.split(":", 1)
             if re.fullmatch(r"[A-Za-z0-9 _.-]{1,32}", lhs_colon.strip()) and rhs_colon.strip():
                 cleaned = rhs_colon.strip()
-        # Handle LLM display chains like `Ratio = 3645 / 270 = 13.50x` or `3645 / 270 = 13.50`
         if "=" in cleaned and "==" not in cleaned and ">=" not in cleaned and "<=" not in cleaned:
             parts = [p.strip() for p in cleaned.split("=")]
             if len(parts) >= 2 and re.fullmatch(r"[+-]?\d+(?:\.\d+)?\s*[a-zA-Z/%]{0,8}", parts[-1]):
@@ -440,16 +465,18 @@ def _safe_eval_decimal_steps(steps: Sequence[str]) -> tuple[Decimal | None, list
             return None, [], []
         stmt = mod.body[0]
         step_lits: list[Decimal] = []
+        step_vars: list[str] = []
+        target_var: str | None = None
         try:
             if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
-                val = _eval_node(stmt.value, step_lits)
-                env[stmt.targets[0].id] = val
+                val = _eval_node(stmt.value, step_lits, step_vars)
+                target_var = stmt.targets[0].id
+                env[target_var] = val
             elif isinstance(stmt, ast.Expr):
-                val = _eval_node(stmt.value, step_lits)
+                val = _eval_node(stmt.value, step_lits, step_vars)
             else:
                 return None, [], []
         except ValueError as exc:
-            # Skip purely symbolic equation header (e.g., `ratio = EBITDAX / InterestExpense`) if zero literals
             if str(exc).startswith("undefined_var:") and not step_lits:
                 has_const = any(
                     isinstance(n, ast.Constant) and isinstance(n.value, (int, float))
@@ -469,10 +496,25 @@ def _safe_eval_decimal_steps(steps: Sequence[str]) -> tuple[Decimal | None, list
             )
             if not matches_prev:
                 external_literals.append(lit)
-        intermediates.append(val)
+        executed.append(
+            _ExecutedFormulaStep(
+                step_index=len(executed),
+                target_var=target_var,
+                expression=cleaned,
+                result=val,
+                var_deps=tuple(step_vars),
+                literals=tuple(step_lits),
+            )
+        )
         intermediate_pool.update({val, abs(val), val * Decimal(100), abs(val * Decimal(100)), val / Decimal(100), abs(val / Decimal(100))})
         last_val = val
-    return last_val, intermediates, external_literals
+    return last_val, executed, external_literals
+
+
+def _safe_eval_decimal_steps(steps: Sequence[str]) -> tuple[Decimal | None, list[Decimal], list[Decimal]]:
+    """Safely execute a sequential multi-step financial scratchpad (`var = expr`) in pure AST Decimal (NO eval/exec)."""
+    last_val, executed, external_literals = _trace_decimal_steps(steps)
+    return last_val, [st.result for st in executed], external_literals
 
 
 # ---------------------------------------------------------------------------
@@ -699,9 +741,9 @@ def _filter_safe_summary_sentences(
 def _number_supported(val: Decimal, supported_pool: set[Decimal]) -> bool:
     if abs(val) in _SCALING_CONSTANTS:
         return True
-    # Calendar years (1900-2035) are checked separately by text match, not numeric scaling
+    # Calendar years (1900-2035) MUST be explicitly present in cited source text (never blindly accepted)
     if val == val.to_integral_value() and Decimal(1900) <= val <= Decimal(2035):
-        return val in supported_pool or True
+        return val in supported_pool
     if val in supported_pool or abs(val) in supported_pool:
         return True
     for ref in supported_pool:
@@ -1681,9 +1723,11 @@ _SYSTEM_PROMPT = (
     "Altman Z-Score = 1.2*(WC/TA) + 1.4*(RE/TA) + 3.3*(EBIT/TA) + 0.6*(MVE/TL) + 1.0*(Sales/TA). "
     "FIRST state each raw input figure as its own factual claim with an exact verbatim_quote, THEN add a final calculation claim with numeric \"operands\" and EITHER a pure numeric \"formula\" OR sequential \"formula_steps\" (e.g. [\"mkt_cap = 562 * 43.81\", \"ev = mkt_cap + 8851 - 846\", \"ratio = ev / 7993\"]) using numbers, variable names, + - * / ** ( ), abs(), and round(). "
     "TABLE PRECISION DISCIPLINE: always verify exact column header (single-year FY2024 Cash Flow/Income line vs multi-year cumulative authorization), exact total row (total per-BOE costs vs a single sub-line like LOE; future undiscounted E&P production+development costs in Standardized Measure vs annual CapEx), unit conversion, and sign convention ((x) is negative). "
-    "STANDARD ANALYST CONVENTIONS: (a) Unless the question explicitly specifies EBITDA or EBITDAX, Interest Coverage = Operating Income (EBIT) / Interest Expense; "
+    "STANDARD ANALYST CONVENTIONS: (a) Unless the question explicitly specifies EBITDA or EBITDAX, Interest Coverage = Operating Income (EBIT) / Interest Expense (prefer gross interest expense when disclosed; if only net financing costs are available, state the net basis explicitly); "
     "(b) For multi-year YoY questions (e.g., 2022 to 2024 YoY), report EVERY individual year-over-year step (e.g., 2022->2023 and 2023->2024) as well as the cumulative change; "
-    "(c) Simplify cancelling scale units to standard analyst units (e.g., $ millions / MMBoe = $/Boe, never 'million USD per MMBoe'). "
+    "(c) Simplify cancelling scale units to standard analyst units (e.g., $ millions / MMBoe = $/Boe, never 'million USD per MMBoe'); "
+    "(d) For average realized commodity price ($/Boe or $/Bbl), use the disclosed average realized price table or commodity product sales ONLY (never divide Total Operating Revenues including gathering/marketing/midstream by production); "
+    "(e) Unless the question specifies a region or segment, always use Total Consolidated figures (never a single geographic sub-region such as U.S. only). "
     "Report ratios/percentages to 2 decimal places and ALWAYS state the final computed result clearly in \"summary_answer\".\n"
     "6. FOCUS-FIRST CONCISE SYNTHESIS: Make \"summary_answer\" direct, concise, and laser-focused (2-4 sentences) while 100% grounded in verified claims: open immediately with the exact company name, fiscal period, and direct answer/computed result addressing EVERY part of the question, followed only by the key figures and named drivers directly requested by the question. Do NOT pad with unrelated legal cases, tangential sections, or boilerplate risks not asked by the user. Stay strictly faithful to management's explicit materiality statements (e.g., if management states a dispute is not expected to have a material adverse effect, report that accurately without adding speculative contradictions).\n"
     "Respond strictly as a single JSON object:\n"
@@ -1708,6 +1752,102 @@ _SYSTEM_PROMPT = (
 )
 
 
+def _decimal_sign(val: Decimal) -> Literal["positive", "negative", "zero"]:
+    if val > 0:
+        return "positive"
+    if val < 0:
+        return "negative"
+    return "zero"
+
+
+def _infer_claim_fiscal_period(
+    statement: str,
+    quote: str,
+    document_id: str,
+    full_page_text: str = "",
+) -> str:
+    """Infer concrete fiscal period (e.g. Q2 FY2024, FY2024, FY2022-FY2024) instead of defaulting blindly to 'FY'."""
+    for text in (statement, quote, document_id):
+        m_q = re.search(r"\bQ([1-4])\s*(?:FY)?\s*(20\d{2})\b", text or "", re.IGNORECASE)
+        if m_q:
+            return f"Q{m_q.group(1)} FY{m_q.group(2)}"
+        m_q2 = re.search(r"\b(20\d{2})\s*Q([1-4])\b", text or "", re.IGNORECASE)
+        if m_q2:
+            return f"Q{m_q2.group(2)} FY{m_q2.group(1)}"
+    stmt_years = sorted(set(re.findall(r"\b(20[0-3]\d)\b", statement or "")))
+    if len(stmt_years) == 1:
+        return f"FY{stmt_years[0]}"
+    if len(stmt_years) >= 2:
+        return f"FY{stmt_years[0]}-FY{stmt_years[-1]}"
+    quote_years = sorted(set(re.findall(r"\b(20[0-3]\d)\b", quote or "")))
+    if len(quote_years) == 1:
+        return f"FY{quote_years[0]}"
+    doc_years = sorted(set(re.findall(r"(?:FY|_|-|\b)(20[0-3]\d)(?:_|-|\b)", document_id or "")))
+    if doc_years:
+        return f"FY{doc_years[-1]}"
+    page_years = sorted(set(re.findall(r"\b(20[0-3]\d)\b", (full_page_text or "")[:600])))
+    if page_years:
+        return f"FY{page_years[-1]}"
+    return "UNSPECIFIED"
+
+
+def _infer_claim_scope(statement: str, quote: str) -> str:
+    combined = f"{statement} {quote}".casefold()
+    if re.search(r"\b(?:united\s+states|u\.?s\.?\s+(?:crude|natural|ngl|total|production|operations))\b", combined):
+        if "total" not in combined and "consolidated" not in combined:
+            return "geographic_subregion:united_states"
+    if re.search(r"\b(?:trinidad|other\s+international|international\s+operations)\b", combined):
+        if "total" not in combined and "consolidated" not in combined:
+            return "geographic_subregion:international"
+    return "consolidated"
+
+
+def _locate_number_span_on_page(
+    full_page_text: str,
+    value: Decimal,
+    fallback_span: tuple[int, int],
+) -> tuple[int, int]:
+    """Locate the exact character span of an operand value inside its source page (preferring inside fallback_span)."""
+    if not full_page_text:
+        return fallback_span
+    abs_val = abs(value)
+    # Build canonical representations: e.g., 3645 -> "3,645", "3645"; 388.7 -> "388.7"
+    norm_str = format(abs_val.normalize(), "f")
+    if "." in norm_str:
+        int_part, dec_part = norm_str.split(".", 1)
+        dec_part = dec_part.rstrip("0")
+    else:
+        int_part, dec_part = norm_str, ""
+    try:
+        comma_int = f"{int(int_part):,}"
+    except ValueError:
+        comma_int = int_part
+    variants: list[str] = []
+    if dec_part:
+        variants.extend([f"{comma_int}.{dec_part}", f"{int_part}.{dec_part}"])
+    else:
+        variants.extend([comma_int, int_part])
+    variants = list(dict.fromkeys(v for v in variants if v))
+
+    # First search inside the verified quote's fallback span so we grab the exact occurrence
+    s_fb, e_fb = fallback_span
+    if 0 <= s_fb < e_fb <= len(full_page_text):
+        sub = full_page_text[s_fb:e_fb]
+        for v in variants:
+            m = re.search(rf"(?<![0-9]){re.escape(v)}(?![0-9])", sub)
+            if m:
+                start = s_fb + m.start()
+                end = s_fb + m.end()
+                if start < end:
+                    return (start, end)
+    # Otherwise search the whole source page
+    for v in variants:
+        m = re.search(rf"(?<![0-9]){re.escape(v)}(?![0-9])", full_page_text)
+        if m and m.start() < m.end():
+            return (m.start(), m.end())
+    return fallback_span
+
+
 @dataclass(frozen=True)
 class _VerifiedClaimItem:
     statement: str
@@ -1717,9 +1857,15 @@ class _VerifiedClaimItem:
     verbatim_quote: str
     chunk: dict[str, Any]
     chunk_id: str | None
+    full_page_text: str = ""
+    fiscal_period: str = "UNSPECIFIED"
+    scope_label: str = "consolidated"
     formula: str | None = None
     calc_result: Decimal | None = None
     operands: tuple[str, ...] = ()
+    operand_specs: tuple[dict[str, Any], ...] = ()
+    executed_steps: tuple[_ExecutedFormulaStep, ...] = ()
+    formula_literals: tuple[Decimal, ...] = ()
     calc_unit: str = "number"
 
 
@@ -1773,6 +1919,9 @@ def _verify_proposed_claims(
     drop_reasons: list[str] = []
     question_params: set[Decimal] = set()
     for qv in _extract_decimal_tokens(question.split("Filing context:", 1)[0]):
+        # Never inject calendar years from the question as verified filing numbers
+        if qv == qv.to_integral_value() and Decimal(1900) <= abs(qv) <= Decimal(2035):
+            continue
         question_params.add(qv)
         if Decimal("0") < abs(qv) < Decimal("100"):
             frac = abs(qv) / Decimal("100")
@@ -1815,6 +1964,7 @@ def _verify_proposed_claims(
         located: tuple[tuple[int, int], str] | None = None
         rep_ch: dict[str, Any] | None = None
         chunk_id: str | None = None
+        matched_full_page_text = ""
         page_nums: set[Decimal] = set()
         pg_0 = (pg_1 - 1) if isinstance(pg_1, int) and pg_1 >= 1 else -1
 
@@ -1852,6 +2002,7 @@ def _verify_proposed_claims(
                 valid_chunks = [ch for ch in page_chunks if scope.contains(ch)]
                 if valid_chunks:
                     pg_0 = cand_pg_0
+                    matched_full_page_text = full_page_text
                     matched_ch = _pick_chunk_containing(valid_chunks, exact_quote[:45])
                     rep_ch = matched_ch or valid_chunks[0]
                     chunk_id = (
@@ -1875,6 +2026,7 @@ def _verify_proposed_claims(
                 exact_quote = anchor.verbatim_quote
                 rep_ch = anchor.chunk
                 chunk_id = anchor.chunk_id
+                matched_full_page_text = anchor.full_page_text
             else:
                 if not doc_id or pg_0 < 0 or not quote:
                     drop_reasons.append("missing_claim_fields")
@@ -1891,12 +2043,15 @@ def _verify_proposed_claims(
 
         calc_result: Decimal | None = None
         norm_operands: list[str] = []
+        operand_specs: list[dict[str, Any]] = []
         parsed_ops: list[Decimal] = []
+        executed_steps: list[_ExecutedFormulaStep] = []
+        formula_literals: list[Decimal] = []
         calc_unit = "number"
 
         raw_operands = raw_c.get("operands")
         if isinstance(raw_operands, list):
-            for op in raw_operands:
+            for op_idx, op in enumerate(raw_operands):
                 if isinstance(op, dict) and op.get("value") is not None:
                     val_s = str(op["value"]).strip().replace(",", "").replace("$", "").rstrip("%")
                     try:
@@ -1904,15 +2059,31 @@ def _verify_proposed_claims(
                     except (InvalidOperation, DecimalException):
                         continue
                     parsed_ops.append(op_dec)
-                    norm_operands.append(format(op_dec, "f"))
-                    if op.get("unit"):
-                        calc_unit = str(op["unit"])
+                    norm_val = format(op_dec, "f")
+                    norm_operands.append(norm_val)
+                    op_unit = str(op.get("unit") or "").strip()
+                    if op_unit:
+                        calc_unit = op_unit
+                    operand_specs.append(
+                        {
+                            "label": str(op.get("label") or f"operand_{op_idx}").strip(),
+                            "value_dec": op_dec,
+                            "value_str": norm_val,
+                            "unit": op_unit or None,
+                            "fiscal_period": str(op.get("fiscal_period") or "").strip() or None,
+                            "scope": str(op.get("scope") or "").strip() or None,
+                            "document_id": str(op.get("document_id") or "").strip() or None,
+                            "page_1based": op.get("page_1based") if isinstance(op.get("page_1based"), int) else None,
+                        }
+                    )
 
         # M31 Order-of-Checks Fix: execute formula_steps / formula BEFORE checking `operands`,
         # so intermediate computed variables (e.g., Market Cap, EV, ROIC) listed in `operands`
         # are already grounded in `all_verified_numbers` instead of causing false `ungrounded_operand` drops.
         if formula_steps:
-            calc_result, step_vals, step_lits = _safe_eval_decimal_steps(formula_steps)
+            calc_result, executed_steps, step_lits = _trace_decimal_steps(formula_steps)
+            step_vals = [s.result for s in executed_steps]
+            formula_literals = list(step_lits)
             if calc_result is None:
                 drop_reasons.append("invalid_or_unsafe_formula")
                 continue
@@ -1937,14 +2108,14 @@ def _verify_proposed_claims(
             all_verified_numbers.update(calc_pool)
             formula_str = "; ".join(formula_steps)
         elif formula_str is not None:
-            # M37 FF1: Support assignment/semicolon/display-result formulas in single `formula` field
+            # M37 FF1 + Commit 2: always trace steps for full dependency & constant provenance
             if ";" in formula_str or ("=" in formula_str and "==" not in formula_str and ">=" not in formula_str and "<=" not in formula_str):
                 parts = [p.strip() for p in formula_str.split(";") if p.strip()]
-                calc_result, step_vals, lits = _safe_eval_decimal_steps(parts)
+                calc_result, executed_steps, lits = _trace_decimal_steps(parts)
             else:
-                calc_result = _safe_eval_decimal(formula_str)
-                step_vals = []
-                lits = _extract_formula_literals(formula_str) if calc_result is not None else []
+                calc_result, executed_steps, lits = _trace_decimal_steps([formula_str])
+            step_vals = [s.result for s in executed_steps]
+            formula_literals = list(lits)
             if calc_result is None:
                 drop_reasons.append("invalid_or_unsafe_formula")
                 continue
@@ -1980,6 +2151,8 @@ def _verify_proposed_claims(
             drop_reasons.append("ungrounded_operand")
             continue
 
+        claim_period = _infer_claim_fiscal_period(stmt, exact_quote, doc_id, matched_full_page_text)
+        claim_scope = _infer_claim_scope(stmt, exact_quote)
         verified_items.append(
             _VerifiedClaimItem(
                 statement=stmt,
@@ -1989,9 +2162,15 @@ def _verify_proposed_claims(
                 verbatim_quote=exact_quote,
                 chunk=rep_ch,
                 chunk_id=chunk_id,
+                full_page_text=matched_full_page_text,
+                fiscal_period=claim_period,
+                scope_label=claim_scope,
                 formula=formula_str,
                 calc_result=calc_result,
                 operands=tuple(norm_operands),
+                operand_specs=tuple(operand_specs),
+                executed_steps=tuple(executed_steps),
+                formula_literals=tuple(formula_literals),
                 calc_unit=calc_unit,
             )
         )
@@ -2193,93 +2372,620 @@ def run_evidence_gated_llm_reader(
         if vi.calc_result is not None:
             verified_claim_numbers.add(vi.calc_result)
     safe_summary = _filter_safe_summary_sentences(summary, all_verified_numbers, verified_claim_numbers) if verified_items else ""
-    summary = safe_summary
-    summary_safe = bool(summary) and bool(verified_items)
 
-    # Step 5: Record EvidenceRecords, DerivedCalculations, GeneratedClaims in EvidenceLedger
+    # Commit 2: Post-Render Conclusion Verification (sign, period, absent year, scope, line-item, proxy, causal, multi-part)
+    post_audit = verify_rendered_conclusion(
+        question=question,
+        claims=[
+            PostRenderClaimInput(
+                statement=vi.statement,
+                verbatim_quote=vi.verbatim_quote,
+                full_page_text=vi.full_page_text,
+                document_id=vi.document_id,
+                page_1based=vi.page_0based + 1,
+                fiscal_period=vi.fiscal_period,
+                formula=vi.formula,
+                calc_result=vi.calc_result,
+                scope_label=vi.scope_label,
+                operands=vi.operands,
+            )
+            for vi in verified_items
+        ],
+        summary=safe_summary,
+        prior_drop_reasons=drop_reasons,
+    )
+    rejected_set = set(post_audit.rejected_claim_indices)
+    surviving_items = [vi for idx, vi in enumerate(verified_items) if idx not in rejected_set]
+    summary = post_audit.safe_summary
+    summary_safe = bool(summary) and bool(surviving_items) and not rejected_set
+
+    if not surviving_items:
+        abstain_disp, abstain_reasons = resolve_unified_disposition(
+            supported_claim_count=0,
+            drop_reasons=drop_reasons,
+            post_render_audit=post_audit,
+        )
+        return _abstain_result(
+            context=context,
+            reason=";".join(abstain_reasons),
+            model_id=model_id,
+        )
+
+    # Extract explicit user-question numeric inputs (excluding calendar years) to distinguish them from filing operands
+    question_input_vals: set[Decimal] = set()
+    for qv in _extract_decimal_tokens(question.split("Filing context:", 1)[0]):
+        if qv == qv.to_integral_value() and Decimal(1900) <= abs(qv) <= Decimal(2035):
+            continue
+        question_input_vals.add(qv)
+        if Decimal("0") < abs(qv) < Decimal("100"):
+            question_input_vals.add(abs(qv) / Decimal("100"))
+
+    # Step 5: Record EvidenceRecords, per-operand provenance, step-dependent DerivedCalculations & GeneratedClaims in EvidenceLedger
     citation_ids: list[str] = []
     source_key_to_idx: dict[tuple[str, int, tuple[int, int]], int] = {}
     claim_assessments: list[ClaimAssessment] = []
     rendered_lines: list[str] = []
+    factual_registry: list[dict[str, Any]] = []
+    prior_calc_outputs: list[dict[str, Any]] = []
+    issuer_label = company_name or scope.entity
 
-    for idx, item in enumerate(verified_items):
-        key = (item.document_id, item.page_0based, item.page_span)
-        if key not in source_key_to_idx:
-            ch = item.chunk
-            rec = EvidenceRecord.from_source(
-                request_id=context.request_id,
-                source_type=EvidenceSourceType.TEXT_EVIDENCE,
-                document_id=item.document_id,
-                chunk_id=item.chunk_id,
-                page=item.page_0based + 1,
-                pdf_sha256=get_sha(item.document_id) if callable(get_sha) else None,
-                page_text_span=item.page_span,
-                form_type=ch.get("doc_type"),
-                section="Evidence-Gated Filing Excerpt",
-                filing_date=ch.get("filing_date"),
-                company=ch.get("company") or company_name or scope.entity,
-                source_url=ch.get("source_url"),
-                raw_value=item.verbatim_quote,
-                metric=f"evidence_gated_claim_{idx}",
-                discovered_by=("evidence_gated_llm_reader",),
-            )
-            citation_ids.append(context.ledger.add_evidence(rec).evidence_id)
+    def _register_source_record(
+        *,
+        item_ref: _VerifiedClaimItem,
+        span: tuple[int, int],
+        raw_value: str,
+        metric: str,
+        section: str,
+        fiscal_period: str,
+        unit: str | None = None,
+        add_to_citations: bool = True,
+    ) -> tuple[str, int | None]:
+        key = (item_ref.document_id, item_ref.page_0based, span)
+        if add_to_citations and key in source_key_to_idx:
+            src_i = source_key_to_idx[key]
+            return citation_ids[src_i - 1], src_i
+        ch = item_ref.chunk
+        doc_hash = get_sha(item_ref.document_id) if callable(get_sha) else None
+        rec = EvidenceRecord.from_source(
+            request_id=context.request_id,
+            source_type=EvidenceSourceType.TEXT_EVIDENCE,
+            document_id=item_ref.document_id,
+            chunk_id=item_ref.chunk_id,
+            page=item_ref.page_0based + 1,
+            pdf_sha256=doc_hash,
+            page_text_span=span,
+            form_type=ch.get("doc_type"),
+            section=section,
+            filing_date=ch.get("filing_date"),
+            company=ch.get("company") or issuer_label,
+            fiscal_period=fiscal_period if fiscal_period != "UNSPECIFIED" else None,
+            source_url=ch.get("source_url"),
+            raw_value=raw_value,
+            unit=unit,
+            metric=metric,
+            discovered_by=("evidence_gated_llm_reader",),
+        )
+        added = context.ledger.add_evidence(rec)
+        if add_to_citations:
+            citation_ids.append(added.evidence_id)
             source_key_to_idx[key] = len(citation_ids)
-        src_num = source_key_to_idx[key]
-        eid = citation_ids[src_num - 1]
+            return added.evidence_id, len(citation_ids)
+        return added.evidence_id, None
+
+    def _matches_dec(a: Decimal, b: Decimal) -> bool:
+        if a == b or abs(a) == abs(b):
+            return True
+        if b == 0:
+            return False
+        for mult in (Decimal("1"), Decimal("100"), Decimal("0.01"), Decimal("1000"), Decimal("0.001")):
+            sc = abs(b) * mult
+            if abs(abs(a) - sc) <= max(Decimal("0.01"), sc * Decimal("0.005")):
+                return True
+        return False
+
+    def _resolve_operand_term(
+        *,
+        val_dec: Decimal,
+        label: str,
+        unit: str | None,
+        explicit_period: str | None,
+        explicit_scope: str | None,
+        explicit_doc: str | None,
+        explicit_pg1: int | None,
+        fallback_item: _VerifiedClaimItem,
+        step_var_sources: dict[str, dict[str, Any]],
+        calc_idx: int,
+        term_idx: int,
+    ) -> tuple[CalculationInputTerm, str | None, int | None]:
+        val_str = format(val_dec, "f")
+        sign_lbl = _decimal_sign(val_dec)
+
+        # 1. Check previous step output / prior calculation output (derived dependency — strict magnitude match, NO x0.01 scaling!)
+        for dep in reversed([*step_var_sources.values(), *prior_calc_outputs]):
+            if abs(val_dec - dep["value_dec"]) <= Decimal("0.01"):
+                return (
+                    CalculationInputTerm(
+                        role="derived_step_output",
+                        label=label or dep["label"],
+                        value=val_str,
+                        evidence_id=dep["evidence_id"],
+                        depends_on_calculation_id=dep["calculation_id"],
+                        source_step=dep.get("source_step"),
+                        metric=label or dep["label"],
+                        issuer=issuer_label,
+                        fiscal_period=explicit_period or dep.get("fiscal_period"),
+                        scope=explicit_scope or "consolidated",
+                        unit=unit or dep.get("unit"),
+                        sign=sign_lbl,
+                    ),
+                    dep["evidence_id"],
+                    None,
+                )
+
+        # 2. Match against a verified factual claim's REAL page & local span (NEVER blindly reuse anchor span!)
+        matched_fact: dict[str, Any] | None = None
+        for fact in factual_registry:
+            if explicit_doc and fact["item"].document_id != explicit_doc:
+                continue
+            if explicit_pg1 is not None and (fact["item"].page_0based + 1) != explicit_pg1:
+                continue
+            if any(_matches_dec(val_dec, fn) for fn in fact["quote_numbers"]):
+                matched_fact = fact
+                break
+        if matched_fact is None:
+            for fact in factual_registry:
+                if any(_matches_dec(val_dec, fn) for fn in fact["page_numbers"]):
+                    matched_fact = fact
+                    break
+
+        if matched_fact is not None:
+            f_item: _VerifiedClaimItem = matched_fact["item"]
+            op_span = _locate_number_span_on_page(f_item.full_page_text, val_dec, f_item.page_span)
+            op_period = explicit_period or f_item.fiscal_period
+            op_scope = explicit_scope or f_item.scope_label
+            op_doc_hash = get_sha(f_item.document_id) if callable(get_sha) else None
+            # Reuse the factual claim's evidence_id if span matches, else record a dedicated operand EvidenceRecord on that EXACT page/span
+            if op_span == f_item.page_span:
+                op_eid = matched_fact["evidence_id"]
+            else:
+                op_eid, _ = _register_source_record(
+                    item_ref=f_item,
+                    span=op_span,
+                    raw_value=val_str,
+                    metric=label or f"calc_{calc_idx}_op_{term_idx}",
+                    section="Evidence-Gated Formula Operand",
+                    fiscal_period=op_period,
+                    unit=unit,
+                    add_to_citations=False,
+                )
+            op_src_num = matched_fact["src_num"]
+            return (
+                CalculationInputTerm(
+                    role="filing_operand",
+                    label=label or f"operand_{term_idx}",
+                    value=val_str,
+                    evidence_id=op_eid,
+                    document_id=f_item.document_id,
+                    document_hash=op_doc_hash,
+                    page=f_item.page_0based + 1,
+                    page_text_span=op_span,
+                    metric=label or f"operand_{term_idx}",
+                    issuer=f_item.chunk.get("company") or issuer_label,
+                    fiscal_period=op_period,
+                    scope=op_scope,
+                    unit=unit,
+                    sign=sign_lbl,
+                ),
+                op_eid,
+                op_src_num,
+            )
+
+        # 3. Check explicit user-question parameter (MUST NOT fabricate a filing evidence_id)
+        if any(_matches_dec(val_dec, qv) for qv in question_input_vals):
+            return (
+                CalculationInputTerm(
+                    role="user_question_input",
+                    label=label or f"question_input_{term_idx}",
+                    value=val_str,
+                    evidence_id=None,
+                    metric=label or f"question_input_{term_idx}",
+                    issuer=issuer_label,
+                    fiscal_period=explicit_period or fallback_item.fiscal_period,
+                    scope=explicit_scope or "user_input",
+                    unit=unit,
+                    sign=sign_lbl,
+                ),
+                None,
+                None,
+            )
+
+        # 4. Universal formula constant (100, 365, 6, 0.5, Altman weights, etc. — evidence_id=None!)
+        if abs(val_dec) in _SCALING_CONSTANTS:
+            return (
+                CalculationInputTerm(
+                    role="formula_constant",
+                    label=label or f"constant_{val_str}",
+                    value=val_str,
+                    evidence_id=None,
+                    metric=label or "formula_constant",
+                    unit=unit,
+                    sign=sign_lbl,
+                ),
+                None,
+                None,
+            )
+
+        # 5. Fallback: locate operand on the calculation item's own verified filing page
+        op_span = _locate_number_span_on_page(fallback_item.full_page_text, val_dec, fallback_item.page_span)
+        op_period = explicit_period or fallback_item.fiscal_period
+        op_doc_hash = get_sha(fallback_item.document_id) if callable(get_sha) else None
+        op_eid, _ = _register_source_record(
+            item_ref=fallback_item,
+            span=op_span,
+            raw_value=val_str,
+            metric=label or f"calc_{calc_idx}_op_{term_idx}",
+            section="Evidence-Gated Formula Operand",
+            fiscal_period=op_period,
+            unit=unit,
+            add_to_citations=False,
+        )
+        op_src_num = source_key_to_idx.get((fallback_item.document_id, fallback_item.page_0based, fallback_item.page_span))
+        return (
+            CalculationInputTerm(
+                role="filing_operand",
+                label=label or f"operand_{term_idx}",
+                value=val_str,
+                evidence_id=op_eid,
+                document_id=fallback_item.document_id,
+                document_hash=op_doc_hash,
+                page=fallback_item.page_0based + 1,
+                page_text_span=op_span,
+                metric=label or f"operand_{term_idx}",
+                issuer=fallback_item.chunk.get("company") or issuer_label,
+                fiscal_period=op_period,
+                scope=explicit_scope or fallback_item.scope_label,
+                unit=unit,
+                sign=sign_lbl,
+            ),
+            op_eid,
+            op_src_num,
+        )
+
+    for idx, item in enumerate(surviving_items):
+        is_calc = item.formula is not None and item.calc_result is not None
+        eid, src_num_opt = _register_source_record(
+            item_ref=item,
+            span=item.page_span,
+            raw_value=item.verbatim_quote,
+            metric=f"evidence_gated_claim_{idx}",
+            section="Evidence-Gated Filing Excerpt",
+            fiscal_period=item.fiscal_period,
+            add_to_citations=True,
+        )
+        assert src_num_opt is not None
+        src_num = src_num_opt
+        if not is_calc:
+            factual_registry.append(
+                {
+                    "item": item,
+                    "evidence_id": eid,
+                    "src_num": src_num,
+                    "quote_numbers": _extract_decimal_tokens(item.verbatim_quote),
+                    "page_numbers": _extract_decimal_tokens(item.full_page_text),
+                }
+            )
 
         calc_id: str | None = None
-        if item.formula is not None and item.calc_result is not None:
-            op_eids: list[str] = []
-            op_vals = list(item.operands) if len(item.operands) >= 2 else [format(item.calc_result, "f"), "1"]
-            for op_i, op_val in enumerate(op_vals[:4]):
-                ch = item.chunk
-                op_rec = EvidenceRecord.from_source(
-                    request_id=context.request_id,
-                    source_type=EvidenceSourceType.TEXT_EVIDENCE,
-                    document_id=item.document_id,
-                    chunk_id=item.chunk_id,
-                    page=item.page_0based + 1,
-                    pdf_sha256=get_sha(item.document_id) if callable(get_sha) else None,
-                    page_text_span=item.page_span,
-                    form_type=ch.get("doc_type"),
-                    section="Evidence-Gated Formula Operand",
-                    filing_date=ch.get("filing_date"),
-                    company=ch.get("company") or company_name or scope.entity,
-                    source_url=ch.get("source_url"),
-                    raw_value=op_val,
-                    metric=f"evidence_gated_calc_{idx}_op_{op_i}",
-                    discovered_by=("evidence_gated_llm_reader",),
+        claim_cited_eids: list[str] = [eid]
+        claim_src_nums: list[int] = [src_num]
+
+        if is_calc and item.formula is not None and item.calc_result is not None:
+            step_var_sources: dict[str, dict[str, Any]] = {}
+            all_dep_calc_ids: list[str] = []
+            recorded_step_traces: list[CalculationStepTrace] = []
+
+            # Record intermediate step calculations first when formula has >=2 steps (explicit step dependencies!)
+            steps_list = list(item.executed_steps)
+            if len(steps_list) >= 2:
+                for st_i, st in enumerate(steps_list[:-1]):
+                    st_terms: list[CalculationInputTerm] = []
+                    st_ev_ids: list[str] = []
+                    st_norm_vals: list[str] = []
+                    st_consts: list[str] = []
+                    st_uinputs: list[str] = []
+                    st_dep_ids: list[str] = []
+
+                    # Referenced prior step variables
+                    for vname in st.var_deps:
+                        if vname in step_var_sources:
+                            dep = step_var_sources[vname]
+                            st_dep_ids.append(dep["calculation_id"])
+                            all_dep_calc_ids.append(dep["calculation_id"])
+                            if dep["evidence_id"] not in st_ev_ids:
+                                st_ev_ids.append(dep["evidence_id"])
+                                st_norm_vals.append(format(dep["value_dec"], "f"))
+                            st_terms.append(
+                                CalculationInputTerm(
+                                    role="derived_step_output",
+                                    label=vname,
+                                    value=format(dep["value_dec"], "f"),
+                                    evidence_id=dep["evidence_id"],
+                                    depends_on_calculation_id=dep["calculation_id"],
+                                    source_step=dep.get("source_step"),
+                                    metric=vname,
+                                    issuer=issuer_label,
+                                    fiscal_period=item.fiscal_period,
+                                    scope=item.scope_label,
+                                    sign=_decimal_sign(dep["value_dec"]),
+                                )
+                            )
+
+                    # Numeric literals used in this intermediate step
+                    for lit_i, lit_dec in enumerate(st.literals):
+                        term, t_eid, t_snum = _resolve_operand_term(
+                            val_dec=lit_dec,
+                            label=f"{st.target_var or f'step_{st_i}'}_lit_{lit_i}",
+                            unit=None,
+                            explicit_period=None,
+                            explicit_scope=None,
+                            explicit_doc=None,
+                            explicit_pg1=None,
+                            fallback_item=item,
+                            step_var_sources=step_var_sources,
+                            calc_idx=idx,
+                            term_idx=lit_i,
+                        )
+                        st_terms.append(term)
+                        if term.role == "formula_constant":
+                            st_consts.append(term.value)
+                        elif term.role == "user_question_input":
+                            st_uinputs.append(term.value)
+                        elif t_eid is not None:
+                            if t_eid not in st_ev_ids:
+                                st_ev_ids.append(t_eid)
+                                st_norm_vals.append(term.value)
+                            if t_eid not in claim_cited_eids:
+                                claim_cited_eids.append(t_eid)
+                            if t_snum is not None and t_snum not in claim_src_nums:
+                                claim_src_nums.append(t_snum)
+                            if term.depends_on_calculation_id:
+                                st_dep_ids.append(term.depends_on_calculation_id)
+                                all_dep_calc_ids.append(term.depends_on_calculation_id)
+
+                    if not st_ev_ids:
+                        st_ev_ids.append(eid)
+                        st_norm_vals.append(format(st.result, "f"))
+
+                    st_calc = DerivedCalculation.create(
+                        request_id=context.request_id,
+                        operation="evidence_gated_decimal_step",
+                        formula=st.expression,
+                        input_evidence_ids=tuple(st_ev_ids),
+                        normalized_inputs=tuple(st_norm_vals),
+                        result=st.result,
+                        metric_id=st.target_var or f"evidence_gated_calc_{idx}_step_{st_i}",
+                        company=issuer_label,
+                        fiscal_period=item.fiscal_period,
+                        unit=item.calc_unit,
+                        rounding_policy="exact_decimal",
+                        validation_status="VALID",
+                        input_terms=tuple(st_terms),
+                        formula_constants=tuple(st_consts),
+                        user_inputs=tuple(st_uinputs),
+                        depends_on_calculation_ids=tuple(sorted(set(st_dep_ids))),
+                        discovered_by=("evidence_gated_llm_reader",),
+                    )
+                    context.ledger.add_calculation(st_calc)
+                    context.calculations.append(st_calc)
+                    st_derived_ev = EvidenceRecord.from_source(
+                        request_id=context.request_id,
+                        source_type=EvidenceSourceType.DERIVED_FACT,
+                        company=issuer_label,
+                        fiscal_period=item.fiscal_period if item.fiscal_period != "UNSPECIFIED" else None,
+                        metric=st_calc.metric_id,
+                        raw_value=format(st.result, "f"),
+                        unit=item.calc_unit,
+                        derived_from_evidence_ids=tuple(st_ev_ids),
+                        calculation_id=st_calc.calculation_id,
+                        discovered_by=("evidence_gated_llm_reader",),
+                    )
+                    st_derived_eid = context.ledger.add_evidence(st_derived_ev).evidence_id
+                    step_key = st.target_var or f"step_{st_i}"
+                    step_var_sources[step_key] = {
+                        "label": step_key,
+                        "value_dec": st.result,
+                        "calculation_id": st_calc.calculation_id,
+                        "evidence_id": st_derived_eid,
+                        "source_step": step_key,
+                        "fiscal_period": item.fiscal_period,
+                        "unit": item.calc_unit,
+                    }
+                    all_dep_calc_ids.append(st_calc.calculation_id)
+                    recorded_step_traces.append(
+                        CalculationStepTrace(
+                            step_index=st_i,
+                            target_var=st.target_var,
+                            expression=st.expression,
+                            result=format(st.result, "f"),
+                            depends_on_vars=st.var_deps,
+                            depends_on_calculation_ids=tuple(sorted(set(st_dep_ids))),
+                            input_terms=tuple(st_terms),
+                        )
+                    )
+
+            # Resolve ALL operands + literals for the final calculation (NO [:4] cap, NO fake [result, "1"]!)
+            final_terms: list[CalculationInputTerm] = []
+            final_ev_ids: list[str] = []
+            final_norm_vals: list[str] = []
+            final_consts: list[str] = []
+            final_uinputs: list[str] = []
+            seen_term_sigs: set[tuple[str, str, str | None]] = set()
+
+            def _append_resolved_term(term: CalculationInputTerm, t_eid: str | None, t_snum: int | None) -> None:
+                sig = (term.role, term.value, term.evidence_id)
+                if sig in seen_term_sigs:
+                    return
+                seen_term_sigs.add(sig)
+                final_terms.append(term)
+                if term.role == "formula_constant":
+                    final_consts.append(term.value)
+                elif term.role == "user_question_input":
+                    final_uinputs.append(term.value)
+                elif t_eid is not None:
+                    if t_eid not in final_ev_ids:
+                        final_ev_ids.append(t_eid)
+                        final_norm_vals.append(term.value)
+                    if term.role == "filing_operand" and t_eid not in claim_cited_eids:
+                        claim_cited_eids.append(t_eid)
+                    if t_snum is not None and t_snum not in claim_src_nums:
+                        claim_src_nums.append(t_snum)
+                    if term.depends_on_calculation_id:
+                        all_dep_calc_ids.append(term.depends_on_calculation_id)
+
+            # Add dependencies from final step's referenced step variables first
+            if steps_list:
+                last_st = steps_list[-1]
+                for vname in last_st.var_deps:
+                    if vname in step_var_sources:
+                        dep = step_var_sources[vname]
+                        _append_resolved_term(
+                            CalculationInputTerm(
+                                role="derived_step_output",
+                                label=vname,
+                                value=format(dep["value_dec"], "f"),
+                                evidence_id=dep["evidence_id"],
+                                depends_on_calculation_id=dep["calculation_id"],
+                                source_step=dep.get("source_step"),
+                                metric=vname,
+                                issuer=issuer_label,
+                                fiscal_period=item.fiscal_period,
+                                scope=item.scope_label,
+                                sign=_decimal_sign(dep["value_dec"]),
+                            ),
+                            dep["evidence_id"],
+                            None,
+                        )
+
+            # Resolve EVERY declared operand (no [:4] truncation!)
+            for op_i, spec in enumerate(item.operand_specs):
+                term, t_eid, t_snum = _resolve_operand_term(
+                    val_dec=spec["value_dec"],
+                    label=spec["label"],
+                    unit=spec["unit"],
+                    explicit_period=spec["fiscal_period"],
+                    explicit_scope=spec["scope"],
+                    explicit_doc=spec["document_id"],
+                    explicit_pg1=spec["page_1based"],
+                    fallback_item=item,
+                    step_var_sources=step_var_sources,
+                    calc_idx=idx,
+                    term_idx=op_i,
                 )
-                op_eids.append(context.ledger.add_evidence(op_rec).evidence_id)
+                _append_resolved_term(term, t_eid, t_snum)
+
+            # Also resolve EVERY numeric literal in the formula/steps (capturing formula constants, user inputs & any undeclared filing operands!)
+            all_lits_to_check = (
+                list(steps_list[-1].literals) if len(steps_list) >= 2 else list(item.formula_literals)
+            )
+            for lit_i, lit_dec in enumerate(all_lits_to_check):
+                if any(_matches_dec(lit_dec, Decimal(t.value)) for t in final_terms):
+                    continue
+                term, t_eid, t_snum = _resolve_operand_term(
+                    val_dec=lit_dec,
+                    label=f"literal_{lit_i}",
+                    unit=None,
+                    explicit_period=None,
+                    explicit_scope=None,
+                    explicit_doc=None,
+                    explicit_pg1=None,
+                    fallback_item=item,
+                    step_var_sources=step_var_sources,
+                    calc_idx=idx,
+                    term_idx=len(final_terms),
+                )
+                _append_resolved_term(term, t_eid, t_snum)
+
+            # Guarantee >=1 real evidence_id (never fake [result, "1"]!)
+            if not final_ev_ids:
+                final_ev_ids.append(eid)
+                final_norm_vals.append(format(item.calc_result, "f"))
+
+            if steps_list:
+                last_st = steps_list[-1]
+                recorded_step_traces.append(
+                    CalculationStepTrace(
+                        step_index=len(steps_list) - 1,
+                        target_var=last_st.target_var,
+                        expression=last_st.expression,
+                        result=format(last_st.result, "f"),
+                        depends_on_vars=last_st.var_deps,
+                        depends_on_calculation_ids=tuple(sorted(set(all_dep_calc_ids))),
+                        input_terms=tuple(final_terms),
+                    )
+                )
+
             calc = DerivedCalculation.create(
                 request_id=context.request_id,
                 operation="evidence_gated_decimal_formula",
                 formula=item.formula,
-                input_evidence_ids=tuple(op_eids),
-                normalized_inputs=tuple(op_vals[: len(op_eids)]),
+                input_evidence_ids=tuple(final_ev_ids),
+                normalized_inputs=tuple(final_norm_vals),
                 result=item.calc_result,
                 metric_id=f"evidence_gated_calc_{idx}",
-                company=company_name or scope.entity,
-                fiscal_period="FY",
+                company=issuer_label,
+                fiscal_period=item.fiscal_period,
                 unit=item.calc_unit,
                 rounding_policy="exact_decimal",
                 validation_status="VALID",
+                input_terms=tuple(final_terms),
+                formula_constants=tuple(final_consts),
+                user_inputs=tuple(final_uinputs),
+                depends_on_calculation_ids=tuple(sorted(set(all_dep_calc_ids))),
+                step_traces=tuple(recorded_step_traces),
+                discovered_by=("evidence_gated_llm_reader",),
             )
             context.ledger.add_calculation(calc)
             context.calculations.append(calc)
             calc_id = calc.calculation_id
 
+            derived_ev = EvidenceRecord.from_source(
+                request_id=context.request_id,
+                source_type=EvidenceSourceType.DERIVED_FACT,
+                company=issuer_label,
+                fiscal_period=item.fiscal_period if item.fiscal_period != "UNSPECIFIED" else None,
+                metric=calc.metric_id,
+                raw_value=format(item.calc_result, "f"),
+                unit=item.calc_unit,
+                derived_from_evidence_ids=tuple(final_ev_ids),
+                calculation_id=calc_id,
+                discovered_by=("evidence_gated_llm_reader",),
+            )
+            derived_eid = context.ledger.add_evidence(derived_ev).evidence_id
+            prior_calc_outputs.append(
+                {
+                    "label": calc.metric_id,
+                    "value_dec": item.calc_result,
+                    "calculation_id": calc_id,
+                    "evidence_id": derived_eid,
+                    "source_step": calc.metric_id,
+                    "fiscal_period": item.fiscal_period,
+                    "unit": item.calc_unit,
+                }
+            )
+
         clean_stmt = re.sub(r"\s*\[Source\s+\d+\]", "", item.statement).strip()
-        line = f"{clean_stmt} [Source {src_num}]"
+        unique_src_nums = sorted(dict.fromkeys(claim_src_nums))
+        unique_eids = tuple(dict.fromkeys(claim_cited_eids))
+        src_tags = " ".join(f"[Source {n}]" for n in unique_src_nums)
+        line = f"{clean_stmt} {src_tags}"
         rendered_lines.append(line)
         ctype: Literal["calculation", "qualitative"] = "calculation" if calc_id is not None else "qualitative"
         gen_claim = GeneratedClaim.create(
             request_id=context.request_id,
             claim_text=line,
             claim_type=ctype,
-            cited_evidence_ids=(eid,),
-            supporting_evidence_ids=(eid,),
+            cited_evidence_ids=unique_eids,
+            supporting_evidence_ids=unique_eids,
             calculation_id=calc_id,
         )
         context.ledger.add_claim(gen_claim)
@@ -2290,9 +2996,9 @@ def run_evidence_gated_llm_reader(
                 claim_type=ctype,
                 status=ClaimStatus.SUPPORTED,
                 citation_status=CitationStatus.VALID,
-                citations=(src_num,),
-                evidence_ids=(eid,),
-                supporting_evidence_ids=(eid,),
+                citations=tuple(unique_src_nums),
+                evidence_ids=unique_eids,
+                supporting_evidence_ids=unique_eids,
             )
         )
 
@@ -2324,17 +3030,26 @@ def run_evidence_gated_llm_reader(
                 ),
             )
 
-    disposition = ResponseDisposition.PARTIAL if drop_reasons else ResponseDisposition.VERIFIED
-    reason = (
-        f"evidence_gated_partial_dropped:{','.join(dict.fromkeys(drop_reasons))}"
-        if drop_reasons
-        else "verified:evidence_gated_llm_reader"
+    disposition, final_reason_codes = resolve_unified_disposition(
+        supported_claim_count=len(claim_assessments),
+        drop_reasons=drop_reasons,
+        post_render_audit=post_audit,
+        verified_reason="verified:evidence_gated_llm_reader",
     )
+    if disposition == ResponseDisposition.PARTIAL:
+        missing_notes = list(post_audit.missing_requirements)
+        for fnd in post_audit.findings:
+            if fnd.code not in " ".join(missing_notes):
+                missing_notes.append(fnd.code)
+        if missing_notes:
+            rendered_lines.append("Missing / unverified: " + "; ".join(missing_notes[:3]))
+
+    reason = final_reason_codes[0] if final_reason_codes else "verified:evidence_gated_llm_reader"
     final_answer = _normalize_punct("\n".join(rendered_lines))
     verification = VerificationResult(
         disposition=disposition,
         claims=tuple(claim_assessments),
-        reason_codes=(reason,),
+        reason_codes=final_reason_codes,
         valid_citation_count=len(citation_ids),
         invalid_citation_count=0,
         supported_claim_count=len(claim_assessments),
@@ -2343,8 +3058,12 @@ def run_evidence_gated_llm_reader(
         contradicted_claim_count=0,
         unverifiable_claim_count=0,
     )
-    context.ledger.add_verification(verification, verifier_id="evidence-gated-llm-verifier", verifier_version="1")
+    context.ledger.add_verification(verification, verifier_id="evidence-gated-llm-verifier", verifier_version="2")
     context.margin_citations = tuple(citation_ids)
+    inferred_top_period = next(
+        (vi.fiscal_period for vi in surviving_items if vi.fiscal_period != "UNSPECIFIED"),
+        "UNSPECIFIED",
+    )
     context.coverage = EvidenceCoverage(
         requirements=context.requirements,
         findings=(
@@ -2352,9 +3071,9 @@ def run_evidence_gated_llm_reader(
                 requirement_id=f"{scope.entity}:evidence_gated_llm_reader",
                 entity_id=scope.entity,
                 metric_id="evidence_gated_open_qa",
-                period="FY",
+                period=inferred_top_period,
                 status=CoverageStatus.FOUND,
-                evidence_ids=tuple(item.chunk["chunk_id"] for item in verified_items if "chunk_id" in item.chunk),
+                evidence_ids=tuple(item.chunk["chunk_id"] for item in surviving_items if "chunk_id" in item.chunk),
             ),
         ),
         sufficient=disposition == ResponseDisposition.VERIFIED,
@@ -2368,7 +3087,7 @@ def run_evidence_gated_llm_reader(
     context.generation = AnswerGenerationResult(
         answer=final_answer,
         model_id=model_id,
-        prompt_version="m21-evidence-gated-v1",
+        prompt_version="m21-evidence-gated-v2",
         latency_ms=0.0,
     )
     return final_answer, verification

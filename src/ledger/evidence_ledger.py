@@ -354,6 +354,11 @@ class EvidenceLedger:
         missing = set(calculation.input_evidence_ids) - self._evidence.keys()
         if missing:
             raise LedgerReferenceError("calculation references missing evidence: " + ", ".join(sorted(missing)))
+        missing_deps = set(calculation.depends_on_calculation_ids) - self._calculations.keys()
+        if missing_deps:
+            raise LedgerReferenceError(
+                "calculation references missing upstream calculation: " + ", ".join(sorted(missing_deps))
+            )
         current = self._calculations.get(calculation.calculation_id)
         stored = calculation if current is None else _merge_calculation(current, calculation)
         self._calculations[stored.calculation_id] = stored
@@ -498,6 +503,17 @@ def _merge_calculation(
     values["task_ids"] = tuple(sorted(set(left.task_ids) | set(right.task_ids)))
     values["task_id"] = min(set(left.task_ids) | set(right.task_ids), default=None)
     values["requirement_ids"] = tuple(sorted(set(left.requirement_ids) | set(right.requirement_ids)))
+    if not left.input_terms and right.input_terms:
+        values["input_terms"] = right.input_terms
+    if not left.formula_constants and right.formula_constants:
+        values["formula_constants"] = right.formula_constants
+    if not left.user_inputs and right.user_inputs:
+        values["user_inputs"] = right.user_inputs
+    if not left.step_traces and right.step_traces:
+        values["step_traces"] = right.step_traces
+    values["depends_on_calculation_ids"] = tuple(
+        sorted(set(left.depends_on_calculation_ids) | set(right.depends_on_calculation_ids))
+    )
     return DerivedCalculation.model_validate(values)
 
 

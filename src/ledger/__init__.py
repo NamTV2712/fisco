@@ -6,6 +6,8 @@ from src.ledger.evidence_ledger import (
     LedgerReferenceError,
 )
 from src.ledger.models import (
+    CalculationInputTerm,
+    CalculationStepTrace,
     CalculationValidationStatus,
     DerivedCalculation,
     EvidenceRecord,
@@ -19,6 +21,8 @@ from src.ledger.models import (
 )
 
 __all__ = [
+    "CalculationInputTerm",
+    "CalculationStepTrace",
     "CalculationValidationStatus",
     "DerivedCalculation",
     "EvidenceLedger",

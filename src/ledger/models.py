@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -441,8 +441,64 @@ _CALCULATION_ID_FIELDS = (
 )
 
 
+class CalculationInputTerm(BaseModel):
+    """Typed operand or constant participating in a derived calculation, separating filing values from formula constants."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    role: Literal["filing_operand", "formula_constant", "user_question_input", "derived_step_output"]
+    label: str = Field(min_length=1)
+    value: str = Field(min_length=1)
+    evidence_id: str | None = None
+    depends_on_calculation_id: str | None = None
+    source_step: str | None = None
+    document_id: str | None = None
+    document_hash: str | None = None
+    page: int | None = Field(default=None, ge=1)
+    page_text_span: tuple[int, int] | None = None
+    table_cell_id: str | None = None
+    metric: str | None = None
+    issuer: str | None = None
+    fiscal_period: str | None = None
+    scope: str | None = None
+    unit: str | None = None
+    sign: Literal["positive", "negative", "zero"] | None = None
+
+    @model_validator(mode="after")
+    def validate_role_provenance(self) -> "CalculationInputTerm":
+        if self.role == "filing_operand":
+            if not self.evidence_id:
+                raise ValueError("filing_operand must reference a real ledger evidence_id")
+            if self.depends_on_calculation_id is not None:
+                raise ValueError("filing_operand cannot set depends_on_calculation_id")
+        elif self.role == "derived_step_output":
+            if not self.evidence_id or not self.depends_on_calculation_id:
+                raise ValueError("derived_step_output must reference both evidence_id and depends_on_calculation_id")
+        else:
+            # formula_constant and user_question_input MUST NEVER fabricate a filing evidence_id
+            if self.evidence_id is not None:
+                raise ValueError(f"{self.role} must not carry a filing evidence_id")
+            if self.depends_on_calculation_id is not None:
+                raise ValueError(f"{self.role} cannot set depends_on_calculation_id")
+        return self
+
+
+class CalculationStepTrace(BaseModel):
+    """One sequential step inside a multi-step calculation, preserving variable & calculation dependencies."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    step_index: int = Field(ge=0)
+    target_var: str | None = None
+    expression: str = Field(min_length=1)
+    result: str = Field(min_length=1)
+    depends_on_vars: tuple[str, ...] = ()
+    depends_on_calculation_ids: tuple[str, ...] = ()
+    input_terms: tuple[CalculationInputTerm, ...] = ()
+
+
 class DerivedCalculation(BaseModel):
-    """Arithmetic result with a complete ordered set of source evidence IDs."""
+    """Arithmetic result with a complete ordered set of source evidence IDs, constants, and step dependencies."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
@@ -450,8 +506,8 @@ class DerivedCalculation(BaseModel):
     request_id: str = Field(min_length=1)
     operation: str = Field(min_length=1)
     formula: str = Field(min_length=1)
-    input_evidence_ids: tuple[str, ...] = Field(min_length=2)
-    normalized_inputs: tuple[str, ...] = Field(min_length=2)
+    input_evidence_ids: tuple[str, ...] = Field(min_length=1)
+    normalized_inputs: tuple[str, ...] = Field(min_length=1)
     result: Decimal
     metric_id: str = Field(min_length=1)
     denominator_metric_id: str | None = None
@@ -461,6 +517,11 @@ class DerivedCalculation(BaseModel):
     currency: str | None = None
     rounding_policy: str = Field(min_length=1)
     validation_status: CalculationValidationStatus = CalculationValidationStatus.PENDING
+    input_terms: tuple[CalculationInputTerm, ...] = ()
+    formula_constants: tuple[str, ...] = ()
+    user_inputs: tuple[str, ...] = ()
+    depends_on_calculation_ids: tuple[str, ...] = ()
+    step_traces: tuple[CalculationStepTrace, ...] = ()
     task_id: str | None = None
     task_ids: tuple[str, ...] = ()
     requirement_ids: tuple[str, ...] = ()
@@ -474,6 +535,23 @@ class DerivedCalculation(BaseModel):
         )
         prepared["normalized_inputs"] = tuple(
             str(value) for value in prepared.get("normalized_inputs", ())
+        )
+        prepared["input_terms"] = tuple(
+            item if isinstance(item, CalculationInputTerm) else CalculationInputTerm.model_validate(item)
+            for item in prepared.get("input_terms", ())
+        )
+        prepared["formula_constants"] = tuple(
+            str(value) for value in prepared.get("formula_constants", ())
+        )
+        prepared["user_inputs"] = tuple(
+            str(value) for value in prepared.get("user_inputs", ())
+        )
+        prepared["depends_on_calculation_ids"] = _tuple_values(
+            prepared.get("depends_on_calculation_ids"), sort=True
+        )
+        prepared["step_traces"] = tuple(
+            item if isinstance(item, CalculationStepTrace) else CalculationStepTrace.model_validate(item)
+            for item in prepared.get("step_traces", ())
         )
         prepared["requirement_ids"] = _tuple_values(
             prepared.get("requirement_ids"), sort=True
@@ -505,6 +583,18 @@ class DerivedCalculation(BaseModel):
             raise ValueError("calculation input evidence IDs must be unique")
         if len(self.normalized_inputs) != len(self.input_evidence_ids):
             raise ValueError("normalized_inputs must align one-to-one with input evidence IDs")
+        if tuple(sorted(set(self.depends_on_calculation_ids))) != self.depends_on_calculation_ids:
+            raise ValueError("depends_on_calculation_ids must be unique and sorted")
+        if self.input_terms:
+            ev_set = set(self.input_evidence_ids)
+            dep_set = set(self.depends_on_calculation_ids)
+            for term in self.input_terms:
+                if term.evidence_id is not None and term.evidence_id not in ev_set:
+                    raise ValueError(f"input_term evidence_id not in input_evidence_ids: {term.evidence_id}")
+                if term.depends_on_calculation_id is not None and term.depends_on_calculation_id not in dep_set:
+                    raise ValueError(
+                        f"input_term depends_on_calculation_id not in depends_on_calculation_ids: {term.depends_on_calculation_id}"
+                    )
         if tuple(sorted(set(self.requirement_ids))) != self.requirement_ids:
             raise ValueError("calculation requirement_ids must be unique and sorted")
         if tuple(sorted(set(self.task_ids))) != self.task_ids:
