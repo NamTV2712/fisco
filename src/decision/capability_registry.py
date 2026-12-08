@@ -506,7 +506,12 @@ def detect_capability_operation(question: str) -> CapabilityMatch | None:
 
     # M14 Operation 1: user-defined financial ratio (interest coverage / adjusted EBIT ratio / capital intensity)
     if not _FORECAST_REQUEST_RE.search(text):
-        if _USER_RATIO_INTEREST_RE.search(text) and (periods or year is not None):
+        # Do not intercept custom non-EBIT coverage numerators (EBITDAX / EBITDA / DACF); keep Adjusted EBITDAR intact.
+        if (
+            _USER_RATIO_INTEREST_RE.search(text)
+            and not re.search(r"\b(?:ebitdax|ebitda(?!r)|dacf)\b", text, re.I)
+            and (periods or year is not None)
+        ):
             target_periods = periods or (f"FY{year}",)
             return CapabilityMatch(
                 operation_id="user_defined_ratio",

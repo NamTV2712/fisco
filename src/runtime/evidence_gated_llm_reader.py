@@ -811,10 +811,11 @@ _BM25_STOPWORDS = frozenset({
 })
 
 _STATEMENT_METRIC_HINT_RE = re.compile(
-    r"\b(?:sales|revenue|margin|eps|earnings|net\s+income|inventory|inventories|pp&e|property|"
-    r"assets|liabilities|debt|equity|capex|capital\s+expenditures?|cash\s+flow|fcfe|fcf|"
+    r"\b(?:sales|revenue|margin|eps|earnings|net\s+income|gross\s+profit|inventory|inventories|pp&e|property|"
+    r"assets|liabilities|debt|equity|capex|capital\s+expenditures?|cash\s+flow|fcfe|fcf|tax|taxes|"
     r"dividend|buyback|buybacks|repurchase|interest|ebitda|ebitdax|operating|ratio|midstream|customer|"
-    r"altman|z-score|ccc|dacf|ev|nav|marketcap|market\s+cap|roe|roic|wacc|liquidity|solvency)\b|%",
+    r"altman|z-score|ccc|dacf|ev|nav|marketcap|market\s+cap|roe|roic|rntce|eva|beneish|wacc|liquidity|solvency|"
+    r"price|boe|production|is|bs|cf)\b|%",
     re.I,
 )
 
@@ -836,8 +837,9 @@ _SUPP_HEADING_RE = re.compile(
     re.I,
 )
 _TABLE_SECTION_HEADING_RE = re.compile(
-    r"(Consolidated\s+Statements?\s+of\s+(?:Operations|Income|Earnings|Cash\s+Flows|Stockholders'?\s+Equity)"
+    r"(Consolidated\s+Statements?\s+of\s+(?:Operations|Income|Comprehensive\s+Income|Earnings|Comprehensive\s+Earnings|Cash\s+Flows|Stockholders'?\s+Equity)"
     r"|Consolidated\s+Balance\s+Sheets?"
+    r"|Consolidated\s+Results\s+of\s+Operations"
     r"|Non[- ]?GAAP\s+(?:Financial\s+Measures|Reconciliations?|EBITDAX?|Free\s+Cash\s+Flow)"
     r"|Net\s+Revenue\s+and\s+Organic\s+Revenue\s+Growth"
     r"|(?:Summary\s+of\s+)?Proved\s+(?:Oil\s+and\s+Gas\s+)?Reserves"
@@ -873,6 +875,8 @@ _SEC_TOPIC_SECTION_CUES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
      ("retirement", "obligations", "commitments", "contingencies")),
     (("pension", "benefit", "benefits", "postretirement", "compensation", "incentive"),
      ("benefit", "benefits", "pension", "compensation", "stock-based")),
+    (("retain", "retention", "attrition", "renewal", "billed", "performance", "results", "drivers", "momentum", "trend"),
+     ("management", "discussion", "analysis", "results", "operations", "consolidated", "overview", "metrics")),
 )
 
 
@@ -1343,29 +1347,58 @@ def _retrieve_candidate_pages(
             if adj >= 0 and (doc, adj) not in ranked_keys[:max_pages] and bm25_score_map.get((doc, adj), 0.0) > 0.0:
                 continuation_keys.append((doc, adj))
 
-    # 5. Primary Consolidated Financial Statement + Cover Page (shares outstanding) pinning
+    # 5. Primary Consolidated Financial Statement (balanced 1 IS + 1 BS + 1 CF) + Cover Page (p0 & p1) pinning
     stmt_keys: list[tuple[str, int]] = []
     if _COVER_PAGE_HINT_RE.search(core_q) and target_docs:
-        stmt_keys.append((target_docs[0], 0))
+        for cov_pg in (0, 1):
+            if get_page(target_docs[0], cov_pg):
+                stmt_keys.append((target_docs[0], cov_pg))
     pdf_pages = getattr(retriever, "pdf_pages", None)
-    if pdf_pages is not None and hasattr(pdf_pages, "statements") and _STATEMENT_METRIC_HINT_RE.search(expanded_q):
-        stmt_cands: list[tuple[int, float, str, int]] = []
-        seen_st: set[tuple[str, int]] = set(stmt_keys)
-        primary_title_re = re.compile(
-            r"consolidated\s+statements?\s+of\s+(?:operations|income|earnings|cash\s+flows)|consolidated\s+balance\s+sheets?",
-            re.I,
+    if _STATEMENT_METRIC_HINT_RE.search(expanded_q) and target_docs:
+        _stmt_role_patterns: tuple[tuple[str, re.Pattern[str]], ...] = (
+            ("income", re.compile(r"consolidated\s+statements?\s+of\s+(?:operations|income|comprehensive\s+income|earnings|comprehensive\s+earnings)", re.I)),
+            ("balance", re.compile(r"consolidated\s+balance\s+sheets?", re.I)),
+            ("cashflow", re.compile(r"consolidated\s+statements?\s+of\s+cash\s+flows?", re.I)),
         )
-        for doc in target_docs[:2]:
-            for pg, _kind in pdf_pages.statements.get(doc, ()):
-                if (doc, pg) not in seen_st:
-                    seen_st.add((doc, pg))
-                    head_txt = (get_page(doc, pg) or "")[:400]
-                    is_primary = 1 if primary_title_re.search(head_txt) else 0
-                    stmt_cands.append((is_primary, bm25_score_map.get((doc, pg), 0.0), doc, pg))
-        stmt_cands.sort(key=lambda x: (x[0], x[1]), reverse=True)
-        stmt_keys.extend((doc, pg) for _, _, doc, pg in stmt_cands[:3])
+        best_by_role: dict[str, tuple[int, int, float, str, int]] = {}
+        seen_st: set[tuple[str, int]] = set(stmt_keys)
 
-    # Keep top-7 RRF slots intact + top-1 from each distinct multi-hop facet + 1 continuation + primary statements/cover
+        def _consider_stmt_page(doc_cand: str, pg_cand: int, *, verified_stmt: int) -> None:
+            if (doc_cand, pg_cand) in seen_st or pg_cand < 2:
+                return
+            full_txt = get_page(doc_cand, pg_cand) or ""
+            head_txt = " ".join(full_txt[:450].split())
+            if not head_txt:
+                return
+            head_low = head_txt.casefold()
+            if "table of contents" in head_low or "notes to consolidated financial statements" in head_low[:160]:
+                return
+            for role_name, pat in _stmt_role_patterns:
+                if pat.search(head_txt[:260]):
+                    # Prefer verified statement tables with numeric figures over narrative mentions
+                    has_nums = 1 if len(re.findall(r"\b\d{1,3},\d{3}\b", full_txt)) >= 6 else 0
+                    score = (verified_stmt, has_nums, bm25_score_map.get((doc_cand, pg_cand), 0.0), doc_cand, pg_cand)
+                    prev = best_by_role.get(role_name)
+                    if prev is None or score[:3] > prev[:3]:
+                        best_by_role[role_name] = score
+                    break
+
+        for doc in target_docs[:2]:
+            if pdf_pages is not None and hasattr(pdf_pages, "statements"):
+                for pg, _kind in pdf_pages.statements.get(doc, ()):
+                    _consider_stmt_page(doc, pg, verified_stmt=1)
+            for start_pg, _end_pg, title, _ in _get_doc_section_note_map(retriever, doc):
+                if any(pat.search(title) for _, pat in _stmt_role_patterns):
+                    _consider_stmt_page(doc, start_pg, verified_stmt=0)
+
+        # Emit up to 1 Income Statement + 1 Balance Sheet + 1 Cash Flow Statement (sorted by BM25 relevance)
+        role_picks = sorted(best_by_role.values(), key=lambda x: (x[0], x[1], x[2]), reverse=True)
+        for _, _, _, doc, pg in role_picks[:3]:
+            if (doc, pg) not in seen_st:
+                seen_st.add((doc, pg))
+                stmt_keys.append((doc, pg))
+
+    # Reserve slots so balanced primary statements/cover pages and multi-hop facet anchors are never crowded out
     facet_anchor_keys: list[tuple[str, int]] = []
     for f_hits in facet_rankings:
         if f_hits:
@@ -1373,7 +1406,8 @@ def _retrieve_candidate_pages(
 
     selected: list[tuple[str, int]] = []
     seen: set[tuple[str, int]] = set()
-    primary_budget = max(min(max_pages, 7), max_pages - 5)
+    reserved_slots = min(4, len(stmt_keys) + min(1, len(facet_anchor_keys)))
+    primary_budget = max(5, max_pages - reserved_slots)
     for k in ranked_keys:
         if k not in seen:
             seen.add(k)
@@ -1624,7 +1658,11 @@ _SYSTEM_PROMPT = (
     "CCC (days) = (Inventory/COGS + AR/Revenue - AP/COGS) * 365; "
     "Altman Z-Score = 1.2*(WC/TA) + 1.4*(RE/TA) + 3.3*(EBIT/TA) + 0.6*(MVE/TL) + 1.0*(Sales/TA). "
     "FIRST state each raw input figure as its own factual claim with an exact verbatim_quote, THEN add a final calculation claim with numeric \"operands\" and EITHER a pure numeric \"formula\" OR sequential \"formula_steps\" (e.g. [\"mkt_cap = 562 * 43.81\", \"ev = mkt_cap + 8851 - 846\", \"ratio = ev / 7993\"]) using numbers, variable names, + - * / ** ( ), abs(), and round(). "
-    "TABLE PRECISION DISCIPLINE: always verify exact column header (single-year FY2024 Cash Flow/Income line vs multi-year cumulative authorization), exact total row (total per-BOE costs vs a single sub-line like LOE; future undiscounted E&P production+development costs in Standardized Measure vs annual CapEx), unit conversion, and sign convention ((x) is negative). Report ratios/percentages to 2 decimal places and ALWAYS state the final computed result clearly in \"summary_answer\".\n"
+    "TABLE PRECISION DISCIPLINE: always verify exact column header (single-year FY2024 Cash Flow/Income line vs multi-year cumulative authorization), exact total row (total per-BOE costs vs a single sub-line like LOE; future undiscounted E&P production+development costs in Standardized Measure vs annual CapEx), unit conversion, and sign convention ((x) is negative). "
+    "STANDARD ANALYST CONVENTIONS: (a) Unless the question explicitly specifies EBITDA or EBITDAX, Interest Coverage = Operating Income (EBIT) / Interest Expense; "
+    "(b) For multi-year YoY questions (e.g., 2022 to 2024 YoY), report EVERY individual year-over-year step (e.g., 2022->2023 and 2023->2024) as well as the cumulative change; "
+    "(c) Simplify cancelling scale units to standard analyst units (e.g., $ millions / MMBoe = $/Boe, never 'million USD per MMBoe'). "
+    "Report ratios/percentages to 2 decimal places and ALWAYS state the final computed result clearly in \"summary_answer\".\n"
     "6. FOCUS-FIRST CONCISE SYNTHESIS: Make \"summary_answer\" direct, concise, and laser-focused (2-4 sentences) while 100% grounded in verified claims: open immediately with the exact company name, fiscal period, and direct answer/computed result addressing EVERY part of the question, followed only by the key figures and named drivers directly requested by the question. Do NOT pad with unrelated legal cases, tangential sections, or boilerplate risks not asked by the user. Stay strictly faithful to management's explicit materiality statements (e.g., if management states a dispute is not expected to have a material adverse effect, report that accurately without adding speculative contradictions).\n"
     "Respond strictly as a single JSON object:\n"
     "{\n"
