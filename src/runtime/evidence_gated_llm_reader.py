@@ -841,9 +841,10 @@ _TABLE_SECTION_HEADING_RE = re.compile(
     r"|Consolidated\s+Balance\s+Sheets?"
     r"|Consolidated\s+Results\s+of\s+Operations"
     r"|Non[- ]?GAAP\s+(?:Financial\s+Measures|Reconciliations?|EBITDAX?|Free\s+Cash\s+Flow)"
+    r"|Reconciliations?\s+of\s+Net\s+Earnings\s+to\s+EBITDAX?"
     r"|Net\s+Revenue\s+and\s+Organic\s+Revenue\s+Growth"
-    r"|(?:Summary\s+of\s+)?Proved\s+(?:Oil\s+and\s+Gas\s+)?Reserves"
-    r"|Sales\s+Volumes\s+and\s+(?:Average\s+)?(?:Realized\s+)?Prices"
+    r"|(?:Summary\s+of\s+|Net\s+)?Proved\s+(?:Oil\s+and\s+Gas\s+)?Reserves?(?:\s+Summary)?"
+    r"|(?:Sales\s+)?Volumes\s+and\s+(?:Average\s+)?(?:Realized\s+)?Prices"
     r"|Card\s+Member\s+(?:Retention|Metrics)"
     r"|Supplemental\s+Income\s+Statement\s+Information)",
     re.I,
@@ -877,6 +878,10 @@ _SEC_TOPIC_SECTION_CUES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
      ("benefit", "benefits", "pension", "compensation", "stock-based")),
     (("retain", "retention", "attrition", "renewal", "billed", "performance", "results", "drivers", "momentum", "trend"),
      ("management", "discussion", "analysis", "results", "operations", "consolidated", "overview", "metrics")),
+    (("ebitda", "ebitdax", "non-gaap", "reconciliation", "field-level", "cash margin"),
+     ("non-gaap", "ebitda", "ebitdax", "reconciliation", "margin", "financial")),
+    (("volumes", "prices", "realized", "asking", "boe", "bbl", "barrel", "production", "rli", "1p"),
+     ("volumes", "prices", "production", "reserves", "proved", "supplemental")),
 )
 
 
@@ -1312,19 +1317,19 @@ def _retrieve_candidate_pages(
     facet_queries = _decompose_financial_facets(question)
     facet_rankings = [_bm25_rank_pages(retriever, target_docs, fq)[:12] for fq in facet_queries]
 
-    # 3. Reciprocal Rank Fusion (BM25 + Dense + Section/Note Map + Multi-Facet Sub-Queries)
+    # 3. Reciprocal Rank Fusion (BM25 + Dense prioritized over auxiliary section/facet boosts so top-2 lexical/dense pages never wash out)
     # M37 FF2: Demote boilerplate Item 15 Exhibit Index / Signatures pages unless explicitly requested
     wants_exhibits = bool(_EXHIBITS_QUERY_RE.search(core_q))
     rrf: dict[tuple[str, int], float] = defaultdict(float)
     for rank, (_, doc, pg) in enumerate(bm25_hits[:30], start=1):
-        rrf[(doc, pg)] += 1.35 / (20.0 + rank)
+        rrf[(doc, pg)] += 1.85 / (15.0 + rank)
     for rank, key in enumerate(dense_rank[:30], start=1):
-        rrf[key] += 1.0 / (20.0 + rank)
+        rrf[key] += 1.45 / (15.0 + rank)
     for rank, key in enumerate(section_rank[:14], start=1):
-        rrf[key] += 1.25 / (16.0 + rank)
+        rrf[key] += 0.85 / (18.0 + rank)
     for f_hits in facet_rankings:
         for rank, (_, doc, pg) in enumerate(f_hits[:10], start=1):
-            rrf[(doc, pg)] += 1.15 / (15.0 + rank)
+            rrf[(doc, pg)] += 0.90 / (18.0 + rank)
     if not wants_exhibits:
         for key in list(rrf.keys()):
             if _is_boilerplate_exhibit_page(get_page(key[0], key[1]) or ""):
@@ -1398,31 +1403,48 @@ def _retrieve_candidate_pages(
                 seen_st.add((doc, pg))
                 stmt_keys.append((doc, pg))
 
-    # Reserve slots so balanced primary statements/cover pages and multi-hop facet anchors are never crowded out
+    # Guarantee top-2 BM25 & top-1 Dense non-exhibit anchors + balanced primary statements (IS/BS/CF + cover p0/p1) are never crowded out
     facet_anchor_keys: list[tuple[str, int]] = []
     for f_hits in facet_rankings:
         if f_hits:
             facet_anchor_keys.append((f_hits[0][1], f_hits[0][2]))
 
+    direct_anchors: list[tuple[str, int]] = []
+    for _, doc, pg in bm25_hits[:2]:
+        if wants_exhibits or not _is_boilerplate_exhibit_page(get_page(doc, pg) or ""):
+            direct_anchors.append((doc, pg))
+    for doc, pg in dense_rank[:1]:
+        if wants_exhibits or not _is_boilerplate_exhibit_page(get_page(doc, pg) or ""):
+            direct_anchors.append((doc, pg))
+
     selected: list[tuple[str, int]] = []
     seen: set[tuple[str, int]] = set()
-    reserved_slots = min(4, len(stmt_keys) + min(1, len(facet_anchor_keys)))
-    primary_budget = max(5, max_pages - reserved_slots)
+    # 1) Top direct lexical/dense anchors (never washed out by auxiliary boosts)
+    for k in direct_anchors:
+        if k not in seen and len(selected) < max_pages:
+            seen.add(k)
+            selected.append(k)
+    # 2) Top fused RRF pages while reserving exact space for pinned statements/cover + top-1 facet anchor
+    unseen_stmt = [k for k in stmt_keys if k not in seen]
+    reserved_slots = min(len(unseen_stmt) + min(1, len(facet_anchor_keys)), max(0, max_pages - len(selected)))
+    primary_budget = max(len(selected), max_pages - reserved_slots)
     for k in ranked_keys:
+        if len(selected) >= primary_budget:
+            break
         if k not in seen:
             seen.add(k)
             selected.append(k)
-        if len(selected) >= primary_budget:
-            break
+    # 3) Balanced primary statements (1 IS + 1 BS + 1 CF) & cover pages (p0, p1) BEFORE optional continuations
+    for k in stmt_keys:
+        if k not in seen and len(selected) < max_pages:
+            seen.add(k)
+            selected.append(k)
+    # 4) Multi-hop facet anchors + continuation + remaining RRF slots
     for k in facet_anchor_keys:
         if k not in seen and len(selected) < max_pages:
             seen.add(k)
             selected.append(k)
     for k in continuation_keys[:1]:
-        if k not in seen and len(selected) < max_pages:
-            seen.add(k)
-            selected.append(k)
-    for k in stmt_keys:
         if k not in seen and len(selected) < max_pages:
             seen.add(k)
             selected.append(k)

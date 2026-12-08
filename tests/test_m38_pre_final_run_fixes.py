@@ -79,3 +79,48 @@ def test_system_prompt_locks_standard_analyst_conventions() -> None:
     assert "Interest Coverage = Operating Income (EBIT) / Interest Expense" in _SYSTEM_PROMPT
     assert "EVERY individual year-over-year step" in _SYSTEM_PROMPT
     assert "$ millions / MMBoe = $/Boe" in _SYSTEM_PROMPT
+
+
+def test_top2_bm25_and_dense_pages_never_washed_out_by_auxiliary_boosts() -> None:
+    """Reproduces DVN#p43 (EBITDAX reconciliation) & DVN#p80 being washed out despite rank #1/#2."""
+    chunks = [
+        {
+            "chunk_id": f"c_{pg}",
+            "document_id": "ACME_2024_10K",
+            "doc_name": "ACME_2024_10K",
+            "company": "Acme Corp",
+            "ticker": "ACME",
+            "page_number": pg,
+            "text": (
+                "Reconciliation of Net Earnings to EBITDAX Financing costs net 363 EBITDAX 7739"
+                if pg == 43
+                else f"Note {pg} Debt and Interest Commitments general narrative text page {pg}"
+            ),
+        }
+        for pg in (10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 43)
+    ]
+    pages = {(c["document_id"], c["page_number"]): c["text"] for c in chunks}
+
+    class _Ret:
+        supports_document_scope = True
+
+        def __init__(self) -> None:
+            self.chunks = chunks
+
+        def retrieve(self, query: str, *, top_k: int, document_ids=None, **kwargs):
+            del query, document_ids, kwargs
+            # Rank p43 first in dense, followed by 10 generic debt notes
+            ordered = [chunks[-1]] + chunks[:-1]
+            return ordered[:top_k]
+
+        def get_source_page(self, doc: str, pg: int):
+            return pages.get((doc, pg))
+
+        def get_page_chunks(self, doc: str, pg: int):
+            return [c for c in chunks if c["document_id"] == doc and c["page_number"] == pg]
+
+    corpus = CorpusMap.from_chunks(chunks)
+    scope = FilingScope.resolve("Acme Corp Interest coverage ratio calculation with EBITDAX?", corpus)
+    cands = _retrieve_candidate_pages(_Ret(), scope, "Acme Corp Interest coverage ratio calculation with EBITDAX?", max_pages=10)
+    got_pages = [c["page_0based"] for c in cands]
+    assert 43 in got_pages[:3], f"Top-1/2 EBITDAX page 43 must stay at top of candidates, got {got_pages}"
