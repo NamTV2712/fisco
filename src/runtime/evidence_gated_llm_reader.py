@@ -658,8 +658,10 @@ def _number_supported(val: Decimal, supported_pool: set[Decimal]) -> bool:
 # ---------------------------------------------------------------------------
 
 def _narrow_scope_documents(scope: FilingScope, question: str) -> tuple[str, ...]:
-    """Prefer exact form/quarter documents when explicitly named in the question."""
+    """Enforce hard pinned_document / explicit_form / explicit quarter document scope."""
     docs = scope.documents
+    if scope.pinned_document is not None:
+        return tuple(d for d in docs if d == scope.pinned_document)
     if len(docs) <= 1:
         return docs
     core_q = question.split("Filing context:", 1)[0]
@@ -690,7 +692,7 @@ _FINANCIAL_ACRONYM_EXPANSIONS: dict[str, str] = {
     "o&g": "oil natural gas ngl crude oil",
     "pp&e": "property plant equipment oil and gas properties",
     "dcf": "standardized measure discounted future net cash flows income taxes",
-    "yoy": "year over year 2024 2023 2022",
+    "yoy": "year over year prior period comparative change",
     "ops": "operations operating",
     "prod": "production volumes barrels",
     "cf": "cash flows operating activities",
@@ -715,7 +717,7 @@ _FINANCIAL_ACRONYM_EXPANSIONS: dict[str, str] = {
     "buybacks": "share repurchase common stock repurchased treasury stock",
     "marketcap": "common shares outstanding diluted shares share repurchase",
     "wacc": "long-term debt interest expense effective tax rate",
-    "retention": "card member retention remained high attrition renewal rate cards-in-force",
+    "retention": "retention attrition renewal rate customer active accounts",
     "interest cover": "interest coverage operating income interest expense other expense income net supplemental",
     "organic": "organic revenue growth net revenue non-gaap foreign exchange acquisitions divestitures",
     "asking": "average realized sales price per barrel bbl",
@@ -773,7 +775,7 @@ _SEC_TOPIC_SECTION_CUES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
      ("legal", "contingencies", "commitments", "litigation", "environmental", "proceedings")),
     (("derivative", "derivatives", "hedging", "hedge", "hedges", "swap", "swaps", "collar", "collars", "commodity", "mark-to-market"),
      ("derivative", "derivatives", "hedging", "fair", "market", "risk")),
-    (("acquisition", "acquisitions", "merger", "mergers", "divestiture", "divestitures", "combination", "goodwill", "grayson", "purchase"),
+    (("acquisition", "acquisitions", "merger", "mergers", "divestiture", "divestitures", "combination", "goodwill", "purchase"),
      ("acquisition", "acquisitions", "divestiture", "divestitures", "business", "combination", "goodwill")),
     (("tax", "taxes", "effective", "deferred", "nol", "irc", "irs"),
      ("income", "tax", "taxes")),
@@ -809,10 +811,21 @@ def _expand_financial_query(question: str) -> str:
     return f"{core} {' '.join(extras)}".strip() if extras else core
 
 
+def _doc_cache_generation_token(retriever: Any, doc: str) -> str:
+    get_sha = getattr(retriever, "get_document_sha256", None)
+    if callable(get_sha):
+        val = get_sha(doc)
+        if val:
+            return str(val)
+    scope_obj = getattr(retriever, "scope", None)
+    gen = getattr(scope_obj, "corpus_generation", None)
+    return str(gen or "default")
+
+
 def _get_doc_bm25_index(retriever: Any, doc: str) -> tuple[dict[int, Counter[str]], Counter[str], float, int] | None:
     pdf_pages = getattr(retriever, "pdf_pages", None)
     cache_owner = pdf_pages if pdf_pages is not None else retriever
-    key = (id(cache_owner), doc)
+    key = (id(cache_owner), f"{doc}@{_doc_cache_generation_token(retriever, doc)}")
     cached = _BM25_DOC_CACHE.get(key)
     if cached is not None:
         return cached
@@ -876,7 +889,7 @@ def _get_doc_section_note_map(retriever: Any, doc: str) -> list[tuple[int, int, 
     """Scan a filing once to locate SEC Item and Note heading page spans (cached per doc)."""
     pdf_pages = getattr(retriever, "pdf_pages", None)
     cache_owner = pdf_pages if pdf_pages is not None else retriever
-    key = (id(cache_owner), doc)
+    key = (id(cache_owner), f"{doc}@{_doc_cache_generation_token(retriever, doc)}")
     cached = _SECTION_MAP_CACHE.get(key)
     if cached is not None:
         return cached
@@ -1407,13 +1420,16 @@ def _retrieve_followup_pages(
     new_entries: list[dict[str, Any]] = []
     seen = set(already_seen)
 
+    allowed_docs = tuple(d for d in target_docs if d in scope.documents and (scope.pinned_document is None or d == scope.pinned_document))
+    if not allowed_docs:
+        return []
     # 1. Inspect explicitly requested pages (and +1/+2 offset since PDF physical page numbers often exceed printed TOC numbers)
     for req in requested_pages[:4]:
         if not isinstance(req, dict):
             continue
-        doc = str(req.get("document_id") or (target_docs[0] if target_docs else "")).strip()
+        doc = str(req.get("document_id") or allowed_docs[0]).strip()
         pg_1 = req.get("page_1based")
-        if doc not in scope.documents or not isinstance(pg_1, int) or pg_1 < 1:
+        if doc not in allowed_docs or not isinstance(pg_1, int) or pg_1 < 1:
             continue
         for delta in (0, 1, 2, -1):
             pg_0 = pg_1 - 1 + delta
@@ -1432,9 +1448,9 @@ def _retrieve_followup_pages(
         if not fq_str:
             continue
         expanded = _expand_financial_query(fq_str)
-        bm25_hits = _bm25_rank_pages(retriever, target_docs, expanded)
+        bm25_hits = _bm25_rank_pages(retriever, allowed_docs, expanded)
         dense_hits = (
-            list(retriever.retrieve(expanded, top_k=10, document_ids=target_docs))
+            list(retriever.retrieve(expanded, top_k=10, document_ids=allowed_docs))
             if hasattr(retriever, "retrieve")
             else []
         )
@@ -1445,7 +1461,7 @@ def _retrieve_followup_pages(
         for rank, ch in enumerate(dense_hits[:15], start=1):
             doc = ch.get("document_id") or ch.get("doc_name")
             pg = ch.get("page_number")
-            if isinstance(doc, str) and type(pg) is int and doc in scope.documents and scope.contains(ch):
+            if isinstance(doc, str) and type(pg) is int and doc in allowed_docs and scope.contains(ch):
                 rrf[(doc, pg)] += 1.0 / (15.0 + rank)
                 ch_map.setdefault((doc, pg), ch)
         for (doc, pg), _ in sorted(rrf.items(), key=lambda x: x[1], reverse=True):

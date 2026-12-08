@@ -1,7 +1,8 @@
-"""An explicit filing allowlist for a single-issuer SEC evidence lookup."""
+"""Unified hard filing allowlist, multi-issuer budget, and fiscal-period scope contract (M36)."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Mapping, Sequence
@@ -10,28 +11,282 @@ from src.decision.company_catalog import DEFAULT_COMPANY_ALIASES, normalize_enti
 from src.research.corpus_map import CorpusMap
 
 
+def _normalize_form(value: str | None) -> str | None:
+    if not value:
+        return None
+    cleaned = re.sub(r"[^A-Z0-9]", "", str(value).upper())
+    if cleaned.startswith("10K"):
+        return "10K"
+    if cleaned.startswith("10Q"):
+        return "10Q"
+    if cleaned.startswith("8K"):
+        return "8K"
+    if "EARNINGS" in cleaned:
+        return "EARNINGS"
+    return cleaned or None
+
+
+def resolve_fiscal_period_window(
+    *,
+    fye_month: int,
+    fiscal_year: int,
+    period_label: str,
+) -> dict[str, Any]:
+    """Resolve fiscal calendar boundaries for any FYE month (e.g., Jun=6, Sep=9, Dec=12) and separate standalone Q vs YTD.
+
+    Returns a deterministic metadata dict distinguishing:
+      - duration_months: 12 (FY), 3 (standalone Q1..Q4), 6 (6M/H1 YTD), 9 (9M YTD)
+      - is_ytd: True for 6M/9M YTD, False for standalone Q1..Q4 or FY
+      - calendar_end_year / calendar_end_month for the requested fiscal period
+    """
+    if not (1 <= fye_month <= 12):
+        raise ValueError(f"Invalid fye_month: {fye_month}")
+    raw = re.sub(r"\s+", " ", (period_label or "").strip().upper())
+
+    if raw in {"FY", f"FY{fiscal_year}", str(fiscal_year), "ANNUAL", "12M"}:
+        return {
+            "fiscal_year": fiscal_year,
+            "fye_month": fye_month,
+            "period_kind": "annual",
+            "duration_months": 12,
+            "is_ytd": False,
+            "calendar_end_year": fiscal_year,
+            "calendar_end_month": fye_month,
+        }
+
+    # Explicit YTD / multi-month cumulative forms: 6M, 9M, H1, Q2 YTD, Q3 YTD
+    m_ytd_months = re.search(r"\b(6|9)\s*M\b|\b(SIX|NINE)\s+MONTHS?\b", raw)
+    m_ytd_q = re.search(r"\bQ([234])\s*YTD\b|\bYTD\s*Q([234])\b", raw)
+    m_half = re.search(r"\bH1\b|\bFIRST\s+HALF\b", raw)
+    if m_ytd_months or m_ytd_q or m_half:
+        if m_half:
+            months = 6
+        elif m_ytd_months:
+            months = 6 if (m_ytd_months.group(1) == "6" or (m_ytd_months.group(2) or "") == "SIX") else 9
+        else:
+            q_idx = int(m_ytd_q.group(1) or m_ytd_q.group(2))  # type: ignore[union-attr]
+            months = q_idx * 3
+        start_month_index = (fiscal_year - 1) * 12 + fye_month  # month after prior FYE
+        end_month_index = start_month_index + months
+        end_year = (end_month_index - 1) // 12
+        end_month = ((end_month_index - 1) % 12) + 1
+        return {
+            "fiscal_year": fiscal_year,
+            "fye_month": fye_month,
+            "period_kind": f"ytd_{months}m",
+            "duration_months": months,
+            "is_ytd": True,
+            "calendar_end_year": end_year,
+            "calendar_end_month": end_month,
+        }
+
+    # Standalone quarter Q1..Q4 (3 months strictly)
+    m_q = re.search(r"\bQ([1-4])\b", raw)
+    if m_q:
+        q_num = int(m_q.group(1))
+        start_month_index = (fiscal_year - 1) * 12 + fye_month
+        end_month_index = start_month_index + q_num * 3
+        end_year = (end_month_index - 1) // 12
+        end_month = ((end_month_index - 1) % 12) + 1
+        return {
+            "fiscal_year": fiscal_year,
+            "fye_month": fye_month,
+            "period_kind": f"standalone_q{q_num}",
+            "duration_months": 3,
+            "is_ytd": False,
+            "calendar_end_year": end_year,
+            "calendar_end_month": end_month,
+        }
+
+    raise ValueError(f"Unrecognized fiscal period label: {period_label!r}")
+
+
 @dataclass(frozen=True)
 class FilingScope:
     entity: str
     documents: tuple[str, ...]
     published_by: date | None = None
     aliases: frozenset[str] = frozenset()
+    workspace_id: str | None = None
+    corpus_generation: str | None = None
+    pinned_document: str | None = None
+    explicit_form: str | None = None
+    allowed_documents: frozenset[str] | None = None
+    entities: tuple[str, ...] = ()
+    documents_by_entity: tuple[tuple[str, tuple[str, ...]], ...] = ()
+
+    @property
+    def missing_entities(self) -> tuple[str, ...]:
+        """Entities requested in a multi-issuer scope that have zero in-scope documents."""
+        if not self.entities:
+            return ()
+        doc_map = dict(self.documents_by_entity)
+        return tuple(ent for ent in self.entities if not doc_map.get(ent))
+
+    def allocate_per_entity_budget(self, total_k: int) -> dict[str, int]:
+        """Guarantee each requested issuer gets a dedicated retrieval budget slice."""
+        target_entities = self.entities or ((self.entity,) if self.entity else ())
+        if not target_entities or total_k <= 0:
+            return {}
+        base = max(1, total_k // len(target_entities))
+        rem = max(0, total_k - base * len(target_entities))
+        return {ent: base + (1 if idx < rem else 0) for idx, ent in enumerate(target_entities)}
 
     @classmethod
-    def resolve(cls, question: str, corpus: CorpusMap, *, pinned_document: str | None = None,
-                published_by: date | None = None) -> FilingScope:
+    def _doc_matches_filters(
+        cls,
+        doc_info: Any,
+        *,
+        entity: str,
+        pinned_document: str | None,
+        published_by: date | None,
+        explicit_form: str | None,
+        allowed_documents: frozenset[str] | None,
+    ) -> bool:
+        if doc_info.company_entity_ids != (entity,):
+            return False
+        if {"company", "ticker", "cik"}.intersection(doc_info.metadata_conflicts):
+            return False
+        if pinned_document is not None and doc_info.document_id != pinned_document:
+            return False
+        if allowed_documents is not None and doc_info.document_id not in allowed_documents:
+            return False
+        if published_by is not None:
+            if len(doc_info.publication_dates) != 1 or not cls.public_by(doc_info.publication_dates[0], published_by):
+                return False
+        if explicit_form is not None:
+            want_form = _normalize_form(explicit_form)
+            raw_forms = tuple(getattr(doc_info, "form_types", ()) or ()) + tuple(getattr(doc_info, "forms", ()) or ())
+            doc_forms = {_normalize_form(f) for f in raw_forms if f}
+            doc_id_norm = _normalize_form(doc_info.document_id)
+            if want_form and want_form not in doc_forms and (not doc_id_norm or want_form not in doc_id_norm):
+                return False
+        return True
+
+    @classmethod
+    def resolve(
+        cls,
+        question: str,
+        corpus: CorpusMap,
+        *,
+        pinned_document: str | None = None,
+        published_by: date | None = None,
+        workspace_id: str | None = None,
+        corpus_generation: str | None = None,
+        explicit_form: str | None = None,
+        allowed_documents: frozenset[str] | None = None,
+    ) -> FilingScope:
         catalog = corpus.company_catalog
         matches = catalog.identify(question)
         if len(matches) != 1:
-            return cls("", (), published_by)
+            return cls(
+                "",
+                (),
+                published_by,
+                frozenset(),
+                workspace_id=workspace_id,
+                corpus_generation=corpus_generation,
+                pinned_document=pinned_document,
+                explicit_form=_normalize_form(explicit_form),
+                allowed_documents=allowed_documents,
+            )
         entity = matches[0].entity_id
-        docs = tuple(d.document_id for d in corpus.documents_for_company(entity)
-                     if d.company_entity_ids == (entity,)
-                     and not {"company", "ticker", "cik"}.intersection(d.metadata_conflicts)
-                     and (pinned_document is None or d.document_id == pinned_document)
-                     and (published_by is None or len(d.publication_dates) == 1
-                          and cls.public_by(d.publication_dates[0], published_by)))
-        return cls(entity, docs, published_by, frozenset(normalize_entity(x) for x in catalog.aliases_for(entity)))
+        docs = tuple(
+            d.document_id
+            for d in corpus.documents_for_company(entity)
+            if cls._doc_matches_filters(
+                d,
+                entity=entity,
+                pinned_document=pinned_document,
+                published_by=published_by,
+                explicit_form=explicit_form,
+                allowed_documents=allowed_documents,
+            )
+        )
+        return cls(
+            entity=entity,
+            documents=docs,
+            published_by=published_by,
+            aliases=frozenset(normalize_entity(x) for x in catalog.aliases_for(entity)),
+            workspace_id=workspace_id,
+            corpus_generation=corpus_generation,
+            pinned_document=pinned_document,
+            explicit_form=_normalize_form(explicit_form),
+            allowed_documents=allowed_documents,
+            entities=(entity,),
+            documents_by_entity=((entity, docs),),
+        )
+
+    @classmethod
+    def resolve_multi(
+        cls,
+        question: str,
+        corpus: CorpusMap,
+        *,
+        expected_entities: Sequence[str] | None = None,
+        pinned_document: str | None = None,
+        published_by: date | None = None,
+        workspace_id: str | None = None,
+        corpus_generation: str | None = None,
+        explicit_form: str | None = None,
+        allowed_documents: frozenset[str] | None = None,
+    ) -> FilingScope:
+        """Resolve a multi-issuer hard allowlist with explicit per-entity document tracking."""
+        catalog = corpus.company_catalog
+        if expected_entities is not None:
+            resolved_ents: list[str] = []
+            for raw_ent in expected_entities:
+                if not raw_ent:
+                    continue
+                found = catalog.identify(str(raw_ent))
+                resolved_ents.append(found[0].entity_id if len(found) == 1 else str(raw_ent))
+            ent_list = tuple(dict.fromkeys(resolved_ents))
+        else:
+            ent_list = tuple(dict.fromkeys(m.entity_id for m in catalog.identify(question)))
+        if not ent_list:
+            return cls(
+                "",
+                (),
+                published_by,
+                frozenset(),
+                workspace_id=workspace_id,
+                corpus_generation=corpus_generation,
+                pinned_document=pinned_document,
+                explicit_form=_normalize_form(explicit_form),
+                allowed_documents=allowed_documents,
+            )
+        all_docs: list[str] = []
+        by_ent: list[tuple[str, tuple[str, ...]]] = []
+        aliases: set[str] = set()
+        for ent in ent_list:
+            docs = tuple(
+                d.document_id
+                for d in corpus.documents_for_company(ent)
+                if cls._doc_matches_filters(
+                    d,
+                    entity=ent,
+                    pinned_document=pinned_document,
+                    published_by=published_by,
+                    explicit_form=explicit_form,
+                    allowed_documents=allowed_documents,
+                )
+            )
+            by_ent.append((ent, docs))
+            all_docs.extend(docs)
+            aliases.update(normalize_entity(x) for x in catalog.aliases_for(ent))
+        return cls(
+            entity=ent_list[0] if len(ent_list) == 1 else "|".join(ent_list),
+            documents=tuple(dict.fromkeys(all_docs)),
+            published_by=published_by,
+            aliases=frozenset(aliases),
+            workspace_id=workspace_id,
+            corpus_generation=corpus_generation,
+            pinned_document=pinned_document,
+            explicit_form=_normalize_form(explicit_form),
+            allowed_documents=allowed_documents,
+            entities=ent_list,
+            documents_by_entity=tuple(by_ent),
+        )
 
     @staticmethod
     def public_by(value, cutoff):
@@ -44,6 +299,20 @@ class FilingScope:
         document = chunk.get("document_id") or chunk.get("doc_name")
         if document not in self.documents or chunk.get("doc_name", document) != document:
             return False
+        if self.pinned_document is not None and document != self.pinned_document:
+            return False
+        if self.allowed_documents is not None and document not in self.allowed_documents:
+            return False
+        if self.workspace_id is not None and chunk.get("workspace_id") is not None:
+            if str(chunk.get("workspace_id")) != self.workspace_id:
+                return False
+        if self.corpus_generation is not None and chunk.get("corpus_generation") is not None:
+            if str(chunk.get("corpus_generation")) != self.corpus_generation:
+                return False
+        if self.explicit_form is not None:
+            chunk_form = _normalize_form(chunk.get("form") or chunk.get("doc_type") or document)
+            if not chunk_form or self.explicit_form not in chunk_form:
+                return False
         if self.aliases and chunk.get("company") and normalize_entity(chunk["company"]) not in self.aliases:
             return False
         if self.published_by is not None:
@@ -79,55 +348,81 @@ class ScopedFilingRetriever:
     def __getattr__(self, name):
         return getattr(self.retriever, name)
 
+    def _allowed_doc(self, document: str) -> bool:
+        if document not in self.scope.documents:
+            return False
+        if self.scope.pinned_document is not None and document != self.scope.pinned_document:
+            return False
+        if self.scope.allowed_documents is not None and document not in self.scope.allowed_documents:
+            return False
+        return True
+
     def get_source_page(self, document, page_number):
         get = getattr(self.retriever, "get_source_page", None)
-        return get(document, page_number) if document in self.scope.documents and callable(get) else None
+        return get(document, page_number) if self._allowed_doc(document) and callable(get) else None
 
     def has_issuer_balance_sheet(self, document, page_number, aliases):
         fn = getattr(self.retriever, "has_issuer_balance_sheet", None)
-        return bool(document in self.scope.documents and callable(fn) and fn(document, page_number, aliases))
+        return bool(self._allowed_doc(document) and callable(fn) and fn(document, page_number, aliases))
 
     def has_issuer_statement(self, document, page_number, aliases):
         fn = getattr(self.retriever, "has_issuer_statement", None)
-        return bool(document in self.scope.documents and callable(fn) and fn(document, page_number, aliases))
+        return bool(self._allowed_doc(document) and callable(fn) and fn(document, page_number, aliases))
 
     def get_item8_report_end(self, document, page_number, aliases):
         fn = getattr(self.retriever, "get_item8_report_end", None)
-        return fn(document, page_number, aliases) if document in self.scope.documents and callable(fn) else None
+        return fn(document, page_number, aliases) if self._allowed_doc(document) and callable(fn) else None
 
     def get_page_chunks(self, document, page_number):
         get = getattr(self.retriever, "get_page_chunks", None)
-        if document not in self.scope.documents or not callable(get):
+        if not self._allowed_doc(document) or not callable(get):
             return []
         return [c for c in get(document, page_number) if self.scope.contains(c)
                 and (c.get("document_id") or c.get("doc_name")) == document and c.get("page_number") == page_number]
 
     def get_note_pages(self, document):
         get = getattr(self.retriever, "get_note_pages", None)
-        return get(document) if document in self.scope.documents and callable(get) else ()
+        return get(document) if self._allowed_doc(document) and callable(get) else ()
 
     def get_note_tables(self, document, page_number):
         get = getattr(self.retriever, "get_note_tables", None)
-        return get(document, page_number) if document in self.scope.documents and callable(get) else ()
+        return get(document, page_number) if self._allowed_doc(document) and callable(get) else ()
 
     def get_cover_recovery(self, document, page_number):
         get = getattr(self.retriever, "get_cover_recovery", None)
-        return get(document, page_number) if document in self.scope.documents and callable(get) else None
+        return get(document, page_number) if self._allowed_doc(document) and callable(get) else None
 
     def get_document_metadata(self, document):
         get = getattr(self.retriever, "get_document_metadata", None)
-        data = get(document) if document in self.scope.documents and callable(get) else None
+        data = get(document) if self._allowed_doc(document) and callable(get) else None
         return data if data and self.scope.contains(data) else None
 
     def retrieve(self, query, *, top_k, document_ids=None, **kwargs):
-        docs = self.scope.documents if document_ids is None else tuple(d for d in document_ids if d in self.scope.documents)
+        base_docs = tuple(d for d in self.scope.documents if self._allowed_doc(d))
+        docs = base_docs if document_ids is None else tuple(d for d in document_ids if d in base_docs)
         if not docs or not getattr(self.retriever, "supports_document_scope", False):
             return []
+        # Multi-issuer per-side budget enforcement when >1 entity has documents
+        if len(self.scope.entities) > 1 and document_ids is None:
+            budgets = self.scope.allocate_per_entity_budget(top_k)
+            doc_map = dict(self.scope.documents_by_entity)
+            merged: list[dict[str, Any]] = []
+            for ent in self.scope.entities:
+                ent_docs = tuple(d for d in doc_map.get(ent, ()) if d in base_docs)
+                ent_k = budgets.get(ent, 0)
+                if not ent_docs or ent_k <= 0:
+                    continue
+                ent_hits = [
+                    c for c in self.retriever.retrieve(query, top_k=ent_k, document_ids=ent_docs, **kwargs)
+                    if self.scope.contains(c) and (c.get("document_id") or c.get("doc_name")) in ent_docs
+                ][:ent_k]
+                merged.extend(ent_hits)
+            return merged[:top_k]
         return [c for c in self.retriever.retrieve(query, top_k=top_k, document_ids=docs, **kwargs)
                 if self.scope.contains(c) and (c.get("document_id") or c.get("doc_name")) in docs][:top_k]
 
     def retrieve_statement_candidates(self, document_ids, kind, *, top_k):
-        docs = tuple(d for d in document_ids if d in self.scope.documents)
+        docs = tuple(d for d in document_ids if self._allowed_doc(d))
         if not docs or not hasattr(self.retriever, "retrieve_statement_candidates"):
             return []
         return [c for c in self.retriever.retrieve_statement_candidates(docs, kind, top_k=top_k)
