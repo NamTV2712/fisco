@@ -1,0 +1,409 @@
+{
+  "budget": {
+    "cache_hits": 0,
+    "live_calls": 25,
+    "live_input_tokens": 222488,
+    "live_output_tokens": 34443,
+    "live_spent_usd": "0.09788",
+    "total_usd_cap": "0.35"
+  },
+  "dev60_actionable_paired": {
+    "baseline_m6_strict": "33/60",
+    "cases": [
+      {
+        "after_answer_preview": "Yes. In 2019 Pfizer recorded a one-time $8,107 million gain on the completion of the Consumer Healthcare JV transaction, a non-operating event that substantially increased net income, contributing to the $16,026 million net income attributable to Pfizer Inc. common shareholders for that year. [Sourc",
+        "after_m6_judgment": "unjudged",
+        "after_status": "VERIFIED",
+        "cited_pages": [
+          [
+            "PFIZER_2021_10K",
+            56
+          ]
+        ],
+        "company": "Pfizer",
+        "expected_pages": [
+          [
+            "PFIZER_2021_10K",
+            56
+          ]
+        ],
+        "id": "financebench_id_00702",
+        "ms": 5527.1,
+        "question": "Were there any potential events that are not in Pfizer's standard business operations that substantially increased net income in 2019?",
+        "reopenable": "2/2"
+      },
+      {
+        "after_answer_preview": "",
+        "after_m6_judgment": "withheld",
+        "after_status": "UNSUPPORTED",
+        "cited_pages": [],
+        "company": "American Express",
+        "expected_pages": [
+          [
+            "AMERICANEXPRESS_2022_10K",
+            44
+          ]
+        ],
+        "id": "financebench_id_01981",
+        "ms": 8054.26,
+        "question": "Was American Express able to retain card members during 2022?",
+        "reopenable": "0/0"
+      }
+    ],
+    "newly_passing_m6_strict": 0,
+    "projected_m6_strict": "33/60"
+  },
+  "finrank_14_paired_live_ablation": {
+    "cases": [
+      {
+        "after_answer_preview": "Devon Energy's FY2024 capital expenditures of $3,645 million divided by total production of 270 MMBoe yields a CapEx-to-total-production ratio of 13.5 million USD per MMBoe. [Source 1] [Source 2] Total production for 2024 was 270 MMBoe. [Source 1] Capital expenditures for 2024 were $3,645 million. [Source 2] CapEx-to-t",
+        "after_dual_bucket": "missing_final_conclusion",
+        "after_dual_match": false,
+        "after_ms": 7275.7,
+        "after_reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "after_status": "VERIFIED",
+        "before_dual_bucket": "missing_final_conclusion",
+        "before_dual_match": false,
+        "before_ms": 7740.27,
+        "before_reason_codes": [
+          "evidence_gated_partial_dropped:ungrounded_operand"
+        ],
+        "before_status": "PARTIAL",
+        "gold_answer": "The CapEx-to-total-production ratio is $13.55 per boe, annualized.",
+        "id": "709826cd-0773-464b-9b62-bff3e5f67524",
+        "prefix": "709826cd",
+        "question": "DVN CapEx-to-total-production ratio (p.a.)?",
+        "reasoning_type": "Quantitative",
+        "ticker": "DVN"
+      },
+      {
+        "after_answer_preview": "Devon Energy Corporation FY2024 oil, gas and NGL sales were $11,176 million, down from $14,082 million in FY2022, representing a year-over-year decline of 20.65%. [Source 1] FY2024 oil, gas and NGL sales were $11,176 million [Source 1] FY2022 oil, gas and NGL sales were $14,082 million [Source 1] Year-over-year relativ",
+        "after_dual_bucket": "financial_value_mismatch",
+        "after_dual_match": false,
+        "after_ms": 12003.16,
+        "after_reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "after_status": "VERIFIED",
+        "before_dual_bucket": "missing_final_conclusion",
+        "before_dual_match": false,
+        "before_ms": 9602.5,
+        "before_reason_codes": [
+          "evidence_gated_partial_dropped:ungrounded_operand"
+        ],
+        "before_status": "PARTIAL",
+        "gold_answer": "O&G sales decreased by 23.37% from 2022 to 2023, then increased by 3.57% from 2023 to 2024.",
+        "id": "ed6327fe-a5a4-4d8d-88cd-07570c38168b",
+        "prefix": "ed6327fe",
+        "question": "DVN relative O&G sales change from 22 to 24 YoY?",
+        "reasoning_type": "Quantitative",
+        "ticker": "DVN"
+      },
+      {
+        "after_answer_preview": "Devon Energy Corporation FY2024 operating margin was 33.85%, down from 50.50% in FY2022, a decline of 16.65 percentage points (-33.00% relative). [Source 1] [Source 2] Oil, gas and NGL sales in 2024 were $11,176 million [Source 1] Results of operations in 2024 were $3,783 million [Source 2] Oil, gas and NGL sales in 20",
+        "after_dual_bucket": "partial_numeric_mismatch",
+        "after_dual_match": false,
+        "after_ms": 10044.35,
+        "after_reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "after_status": "VERIFIED",
+        "before_dual_bucket": "missing_final_conclusion",
+        "before_dual_match": false,
+        "before_ms": 9991.82,
+        "before_reason_codes": [
+          "evidence_gated_partial_dropped:invalid_or_unsafe_formula,ungrounded_operand"
+        ],
+        "before_status": "PARTIAL",
+        "gold_answer": "DVNs O&G operating margin declined from 50.5% in 2022 to 33.8% in 2024, a 16.7 percentage point contraction over two years, with –10.9 pp YoY in 2023 and –5.8 pp YoY in 2024.",
+        "id": "686e1978-8a8e-4d85-a2bf-5b9c9737b600",
+        "prefix": "686e1978",
+        "question": "O&G operating margin yoy change 22 to 24?",
+        "reasoning_type": "Quantitative",
+        "ticker": "DVN"
+      },
+      {
+        "after_answer_preview": "I could not find sufficient information in the available documents to answer this question with confidence.",
+        "after_dual_bucket": "not_released",
+        "after_dual_match": false,
+        "after_ms": 8426.93,
+        "after_reason_codes": [
+          "operand_missing:operating_income_or_interest_expense"
+        ],
+        "after_status": "ABSTAIN",
+        "before_dual_bucket": "missing_final_conclusion",
+        "before_dual_match": false,
+        "before_ms": 10026.36,
+        "before_reason_codes": [
+          "evidence_gated_partial_dropped:invalid_or_unsafe_formula"
+        ],
+        "before_status": "PARTIAL",
+        "gold_answer": "The interest coverage ratio for DVN using the EBITDAX was 19.30x.",
+        "id": "d8ed3c3c-5334-478f-83a3-7a1c059355e0",
+        "prefix": "d8ed3c3c",
+        "question": "Interest coverage ratio (calculation with EBITDAX)?",
+        "reasoning_type": "Quantitative",
+        "ticker": "DVN"
+      },
+      {
+        "after_answer_preview": "Devon Energy's expected future effective tax rate used to discount 1P cash flows for FY2024 is approximately 14.55%, based on the disclosed future cash inflows, development and production costs, and future income tax expense. [Source 1] [Source 2] [Source 3] [Source 4] Future cash inflows for 2024 are $82,422 million [",
+        "after_dual_bucket": "partial_numeric_mismatch",
+        "after_dual_match": false,
+        "after_ms": 5680.56,
+        "after_reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "after_status": "VERIFIED",
+        "before_dual_bucket": "missing_final_conclusion",
+        "before_dual_match": false,
+        "before_ms": 8376.93,
+        "before_reason_codes": [
+          "evidence_gated_partial_dropped:ungrounded_formula_literal"
+        ],
+        "before_status": "PARTIAL",
+        "gold_answer": "DVNs standardized measure implies an expected future effective tax rate of about 14.5% in 2024, down from 17.0% in 2023 and 19.5% in 2022. ",
+        "id": "b6ca8819-07d3-472c-ad92-b66776916b35",
+        "prefix": "b6ca8819",
+        "question": "DVN expected future effective tax rate for discounting 1P cf?",
+        "reasoning_type": "Quantitative",
+        "ticker": "DVN"
+      },
+      {
+        "after_answer_preview": "Devon Energy expects its combined oil and gas production to rise from 737 MBoe/d in 2024 to roughly 805-825 MBoe/d in 2025, an increase of about 68-88 MBoe/d. [Source 1] [Source 2] 2024 combined oil and gas production was 737 MBoe/d [Source 1] Devon expects 2025 production to range from approximately 805 to 825 MBoe/d ",
+        "after_dual_bucket": "missing_final_conclusion",
+        "after_dual_match": false,
+        "after_ms": 11428.69,
+        "after_reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "after_status": "VERIFIED",
+        "before_dual_bucket": "missing_final_conclusion",
+        "before_dual_match": false,
+        "before_ms": 12879.25,
+        "before_reason_codes": [
+          "evidence_gated_partial_dropped:ungrounded_operand"
+        ],
+        "before_status": "PARTIAL",
+        "gold_answer": "DVN expectes an increase of 737 Mboe/d to approximately 815 Mboe/d, which equals an increase of 10.58%, due to the Grayson Mill acquisition.",
+        "id": "7348b1d4-1cfd-44de-85b0-0c306f5a2dea",
+        "prefix": "7348b1d4",
+        "question": "DVN expected O&G production increase from 24 to 25?",
+        "reasoning_type": "Quantitative",
+        "ticker": "DVN"
+      },
+      {
+        "after_answer_preview": "EOG Resources, Inc. FY2024 Reserve Life Index (RLI) is 12.14 years, based on total net proved reserves of 4,748 MMBoe and 2024 production of 391 MMBoe. [Source 1] [Source 2] Total net proved reserves at December 31, 2024 equal 4,748 MMBoe. [Source 1] Annual production for 2024 equals 391 MMBoe. [Source 2] RLI = total r",
+        "after_dual_bucket": "matched_conclusion_rounding_or_unit_diff_in_historical",
+        "after_dual_match": true,
+        "after_ms": 5530.24,
+        "after_reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "after_status": "VERIFIED",
+        "before_dual_bucket": "missing_final_conclusion",
+        "before_dual_match": false,
+        "before_ms": 12496.08,
+        "before_reason_codes": [
+          "evidence_gated_partial_dropped:ungrounded_operand"
+        ],
+        "before_status": "PARTIAL",
+        "gold_answer": "EOG reserve life index is 12.22 years.",
+        "id": "6177332c-1936-4676-9bd4-66108110d14e",
+        "prefix": "6177332c",
+        "question": "EOGs current RLI?",
+        "reasoning_type": "Quantitative",
+        "ticker": "EOG"
+      },
+      {
+        "after_answer_preview": "EOG Resources, Inc. FY2024 production-to-1P (proved reserves) ratio is approximately 7.01%, meaning its 2024 annual production of 333 MMBoe represents about 7% of its total net proved reserves of 4,748 MMBoe, or roughly 14.3 years of reserves at current production levels. [Source 1] [Source 2] Net proved reserves at De",
+        "after_dual_bucket": "financial_value_mismatch",
+        "after_dual_match": false,
+        "after_ms": 6159.42,
+        "after_reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "after_status": "VERIFIED",
+        "before_dual_bucket": "missing_final_conclusion",
+        "before_dual_match": false,
+        "before_ms": 11692.54,
+        "before_reason_codes": [
+          "evidence_gated_partial_dropped:ungrounded_formula_literal"
+        ],
+        "before_status": "PARTIAL",
+        "gold_answer": "EOG current production to proven reserve ratio is 8.18%.",
+        "id": "6a06d4cf-410e-4d33-9630-cbdcf51ce164",
+        "prefix": "6a06d4cf",
+        "question": "EOGs current production to 1P ratio?",
+        "reasoning_type": "Quantitative",
+        "ticker": "EOG"
+      },
+      {
+        "after_answer_preview": "",
+        "after_dual_bucket": "not_released",
+        "after_dual_match": false,
+        "after_ms": 8890.55,
+        "after_reason_codes": [],
+        "after_status": "UNSUPPORTED",
+        "before_dual_bucket": "financial_value_mismatch",
+        "before_dual_match": false,
+        "before_ms": 11092.94,
+        "before_reason_codes": [
+          "evidence_gated_partial_dropped:hallucinated_or_non_verbatim_quote,invalid_or_unsafe_formula"
+        ],
+        "before_status": "PARTIAL",
+        "gold_answer": "The net avg price received was $44.71/boe.",
+        "id": "b06c4f9b-3e7a-4b28-a43e-d77fd14b8f49",
+        "prefix": "b06c4f9b",
+        "question": "Avg price received in $/boe?",
+        "reasoning_type": "Quantitative",
+        "ticker": "EOG"
+      },
+      {
+        "after_answer_preview": "EOG Resources' FY2024 operating income fell $1.52 billion versus FY2023, driven by a $488 million revenue decline and a $1.03 billion increase in operating expenses. The largest expense contributors were higher depreciation, depletion and amortization (+$616 m), impairments (+$189 m), lease and well costs (+$118 m), ga",
+        "after_dual_bucket": "missing_final_conclusion",
+        "after_dual_match": false,
+        "after_ms": 24944.86,
+        "after_reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "after_status": "VERIFIED",
+        "before_dual_bucket": "missing_final_conclusion",
+        "before_dual_match": false,
+        "before_ms": 11474.31,
+        "before_reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "before_status": "VERIFIED",
+        "gold_answer": "EOGs operating income fell $1.5bn (–16%) in 2024, driven mainly by higher operating costs. The largest factor was a $616m increase in DD&A, with additional pressure from impairments and rising lease, well, and transportation costs. On the revenue side, core commodity sales held steady, but lower derivative gains and fewer asset dispositions reduced income. Core commodity revenues were stable, meaning the margin squeeze came primarily from cost inflation and higher depletion charges rather than weaker oil & gas sales.",
+        "id": "e6e2830d-dd2f-4cf0-87a2-8b6855297c77",
+        "prefix": "e6e2830d",
+        "question": "Evaluation of cost categories contribution to opearting income decline?",
+        "reasoning_type": "Qualitative",
+        "ticker": "EOG"
+      },
+      {
+        "after_answer_preview": "EOG Resources, Inc. FY2024 liquidity improved markedly, with cash and cash equivalents rising 34.38% YoY to $7,092 million (up $1,814 million) and total current assets increasing to $11,230 million, while total debt (long-term plus current portion) was $4,752 million, yielding a debt-to-cash ratio of 0.67, indicating s",
+        "after_dual_bucket": "missing_final_conclusion",
+        "after_dual_match": false,
+        "after_ms": 8568.95,
+        "after_reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "after_status": "VERIFIED",
+        "before_dual_bucket": "missing_final_conclusion",
+        "before_dual_match": false,
+        "before_ms": 26471.09,
+        "before_reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "before_status": "VERIFIED",
+        "gold_answer": "EOGs liquidity strengthened in 2024, with cash reserves rising to over $7 billion and working capital remaining robust, ensuring ample coverage of near-term obligations. The company maintains low leverage (debt-to-equity 0.16x) and has enhanced financial flexibility through retained earnings growth and significant share buybacks. While impairments and commodity-price swings underscore sector risk, EOGs hedging strategy, strong equity base, and disciplined capital structure provide resilience, positioning it as one of the more financially flexible and lower-risk players in the O&G sector.",
+        "id": "efe6e425-53f5-4895-93ff-9e8cbc3a046f",
+        "prefix": "efe6e425",
+        "question": "Assessment of growth in liquidity & indications about EOGs financial flexibility and risk management approach in the O&G sector?",
+        "reasoning_type": "Qualitative",
+        "ticker": "EOG"
+      },
+      {
+        "after_answer_preview": "",
+        "after_dual_bucket": "not_released",
+        "after_dual_match": false,
+        "after_ms": 8970.27,
+        "after_reason_codes": [],
+        "after_status": "UNSUPPORTED",
+        "before_dual_bucket": "not_released",
+        "before_dual_match": false,
+        "before_ms": 6447.19,
+        "before_reason_codes": [],
+        "before_status": "UNSUPPORTED",
+        "gold_answer": "EOG incurred $1,249 million in production taxes in 2024, on total output of 388.7 MMboe.",
+        "id": "80133c65-5502-40ca-b3f3-9aab85940ed3",
+        "prefix": "80133c65",
+        "question": "Total production taxes & production volumes?",
+        "reasoning_type": "Quantitative",
+        "ticker": "EOG"
+      },
+      {
+        "after_answer_preview": "EOG Resources, Inc. FY2024 cash conversion cycle (CCC) is approximately 6.24 days, driven by inventories of $985 million, accounts receivable of $2,650 million, accounts payable of $2,464 million, revenue of $23,698 million and operating expenses (COGS proxy) of $15,616 million. [Source 1] [Source 2] [Source 3] [Source",
+        "after_dual_bucket": "financial_value_mismatch",
+        "after_dual_match": false,
+        "after_ms": 11344.83,
+        "after_reason_codes": [
+          "evidence_gated_partial_dropped:invalid_or_unsafe_formula"
+        ],
+        "after_status": "PARTIAL",
+        "before_dual_bucket": "not_released",
+        "before_dual_match": false,
+        "before_ms": 8029.82,
+        "before_reason_codes": [],
+        "before_status": "UNSUPPORTED",
+        "gold_answer": "EOGs current cash conversion cycle is at -49.16d.",
+        "id": "6375acfe-16d2-4205-bda0-8e54cce0babc",
+        "prefix": "6375acfe",
+        "question": "EOG current CCC?",
+        "reasoning_type": "Quantitative",
+        "ticker": "EOG"
+      },
+      {
+        "after_answer_preview": "EOG Resources, Inc. FY2024 recurring fair value measurements identify a single Level 3 financial asset: the Brent Linked Gas Sales Contract, reported at $110 million. [Source 1] The Brent Linked Gas Sales Contract is reported as a Level 3 financial asset in the recurring fair value measurements for FY2024, valued at $1",
+        "after_dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "after_dual_match": true,
+        "after_ms": 5169.31,
+        "after_reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "after_status": "VERIFIED",
+        "before_dual_bucket": "matched_conclusion_extra_supporting_or_parser_diff_in_historical",
+        "before_dual_match": true,
+        "before_ms": 4415.29,
+        "before_reason_codes": [
+          "verified:evidence_gated_llm_reader"
+        ],
+        "before_status": "VERIFIED",
+        "gold_answer": "As of December 31, 2024, EOG's recurring fair value measurements identify the Brent Linked Gas Sales Contract as a Level 3 financial asset, with a fair value of $110 million [1].",
+        "id": "d448453a-1ae3-4d3a-b501-35ea9e6ce37f",
+        "prefix": "d448453a",
+        "question": "What specific financial assets, as reported in EOG's recurring fair value measurements within its footnotes, are identified as Level 3 for the fiscal year ended December 31, 2024?",
+        "reasoning_type": "Qualitative",
+        "ticker": "EOG"
+      }
+    ],
+    "issuers_improved": [
+      "EOG"
+    ],
+    "level3_table_column_error_d448453a_fixed": true,
+    "net_quantitative_gain": 1,
+    "p50_ms_after": 8729.75,
+    "p50_ms_before": 10009.09,
+    "p95_ms_after": 12003.16,
+    "p95_ms_before": 12879.25,
+    "promotion_gate_passed": false,
+    "quantitative_after_match": "1/11",
+    "quantitative_before_match": "0/11"
+  },
+  "finrank_68_offline_retrieval_ablation": {
+    "m37_all_gold_in_top10": 29,
+    "m37_any_gold_in_top10": 51,
+    "m37_eog_exhibit_hijacks": 1,
+    "pre_m37_all_gold_in_top10": 20,
+    "total": 68
+  },
+  "generated_at_utc": "2026-12-08T14:23:28.604567+00:00",
+  "git_sha": "3af45373fda2896c1be88722ae9d629e768b5ee1",
+  "m6_grader_sha256": "dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52",
+  "schema": "fisco-m37-ablations-v1",
+  "sealed_sets_status": "100%_CLOSED_UNOPENED",
+  "sec_dev24_m13_sec_03_paired": {
+    "after_answer_preview": "3M's FY2022 interest coverage was 16.55x versus 15.95x in FY2021, indicating an improvement. [Source 1] [Source 2] [Source 3] Operating income FY2022 = $6,539 million [Source 1] Operating income FY2021 = $7,369 million [Source 1] Interest expense FY2022 = $462 million [Source 2] Interest expense FY2",
+    "after_ms": 15100.09,
+    "after_reason": [
+      "verified:evidence_gated_llm_reader"
+    ],
+    "after_status": "VERIFIED",
+    "before_reason": "evidence_gated_partial_dropped:invalid_or_unsafe_formula",
+    "before_status": "PARTIAL",
+    "id": "m13_sec_03"
+  }
+}

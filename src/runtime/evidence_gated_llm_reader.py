@@ -243,6 +243,9 @@ def _safe_call_decimal(node: ast.Call, eval_fn: Any) -> Decimal:
     fn = node.func.id
     if fn == "abs" and len(node.args) == 1:
         return abs(eval_fn(node.args[0]))
+    if fn in {"min", "max"} and 2 <= len(node.args) <= 6:
+        vals = [eval_fn(arg) for arg in node.args]
+        return min(vals) if fn == "min" else max(vals)
     if fn == "round" and len(node.args) in (1, 2):
         val = eval_fn(node.args[0])
         if len(node.args) == 1:
@@ -255,10 +258,15 @@ def _safe_call_decimal(node: ast.Call, eval_fn: Any) -> Decimal:
 
 
 def _safe_eval_decimal(expr: str) -> Decimal | None:
-    """Safely evaluate a pure arithmetic expression (+, -, *, /, bounded **, abs, round) using Decimal."""
+    """Safely evaluate a pure arithmetic expression (+, -, *, /, bounded **, abs, round, min, max) using Decimal."""
     cleaned = _normalize_formula_expr(expr)
-    if not cleaned or len(cleaned) > 220:
+    if not cleaned or len(cleaned) > 320:
         return None
+    # M37 FF1: Route semicolon-chained or assignment/display-equation formulas through the pure-AST step evaluator
+    if ";" in cleaned or ("=" in cleaned and "==" not in cleaned and ">=" not in cleaned and "<=" not in cleaned):
+        parts = [p.strip() for p in cleaned.split(";") if p.strip()]
+        val, _, _ = _safe_eval_decimal_steps(parts)
+        return val
     try:
         tree = ast.parse(cleaned, mode="eval")
         _validate_ast_bounds(tree)
@@ -404,13 +412,25 @@ def _safe_eval_decimal_steps(steps: Sequence[str]) -> tuple[Decimal | None, list
         cleaned = _normalize_formula_expr(str(raw_step or ""))
         if not cleaned:
             continue
-        if len(cleaned) > 220:
+        if len(cleaned) > 240:
             return None, [], []
-        # Handle LLM display chains like `Ratio = 3645 / 270 = 13.50` by stripping trailing `= <numeric>`
-        if cleaned.count("=") >= 2 and "==" not in cleaned and ">=" not in cleaned and "<=" not in cleaned:
+        # Strip leading descriptive colon prefix like `FY2022: 6539 / 462`
+        if ":" in cleaned:
+            lhs_colon, rhs_colon = cleaned.split(":", 1)
+            if re.fullmatch(r"[A-Za-z0-9 _.-]{1,32}", lhs_colon.strip()) and rhs_colon.strip():
+                cleaned = rhs_colon.strip()
+        # Handle LLM display chains like `Ratio = 3645 / 270 = 13.50x` or `3645 / 270 = 13.50`
+        if "=" in cleaned and "==" not in cleaned and ">=" not in cleaned and "<=" not in cleaned:
             parts = [p.strip() for p in cleaned.split("=")]
-            if len(parts) == 3 and re.fullmatch(r"[+-]?\d+(?:\.\d+)?", parts[2]):
-                cleaned = f"{parts[0]} = {parts[1]}"
+            if len(parts) >= 2 and re.fullmatch(r"[+-]?\d+(?:\.\d+)?\s*[a-zA-Z/%]{0,8}", parts[-1]):
+                parts = parts[:-1]
+            if len(parts) == 2:
+                lhs = re.sub(r"[^A-Za-z0-9_]+", "_", parts[0]).strip("_")
+                if lhs and lhs[0].isdigit():
+                    lhs = f"v_{lhs}"
+                cleaned = f"{lhs} = {parts[1]}" if lhs else parts[1]
+            elif len(parts) == 1:
+                cleaned = parts[0]
         try:
             mod = ast.parse(cleaned, mode="exec")
             _validate_ast_bounds(mod)
@@ -618,10 +638,62 @@ def _extract_decimal_tokens(text: str) -> set[Decimal]:
 
 
 _SCALING_CONSTANTS = frozenset({
-    Decimal("0"), Decimal("1"), Decimal("2"), Decimal("3"), Decimal("4"),
-    Decimal("10"), Decimal("12"), Decimal("100"), Decimal("365"), Decimal("1000"),
-    Decimal("1000000"), Decimal("1000000000"),
+    Decimal("0"), Decimal("0.5"), Decimal("0.6"), Decimal("1"), Decimal("1.2"),
+    Decimal("1.4"), Decimal("2"), Decimal("3"), Decimal("3.3"), Decimal("4"),
+    Decimal("6"), Decimal("10"), Decimal("12"), Decimal("100"), Decimal("365"),
+    Decimal("366"), Decimal("1000"), Decimal("1000000"), Decimal("1000000000"),
 })
+
+
+def _augment_verified_pairwise_pool(claim_numbers: set[Decimal], *, max_base: int = 12) -> set[Decimal]:
+    """Derive exact Decimal pairwise deltas, sums, ratios, and YoY percentages from verbatim-grounded claim numbers."""
+    pool: set[Decimal] = set()
+    # Keep up to `max_base` distinct non-year positive magnitudes to stay tight and O(max_base^2)
+    filtered = sorted(
+        {
+            abs(v)
+            for v in claim_numbers
+            if v != 0 and not (v == v.to_integral_value() and Decimal(1900) <= abs(v) <= Decimal(2035))
+        },
+        reverse=True,
+    )[:max_base]
+    for i, a in enumerate(filtered):
+        for b in filtered[i + 1 :]:
+            diff = abs(a - b)
+            total = a + b
+            pool.add(diff)
+            pool.add(total)
+            if b != 0:
+                ratio = a / b
+                pct_chg = ((a - b) / b) * Decimal("100")
+                pool.update({ratio, pct_chg, abs(pct_chg)})
+            if a != 0:
+                ratio_inv = b / a
+                pct_chg_inv = ((b - a) / a) * Decimal("100")
+                pool.update({ratio_inv, pct_chg_inv, abs(pct_chg_inv)})
+    return pool
+
+
+def _filter_safe_summary_sentences(
+    summary: str,
+    all_verified_numbers: set[Decimal],
+    verified_claim_numbers: set[Decimal],
+) -> str:
+    """Preserve grounded summary sentences (including exact pairwise deltas/ratios) while stripping any fabricated-number sentence."""
+    text = (summary or "").strip()
+    if not text:
+        return ""
+    extended_pool = all_verified_numbers | _augment_verified_pairwise_pool(verified_claim_numbers)
+    # Fast path: entire summary is safe
+    if all(_number_supported(sn, extended_pool) for sn in _extract_decimal_tokens(text)):
+        return text
+    # Sentence-level filtering so one ungrounded sentence never wipes out grounded analytical synthesis
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+(?=[A-Z$0-9(])", text) if s.strip()]
+    kept = [
+        s for s in sentences
+        if all(_number_supported(sn, extended_pool) for sn in _extract_decimal_tokens(s))
+    ]
+    return " ".join(kept).strip()
 
 
 def _number_supported(val: Decimal, supported_pool: set[Decimal]) -> bool:
@@ -684,6 +756,11 @@ def _narrow_scope_documents(scope: FilingScope, question: str) -> tuple[str, ...
 
 _FINANCIAL_ACRONYM_EXPANSIONS: dict[str, str] = {
     "rli": "reserve life index proved reserves annual production",
+    "rntce": "return on net tangible capital employed operating income tangible equity debt",
+    "eva": "economic value added nopat operating income invested capital debt equity tax",
+    "beneish": "receivables revenue gross margin depreciation selling general administrative total assets",
+    "2p": "unproved reserves probable oil and gas properties",
+    "non-operating": "non-operating other income gain on completion divestiture transaction special items",
     "pud": "proved undeveloped reserves drilling development",
     "1p": "proved reserves standardized measure discounted future net cash flows",
     "ebitdax": "ebitda exploration expenses interest expense operating income",
@@ -718,6 +795,7 @@ _FINANCIAL_ACRONYM_EXPANSIONS: dict[str, str] = {
     "marketcap": "common shares outstanding diluted shares share repurchase",
     "wacc": "long-term debt interest expense effective tax rate",
     "retention": "retention attrition renewal rate customer active accounts",
+    "retain": "retention attrition renewal rate customer active accounts",
     "interest cover": "interest coverage operating income interest expense other expense income net supplemental",
     "organic": "organic revenue growth net revenue non-gaap foreign exchange acquisitions divestitures",
     "asking": "average realized sales price per barrel bbl",
@@ -1121,28 +1199,67 @@ def _rerank_pages_with_local_minilm(
         return []
 
 
+_EXHIBITS_QUERY_RE = re.compile(
+    r"\b(?:exhibit|exhibits|award\s+agreement|equity\s+compensation\s+plan|omnibus|"
+    r"signator|signatures|power\s+of\s+attorney|bylaws|charter|articles\s+of\s+incorporation)\b",
+    re.I,
+)
+_BOILERPLATE_EXHIBIT_PAGE_RE = re.compile(
+    r"(?:exhibit\s+number\s+description|exhibits\s+not\s+incorporated\s+herein\s+by\s+reference|"
+    r"form\s+of\s+(?:performance\s+unit|restricted\s+stock|stock\s+option|change\s+of\s+control).*agreement|"
+    r"pursuant\s+to\s+the\s+requirements\s+of\s+section\s+13\s+or\s+15\(d\))",
+    re.I,
+)
+
+
+def _is_boilerplate_exhibit_page(raw_text: str) -> bool:
+    """Detect Item 15 Exhibit Index or Signatures boilerplate pages that crowd out financial statements."""
+    if not raw_text:
+        return False
+    norm = " ".join(raw_text.split())
+    if _BOILERPLATE_EXHIBIT_PAGE_RE.search(norm[:1500]):
+        return True
+    if len(re.findall(r"\b10\.\d+\([a-z0-9]+\)", norm)) >= 3:
+        return True
+    return False
+
+
 def _format_page_excerpt_preserving_newlines(
     raw_text: str,
     anchor_snippet: str,
     max_chars: int,
 ) -> str:
-    """Keep physical PDF table row line breaks (`\\n`) intact for the LLM while trimming excess horizontal whitespace."""
-    lines = [" ".join(ln.split()) for ln in (raw_text or "").splitlines()]
-    structured = "\n".join(ln for ln in lines if ln)
+    """Preserve physical PDF table row breaks AND multi-space column boundaries (` | `) + top table headers."""
+    formatted_lines: list[str] = []
+    for raw_ln in (raw_text or "").splitlines():
+        stripped = raw_ln.strip()
+        if not stripped:
+            continue
+        # Attach standalone currency symbols to adjacent tokens (`$   1` -> `$ 1`) before splitting wide column gaps
+        compact_curr = re.sub(r"\$\s{2,}(?=[0-9(—–-])", "$ ", stripped)
+        if re.search(r"[ \t]{3,}", compact_curr):
+            cols = [" ".join(part.split()) for part in re.split(r"[ \t]{3,}", compact_curr) if part.strip()]
+            formatted_lines.append(" | ".join(cols))
+        else:
+            formatted_lines.append(" ".join(compact_curr.split()))
+    structured = "\n".join(ln for ln in formatted_lines if ln)
     if not structured:
         return ""
     if len(structured) <= max_chars:
         return structured
+    header_block = "\n".join(formatted_lines[:4]).strip()
     anchor = " ".join((anchor_snippet or "").split())[:60]
     pos = structured.find(anchor) if anchor else -1
     if pos < 0 and anchor:
         pos = structured.casefold().find(anchor[:30].casefold())
     if pos > 0:
-        start = max(0, pos - max_chars // 3)
+        header_prefix = (header_block + "\n...\n") if header_block and pos > len(header_block) else ""
+        avail = max(200, max_chars - len(header_prefix))
+        start = max(0, pos - avail // 3)
         nl = structured.rfind("\n", max(0, start - 120), start + 1)
         if nl >= 0:
             start = nl + 1
-        return structured[start : start + max_chars]
+        return header_prefix + structured[start : start + avail]
     return structured[:max_chars]
 
 
@@ -1192,6 +1309,8 @@ def _retrieve_candidate_pages(
     facet_rankings = [_bm25_rank_pages(retriever, target_docs, fq)[:12] for fq in facet_queries]
 
     # 3. Reciprocal Rank Fusion (BM25 + Dense + Section/Note Map + Multi-Facet Sub-Queries)
+    # M37 FF2: Demote boilerplate Item 15 Exhibit Index / Signatures pages unless explicitly requested
+    wants_exhibits = bool(_EXHIBITS_QUERY_RE.search(core_q))
     rrf: dict[tuple[str, int], float] = defaultdict(float)
     for rank, (_, doc, pg) in enumerate(bm25_hits[:30], start=1):
         rrf[(doc, pg)] += 1.35 / (20.0 + rank)
@@ -1202,6 +1321,10 @@ def _retrieve_candidate_pages(
     for f_hits in facet_rankings:
         for rank, (_, doc, pg) in enumerate(f_hits[:10], start=1):
             rrf[(doc, pg)] += 1.15 / (15.0 + rank)
+    if not wants_exhibits:
+        for key in list(rrf.keys()):
+            if _is_boilerplate_exhibit_page(get_page(key[0], key[1]) or ""):
+                rrf[key] *= 0.15
 
     pre_ce_keys = [k for k, _ in sorted(rrf.items(), key=lambda x: x[1], reverse=True)]
 
@@ -1754,23 +1877,31 @@ def _verify_proposed_claims(
             all_verified_numbers.update(calc_pool)
             formula_str = "; ".join(formula_steps)
         elif formula_str is not None:
-            calc_result = _safe_eval_decimal(formula_str)
+            # M37 FF1: Support assignment/semicolon/display-result formulas in single `formula` field
+            if ";" in formula_str or ("=" in formula_str and "==" not in formula_str and ">=" not in formula_str and "<=" not in formula_str):
+                parts = [p.strip() for p in formula_str.split(";") if p.strip()]
+                calc_result, step_vals, lits = _safe_eval_decimal_steps(parts)
+            else:
+                calc_result = _safe_eval_decimal(formula_str)
+                step_vals = []
+                lits = _extract_formula_literals(formula_str) if calc_result is not None else []
             if calc_result is None:
                 drop_reasons.append("invalid_or_unsafe_formula")
                 continue
-            lits = _extract_formula_literals(formula_str)
             if any(not _number_supported(lit, all_verified_numbers) for lit in lits):
                 drop_reasons.append("ungrounded_formula_literal")
                 continue
             stmt_nums = _extract_decimal_tokens(stmt)
-            calc_pool = {
-                calc_result,
-                abs(calc_result),
-                calc_result * Decimal(100),
-                abs(calc_result * Decimal(100)),
-                calc_result / Decimal(100),
-                abs(calc_result / Decimal(100)),
-            }
+            calc_pool: set[Decimal] = set()
+            for sv in (*step_vals, calc_result):
+                calc_pool.update({
+                    sv,
+                    abs(sv),
+                    sv * Decimal(100),
+                    abs(sv * Decimal(100)),
+                    sv / Decimal(100),
+                    abs(sv / Decimal(100)),
+                })
             if stmt_nums and not any(
                 _number_supported(sn, calc_pool | page_nums) for sn in stmt_nums
             ):
@@ -1993,14 +2124,17 @@ def run_evidence_gated_llm_reader(
             joined_drops = ",".join(dict.fromkeys(drop_reasons)) or "no_claims_verified"
             return _abstain_result(context=context, reason=f"post_verifier_rejected:{joined_drops}", model_id=model_id)
 
-    # Check summary_answer introduces ZERO unverified numbers not in verified pages or Decimal calculations
+    # Check summary_answer introduces ZERO unverified numbers (allowing exact pairwise deltas/ratios of verified claims)
     get_sha = getattr(context.retriever, "get_document_sha256", None)
     summary = str(parsed.get("summary_answer") or "").strip()
+    verified_claim_numbers: set[Decimal] = set()
+    for vi in verified_items:
+        verified_claim_numbers.update(_extract_decimal_tokens(vi.statement))
+        if vi.calc_result is not None:
+            verified_claim_numbers.add(vi.calc_result)
+    safe_summary = _filter_safe_summary_sentences(summary, all_verified_numbers, verified_claim_numbers) if verified_items else ""
+    summary = safe_summary
     summary_safe = bool(summary) and bool(verified_items)
-    if summary_safe:
-        summary_nums = _extract_decimal_tokens(summary)
-        if any(not _number_supported(sn, all_verified_numbers) for sn in summary_nums):
-            summary_safe = False
 
     # Step 5: Record EvidenceRecords, DerivedCalculations, GeneratedClaims in EvidenceLedger
     citation_ids: list[str] = []
