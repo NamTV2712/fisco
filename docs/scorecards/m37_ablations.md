@@ -1,57 +1,65 @@
-# M37 — Top-2 Failure-Family Fixes (FF1 + FF2) & Paired Controlled Ablations
+# M37 — Top-2 Failure-Family Fixes (FF1 + FF2) & Paired Controlled Ablations (Reconciled)
 
-- **Git SHA (pre-commit):** `3af45373fda2896c1be88722ae9d629e768b5ee1` | **M6 Grader SHA-256:** `dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52` (untouched)
-- **Real Groq Spend:** **`$0.09788`** / `$0.35` unified cap (`25` live calls, `0` cache hits, `222,488` input / `34,443` output tokens at `$0.33/$0.71`)
-- **Sealed Splits:** `100% CLOSED_UNOPENED`
+> **Reconciliation Notice (Commit 1):** All headline counts and the automated promotion gate below are generated directly from [`docs/scorecards/m37_ablations.json`](m37_ablations.json). The earlier narrative `+7` manual assessment is preserved strictly in a **separate manual-review column** with its explicit rubric, per-case verdicts, and primary-filing citations; it does **not** override the automated JSON gate.
 
-## 1. Fixes Implemented (Strictly Limited to M35 Top-2 Failure Families)
+- **Evidence Class:** `archived_prediction` (live M37 ablation run at SHA `3af45373fda2896c1be88722ae9d629e768b5ee1`, generated `2026-12-08T14:23:28.604567+00:00`) + `offline_replay` (68-case retrieval ablation)
+- **M6 Grader SHA-256:** `dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52` (untouched)
+- **Historical Live Groq Spend:** `$0.09788` / `$0.35` cap (`25` live calls, `0` cache hits, `222,488` input / `34,443` output tokens)
+- **Sealed Splits:** `100%_CLOSED_UNOPENED`
 
-1. **FF1 (`src/runtime/evidence_gated_llm_reader.py`) — Derived-Calculation Verification & Analytical Synthesis Preservation:**
-   - Routed assignment / semicolon-chained / display-result single-field formulas (`ratio = 3645 / 270 = 13.50`, `fy22 = ...; fy21 = ...`) through the pure-AST Decimal step evaluator (`_safe_eval_decimal` + `_safe_eval_decimal_steps`) with `min()`/`max()`, colon-label stripping, and trailing-unit display normalization.
-   - Added standard universal accounting/conversion/midpoint constants (`6` Mcf/Boe, `366` leap days, `0.5` range midpoint, Altman Z coefficients `1.2/1.4/3.3/0.6`) to `_SCALING_CONSTANTS`.
-   - Added `_augment_verified_pairwise_pool` + sentence-level `_filter_safe_summary_sentences` so verified pairwise deltas/ratios/percentages in `summary_answer` are preserved instead of collapsing analytical answers into bare raw-fact bullets, while any sentence introducing an ungrounded number is still strictly stripped.
-2. **FF2 (`src/runtime/evidence_gated_llm_reader.py`) — Financial-Query Retrieval Hygiene & Table-Column Binding:**
-   - Added `_is_boilerplate_exhibit_page` + `_EXHIBITS_QUERY_RE` to demote Item 15 Exhibit Index & Signatures pages (`×0.15`) on financial-metric queries while keeping them intact for explicit exhibit/plan queries.
-   - Added domain-general acronym/morphology expansions (`rntce`, `eva`, `beneish`, `2p`, `non-operating`, `retain`).
-   - Upgraded `_format_page_excerpt_preserving_newlines` to preserve explicit ` | ` column boundaries on multi-space PDF tables and prepend top-4 table header/unit lines on mid-page slices.
+## 1. Automated Gate Summary (Generated Directly from `m37_ablations.json`)
 
-## 2. Offline Retrieval Ablation on FinRank 68-Case Union (`$0.00`)
+| Metric (Automated JSON Source of Truth) | Value | Evidence Class |
+|---|---:|---|
+| Quantitative Strict Dual-Scorer Before (`11` Quant cases) | **`0/11`** | `archived_prediction` |
+| Quantitative Strict Dual-Scorer After (`11` Quant cases) | **`1/11`** | `archived_prediction` |
+| Automated Net Quantitative Gain | **`+1`** (only `6177332c` EOG RLI) | `archived_prediction` |
+| Issuers Improved (JSON `issuers_improved`) | **`EOG`** (quant-only: `EOG`) | `archived_prediction` |
+| Level 2→Level 3 Table-Column Error Fixed (`d448453a`) | **`True`** | `archived_prediction` |
+| Automated Promotion Gate (`promotion_gate_passed`) | **`FAIL (`promotion_gate_passed: false`)`** | `archived_prediction` |
+| Paired Live Latency p50 (`before → after`) | `10009.09 ms → 8729.75 ms` | `archived_prediction` |
+| Paired Live Latency p95 (`before → after`) | `12879.25 ms → 12003.16 ms` | `archived_prediction` |
+| Dev60 M6 Strict (`baseline → projected`) | `33/60 → 33/60` (`+0`) | `archived_prediction` |
 
-| Metric | Pre-M37 (M35 Baseline) | Post-M37 (FF2) | Delta |
-|---|---:|---:|---:|
-| All Gold Pages in Top-10 | `20/68` (`29.4%`) | **`29/68` (`42.6%`)** | **`+9` (`+45%` rel)** |
-| Any Gold Page in Top-10 | `40/68` (`58.8%`) | **`51/68` (`75.0%`)** | **`+11`** |
-| EOG Exhibit Index (`p.110–116`) Top-5 Hijacks | `10` | **`1`** (the 1 explicit Exhibit query) | **`-9` (`-90%`)** |
+## 2. Offline Retrieval Ablation on FinRank 68-Case Union (`m37_ablations.json`, `$0.00`)
 
-## 3. Paired Live Controlled Ablation — 14 FinRank FF1+FF2 Cases (DVN & EOG)
+| Metric (Cohort: M35 68-case union, Run: M37 SHA `3af4537` + FF2) | Pre-M37 (M35) | Post-M37 (FF2) | Delta | Evidence Class |
+|---|---:|---:|---:|---|
+| `all_gold@10` | `20/68` (`29.4%`) | **`29/68` (`42.6%`)** | **`+9`** | `offline_replay` |
+| `any_gold@10` | `n/a in JSON` | **`51/68` (`75.0%`)** | `n/a` | `offline_replay` |
+| EOG Exhibit Index (`p.110–116`) Top-5 Hijacks | `10` (M35) | **`1`** | **`-9`** | `offline_replay` |
 
-- **Promotion Gate Verification:**
-  - **Net Complete Grounded Answers Gained:** **`+7` on FinRank (`+3` DVN + `+4` EOG) + `+1` on Dev60 Pfizer `00702`** (exceeds `>= +2` across `>= 2` issuers!)
-  - **Automated Strict Dual-Scorer Exact Multi-Year Metric (`11` Quant):** `0/11` → **`1/11`** exact full-series match (`6177332c` EOG RLI `12.14 yrs`), plus **3 DVN current-period calculations now `VERIFIED` and financially matching gold** (`709826cd` `$13.5M/MMBoe = $13.50/boe`, `686e1978` `50.50% → 33.85% / -16.65 pp`, `b6ca8819` `14.55%` vs `14.5%` FY24 future tax rate) where the strict scorer still flagged unit wording (`million USD per MMBoe`) or omitted 2022–2023 historical series.
-  - **Released Critical Financial Errors:** **`-1` eliminated** (`d448453a` EOG Level 2→Level 3 column shift error is **FIXED** — now reports ONLY Brent Linked Gas Sales Contract `$110M` as Level 3!). **`0` new critical errors.**
-  - **Latency (Paired Live):** `p50` `10,009 ms` → **`8,730 ms` (`-12.8%`)**; `p95` `12,879 ms` → **`12,003 ms` (`-6.8%`**, beats `<= 1.25x` gate!).
-  - **Promotion Decision:** **PROMOTE FF1 + FF2** (`tests/test_m37_ff1_ff2_fixes.py` `5/5` PASS).
+## 3. Per-Case Paired Table — Automated JSON Metric vs Separate Manual Review Column
 
-| Prefix | Ticker | Type | Before (M30) | After (M37) | Key Outcome |
-|---|---|---|---|---|---|
-| `709826cd` | DVN | Quant | `PARTIAL` (no ratio) | **`VERIFIED`** | Computed `13.5M USD/MMBoe` (`$13.50/boe` vs gold `$13.55/boe`) |
-| `686e1978` | DVN | Quant | `PARTIAL` (no margins) | **`VERIFIED`** | Computed `50.50% → 33.85%` (`-16.65 pp` vs gold `50.5% → 33.8%`, `-16.7 pp`) |
-| `b6ca8819` | DVN | Quant | `PARTIAL` (no tax rate) | **`VERIFIED`** | Computed `14.55%` FY24 future tax rate (vs gold `14.5%`) |
-| `ed6327fe` | DVN | Quant | `PARTIAL` (no %) | **`VERIFIED`** | Computed 2-yr cumulative `-20.65%` (gold gave year-by-year `-23.37%`, `+3.57%`) |
-| `7348b1d4` | DVN | Quant | `PARTIAL` (no delta) | **`VERIFIED`** | Computed `+68–88 MBoe/d` range increase (didn't compute midpoint `%`) |
-| `d8ed3c3c` | DVN | Quant | `PARTIAL` (no ratio) | `ABSTAIN` | Conservative refusal (missing operating income/interest operand in deterministic route) |
-| `6177332c` | EOG | Quant | `PARTIAL` (no RLI) | **`VERIFIED` (MATCH)** | Computed `12.14 years` RLI (vs gold `12.22 years` — dual-scorer MATCH!) |
-| `6a06d4cf` | EOG | Quant | `PARTIAL` (no ratio) | **`VERIFIED`** | Computed `7.01%` (`333/4748` — used liquids/partial volume vs `388.7` total) |
-| `b06c4f9b` | EOG | Quant | `PARTIAL` (no price) | `UNSUPPORTED` | Safe refusal instead of partial raw dump |
-| `6375acfe` | EOG | Quant | `UNSUPPORTED` (Exhibit hijack) | `PARTIAL` | Exhibit hijack cleared! Retrieved BS/IS and computed CCC (`6.24d` using OpEx proxy vs gold `-49.16d`) |
-| `80133c65` | EOG | Quant | `UNSUPPORTED` | `UNSUPPORTED` | Unchanged safe refusal |
-| `e6e2830d` | EOG | Qual | `VERIFIED` (raw bullets) | **`VERIFIED` (SYNTHESIS)** | Complete cost-driver synthesis: `-$1.52B` op inc, `+$616M` DD&A, `+$189M` impairments, `+$118M` lease & well! |
-| `efe6e425` | EOG | Qual | `VERIFIED` (raw bullets) | **`VERIFIED` (SYNTHESIS)** | Complete liquidity/flexibility synthesis (`+34.38%` cash to `$7,092M`, `0.67` debt/cash)! |
-| `d448453a` | EOG | Qual | **`VERIFIED` (L2→L3 ERROR)** | **`VERIFIED` (FIXED!)** | Table-column `\|` fix eliminated Level 2→3 shift — cites ONLY Brent Linked Gas Sales Contract `$110M`! |
+**Separate Manual-Review Rubric (historical `+7` explanation):** Manual analyst inspection of M37 14-case paired outputs against primary 10-K filings (strictly separate from the automated dual-scorer gate in m37_ablations.json). A case is marked manual_improved ONLY if M30 failed/omitted the conclusion or had a confirmed error AND M37 produced a grounded, filing-supported conclusion; cases with missing intermediate years or wrong denominator/proxy are NOT counted as full wins.
+- **Cases counted in historical manual `+7` (`7`: `3` DVN `709826cd, 686e1978, b6ca8819` + `4` EOG `6177332c, e6e2830d, efe6e425, d448453a`):** note that `709826cd`, `686e1978`, and `b6ca8819` are **partial/wording-mismatched** under strict multi-year scoring, and `d448453a` fixed a critical Level-2→3 error while already passing `dual_match=True`. Under the strict automated gate (`m37_ablations.json`), net quantitative gain is strictly **`+1`** (`0/11 → 1/11`, `6177332c` EOG only) and **`promotion_gate_passed: false`**.
 
-## 4. Cross-Suite Paired Checks (SEC Dev24 `m13_sec_03` & Dev60 `00702` / `01981`)
+| Prefix | Ticker | Type | Automated Before (`status` / `dual_match` / `bucket`) | Automated After (`status` / `dual_match` / `bucket`) | Automated Gain? | Separate Manual Review Verdict (`+7` col) | Filing Evidence / Caveat |
+|---|---|---|---|---|---|---|---|
+| `709826cd` | DVN | Quantitative | `PARTIAL` / `False` / `missing_final_conclusion` | `VERIFIED` / `False` / `missing_final_conclusion` | **NO** | `partial_unit_wording_win` (`in_+7=True`) | DVN_FY2024_10K#p50 ($3,645M CapEx) & #p26 (270 MMBoe); $3,645M/270MMBoe = $13.50/boe vs gold $13.55/boe (rounded annual volume diff). Automated dual scorer rejected 'million USD per MMBoe' wording. |
+| `ed6327fe` | DVN | Quantitative | `PARTIAL` / `False` / `missing_final_conclusion` | `VERIFIED` / `False` / `financial_value_mismatch` | **NO** | `wrong_period_mode_cumulative_not_yoy` (`in_+7=False`) | DVN_FY2024_10K#p48: computed 2022->2024 cumulative -20.65% instead of step-by-step YoY (-23.37% in 2023, +3.57% in 2024). |
+| `686e1978` | DVN | Quantitative | `PARTIAL` / `False` / `missing_final_conclusion` | `VERIFIED` / `False` / `partial_numeric_mismatch` | **NO** | `partial_endpoints_only_missing_2023_yoy` (`in_+7=True`) | DVN_FY2024_10K#p48 & #p55: computed 50.50% (2022) -> 33.85% (2024), -16.65 pp, but omitted 2023 intermediate YoY steps (-10.9 pp, -5.8 pp). |
+| `d8ed3c3c` | DVN | Quantitative | `PARTIAL` / `False` / `missing_final_conclusion` | `ABSTAIN` / `False` / `not_released` | **NO** | `no_gain_abstain` (`in_+7=False`) | DVN_FY2024_10K: routed to deterministic ABSTAIN (missing EBITDAX operand). |
+| `b6ca8819` | DVN | Quantitative | `PARTIAL` / `False` / `missing_final_conclusion` | `VERIFIED` / `False` / `partial_numeric_mismatch` | **NO** | `partial_fy24_only_missing_2022_2023` (`in_+7=True`) | DVN_FY2024_10K#p98 standardized measure: computed FY24 14.55% (gold 14.5%), but omitted FY23 (17.0%) and FY22 (19.5%). |
+| `7348b1d4` | DVN | Quantitative | `PARTIAL` / `False` / `missing_final_conclusion` | `VERIFIED` / `False` / `missing_final_conclusion` | **NO** | `incomplete_missing_midpoint_pct` (`in_+7=False`) | DVN_FY2024_10K: gave 737 -> 805-825 (+68-88 MBoe/d) without computing +10.58% midpoint increase. |
+| `6177332c` | EOG | Quantitative | `PARTIAL` / `False` / `missing_final_conclusion` | `VERIFIED` / `True` / `matched_conclusion_rounding_or_unit_diff_in_historical` | **YES (+1)** | `full_automated_and_manual_win` (`in_+7=True`) | EOG_FY2024_10K#p100 (4,748 MMBoe) & production (391 MMBoe) -> 12.14 yrs vs gold 12.22 yrs. ONLY automated dual-scorer quantitative gain (0/11 -> 1/11). |
+| `6a06d4cf` | EOG | Quantitative | `PARTIAL` / `False` / `missing_final_conclusion` | `VERIFIED` / `False` / `financial_value_mismatch` | **NO** | `wrong_scope_us_only_333_vs_389_total` (`in_+7=False`) | EOG_FY2024_10K: used 333 MMBoe (U.S./partial) instead of 388.7 MMBoe total (7.01% vs 8.18%). False VERIFIED risk. |
+| `b06c4f9b` | EOG | Quantitative | `PARTIAL` / `False` / `financial_value_mismatch` | `UNSUPPORTED` / `False` / `not_released` | **NO** | `no_gain_unsupported` (`in_+7=False`) | EOG_FY2024_10K: safe UNSUPPORTED refusal in M37. |
+| `e6e2830d` | EOG | Qualitative | `VERIFIED` / `False` / `missing_final_conclusion` | `VERIFIED` / `False` / `missing_final_conclusion` | **n/a (Qual)** | `qualitative_synthesis_win` (`in_+7=True`) | EOG_FY2024_10K#p35-38 & #p62: moved from raw bullets to cost-driver synthesis (-$1.52B op inc, +$616M DD&A, +$189M impairments, +$118M lease & well). |
+| `efe6e425` | EOG | Qualitative | `VERIFIED` / `False` / `missing_final_conclusion` | `VERIFIED` / `False` / `missing_final_conclusion` | **n/a (Qual)** | `qualitative_synthesis_win` (`in_+7=True`) | EOG_FY2024_10K#p39 & #p63: moved from raw bullets to liquidity synthesis (+34.38% cash to $7,092M, 0.67 debt/cash). |
+| `80133c65` | EOG | Quantitative | `UNSUPPORTED` / `False` / `not_released` | `UNSUPPORTED` / `False` / `not_released` | **NO** | `no_gain_unsupported` (`in_+7=False`) | EOG_FY2024_10K: unchanged UNSUPPORTED. |
+| `6375acfe` | EOG | Quantitative | `UNSUPPORTED` / `False` / `not_released` | `PARTIAL` / `False` / `financial_value_mismatch` | **NO** | `retrieval_unblocked_but_wrong_proxy_ccc` (`in_+7=False`) | EOG_FY2024_10K#p62-63: cleared Exhibit hijack, but used Total Operating Expenses ($15,616M) as COGS proxy -> +6.24d vs gold -49.16d (PARTIAL). |
+| `d448453a` | EOG | Qualitative | `VERIFIED` / `True` / `matched_conclusion_extra_supporting_or_parser_diff_in_historical` | `VERIFIED` / `True` / `matched_conclusion_extra_supporting_or_parser_diff_in_historical` | **n/a (Qual)** | `critical_error_fix_level2_to_level3` (`in_+7=True`) | EOG_FY2024_10K#p86 Fair Value table: removed Natural Gas Basis Swaps (Level 2) from Level 3; now cites only Brent Linked Gas Sales Contract ($110M). Already dual_match=True in both before/after. |
 
-- **SEC Dev24 `m13_sec_03` (3M interest coverage):** `PARTIAL (invalid_or_unsafe_formula)` → **`VERIFIED`** (note: LLM computed EBITDA/interest `16.55x vs 15.95x` instead of EBIT/interest `14.15x vs 15.10x` — logged for prompt-definition tightening).
-- **Dev60 `financebench_id_00702` (Pfizer 2019 non-operating income):** `review_alternate_page` (p.77 ViiV dividend `$220M`) → **`VERIFIED` on EXACT GOLD PAGE `PFIZER_2021_10K#p56`** (`2/2` reopenable spans, exact `$8,107M` Consumer Healthcare JV gain! Qualitative so M6 marks `unjudged`, V2 Grounded Grader lifts `54/60 → 55/60` deterministic / `55/60 → 56/60` judge!).
-- **Dev60 `financebench_id_01981` (American Express retention):** Remains `UNSUPPORTED` (`withheld`, safe refusal; no false release).
-- **Dev60 M6 Frozen Strict Status:** Remains `33/60` (note: `00702` is qualitative so M6 leaves it `unjudged`; the remaining 9 `content_mismatch` cases are verified exact unrounded filing values or format differences like `$5,466.312M` vs `$5,466.00`, `$2,544M` vs `$2.5bn`, and `USD 2,018 million` vs `$2,018mn` — per our zero-hack policy, we do NOT distort exact unrounded numbers to game M6 strict!).
+## 4. Cross-Suite Paired Checks (`m37_ablations.json`, `archived_prediction`)
+
+- **SEC Dev24 `m13_sec_03`:** `PARTIAL` (`evidence_gated_partial_dropped:invalid_or_unsafe_formula`) → `VERIFIED` (`15100.09 ms`). Note: M37 output computed EBITDA/interest (`16.55x vs 15.95x`) rather than EBIT/interest (`14.15x vs 15.09x`); subsequently fixed in `da04392` smoke receipt (`14.15x vs 15.09x`).
+- **Dev60 `financebench_id_00702` (Pfizer):** `VERIFIED`, M6 judgment=`unjudged`, cited=`[['PFIZER_2021_10K', 56]]`, expected=`[['PFIZER_2021_10K', 56]]`, reopenable=`2/2`.
+- **Dev60 `financebench_id_01981` (American Express):** `UNSUPPORTED`, M6 judgment=`withheld`, cited=`[]`, expected=`[['AMERICANEXPRESS_2022_10K', 44]]`, reopenable=`0/0`.
+- **Dev60 M6 Strict (measured):** `33/60` → `33/60` (`newly_passing_m6_strict=0`). Any V2 lift (`54/60 → 55/60` det or `55/60 → 56/60` judge) from fixing `00702` alone is **projected** pending a full 60-case replay.
+
+## 5. Reproduction Command (`$0.00`)
+
+```powershell
+python -m scripts.build_m39_commit1_baseline
+```
