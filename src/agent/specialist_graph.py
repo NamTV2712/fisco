@@ -210,6 +210,7 @@ class SpecialistResearchGraph:
         enable_llm_fallback: bool = False,
         llm_proposer: LLMCompletionFn | None = None,
         llm_budget_tracker: LLMBudgetTracker | None = None,
+        enable_offline_recovery: bool = False,
     ):
         if max_correction_passes not in (0, 1):
             raise ValueError("The release policy supports zero or one correction pass")
@@ -218,6 +219,7 @@ class SpecialistResearchGraph:
         self.enable_llm_fallback = enable_llm_fallback
         self.llm_proposer = llm_proposer
         self.llm_budget_tracker = llm_budget_tracker
+        self.enable_offline_recovery = enable_offline_recovery
         self.filing_sections = FilingSectionIndex(retriever.chunks) if use_filing_sections and hasattr(retriever, "chunks") else None
         self.retriever = retriever
         self.sec_client = sec_client
@@ -531,6 +533,58 @@ class SpecialistResearchGraph:
                     runtime.generation = prev_generation
                     runtime.coverage = prev_coverage
                     runtime.margin_citations = prev_margin_citations
+
+            # Commit 3: Bounded single-pass offline recovery ($0.00, max 1 pass, strictly inside original FilingScope)
+            cur_status_after_llm = _execution_status(state.get("status", "ABSTAIN"), runtime.verification)
+            if (
+                self.enable_offline_recovery
+                and self.retriever is not None
+                and cur_status_after_llm != "VERIFIED"
+            ):
+                from src.runtime.offline_recovery import run_single_pass_offline_recovery
+
+                rec_scope = capability_scope if (capability_scope is not None and capability_scope.entity) else (
+                    FilingScope.resolve(question, self.router.corpus_map)
+                    if self.router.corpus_map is not None
+                    else None
+                )
+                if rec_scope is not None and rec_scope.entity and rec_scope.documents:
+                    rec_started = datetime.now(UTC)
+                    rec_res = run_single_pass_offline_recovery(
+                        question=question,
+                        scope=rec_scope,
+                        retriever=self.retriever,
+                        initial_draft=str(state.get("answer") or ""),
+                        issuer=rec_scope.entity,
+                        request_id=request_id,
+                    )
+                    recorder.add("offline_single_pass_recovery", rec_started, StageStatus.COMPLETE)
+                    rank = {"UNSUPPORTED": 0, "ABSTAIN": 1, "REJECTED": 1, "PARTIAL": 2, "VERIFIED": 3}
+                    if rec_res.recovered and rank.get(rec_res.status, 0) > rank.get(cur_status_after_llm, 0):
+                        executed_reader = f"offline_single_pass_recovery:{rec_res.family}"
+                        fallback_reason = f"single_pass_offline_recovery:{rec_res.family}"
+                        disp_enum = ResponseDisposition(rec_res.status) if rec_res.status in {"VERIFIED", "PARTIAL", "ABSTAIN"} else ResponseDisposition.ABSTAIN
+                        rec_ver = VerificationResult(
+                            disposition=disp_enum,
+                            claims=(),
+                            reason_codes=rec_res.reason_codes,
+                            valid_citation_count=len(rec_res.evidence_ids),
+                            invalid_citation_count=0,
+                            supported_claim_count=len(rec_res.evidence_ids),
+                            partial_claim_count=0,
+                            unsupported_claim_count=0,
+                            contradicted_claim_count=0,
+                            unverifiable_claim_count=0,
+                        )
+                        runtime.verification = rec_ver
+                        runtime.calculations.extend(rec_res.calculations)
+                        runtime.margin_citations = rec_res.evidence_ids
+                        state = {
+                            **state,
+                            "answer": rec_res.answer,
+                            "verification": rec_ver,
+                            "status": rec_res.status,
+                        }
         finally:
             stage_traces = recorder.snapshot()
             if on_stage_trace:
