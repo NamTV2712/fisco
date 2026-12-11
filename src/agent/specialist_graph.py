@@ -73,7 +73,8 @@ from src.policy.evidence_policy import EvidencePolicyDecision
 from src.research.planner import ResearchPlan, ResearchTask
 from src.research.filing_scope import FilingScope, ScopedFilingRetriever
 from src.retrieval.filing_sections import FilingSectionIndex
-from src.runtime.evidence_gated_llm_reader import LLMBudgetTracker, run_evidence_gated_llm_reader
+from src.runtime.evidence_gated_llm_reader import LLMBudgetTracker, hard_source_policy_reason, run_evidence_gated_llm_reader
+from src.runtime.offline_recovery import OfflineRecoveryResult, run_single_pass_offline_recovery
 from src.runtime.neuro_symbolic import LLMCompletionFn
 from src.runtime.sec_capability_ops import run_capability_operation
 from src.decision.capability_registry import FINANCIAL_NOTE_OPERATIONS
@@ -82,7 +83,7 @@ from src.runtime.sec_frozen_variance import detect_sec_margin_variance_question,
 from src.verification.frozen_margin import verify_frozen_margin
 from src.verification.atomic_claim_verifier import AtomicClaimVerifier
 from src.verification.claim_verifier import ClaimLevelVerifier
-from src.verification.models import ClaimAssessment, ResponseDisposition, VerificationResult
+from src.verification.models import ClaimAssessment, ClaimStatus, ResponseDisposition, VerificationResult
 from src.verification.response_policy import verify_and_release
 
 
@@ -138,6 +139,7 @@ class SpecialistExecution(BaseModel):
     decision: DecisionResult | None = None
     verification: VerificationResult | None = None
     calculations: tuple[DerivedCalculation, ...] = ()
+    recovery_passes: int = Field(default=0, ge=0, le=1)
     ledger_snapshot: LedgerSnapshot
 
 
@@ -263,6 +265,7 @@ class SpecialistResearchGraph:
         force_research: bool = False,
         pinned_document: str | None = None,
         published_by: date | None = None,
+        filing_scope: FilingScope | None = None,
         on_stage_trace: Callable[[StageTrace], None] | None = None,
     ) -> SpecialistExecution:
         request_id = request_id or f"request-{uuid.uuid4().hex}"
@@ -306,7 +309,35 @@ class SpecialistResearchGraph:
         if on_progress:
             on_progress(ResearchProgress.IDENTIFYING_REQUIREMENTS)
         active_retriever = self.retriever
-        bounded = pinned_document is not None or published_by is not None
+        bounded = pinned_document is not None or published_by is not None or filing_scope is not None
+        def request_scope() -> FilingScope | None:
+            if self.router.corpus_map is None:
+                return None
+            authorized_docs = None
+            pin, cutoff = pinned_document, published_by
+            if filing_scope is not None:
+                authorized_docs = frozenset(filing_scope.documents)
+                if filing_scope.allowed_documents is not None:
+                    authorized_docs &= filing_scope.allowed_documents
+                if filing_scope.pinned_document:
+                    authorized_docs &= {filing_scope.pinned_document}
+                    pin = pin or filing_scope.pinned_document
+                dates = [d for d in (published_by, filing_scope.published_by) if d is not None]
+                cutoff = min(dates) if dates else None
+            return FilingScope.resolve(
+                question, self.router.corpus_map, pinned_document=pin, published_by=cutoff,
+                allowed_documents=authorized_docs, workspace_id=filing_scope.workspace_id if filing_scope else None,
+                corpus_generation=filing_scope.corpus_generation if filing_scope else None,
+                explicit_form=filing_scope.explicit_form if filing_scope else None,
+            )
+
+        resolved_scope = request_scope() if self.enable_offline_recovery or bounded else None
+        policy_block = hard_source_policy_reason(question) if self.enable_offline_recovery else None
+        if (filing_scope is not None and resolved_scope is not None and active_retriever is not None
+                and resolved_scope.documents):
+            guard = ScopedFilingRetriever(active_retriever, resolved_scope)
+            if not guard.eligible_documents():
+                policy_block = "source_prohibited:missing_scope_metadata"
         capability_scope: FilingScope | None = None
         if (
             (route.selected_path == ExecutionPath.UNSUPPORTED or capability.operation_id in FINANCIAL_NOTE_OPERATIONS)
@@ -315,13 +346,15 @@ class SpecialistResearchGraph:
             and active_retriever is not None
             and self.router.corpus_map is not None
         ):
-            capability_scope = FilingScope.resolve(
+            capability_scope = resolved_scope or FilingScope.resolve(
                 question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by,
             )
             active_retriever = ScopedFilingRetriever(active_retriever, capability_scope)
         elif active_retriever is not None and self.router.corpus_map is not None and (
                 bounded or self.enable_margin_variance_reader and detect_sec_margin_variance_question(question)):
-            scope = FilingScope.resolve(question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by)
+            scope = resolved_scope or FilingScope.resolve(
+                question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by,
+            )
             active_retriever = ScopedFilingRetriever(active_retriever, scope)
         elif bounded:
             active_retriever = None
@@ -368,8 +401,13 @@ class SpecialistResearchGraph:
             allowed_steps = max(allowed_steps, 3)
         executed_reader = "specialist_research_graph"
         fallback_reason: str | None = None
+        recovery_passes = 0
         try:
-            if capability_scope is not None and capability.match is not None and capability_scope.entity:
+            if policy_block or bounded and (resolved_scope is None or not resolved_scope.documents):
+                executed_reader = "source_policy"
+                fallback_reason = policy_block or "eligible_filing_missing:no_in_scope_documents"
+                state = {**initial, "answer": "No eligible evidence for this request."}
+            elif capability_scope is not None and capability.match is not None and capability_scope.entity:
                 catalog = self.router.extractor.catalog
                 aliases = catalog.aliases_for(capability_scope.entity)
                 company_name = aliases[0] if aliases else capability_scope.entity
@@ -443,7 +481,7 @@ class SpecialistResearchGraph:
                     and self.retriever is not None
                     and self.router.corpus_map is not None
                 ):
-                    disc_scope = FilingScope.resolve(
+                    disc_scope = resolved_scope or FilingScope.resolve(
                         question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by,
                     )
                     if disc_scope.entity:
@@ -477,11 +515,12 @@ class SpecialistResearchGraph:
             )
             if (
                 self.enable_llm_fallback
+                and executed_reader != "source_policy"
                 and (cur_status in {"UNSUPPORTED", "ABSTAIN", "PARTIAL"} or multipart_gap)
                 and self.retriever is not None
                 and self.router.corpus_map is not None
             ):
-                llm_scope = FilingScope.resolve(
+                llm_scope = resolved_scope or FilingScope.resolve(
                     question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by,
                 )
                 prev_verification = runtime.verification
@@ -534,57 +573,34 @@ class SpecialistResearchGraph:
                     runtime.coverage = prev_coverage
                     runtime.margin_citations = prev_margin_citations
 
-            # Commit 3: Bounded single-pass offline recovery ($0.00, max 1 pass, strictly inside original FilingScope)
             cur_status_after_llm = _execution_status(state.get("status", "ABSTAIN"), runtime.verification)
             if (
                 self.enable_offline_recovery
                 and self.retriever is not None
-                and cur_status_after_llm != "VERIFIED"
+                and resolved_scope is not None and resolved_scope.documents
+                and executed_reader != "source_policy"
+                and _may_recover(route, requirements.unsupported_reasons, runtime.verification)
+                and (cur_status_after_llm != "VERIFIED"
+                     or _has_uncovered_multipart_clause(question, str(state.get("answer") or "")))
             ):
-                from src.runtime.offline_recovery import run_single_pass_offline_recovery
-
-                rec_scope = capability_scope if (capability_scope is not None and capability_scope.entity) else (
-                    FilingScope.resolve(question, self.router.corpus_map)
-                    if self.router.corpus_map is not None
-                    else None
+                rec_started = datetime.now(UTC)
+                rec_res = run_single_pass_offline_recovery(
+                    question=question, scope=resolved_scope, retriever=self.retriever,
+                    issuer=resolved_scope.entity, request_id=request_id,
                 )
-                if rec_scope is not None and rec_scope.entity and rec_scope.documents:
-                    rec_started = datetime.now(UTC)
-                    rec_res = run_single_pass_offline_recovery(
-                        question=question,
-                        scope=rec_scope,
-                        retriever=self.retriever,
-                        initial_draft=str(state.get("answer") or ""),
-                        issuer=rec_scope.entity,
-                        request_id=request_id,
-                    )
-                    recorder.add("offline_single_pass_recovery", rec_started, StageStatus.COMPLETE)
-                    rank = {"UNSUPPORTED": 0, "ABSTAIN": 1, "REJECTED": 1, "PARTIAL": 2, "VERIFIED": 3}
-                    if rec_res.recovered and rank.get(rec_res.status, 0) > rank.get(cur_status_after_llm, 0):
-                        executed_reader = f"offline_single_pass_recovery:{rec_res.family}"
-                        fallback_reason = f"single_pass_offline_recovery:{rec_res.family}"
-                        disp_enum = ResponseDisposition(rec_res.status) if rec_res.status in {"VERIFIED", "PARTIAL", "ABSTAIN"} else ResponseDisposition.ABSTAIN
-                        rec_ver = VerificationResult(
-                            disposition=disp_enum,
-                            claims=(),
-                            reason_codes=rec_res.reason_codes,
-                            valid_citation_count=len(rec_res.evidence_ids),
-                            invalid_citation_count=0,
-                            supported_claim_count=len(rec_res.evidence_ids),
-                            partial_claim_count=0,
-                            unsupported_claim_count=0,
-                            contradicted_claim_count=0,
-                            unverifiable_claim_count=0,
-                        )
-                        runtime.verification = rec_ver
-                        runtime.calculations.extend(rec_res.calculations)
-                        runtime.margin_citations = rec_res.evidence_ids
-                        state = {
-                            **state,
-                            "answer": rec_res.answer,
-                            "verification": rec_ver,
-                            "status": rec_res.status,
-                        }
+                recovery_passes = rec_res.recovery_passes_used
+                recorder.add("offline_single_pass_recovery", rec_started, StageStatus.COMPLETE)
+                merged = _accept_recovery(question, runtime, str(state.get("answer") or ""), rec_res)
+                if merged is not None:
+                    answer, rec_ver, citations = merged
+                    executed_reader = "offline_single_pass_recovery"
+                    fallback_reason = f"single_pass_offline_recovery:{rec_res.family}"
+                    runtime.verification = rec_ver
+                    runtime.margin_citations = citations
+                    runtime.generation = None
+                    state = {**state, "answer": answer, "verification": rec_ver, "status": rec_ver.disposition.value}
+                elif rec_res.reason_codes and cur_status_after_llm in {"UNSUPPORTED", "ABSTAIN", "REJECTED"}:
+                    fallback_reason = rec_res.reason_codes[0]
         finally:
             stage_traces = recorder.snapshot()
             if on_stage_trace:
@@ -662,6 +678,7 @@ class SpecialistResearchGraph:
             decision=runtime.decision,
             verification=runtime.verification,
             calculations=tuple(runtime.calculations),
+            recovery_passes=recovery_passes,
             ledger_snapshot=snapshot,
         )
 
@@ -1596,6 +1613,83 @@ def _clause_coverage_count(question: str, answer: str) -> int:
     parts = [p.strip() for p in re.split(r"\s+(?:&|and)\s+", masked, flags=re.I) if p.strip()]
     ans_toks = set(re.findall(r"[a-z]{3,}", (answer or "").casefold()))
     return sum(1 for p in parts if _clause_metric_tokens(p) & ans_toks)
+
+
+_RECOVERABLE_ROUTE_GAPS = frozenset({
+    "metric_not_recognized", "question_requirements_unresolved", "insufficient_period_scope",
+    "operation_missing_required_period_scope", "required_structured_financial_source_unavailable",
+    "fiscal_year_pair_scope_unresolved", "narrative_driver_requires_explicit_fiscal_period",
+})
+
+
+def _may_recover(route: RouterExecution, reasons: tuple[str, ...], verification: VerificationResult | None) -> bool:
+    if route.selected_path == ExecutionPath.UNSUPPORTED and not set(route.decision.reason_codes) <= _RECOVERABLE_ROUTE_GAPS:
+        return False
+    if set(reasons) - _RECOVERABLE_ROUTE_GAPS:
+        return False
+    return not any(
+        reason.startswith(("policy_blocked:", "authorization", "unsupported:", "source_prohibited"))
+        for reason in (verification.reason_codes if verification else ())
+    )
+
+
+def _accept_recovery(
+    question: str, runtime: SpecialistRuntime, original: str, recovery: OfflineRecoveryResult,
+) -> tuple[str, VerificationResult, tuple[str, ...]] | None:
+    verification = recovery.verification
+    if not recovery.recovered or verification is None or recovery.snapshot is None or not verification.claims:
+        return None
+    previous = tuple(c for c in (runtime.verification.claims if runtime.verification else ())
+                     if c.status == ClaimStatus.SUPPORTED)
+    previous_statements = {re.sub(r"\s*\[Source \d+\]", "", c.statement).strip() for c in previous}
+    new_statements = {c.statement for c in verification.claims}
+    if previous_statements and new_statements <= previous_statements:
+        return None
+    if _clause_coverage_count(question, recovery.answer) < _clause_coverage_count(question, original) and not previous:
+        return None
+    if previous_statements - new_statements:
+        old_requirements = {r for c in previous for r in c.requirement_ids}
+        new_requirements = {r for c in verification.claims for r in c.requirement_ids}
+        # Keep a previously supported financial delta when adding a validated
+        # explanation. A competing numeric claim cannot silently replace it.
+        add_cause = recovery.family == "F5_qualitative_causal_grounded" and all(
+            c.claim_type in {"financial_fact", "calculation", "comparison"} for c in previous
+        ) and not any(re.search(r"\d+(?:[.,]\d+)?\s*(?:%|million|billion|bps)", c.statement, re.I)
+                      for c in verification.claims)
+        distinct = bool(new_requirements) and old_requirements.isdisjoint(new_requirements)
+        if not (add_cause or distinct):
+            return None
+        existing = {c.claim_id for c in runtime.ledger.snapshot().claims}
+        if any(c.claim_id not in existing or not c.supporting_evidence_ids for c in previous):
+            return None
+        added = tuple(c for c in verification.claims if c.statement not in previous_statements)
+        claims = (*previous, *added)
+        cites = tuple(dict.fromkeys(eid for c in claims for eid in c.supporting_evidence_ids))
+        numbering = {eid: i for i, eid in enumerate(cites, 1)}
+        claims = tuple(c.model_copy(update={"citations": tuple(numbering[eid] for eid in c.supporting_evidence_ids)})
+                       for c in claims)
+        answer = "\n".join(
+            re.sub(r"\s*\[Source \d+\]", "", c.statement).strip() + " "
+            + " ".join(f"[Source {number}]" for number in c.citations) for c in claims
+        )
+        verification = verification.model_copy(update={
+            "claims": claims, "supported_claim_count": len(claims), "valid_citation_count": len(cites),
+            "disposition": ResponseDisposition.PARTIAL,
+            "reason_codes": (*verification.reason_codes, "preserved_supported_claims:multipart_review"),
+        })
+    else:
+        answer, cites = recovery.answer, recovery.evidence_ids
+        if _has_uncovered_multipart_clause(question, answer) and verification.disposition == ResponseDisposition.VERIFIED:
+            verification = verification.model_copy(update={
+                "disposition": ResponseDisposition.PARTIAL, "reason_codes": ("missing_multipart_requirements",),
+            })
+    runtime.ledger.merge(recovery.snapshot)
+    if verification != recovery.verification:
+        runtime.ledger.add_verification(verification, verifier_id="offline-recovery-release", verifier_version="2")
+    runtime.calculations.extend(c for c in recovery.calculations if c.calculation_id not in {
+        existing.calculation_id for existing in runtime.calculations
+    })
+    return answer, verification, cites
 
 
 def _execution_status(status: str, verification: VerificationResult | None) -> str:

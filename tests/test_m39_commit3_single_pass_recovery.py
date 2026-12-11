@@ -5,14 +5,24 @@ verifying zero hardcoding, max 1 pass, strict FilingScope isolation, and 0 hoste
 
 from __future__ import annotations
 
+import hashlib
+import json
+from contextlib import closing
+from datetime import date
 from decimal import Decimal
+from http.client import HTTPConnection
+from threading import Thread
+from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from configs.offline_guard import offline_socket_guard
+from scripts.run_local_research import LocalResearchServer
 from src.agent.complexity_router import ComplexityRouter
 from src.agent.specialist_graph import SpecialistResearchGraph
 from src.research.corpus_map import CorpusMap
-from src.research.filing_scope import FilingScope
+from src.research.filing_scope import FilingScope, ScopedFilingRetriever
 from src.runtime.offline_recovery import (
     RecoveredOperand,
     plan_output_requirements,
@@ -58,8 +68,8 @@ def test_f1_missing_derived_quotient_vs_absolute_amount_control() -> None:
     """Asking cost/BOE produces quotient in sentence 1; asking absolute dollar cost returns dollar figure."""
     pages = {
         ("SYN_2024_10K", 0): "FORM 10-K\nSynthetic Energy Co\nFY2024",
-        ("SYN_2024_10K", 10): "Consolidated Cash Flows\nMetric | 2024\nCapital expenditures | 3,645",
-        ("SYN_2024_10K", 20): "Production Summary\nMetric | 2024\nTotal consolidated production | 270",
+        ("SYN_2024_10K", 10): "Consolidated Cash Flows ($M)\nMetric | 2024\nCapital expenditures | 3,645",
+        ("SYN_2024_10K", 20): "Production Summary (MMBoe)\nMetric | 2024\nTotal consolidated production | 270",
     }
     ret = _ScopedStubRetriever(pages)
     scope = FilingScope(entity="SYN", documents=("SYN_2024_10K",))
@@ -107,12 +117,13 @@ def test_f2_realized_price_vs_total_revenue_and_consolidated_vs_us_scope_counter
             "Total Operating Revenues | 23,698"
         ),
         ("SYN_2024_10K", 25): (
-            "Annual Production Volumes (MMBoe) & Reserves\n"
+            "All production was sold.\nAnnual Production Volumes (MMBoe) & Reserves\n"
             "Region | 2024\n"
             "United States | 333\n"
             "Trinidad | 55.7\n"
             "Total consolidated production | 388.7\n"
-            "Total net proved reserves | 4,748"
+            "Total net proved reserves | 4,748\n"
+            "United States proved reserves | 4,000"
         ),
     }
     ret = _ScopedStubRetriever(pages)
@@ -153,11 +164,11 @@ def test_f2_realized_price_vs_total_revenue_and_consolidated_vs_us_scope_counter
     assert tot_rev_res.status == "VERIFIED"
     assert "$23698 million" in tot_rev_res.answer
 
-    # Same table: consolidated picks Total 388.7 (8.19%); U.S. only picks United States 333 (7.01%)!
+    # Both operands follow the same reporting scope.
     assert consol_prod.status == "VERIFIED"
     assert "8.19%" in consol_prod.answer and "388.7" in consol_prod.answer
     assert us_prod.status == "VERIFIED"
-    assert "7.01%" in us_prod.answer and "333" in us_prod.answer
+    assert "8.33%" in us_prod.answer and "333" in us_prod.answer
 
 
 def test_f3_interest_coverage_three_way_and_ccc_three_way_counterfactuals() -> None:
@@ -236,11 +247,14 @@ def test_f3_interest_coverage_three_way_and_ccc_three_way_counterfactuals() -> N
 
     # 3-way interest coverage controls
     assert ic_gross.status == "VERIFIED" and "19.30x" in ic_gross.answer
-    assert ic_net_only.status == "VERIFIED" and "21.32x" in ic_net_only.answer and "only interest basis" in ic_net_only.answer
+    assert ic_net_only.status == "PARTIAL" and "missing_gross_interest_expense" in ic_net_only.answer
     assert ic_user_net.status == "VERIFIED" and "21.32x" in ic_user_net.answer and "requested net" in ic_user_net.answer
 
     # 3-way CCC controls
-    assert ccc_exact.status == "VERIFIED" and len(ccc_exact.calculations) == 1
+    assert ccc_exact.status == "VERIFIED" and len(ccc_exact.calculations) == 4
+    ccc = ccc_exact.calculations[-1]
+    assert len(ccc.input_evidence_ids) == 5
+    assert set(ccc.depends_on_calculation_ids) == {c.calculation_id for c in ccc_exact.calculations[:-1]}
     assert ccc_no_cogs.status == "PARTIAL" and "missing_cogs_line_item_proxy_not_requested" in ccc_no_cogs.answer
     assert ccc_proxy_ok.status == "VERIFIED" and "proxy" in ccc_proxy_ok.answer.casefold()
 
@@ -404,3 +418,202 @@ def test_single_pass_recovery_respects_pinned_document_and_graph_zero_llm_integr
     # Quick planner sanity check
     p_yoy = plan_output_requirements("O&G sales YoY change from 22 to 24?")
     assert p_yoy.period_mode == "yoy_stepwise" and p_yoy.required_years == ("2022", "2023", "2024")
+
+
+def _recovery_graph(retriever):
+    return SpecialistResearchGraph(
+        router=ComplexityRouter(CorpusMap.from_chunks(retriever.chunks)),
+        retriever=retriever, enable_offline_recovery=True,
+    )
+
+
+@pytest.mark.parametrize("headcount_row", ["", "Employee headcount | 100 | 125 | 150"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_headcount_is_bound_through_product_graph(headcount_row, reverse):
+    rows = ["Revenue | 20 | 23 | 30", headcount_row]
+    if reverse:
+        rows.reverse()
+    doc = "renamed-filing"
+    ret = _ScopedStubRetriever({(doc, 7): "Consolidated financial results ($M)\nMetric | 2022 | 2023 | 2024\n"
+                               + "\n".join(rows)})
+    result = _recovery_graph(ret).run(
+        "What was Synthetic Energy Co's employee headcount YoY growth from FY2022 to FY2024?",
+    )
+    if headcount_row:
+        assert result.status == "VERIFIED"
+        assert "25.00%" in result.answer and "20.00%" in result.answer
+        assert {c.result for c in result.calculations} == {Decimal(25), Decimal(20)}
+        assert all(term.unit == "people" for c in result.calculations for term in c.input_terms if term.evidence_id)
+    else:
+        assert result.status in {"ABSTAIN", "UNSUPPORTED"}
+        assert "25.00%" not in result.answer
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    ("Insurance costs increased due to higher premiums.", None),
+    ("Insurance costs increased due to higher premiums. Operating income declined due to lower sales volumes.",
+     "Operating income declined due to lower sales volumes."),
+    ("Operating income declined due to lower sales volumes. Insurance costs increased due to higher premiums.",
+     "Operating income declined due to lower sales volumes."),
+    ("Operating income declined in FY2023 due to lower sales volumes.", None),
+    ("The United States segment operating income declined due to lower sales volumes.", None),
+])
+def test_causal_span_is_checked_against_requested_metric(source, expected):
+    doc = "annual-report"
+    body = "Consolidated results FY2024\n" + source
+    ret = _ScopedStubRetriever({(doc, 2): body})
+    result = _recovery_graph(ret).run("Why did Synthetic Energy Co consolidated operating income decline in FY2024?")
+    if expected is None:
+        assert result.status in {"ABSTAIN", "PARTIAL", "UNSUPPORTED"}
+        assert not result.citation_evidence_ids
+    else:
+        assert result.status == "VERIFIED" and expected in result.answer
+        record = next(e for e in result.ledger_snapshot.evidence_records if e.evidence_id in result.citation_evidence_ids)
+        start, end = record.page_text_span
+        assert body[start:end] == expected
+
+
+def test_vietnamese_causal_binding_with_english_equivalent():
+    doc = "audited-annual-results"
+    scope = FilingScope("SYN", (doc,))
+    pairs = (
+        ("Why did consolidated operating income decline in FY2025?",
+         "Consolidated results FY2025\nOperating income declined due to lower sales volumes."),
+        ("Vì sao lợi nhuận hoạt động hợp nhất giảm trong FY2025?",
+         "Kết quả hợp nhất FY2025\nLợi nhuận hoạt động giảm do sản lượng bán thấp hơn."),
+    )
+    for question, body in pairs:
+        result = run_single_pass_offline_recovery(question=question, scope=scope, retriever=_ScopedStubRetriever({(doc, 0): body}))
+        assert result.status == "VERIFIED"
+        assert body.splitlines()[1] in result.answer
+
+
+@pytest.mark.parametrize(("first", "last", "year", "days"), [
+    ("2019-07-01", "2020-06-30", 2020, 366),
+    ("2027-09-26", "2028-09-30", 2028, 371),
+    ("2025-01-01", "2025-12-31", 2025, 365),
+])
+def test_daily_volume_uses_verified_fiscal_interval(first, last, year, days):
+    doc = "renamed-report"
+    retriever = _ScopedStubRetriever({
+        (doc, 1): f"Consolidated Cash Flows ($M)\nMetric | {year}\nCapital expenditures | 2,024",
+        (doc, 2): f"Production volumes (MBoe/d)\nMetric | {year}\nTotal consolidated production | 500",
+    })
+    for chunk in retriever.chunks:
+        chunk.update(period_start=first, period_end=last, fiscal_year=year)
+    result = run_single_pass_offline_recovery(
+        question=f"CapEx-to-total-production ($/boe) for FY{year}?",
+        scope=FilingScope("SYN", (doc,)), retriever=retriever,
+    )
+    assert result.status == "VERIFIED"
+    assert result.calculations[0].formula_constants == (str(days), "1000")
+    assert "2024" in result.calculations[0].normalized_inputs
+
+
+def test_unbound_columns_and_proxy_prohibition():
+    doc = "renamed-report"
+    scope = FilingScope("SYN", (doc,))
+    question = "What was total revenue in FY2024?"
+    unbound = _ScopedStubRetriever({(doc, 0): "Consolidated ($M)\nTotal revenues | 2,024 | 900"})
+    for header, row in [("2024 | 2023", "2,024 | 900"), ("2023 | 2024", "900 | 2,024")]:
+        bound = _ScopedStubRetriever({(doc, 0): f"Consolidated ($M)\nMetric | {header}\nTotal revenues | {row}"})
+        result = run_single_pass_offline_recovery(question=question, scope=scope, retriever=bound)
+        assert result.status == "VERIFIED" and "$2024 million" in result.answer
+    assert not run_single_pass_offline_recovery(question=question, scope=scope, retriever=unbound).recovered
+    assert plan_output_requirements("CCC using the OpEx proxy?").proxy_allowed
+    assert not plan_output_requirements("Calculate CCC without using any proxy.").proxy_allowed
+
+
+def test_authorized_bytes_and_generation_required_before_source_reads():
+    doc = "reused-document-id"
+    body = "Consolidated Results ($M)\nMetric | 2024\nTotal revenues | 100"
+    retriever = _ScopedStubRetriever({(doc, 0): body})
+    scope = FilingScope("SYN", (doc,), workspace_id="one", corpus_generation="revision-1")
+    sha = retriever.get_document_sha256(doc)
+    manifest = dict(document_id=doc, workspace_id="one", corpus_generation="revision-1",
+                    document_version=1, pdf_sha256=sha)
+    retriever.get_scope_document_manifest = lambda _: manifest
+    retriever.chunks[0].update(document_version=1, pdf_sha256=sha)
+    guarded = ScopedFilingRetriever(retriever, scope)
+    assert guarded.get_source_page(doc, 0) == body
+    assert guarded.contains(retriever.chunks[0])
+    for field, wrong in [("workspace_id", "two"), ("corpus_generation", "revision-2"), ("pdf_sha256", "different")]:
+        original = manifest[field]
+        manifest[field] = wrong
+        assert guarded.get_source_page(doc, 0) is None
+        denied = _recovery_graph(retriever).run(
+            "What was Synthetic Energy Co total revenue in FY2024?", filing_scope=scope,
+        )
+        assert denied.recovery_passes == 0 and not denied.citation_evidence_ids
+        manifest[field] = original
+    retriever.chunks[0].pop("pdf_sha256")
+    assert not guarded.contains(retriever.chunks[0]) and "missing_scope_metadata" in guarded.rejection_reasons
+
+
+def test_pin_cutoff_and_policy_restrict_actual_recovery_calls():
+    doc, amendment = "original", "amended"
+    pages = {
+        (doc, 0): "Consolidated ($M)\nMetric | 2024\nEBITDAX | 500",
+        (amendment, 0): "Consolidated ($M)\nMetric | 2024\nEBITDAX | 700\nGross interest expense | 50",
+    }
+    ret = _ScopedStubRetriever(pages)
+    next(c for c in ret.chunks if c["document_id"] == amendment)["filing_date"] = "2025-05-01"
+    graph = _recovery_graph(ret)
+    question = "What is Synthetic Energy Co interest coverage using EBITDAX in FY2024?"
+    assert graph.run(question).status == "VERIFIED"
+    for restrictions in ({"pinned_document": doc}, {"published_by": date(2025, 3, 1)}):
+        result = graph.run(question, **restrictions)
+        assert result.status != "VERIFIED"
+        assert result.recovery_passes <= 1
+        assert not any(e.document_id == amendment for e in result.ledger_snapshot.evidence_records)
+    for restricted_question in ("Predict future Synthetic Energy Co interest coverage in FY2028?",
+                                "What is PFGC interest coverage?",
+                                "Compute Synthetic Energy Co annual revenue using only Q2 figures."):
+        result = graph.run(restricted_question)
+        assert not result.citation_evidence_ids and result.recovery_passes == 0
+
+
+def test_recovery_api_reopens_two_sources_from_request_ledger(tmp_path):
+    doc = "report"
+    pages = {
+        (doc, 1): "Non-GAAP Reconciliation ($M)\nMetric | 2024\nEBITDAX | 7,739",
+        (doc, 2): "Consolidated Notes ($M)\nMetric | 2024\nInterest expense | 401",
+    }
+    pdf = tmp_path / "report.pdf"
+    body = b"%PDF-1.4\nsynthetic ledger test"
+    pdf.write_bytes(body)
+    sha = "sha256:" + hashlib.sha256(body).hexdigest()
+    ret = _ScopedStubRetriever(pages)
+    ret.get_document_sha256 = lambda _: sha
+    graph = _recovery_graph(ret)
+    q = "What is Synthetic Energy Co's FY2024 interest coverage ratio (calculation with EBITDAX)?"
+    result = graph.run(q)
+    calc, = result.calculations
+    assert calc.result == Decimal("19.30")
+    assert set(calc.input_evidence_ids) == set(result.citation_evidence_ids)
+    assert result.verification.supported_claim_count == len(result.verification.claims)
+    assert {c.claim_id for c in result.verification.claims} <= {c.claim_id for c in result.ledger_snapshot.claims}
+    bundle = SimpleNamespace(graph=graph, documents={doc: pdf}, document_hashes={doc: sha})
+    with LocalResearchServer(0, graph, filing_runtime=bundle) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=8)) as connection:
+                connection.request("POST", "/api/research", json.dumps({"question": q}),
+                                   {"Content-Type": "application/json"})
+                response = connection.getresponse()
+                assert response.status == 200
+                public = [json.loads(line) for line in response][-1]["result"]
+                assert public["status"] == "VERIFIED"
+                public_sources = [s for s in public["sources"] if s["citation"] is not None]
+                assert {s["page"] for s in public_sources} == {2, 3}
+                assert all(s["pdf_sha256"] == sha for s in public_sources)
+                for source in public_sources:
+                    start, end = source["page_text_span"]
+                    assert pages[(doc, source["page"] - 1)][start:end] == source["value"]
+                connection.request("GET", "/api/filings/report.pdf")
+                reopened = connection.getresponse()
+                assert reopened.status == 200 and reopened.read() == body
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)

@@ -1,3 +1,5 @@
+import re
+
 from src.retrieval.query_shaper import (
     QUERY_SHAPER_FINGERPRINT,
     QUERY_SHAPER_VERSION,
@@ -12,13 +14,13 @@ def test_aws_trend_query_gets_filing_native_terms() -> None:
     assert shaped.full_terms == ("AWS", "net", "sales")
     assert shaped.partial_terms == ("AWS", "net", "sales")
     assert shaped.fuzzy_terms == ("sales",)
-    assert all(term in shaped.retrieval_query for term in ("AWS", "net sales", "2025", "2024"))
+    assert shaped.retrieval_query == "Amazon AWS growth AWS net sales"
 
 
 def test_explicit_years_are_preserved_without_inventing_more_years() -> None:
     shaped = shape_retrieval_query("Amazon AWS net sales change from 2024 to 2025")
 
-    assert "2023" not in shaped.retrieval_query
+    assert re.findall(r"\b20\d{2}\b", shaped.retrieval_query) == ["2024", "2025"]
     assert shaped.retrieval_query.endswith("AWS net sales")
 
 
@@ -29,10 +31,7 @@ def test_microsoft_cloud_trend_gets_aggregate_revenue_terms() -> None:
     assert shaped.full_terms == ("Microsoft", "Cloud", "revenue")
     assert shaped.partial_terms == ("Microsoft", "Cloud", "revenue")
     assert shaped.fuzzy_terms == ("revenue",)
-    assert all(
-        term in shaped.retrieval_query
-        for term in ("Microsoft Cloud revenue", "2025", "2024")
-    )
+    assert shaped.retrieval_query == "Microsoft cloud business growth Microsoft Cloud revenue"
 
 
 def test_microsoft_cloud_fact_lookup_is_not_treated_as_a_trend() -> None:
@@ -66,6 +65,6 @@ def test_unrelated_query_is_byte_preserving() -> None:
 
 
 def test_fingerprint_is_versioned_and_sha256() -> None:
-    assert QUERY_SHAPER_VERSION == 4
+    assert QUERY_SHAPER_VERSION == 5
     assert QUERY_SHAPER_FINGERPRINT.startswith("sha256:")
     assert len(QUERY_SHAPER_FINGERPRINT) == len("sha256:") + 64

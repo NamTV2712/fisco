@@ -14,7 +14,7 @@ from typing import Any, Sequence
 
 from src.verification.models import ResponseDisposition
 
-_YEAR_RE = re.compile(r"(?:(?i:FY)\s*)?(?<![0-9])(20[0-3]\d)(?![0-9])")
+_YEAR_RE = re.compile(r"(?<![\w,$€£])(?:(?i:FY)\s*)?(20\d{2})(?!\d|[.,]\d|\s*(?i:%|million\b|billion\b))")
 _SIGNED_NUM_RE = re.compile(r"(?<![A-Za-z0-9])(\(\s*\d[\d,]*(?:\.\d+)?\s*\)|[+-]\s*\$?\s*\d[\d,]*(?:\.\d+)?|\$?\s*\d[\d,]*(?:\.\d+)?)\s*%?")
 
 _NEGATIVE_CONTEXT_RE = re.compile(

@@ -9,11 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from dataclasses import dataclass
 
 
-QUERY_SHAPER_VERSION = 4
+QUERY_SHAPER_VERSION = 5
 
 
 TREND_TERMS = (
@@ -40,7 +39,6 @@ def _fingerprint() -> str:
                 "partial_terms": ["AWS", "net", "sales"],
                 "fuzzy_terms": ["sales"],
                 "additions": ["AWS", "net sales"],
-                "implicit_years": ["2025", "2024"],
             },
             "microsoft_cloud_trend": {
                 "requires": [
@@ -53,7 +51,6 @@ def _fingerprint() -> str:
                 "partial_terms": ["Microsoft", "Cloud", "revenue"],
                 "fuzzy_terms": ["revenue"],
                 "additions": ["Microsoft Cloud revenue"],
-                "implicit_years": ["2025", "2024"],
                 "aggregate_phrase": ["cloud and azure", "azure and cloud"],
             },
         },
@@ -109,8 +106,6 @@ def shape_retrieval_query(query: str) -> ShapedQuery:
         full_terms.extend(("AWS", "net", "sales"))
         partial_terms.extend(("AWS", "net", "sales"))
         fuzzy_terms.append("sales")
-        if not re.search(r"\b20\d{2}\b", query):
-            additions.extend(("2025", "2024"))
         additions.extend(("AWS", "net sales"))
 
     # Microsoft's high-level cloud-growth statement uses the filing-native
@@ -126,8 +121,6 @@ def shape_retrieval_query(query: str) -> ShapedQuery:
         full_terms.extend(("Microsoft", "Cloud", "revenue"))
         partial_terms.extend(("Microsoft", "Cloud", "revenue"))
         fuzzy_terms.append("revenue")
-        if _has_trend_intent(query) and not re.search(r"\b20\d{2}\b", query):
-            additions.extend(("2025", "2024"))
         if "microsoft cloud revenue" not in normalized:
             additions.append("Microsoft Cloud revenue")
 

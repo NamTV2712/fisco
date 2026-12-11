@@ -89,6 +89,7 @@ _METRIC_TOPIC_CUES: dict[str, tuple[str, ...]] = {
     "revenue": ("doanh thu", "revenue", "sales", "net sales"),
     "gross_margin": ("bien loi nhuan gop", "loi nhuan gop", "gia von", "gross margin", "gross profit"),
     "operating_margin": ("bien loi nhuan hoat dong", "loi nhuan hoat dong", "operating margin", "operating income"),
+    "operating_income": ("loi nhuan hoat dong", "operating income", "operating profit"),
     "net_margin": ("bien loi nhuan", "loi nhuan sau thue", "net margin", "net income"),
     "net_income": ("loi nhuan sau thue", "loi nhuan rong", "net income", "net profit"),
     "pretax_income": ("loi nhuan truoc thue", "lntt", "pre-tax", "before tax", "before income taxes"),

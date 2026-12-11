@@ -158,8 +158,7 @@ class FilingScope:
             want_form = _normalize_form(explicit_form)
             raw_forms = tuple(getattr(doc_info, "form_types", ()) or ()) + tuple(getattr(doc_info, "forms", ()) or ())
             doc_forms = {_normalize_form(f) for f in raw_forms if f}
-            doc_id_norm = _normalize_form(doc_info.document_id)
-            if want_form and want_form not in doc_forms and (not doc_id_norm or want_form not in doc_id_norm):
+            if want_form and want_form not in doc_forms:
                 return False
         return True
 
@@ -303,15 +302,13 @@ class FilingScope:
             return False
         if self.allowed_documents is not None and document not in self.allowed_documents:
             return False
-        if self.workspace_id is not None and chunk.get("workspace_id") is not None:
-            if str(chunk.get("workspace_id")) != self.workspace_id:
-                return False
-        if self.corpus_generation is not None and chunk.get("corpus_generation") is not None:
-            if str(chunk.get("corpus_generation")) != self.corpus_generation:
-                return False
+        if self.workspace_id is not None and chunk.get("workspace_id") != self.workspace_id:
+            return False
+        if self.corpus_generation is not None and chunk.get("corpus_generation") != self.corpus_generation:
+            return False
         if self.explicit_form is not None:
-            chunk_form = _normalize_form(chunk.get("form") or chunk.get("doc_type") or document)
-            if not chunk_form or self.explicit_form not in chunk_form:
+            chunk_form = _normalize_form(chunk.get("form") or chunk.get("doc_type"))
+            if chunk_form != self.explicit_form:
                 return False
         if self.aliases and chunk.get("company") and normalize_entity(chunk["company"]) not in self.aliases:
             return False
@@ -344,6 +341,13 @@ class ScopedFilingRetriever:
     def __init__(self, retriever, scope: FilingScope):
         self.retriever = retriever
         self.scope = scope
+        self.rejection_reasons: set[str] = set()
+        self._indexed_metadata: dict[str, Mapping[str, Any]] = {}
+        if not callable(getattr(retriever, "get_document_metadata", None)):
+            for chunk in getattr(retriever, "chunks", ()):
+                document = chunk.get("document_id") or chunk.get("doc_name")
+                if document in scope.documents:
+                    self._indexed_metadata.setdefault(document, chunk)
 
     def __getattr__(self, name):
         return getattr(self.retriever, name)
@@ -355,7 +359,59 @@ class ScopedFilingRetriever:
             return False
         if self.scope.allowed_documents is not None and document not in self.scope.allowed_documents:
             return False
+        if self.scope.workspace_id is not None or self.scope.corpus_generation is not None:
+            if self._trusted_source_identity(document) is None:
+                self.rejection_reasons.add("missing_scope_metadata")
+                return False
+        elif self.scope.published_by is not None or self.scope.explicit_form is not None:
+            metadata = self._source_metadata(document)
+            if not metadata or not self.scope.contains(metadata):
+                return False
         return True
+
+    def _source_metadata(self, document: str) -> Mapping[str, Any] | None:
+        get = getattr(self.retriever, "get_document_metadata", None)
+        return get(document) if callable(get) else self._indexed_metadata.get(document)
+
+    def eligible_documents(self) -> tuple[str, ...]:
+        return tuple(document for document in self.scope.documents if self._allowed_doc(document))
+
+    def _trusted_source_identity(self, document: str) -> Mapping[str, Any] | None:
+        """Source-store metadata must identify the exact bytes opened by document ID."""
+        get_sha = getattr(self.retriever, "get_document_sha256", None)
+        get_metadata = getattr(self.retriever, "get_scope_document_manifest", None)
+        if not callable(get_metadata):
+            get_metadata = getattr(self.retriever, "get_document_metadata", None)
+        sha = get_sha(document) if callable(get_sha) else None
+        metadata = get_metadata(document) if callable(get_metadata) else None
+        if (not sha or not metadata or metadata.get("pdf_sha256") != sha
+                or not self.scope.contains(metadata)):
+            return None
+        return metadata
+
+    def contains(self, chunk: Mapping[str, Any]) -> bool:
+        document = chunk.get("document_id") or chunk.get("doc_name")
+        if not document or not self._allowed_doc(document):
+            return False
+        if self.scope.workspace_id is None and self.scope.corpus_generation is None:
+            return self.scope.contains(chunk)
+        metadata = self._trusted_source_identity(document)
+        if metadata is None or chunk.get("pdf_sha256") != metadata["pdf_sha256"]:
+            self.rejection_reasons.add("missing_scope_metadata")
+            return False
+        version = metadata.get("document_version")
+        if chunk.get("document_version") != version:
+            self.rejection_reasons.add("missing_scope_metadata")
+            return False
+        hydrated = dict(chunk)
+        for field in ("workspace_id", "corpus_generation", "filing_date", "form"):
+            if hydrated.get(field) is None and metadata.get(field) is not None:
+                hydrated[field] = metadata[field]
+        return self.scope.contains(hydrated)
+
+    def get_document_sha256(self, document):
+        get = getattr(self.retriever, "get_document_sha256", None)
+        return get(document) if self._allowed_doc(document) and callable(get) else None
 
     def get_source_page(self, document, page_number):
         get = getattr(self.retriever, "get_source_page", None)
@@ -377,7 +433,7 @@ class ScopedFilingRetriever:
         get = getattr(self.retriever, "get_page_chunks", None)
         if not self._allowed_doc(document) or not callable(get):
             return []
-        return [c for c in get(document, page_number) if self.scope.contains(c)
+        return [c for c in get(document, page_number) if self.contains(c)
                 and (c.get("document_id") or c.get("doc_name")) == document and c.get("page_number") == page_number]
 
     def get_note_pages(self, document):
@@ -393,8 +449,9 @@ class ScopedFilingRetriever:
         return get(document, page_number) if self._allowed_doc(document) and callable(get) else None
 
     def get_document_metadata(self, document):
-        get = getattr(self.retriever, "get_document_metadata", None)
-        data = get(document) if self._allowed_doc(document) and callable(get) else None
+        if self.scope.workspace_id is not None or self.scope.corpus_generation is not None:
+            return self._trusted_source_identity(document) if self._allowed_doc(document) else None
+        data = self._source_metadata(document) if self._allowed_doc(document) else None
         return data if data and self.scope.contains(data) else None
 
     def retrieve(self, query, *, top_k, document_ids=None, **kwargs):
@@ -414,16 +471,16 @@ class ScopedFilingRetriever:
                     continue
                 ent_hits = [
                     c for c in self.retriever.retrieve(query, top_k=ent_k, document_ids=ent_docs, **kwargs)
-                    if self.scope.contains(c) and (c.get("document_id") or c.get("doc_name")) in ent_docs
+                    if self.contains(c) and (c.get("document_id") or c.get("doc_name")) in ent_docs
                 ][:ent_k]
                 merged.extend(ent_hits)
             return merged[:top_k]
         return [c for c in self.retriever.retrieve(query, top_k=top_k, document_ids=docs, **kwargs)
-                if self.scope.contains(c) and (c.get("document_id") or c.get("doc_name")) in docs][:top_k]
+                if self.contains(c) and (c.get("document_id") or c.get("doc_name")) in docs][:top_k]
 
     def retrieve_statement_candidates(self, document_ids, kind, *, top_k):
         docs = tuple(d for d in document_ids if self._allowed_doc(d))
         if not docs or not hasattr(self.retriever, "retrieve_statement_candidates"):
             return []
         return [c for c in self.retriever.retrieve_statement_candidates(docs, kind, top_k=top_k)
-                if self.scope.contains(c) and (c.get("document_id") or c.get("doc_name")) in docs][:top_k]
+                if self.contains(c) and (c.get("document_id") or c.get("doc_name")) in docs][:top_k]

@@ -97,6 +97,8 @@ def test_pre_gates_block_with_zero_llm_calls() -> None:
         ("ACME_2023_10K", 12): "Acme Corp reported revenue of $500 million in FY2023 and $400 million in FY2022.",
     }
     graph = _make_graph(pages, "Acme Corp", "ACME_2023_10K", _fail_if_called)
+    for chunk in graph.retriever.chunks:
+        chunk["reporting_periods"] = ["FY2023"]
 
     # 1. Forecast blocked (0 LLM calls)
     r_fc = graph.run("What will Acme Corp revenue be in FY2028?")

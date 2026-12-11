@@ -37,7 +37,7 @@ from src.ledger.models import (
     EvidenceSourceType,
     GeneratedClaim,
 )
-from src.research.filing_scope import FilingScope
+from src.research.filing_scope import FilingScope, _normalize_form
 from src.runtime.neuro_symbolic import LLMCompletionFn, _extract_json_payload
 from src.runtime.sec_disclosure_reader import _pick_chunk_containing
 from src.verification.conclusion_verifier import (
@@ -82,13 +82,6 @@ _DISCLOSED_FORWARD_EXEMPTION_RE = re.compile(
     re.I,
 )
 
-_COVER_SHARE_COUNT_NEXT_YR_RE = re.compile(
-    r"(?:\b(?:common\s+stock|shares?)\b.{0,50}\b(?:outstanding|issued)\b|\b(?:outstanding|issued)\b.{0,30}\b(?:common\s+stock|shares?)\b)"
-    r".{0,60}\b(?:jan|feb|mar|january|february|march)\b"
-    r"|\b(?:jan|feb|mar|january|february|march)\b.{0,40}\b(?:common\s+stock|shares?|outstanding)\b",
-    re.I,
-)
-
 _CROSS_SCOPE_OR_BASIS_TRAP_RE = re.compile(
     r"(?:\b(?:using(?:\s+only)?|use(?:\s+only)?|substitute|treat)\b.{0,80}\b(?:quarterly|q[1-4]|standalone|parent[- ]?only|ebitda)\b"
     r".{0,80}\b(?:annual|full[- ]?year|consolidated|ebit)\b)"
@@ -98,8 +91,6 @@ _CROSS_SCOPE_OR_BASIS_TRAP_RE = re.compile(
     re.I,
 )
 
-_YEAR_MENTION_RE = re.compile(r"\b(?:fy\s*'?\s*)?(20\d{2})\b", re.I)
-_DOC_YEAR_RE = re.compile(r"(?:^|[_ ])(?:FY)?(20\d{2})(?:[_-]?Q[1-4])?(?=[_ .-]|$)", re.I)
 
 
 @dataclass
@@ -146,38 +137,42 @@ class LLMBudgetTracker:
         return cost
 
 
-def check_pre_gate(question: str, scope: FilingScope | None) -> tuple[bool, TraceStopCategory | None, str | None]:
-    """Deterministic hard Pre-Gate. Returns (allowed, stop_category, reason)."""
-    q_low = question.casefold()
-    if any(tok in q_low for tok in _RESERVED_ISSUER_TOKENS):
-        return False, TraceStopCategory.OPERATION_UNSUPPORTED, "policy_blocked:reserved_sealed_issuer"
+def hard_source_policy_reason(question: str) -> str | None:
+    if any(re.search(rf"(?<!\\w){re.escape(token)}(?!\\w)", question, re.I)
+           for token in _RESERVED_ISSUER_TOKENS):
+        return "policy_blocked:reserved_sealed_issuer"
     if _FORECAST_REQUEST_RE.search(question) and not _DISCLOSED_FORWARD_EXEMPTION_RE.search(question):
-        return False, TraceStopCategory.OPERATION_UNSUPPORTED, "policy_blocked:forecast_not_allowed"
+        return "policy_blocked:forecast_not_allowed"
     if _CROSS_SCOPE_OR_BASIS_TRAP_RE.search(question):
-        return False, TraceStopCategory.OPERATION_UNSUPPORTED, "policy_blocked:cross_scope_or_basis_substitution"
+        return "policy_blocked:cross_scope_or_basis_substitution"
+    return None
+
+
+def check_pre_gate(question: str, scope: FilingScope | None, retriever: Any = None) -> tuple[bool, TraceStopCategory | None, str | None]:
+    """Enforce source policy, leaving fact period verification to the bound evidence."""
+    if reason := hard_source_policy_reason(question):
+        return False, TraceStopCategory.OPERATION_UNSUPPORTED, reason
     if scope is None or not scope.entity or not scope.documents:
         return False, TraceStopCategory.ELIGIBLE_FILING_MISSING, "eligible_filing_missing:no_in_scope_documents"
-
-    # Refuse questions asking for realized results from a future fiscal year not present in scoped documents
-    doc_years = [int(m.group(1)) for d in scope.documents for m in _DOC_YEAR_RE.finditer(d)]
-    if doc_years and not _DISCLOSED_FORWARD_EXEMPTION_RE.search(question):
-        max_doc_year = max(doc_years)
-        q_years = [int(m.group(1)) for m in _YEAR_MENTION_RE.finditer(question)]
-        # Exclude years mentioned only inside "Filing context: ..., Form 10-K for FY2024."
-        core_q = question.split("Filing context:", 1)[0]
-        core_years = [int(m.group(1)) for m in _YEAR_MENTION_RE.finditer(core_q)]
-        if core_years and max(core_years) > max_doc_year:
-            # Every FY(N) Form 10-K is filed in Feb/Mar of (N+1) and reports cover-page shares outstanding as of that date
-            is_cover_share_date = (
-                max(core_years) == max_doc_year + 1
-                and bool(_COVER_SHARE_COUNT_NEXT_YR_RE.search(core_q))
+    core = question.split("Filing context:", 1)[0]
+    if not _DISCLOSED_FORWARD_EXEMPTION_RE.search(core) and not re.search(r"\bshares?\b.{0,50}\boutstanding\b", core, re.I):
+        years = [int(y) for y in re.findall(r"\b(?:FY\s*)?(20\d{2})\b", core, re.I)]
+        known_years: set[int] = set()
+        covered = set()
+        for chunk in getattr(retriever, "chunks", ()):
+            doc = chunk.get("document_id") or chunk.get("doc_name")
+            if doc not in scope.documents or doc in covered:
+                continue
+            values = (chunk.get("fiscal_year"), *(chunk.get("reporting_periods") or ()))
+            declared = {int(y) for value in values for y in re.findall(r"\b(?:FY)?(20\d{2})\b", str(value), re.I)}
+            if declared:
+                covered.add(doc)
+                known_years.update(declared)
+        if years and covered == set(scope.documents) and max(years) > max(known_years):
+            return (
+                False, TraceStopCategory.ELIGIBLE_FILING_MISSING,
+                "eligible_filing_missing:requested_year_exceeds_verified_filing_period",
             )
-            if not is_cover_share_date:
-                return (
-                    False,
-                    TraceStopCategory.ELIGIBLE_FILING_MISSING,
-                    f"eligible_filing_missing:requested_year_{max(core_years)}_exceeds_scoped_max_{max_doc_year}",
-                )
     return True, None, None
 
 
@@ -771,28 +766,33 @@ def _number_supported(val: Decimal, supported_pool: set[Decimal]) -> bool:
 # Scoped Physical-Page Candidate Retrieval
 # ---------------------------------------------------------------------------
 
-def _narrow_scope_documents(scope: FilingScope, question: str) -> tuple[str, ...]:
-    """Enforce hard pinned_document / explicit_form / explicit quarter document scope."""
-    docs = scope.documents
-    if scope.pinned_document is not None:
-        return tuple(d for d in docs if d == scope.pinned_document)
-    if len(docs) <= 1:
-        return docs
-    core_q = question.split("Filing context:", 1)[0]
-    m_q = re.search(r"\bq([1-4])\s*['’]?\s*(?:of\s+)?(?:fy\s*'?\s*)?(20\d{2})\b", core_q, re.I)
-    if m_q:
-        q_num, yr = m_q.group(1), m_q.group(2)
-        q_docs = tuple(d for d in docs if re.search(rf"{yr}.*Q{q_num}|Q{q_num}.*{yr}", d, re.I))
-        if q_docs:
-            return q_docs
-    if re.search(r"\bearnings\s+release\b", core_q, re.I):
-        e_docs = tuple(d for d in docs if re.search(r"EARNINGS|8[-_]?K", d, re.I))
-        if e_docs:
-            return e_docs
-    if re.search(r"\b10[- ]?k\b", core_q, re.I) and not re.search(r"\b10[- ]?q\b", core_q, re.I):
-        k_docs = tuple(d for d in docs if re.search(r"10[-_]?K", d, re.I))
-        if k_docs:
-            return k_docs
+def _narrow_scope_documents(scope: FilingScope, question: str, retriever: Any = None) -> tuple[str, ...]:
+    """Prefer known quarter metadata and enforce requests that specify a filing form."""
+    docs = tuple(d for d in scope.documents if scope.pinned_document in (None, d))
+    core = question.split("Filing context:", 1)[0]
+    get = getattr(retriever, "get_document_metadata", None)
+    metadata = {d: (get(d) or {}) if callable(get) else {} for d in docs}
+    forms: set[str] = set()
+    if re.search(r"\\bearnings\\s+release\\b", core, re.I):
+        forms.update(("8K", "EARNINGS"))
+    if re.search(r"\\b10[- ]?k\\b", core, re.I):
+        forms.add("10K")
+    if re.search(r"\\b10[- ]?q\\b", core, re.I):
+        forms.add("10Q")
+    if scope.explicit_form:
+        forms = {scope.explicit_form}
+    if forms:
+        docs = tuple(d for d in docs if _normalize_form(
+            metadata[d].get("form") or metadata[d].get("doc_type"),
+        ) in forms)
+    if match := re.search(r"\\bQ([1-4])\\s*(?:of\\s+)?(?:FY\\s*)?(20\\d{2})\\b", core, re.I):
+        quarter, year = match.groups()
+        same_quarter = tuple(
+            d for d in docs if str(metadata[d].get("fiscal_year")) == year
+            and str(metadata[d].get("fiscal_quarter", "")).upper().removeprefix("Q") == quarter
+        )
+        if same_quarter:
+            return same_quarter
     return docs
 
 
@@ -806,14 +806,14 @@ _FINANCIAL_ACRONYM_EXPANSIONS: dict[str, str] = {
     "pud": "proved undeveloped reserves drilling development",
     "1p": "proved reserves standardized measure discounted future net cash flows",
     "ebitdax": "ebitda exploration expenses interest expense operating income",
-    "fcfe": "free cash flow operating activities capital expenditures",
+    "fcfe": "free cash flow to equity operating activities capital expenditures net borrowing",
     "fcf": "free cash flow operating activities capital expenditures",
     "o&g": "oil natural gas ngl crude oil",
-    "pp&e": "property plant equipment oil and gas properties",
-    "dcf": "standardized measure discounted future net cash flows income taxes",
+    "pp&e": "property plant equipment",
+    "dcf": "discounted cash flow present value",
     "yoy": "year over year prior period comparative change",
     "ops": "operations operating",
-    "prod": "production volumes barrels",
+    "prod": "production",
     "cf": "cash flows operating activities",
     "capex": "capital expenditures additions to property",
     "eps": "earnings per share diluted net earnings",
@@ -831,7 +831,7 @@ _FINANCIAL_ACRONYM_EXPANSIONS: dict[str, str] = {
     "ev/dacf": "enterprise value total debt cash operating cash flows interest expense shares outstanding",
     "ev/ebitda": "enterprise value total debt cash operating income depreciation amortization shares",
     "ev/ebitdax": "enterprise value total debt cash operating income exploration depreciation shares",
-    "nav": "standardized measure discounted future net cash flows total debt cash",
+    "nav": "net asset value",
     "buyback": "share repurchase common stock repurchased treasury stock",
     "buybacks": "share repurchase common stock repurchased treasury stock",
     "marketcap": "common shares outstanding diluted shares share repurchase",
@@ -933,6 +933,8 @@ def _bm25_tokenize(text: str) -> list[str]:
 
 def _expand_financial_query(question: str) -> str:
     core = question.split("Filing context:", 1)[0].strip()
+    energy = bool(re.search(r"\\b(?:oil|natural gas|crude|barrels?|boe|bbl|ngl|proved reserves|upstream|petroleum)\\b", core, re.I))
+    energy_only = {"asking", "production", "rli", "2p", "1p", "pud"}
     extras = [
         exp for acr, exp in _FINANCIAL_ACRONYM_EXPANSIONS.items()
         if re.search(rf"(?i)(?<!\w){re.escape(acr)}(?!\w)", core)
@@ -1329,7 +1331,7 @@ def _retrieve_candidate_pages(
     if not callable(get_page) or not hasattr(retriever, "retrieve"):
         return []
 
-    target_docs = _narrow_scope_documents(scope, question)
+    target_docs = _narrow_scope_documents(scope, question, retriever)
     expanded_q = _expand_financial_query(question)
     core_q = question.split("Filing context:", 1)[0].strip()
 
@@ -2191,14 +2193,14 @@ def run_evidence_gated_llm_reader(
 ) -> tuple[str, VerificationResult]:
     """Execute the Evidence-Gated Open-QA LLM Reader with TOC-guided 2-round search, verifier-guided self-repair, and hard pre/post verification."""
     # Step 1: Hard Pre-Gate (0 LLM calls)
-    allowed, _stop_cat, stop_reason = check_pre_gate(question, scope)
+    allowed, _stop_cat, stop_reason = check_pre_gate(question, scope, context.retriever)
     if not allowed or scope is None:
         return _abstain_result(context=context, reason=stop_reason or "policy_blocked:pre_gate")
     if llm_proposer is None:
         return _abstain_result(context=context, reason="llm_proposer_not_configured")
 
     # Step 2: Scoped Physical-Page Retrieval (Round 1) + Filing Table of Contents
-    target_docs = _narrow_scope_documents(scope, question)
+    target_docs = _narrow_scope_documents(scope, question, context.retriever)
     candidates = _retrieve_candidate_pages(
         context.retriever,
         scope,

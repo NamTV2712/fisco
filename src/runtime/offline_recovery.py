@@ -19,8 +19,9 @@ Covers all 5 recovery families (quantitative first, then qualitative):
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from decimal import Decimal, DecimalException, InvalidOperation, ROUND_HALF_UP
+from dataclasses import dataclass, replace
+from datetime import date
+from decimal import Decimal, DecimalException, InvalidOperation, ROUND_HALF_UP, localcontext
 from typing import Any, Literal, Sequence
 
 from src.ledger.evidence_ledger import EvidenceLedger
@@ -30,14 +31,18 @@ from src.ledger.models import (
     EvidenceRecord,
     EvidenceSourceType,
     GeneratedClaim,
+    LedgerSnapshot,
 )
-from src.research.filing_scope import FilingScope
+from src.ingestion.period_identity import period_mentions
+from src.research.filing_scope import FilingScope, ScopedFilingRetriever
+from src.runtime.variance_explainer import verify_management_explanation_passage
 from src.verification.conclusion_verifier import (
     PostRenderAuditResult,
     PostRenderClaimInput,
     resolve_public_status,
     verify_rendered_conclusion,
 )
+from src.verification.models import CitationStatus, ClaimAssessment, ClaimStatus, ResponseDisposition, VerificationResult
 
 OutputKind = Literal[
     "per_unit_ratio",
@@ -61,7 +66,30 @@ _SUBREGION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _NUM_RE = re.compile(r"(?<![A-Za-z0-9])(\(\s*\d[\d,]*(?:\.\d+)?\s*\)|[+-]?\d[\d,]*(?:\.\d+)?)")
-_YEAR_RE = re.compile(r"(?:(?i:FY)\s*)?(?<![0-9])(20[0-3]\d)(?![0-9])")
+_YEAR_RE = re.compile(r"(?:(?i:FY)\s*)?(?<![\d,])(20\d{2})(?![\d,])")
+_REGIONAL_ROW = re.compile(r"\b(?:united states|u\.s\.|international|trinidad|region|segment|parent.only|riêng lẻ)\b", re.I)
+_UNIT_CONTEXT = {
+    "USD million": re.compile(r"(?:\$\s*M\b|\$\s*millions\b|(?:USD|dollars?)\s+in\s+millions|"
+                              r"in\s+millions|\(\s*millions\b|\bmillions\s+of\s+(?:US\s+)?dollars)", re.I),
+    "MMBoe": re.compile(r"\b(?:MMBoe|million\s+barrels\s+of\s+oil\s+equivalent)\b", re.I),
+    "MBoe/d": re.compile(r"\b(?:MBoe/d|MBoe/?day|MBoed|thousand\s+barrels\s+of\s+oil\s+equivalent\s+per\s+day)\b", re.I),
+    "$/boe": re.compile(r"\b(?:per\s+boe|per\s+barrel\s+of\s+oil\s+equivalent)\b|\$/\s*boe\b", re.I),
+}
+_PERIOD_HEADER = re.compile(r"^\s*(?:(?:line item|metric|region|[^\d]+?\(\$M\))\s*[|:]\s*)?"
+                            r"(?:(?:FY\s*)?20\d{2}\s*(?:[|,]\s*)?)+$", re.I)
+_PERIOD_END_HEADER = re.compile(r"\b(?:fiscal|years?|periods?|months?|weeks?)\s+(?:year\s+)?end(?:ed|ing)\b", re.I)
+_SERIES_METRICS = (
+    ("Oil, gas and NGL sales", "USD million", r"^(?:oil,?\s+(?:condensate,\s+)?(?:natural\s+)?gas\s+and\s+ngl\s+sales|oil\s+and\s+gas\s+sales)\b",
+     r"\b(?:o&g|oil.*gas|ngl)\s+sales\b"),
+    ("Employee headcount", "people", r"^(?:(?:total|full.time)\s+)?(?:employee headcount|employees|headcount|number of employees|số nhân viên)\b",
+     r"\b(?:employee(?:s| headcount)?|headcount|số nhân viên)\b"),
+    ("Operating margin", "%", r"^operating\s+margin\b", r"\boperating\s+margin\b"),
+    ("Operating income", "USD million", r"^(?:operating\s+income|income\s+from\s+operations)\b",
+     r"\b(?:operating\s+income|income\s+from\s+operations)\b"),
+    ("Net income", "USD million", r"^(?:total\s+)?net\s+income\b", r"\bnet\s+income\b"),
+    ("Revenue", "USD million", r"^(?:total\s+(?:operating\s+)?revenues?|revenues?|net sales)\b",
+     r"\b(?:revenue|sales)\b"),
+)
 
 
 @dataclass(frozen=True)
@@ -95,6 +123,29 @@ class RecoveredOperand:
     full_page_text: str
     fiscal_period: str
     scope: str
+    period_start: date | None = None
+    period_end: date | None = None
+    column: int | None = None
+    header: str | None = None
+    unit_source_page: int | None = None
+
+
+@dataclass(frozen=True)
+class RecoveryPage:
+    document_id: str
+    page: int
+    text: str
+    sha256: str
+    metadata: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class RecoveryStep:
+    operation: str
+    formula: str
+    result: Decimal
+    operand_indices: tuple[int, ...]
+    conclusion: str | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +161,8 @@ class OfflineRecoveryResult:
     reason_codes: tuple[str, ...]
     post_render_audit: PostRenderAuditResult | None
     qualitative_refutation_mode: Literal["none", "factual_refutation", "strict_refusal"] = "none"
+    snapshot: LedgerSnapshot | None = None
+    verification: VerificationResult | None = None
 
 
 def plan_output_requirements(question: str) -> RecoveryPlan:
@@ -168,9 +221,13 @@ def plan_output_requirements(question: str) -> RecoveryPlan:
         if re.search(r"\bnet\s+(?:financing|interest)\b|\busing\s+net\b", low)
         else "gross_preferred"
     )
-    proxy_allowed = bool(re.search(r"\bproxy\b|\busing\s+(?:total\s+)?operating\s+expenses\b|\bopex\s+proxy\b", low))
+    proxy_forbidden = re.search(r"\b(?:without|no|avoid|exclude|prohibit|do not|don't|must not)\b[^.;?]*\bprox(?:y|ies)\b", low)
+    proxy_allowed = not proxy_forbidden and bool(re.search(
+        r"\b(?:using|use|allow|permit)\b[^.;?]*\bprox(?:y|ies)\b|\busing\s+(?:total\s+)?operating\s+expenses\b",
+        low,
+    ))
     is_negative_premise = bool(
-        re.search(r"\b(?:confirm\s+that|verify\s+that|did\s+.+\s+have\s+zero|had\s+no\s+debt|without\s+any|never\s+incurred)\b", low)
+        re.search(r"\b(?:zero|no|without\s+any)\s+(?:outstanding\s+)?debt\b", low)
     )
 
     # Output kind & expected unit
@@ -245,46 +302,84 @@ def _extract_row_numbers(line: str, *, allow_percent: bool = True) -> list[Decim
         v = _parse_dec_token(m.group(1))
         if v is None:
             continue
-        if v == v.to_integral_value() and Decimal(2000) <= abs(v) <= Decimal(2035):
-            continue
         out.append(v)
     return out
 
 
-def _iter_in_scope_pages(retriever: Any, scope: FilingScope) -> list[tuple[str, int, str, str | None]]:
+def _iter_in_scope_pages(retriever: ScopedFilingRetriever) -> list[RecoveryPage]:
     """Iterate strictly over pages allowed by FilingScope (respecting issuer, pinned_document, cutoff/generation)."""
-    allowed_docs = (scope.pinned_document,) if scope.pinned_document else scope.documents
-    get_page = getattr(retriever, "get_source_page", None)
-    get_sha = getattr(retriever, "get_document_sha256", None)
     seen: set[tuple[str, int]] = set()
-    pages: list[tuple[str, int, str, str | None]] = []
+    pages: list[RecoveryPage] = []
+    document_metadata: dict[str, tuple[str | None, dict[str, Any]]] = {}
 
     for ch in getattr(retriever, "chunks", ()):
-        if not scope.contains(ch):
+        if not retriever.contains(ch):
             continue
         doc_id = str(ch.get("document_id") or ch.get("doc_name") or "")
-        if allowed_docs and doc_id not in allowed_docs:
-            continue
         pg0 = ch.get("page_number")
         if pg0 is None:
             pg0 = ch.get("page_0based")
-        if not isinstance(pg0, int):
+        if type(pg0) is not int or pg0 < 0:
             continue
         key = (doc_id, pg0)
         if key in seen:
             continue
         seen.add(key)
-        body = (get_page(doc_id, pg0) if callable(get_page) else None) or str(ch.get("text") or "")
-        if not body.strip():
+        body = retriever.get_source_page(doc_id, pg0)
+        if doc_id not in document_metadata:
+            document_metadata[doc_id] = (
+                retriever.get_document_sha256(doc_id), dict(retriever.get_document_metadata(doc_id) or {}),
+            )
+            metadata = document_metadata[doc_id][1]
+            for introduction in range(4):
+                text = retriever.get_source_page(doc_id, introduction) or ""
+                if re.search(
+                    r"\b(?:in|stated in)\s+millions of U\.?S\.?\s+dollars\s+unless otherwise (?:specified|noted)\b",
+                    " ".join(text.split()), re.I,
+                ):
+                    metadata.update(statement_unit="USD million", unit_source_page=introduction)
+                    break
+        sha, metadata = document_metadata[doc_id]
+        if not body or not body.strip() or not sha:
             continue
-        sha = get_sha(doc_id) if callable(get_sha) else None
-        pages.append((doc_id, pg0, body, sha))
-    pages.sort(key=lambda x: (x[0], x[1]))
+        pages.append(RecoveryPage(doc_id, pg0, body, sha, metadata))
+    pages.sort(key=lambda p: (p.document_id, p.page))
     return pages
 
 
+def _filing_interval(metadata: dict[str, Any], year: str) -> tuple[date | None, date | None]:
+    for period in (*(metadata.get("period_intervals") or ()), metadata):
+        if not isinstance(period, dict):
+            continue
+        start = period.get("period_start") or period.get("start")
+        end = period.get("period_end") or period.get("end")
+        try:
+            first, last = date.fromisoformat(str(start)), date.fromisoformat(str(end))
+        except ValueError:
+            continue
+        fiscal_year = period.get("fiscal_year") or last.year
+        if str(fiscal_year) == year and 350 <= (last - first).days + 1 <= 371:
+            return first, last
+    return None, None
+
+
+def _table_unit(context: str, requested: str, metadata: dict[str, Any]) -> str | None:
+    if requested in {"people", "text", "%"}:
+        return requested
+    if requested == "MMBoe" and _UNIT_CONTEXT["MBoe/d"].search(context):
+        return "MBoe/d" if not _UNIT_CONTEXT["MMBoe"].search(context) else None
+    if requested == "USD million" and re.search(
+        r"\b(?:VND|CAD|AUD|EUR|GBP)\b|in\s+thousands|\$\s*thousands", context, re.I,
+    ):
+        return None
+    return requested if (
+        _UNIT_CONTEXT[requested].search(context)
+        or metadata.get("statement_unit") == requested
+    ) else None
+
+
 def _find_table_value_on_pages(
-    pages: Sequence[tuple[str, int, str, str | None]],
+    pages: Sequence[RecoveryPage],
     *,
     row_pattern: re.Pattern[str],
     exclude_row_pattern: re.Pattern[str] | None = None,
@@ -296,7 +391,8 @@ def _find_table_value_on_pages(
 ) -> RecoveredOperand | None:
     """Scan in-scope pages for the best-scoring genuine table/statement row, binding year columns accurately."""
     best: tuple[int, RecoveredOperand] | None = None
-    for doc_id, pg0, body, sha in pages:
+    for page in pages:
+        body = page.text
         if table_context_pattern is not None and not table_context_pattern.search(body):
             continue
         is_statement_page = bool(
@@ -306,79 +402,62 @@ def _find_table_value_on_pages(
                 re.I,
             )
         )
-        lines = body.splitlines()
+        lines = body.splitlines(keepends=True)
         active_years: list[str] = []
+        active_header = ""
+        header_line = -100
         offset = 0
-        for ln in lines:
-            ln_len = len(ln) + 1
+        for line_index, ln in enumerate(lines):
+            ln_len = len(ln)
             stripped = ln.strip()
-            if _TOC_LINE_RE.search(stripped):
-                offset += ln_len
-                continue
-            yrs = list(dict.fromkeys(_YEAR_RE.findall(stripped)))
-            if len(yrs) >= 2 and not row_pattern.search(stripped):
-                active_years = yrs
-            m_row = row_pattern.search(stripped)
-            if m_row and (exclude_row_pattern is None or not exclude_row_pattern.search(stripped)):
-                # Only extract numeric cells AFTER the row label match (prevents grabbing earlier prose numbers!)
-                tail = stripped[m_row.start() :]
-                nums = _extract_row_numbers(tail, allow_percent=(unit == "%"))
-                if nums:
-                    val: Decimal | None = None
-                    chosen_year = target_year or (active_years[0] if active_years else "")
-                    col_aligned = False
-                    if target_year and active_years and target_year in active_years and len(nums) >= len(active_years):
-                        val = nums[active_years.index(target_year)]
-                        col_aligned = True
-                    elif target_year:
-                        ln_yrs = _YEAR_RE.findall(stripped)
-                        if target_year in ln_yrs:
-                            val = nums[0]
-                            col_aligned = True
-                        elif not active_years and not ln_yrs:
-                            val = nums[0]
-                    else:
-                        if active_years and len(nums) >= len(active_years):
-                            col_aligned = True
-                        val = nums[0]
-
-                    if val is not None:
-                        s0 = offset
-                        e0 = min(len(body), offset + len(ln))
-                        if s0 < e0:
-                            # Score genuine financial table rows far above incidental narrative prose mentions
-                            score = 0
-                            if m_row.start() <= 12:
-                                score += 40  # Label sits at start of table row
-                            elif m_row.start() <= 35:
-                                score += 15
-                            if col_aligned:
-                                score += 35
-                            if len(active_years) >= 2:
-                                score += 20
-                            if is_statement_page:
-                                score += 25
-                            if "|" in stripped or re.search(r"\s{2,}", stripped):
-                                score += 15
-                            if len(stripped) > 140 and not active_years:
-                                score -= 35  # Long narrative sentence penalty
-                            fp = f"FY{chosen_year}" if chosen_year else "FY2024"
-                            cand = RecoveredOperand(
-                                label=label,
-                                value=val,
-                                unit=unit,
-                                document_id=doc_id,
-                                document_hash=sha,
-                                page_0based=pg0,
-                                page_span=(s0, e0),
-                                verbatim_quote=stripped,
-                                full_page_text=body,
-                                fiscal_period=fp,
-                                scope=scope_label,
-                            )
-                            if best is None or score > best[0]:
-                                best = (score, cand)
+            start = offset + len(ln) - len(ln.lstrip())
             offset += ln_len
+            if not stripped or _TOC_LINE_RE.search(stripped):
+                continue
+            years = _YEAR_RE.findall(stripped)
+            # A value like 2,024 is never a year. A year is a column only on
+            # a standalone header or a reporting-date heading.
+            if years and (_PERIOD_HEADER.fullmatch(stripped) or _PERIOD_END_HEADER.search(stripped)):
+                active_years = years
+                active_header = " ".join(s.strip() for s in lines[max(0, line_index - 4):line_index + 1])
+                header_line = line_index
+                continue
+            if not active_years or line_index - header_line > 45 or re.search(
+                r"\b(?:three|six|nine|3|6|9)[ -]+months\s+end|(?:quarter|year to date)\s+end", active_header, re.I,
+            ):
+                continue
+            row_label, *cells = re.split(r"\s*\|\s*|\s{2,}|\t+", stripped)
+            if not cells or not row_pattern.search(row_label):
+                continue
+            if exclude_row_pattern and exclude_row_pattern.search(row_label):
+                continue
+            if scope_label == "consolidated" and (
+                _REGIONAL_ROW.search(row_label) and not re.search(r"\b(?:total consolidated|consolidated total)\b", row_label, re.I)
+                or re.search(r"\b(?:segment|parent.only|standalone)\s+(?:financial|results|statements)\b", active_header, re.I)
+            ):
+                continue
+            chosen_year = target_year or max(active_years)
+            if active_years.count(chosen_year) != 1:
+                continue
+            nums = _extract_row_numbers(" ".join(cells), allow_percent=(unit == "%"))
+            if len(nums) != len(active_years):
+                continue
+            col = active_years.index(chosen_year)
+            bound_unit = _table_unit(f"{active_header} {row_label}", unit, page.metadata)
+            if bound_unit is None:
+                continue
+            first, last = _filing_interval(page.metadata, chosen_year)
+            cand = RecoveredOperand(
+                label=label, value=nums[col], unit=bound_unit, document_id=page.document_id,
+                document_hash=page.sha256, page_0based=page.page,
+                page_span=(start, start + len(stripped)), verbatim_quote=stripped, full_page_text=body,
+                fiscal_period=f"FY{chosen_year}", scope=scope_label, period_start=first, period_end=last,
+                column=col, header=active_header,
+                unit_source_page=page.metadata.get("unit_source_page") if unit == "USD million" else None,
+            )
+            score = int(chosen_year) * 100 + 25 * is_statement_page + 15 * bool(row_pattern.match(row_label))
+            if best is None or score > best[0]:
+                best = (score, cand)
     return best[1] if best is not None else None
 
 
@@ -400,8 +479,9 @@ def _record_recovery_to_ledger(
     passes_used: int,
     missing_reason: str | None = None,
     qualitative_refutation_mode: Literal["none", "factual_refutation", "strict_refusal"] = "none",
+    steps: Sequence[RecoveryStep] = (),
 ) -> OfflineRecoveryResult:
-    """Commit every recovered operand + calculation into a fresh EvidenceLedger and run Commit 2 post-render verifier."""
+    """Stage source records and verify the rendered claims before a request accepts them."""
     ledger = EvidenceLedger(request_id)
     ev_ids: list[str] = []
     input_terms: list[CalculationInputTerm] = []
@@ -413,7 +493,7 @@ def _record_recovery_to_ledger(
     for idx, op in enumerate(operands):
         rec = EvidenceRecord.from_source(
             request_id=request_id,
-            source_type=EvidenceSourceType.TEXT_EVIDENCE,
+            source_type=EvidenceSourceType.TABLE_EVIDENCE if op.column is not None else EvidenceSourceType.TEXT_EVIDENCE,
             document_id=op.document_id,
             page=op.page_0based + 1,
             pdf_sha256=op.document_hash,
@@ -421,6 +501,9 @@ def _record_recovery_to_ledger(
             company=issuer,
             fiscal_period=op.fiscal_period,
             raw_value=op.verbatim_quote,
+            normalized_value=format(op.value, "f") if op.unit != "text" else None,
+            table_column_header=f"{op.fiscal_period} · {op.header}" if op.header else None,
+            unit_source_page=op.unit_source_page,
             unit=op.unit,
             metric=op.label,
             discovered_by=("offline_single_pass_recovery",),
@@ -464,9 +547,10 @@ def _record_recovery_to_ledger(
             )
         )
 
+    constants: list[CalculationInputTerm] = []
     for c_val in formula_constants:
         c_dec = Decimal(c_val)
-        input_terms.append(
+        constants.append(
             CalculationInputTerm(
                 role="formula_constant",
                 label=f"const_{c_val}",
@@ -478,41 +562,61 @@ def _record_recovery_to_ledger(
         )
 
     calcs: list[DerivedCalculation] = []
-    if formula is not None and calc_result is not None and op_eids:
-        fp = operands[0].fiscal_period if operands else "UNSPECIFIED"
+    def record_calc(spec: RecoveryStep, dependencies: tuple[str, ...] = ()) -> DerivedCalculation:
+        terms = tuple(input_terms[i] for i in spec.operand_indices)
+        by_evidence = {term.evidence_id: term.value for term in terms if term.evidence_id is not None}
+        periods = tuple(dict.fromkeys(operands[i].fiscal_period for i in spec.operand_indices))
         calc = DerivedCalculation.create(
             request_id=request_id,
-            operation=operation,
-            formula=formula,
-            input_evidence_ids=tuple(op_eids),
-            normalized_inputs=tuple(norm_inputs),
-            result=calc_result,
-            metric_id=f"recovered_{family}",
+            operation=spec.operation,
+            formula=spec.formula,
+            input_evidence_ids=tuple(by_evidence),
+            normalized_inputs=tuple(by_evidence.values()),
+            result=spec.result,
+            metric_id=f"recovered_{spec.operation}",
             company=issuer,
-            fiscal_period=fp,
+            fiscal_period=" → ".join(periods),
             unit=calc_unit,
-            rounding_policy="exact_decimal",
+            rounding_policy="decimal_round_half_up_for_display",
             validation_status="VALID",
-            input_terms=tuple(input_terms),
+            input_terms=(*terms, *constants),
             formula_constants=tuple(formula_constants),
+            depends_on_calculation_ids=dependencies,
             discovered_by=("offline_single_pass_recovery",),
         )
         ledger.add_calculation(calc)
         calcs.append(calc)
+        return calc
+
+    calculation_claims: dict[int, DerivedCalculation] = {}
+
+    def check_conclusion(calc: DerivedCalculation, statement: str, operand: RecoveredOperand) -> None:
+        calculation_claims[len(post_claims)] = calc
         post_claims.append(
             PostRenderClaimInput(
-                statement=summary_sentence,
-                verbatim_quote=operands[0].verbatim_quote,
-                full_page_text=operands[0].full_page_text,
-                document_id=operands[0].document_id,
-                page_1based=operands[0].page_0based + 1,
-                fiscal_period=fp,
-                formula=formula,
-                calc_result=calc_result,
-                scope_label=operands[0].scope,
-                operands=tuple(norm_inputs),
+                statement=statement,
+                verbatim_quote=operand.verbatim_quote,
+                full_page_text=operand.full_page_text,
+                document_id=operand.document_id,
+                page_1based=operand.page_0based + 1,
+                fiscal_period=calc.fiscal_period or "",
+                formula=calc.formula,
+                calc_result=calc.result,
+                scope_label=operand.scope,
+                operands=calc.normalized_inputs,
             )
         )
+
+    for step in steps:
+        step_calc = record_calc(step)
+        if step.conclusion is not None:
+            check_conclusion(step_calc, step.conclusion, operands[step.operand_indices[0]])
+    if formula is not None and calc_result is not None and op_eids:
+        calc = record_calc(
+            RecoveryStep(operation, formula, calc_result, tuple(range(len(operands)))),
+            tuple(c.calculation_id for c in calcs),
+        )
+        check_conclusion(calc, summary_sentence, operands[0])
 
     # Run Commit 2 post-render verifier on the recovered conclusion!
     drop_reasons = (missing_reason,) if missing_reason else ()
@@ -522,42 +626,59 @@ def _record_recovery_to_ledger(
         summary=summary_sentence,
         prior_drop_reasons=drop_reasons,
     )
-    surviving_count = len(post_claims) - len(audit.rejected_claim_indices)
+    assessments: list[ClaimAssessment] = []
+    rendered: list[tuple[str, tuple[str, ...]]] = []
+    for i, claim in enumerate(post_claims):
+        if i in audit.rejected_claim_indices:
+            continue
+        calculation = calculation_claims.get(i)
+        source_ids = calculation.input_evidence_ids if calculation else (ev_ids[i],)
+        claim_type: Literal["calculation", "qualitative", "financial_fact"] = (
+            "calculation" if calculation else "qualitative" if operands[i].unit == "text" else "financial_fact"
+        )
+        if any(statement == claim.statement and sources == source_ids for statement, sources in rendered):
+            continue
+        generated = ledger.add_claim(GeneratedClaim.create(
+            request_id=request_id, claim_text=claim.statement, claim_type=claim_type,
+            cited_evidence_ids=source_ids, supporting_evidence_ids=source_ids,
+            calculation_id=calculation.calculation_id if calculation else None,
+        ))
+        assessments.append(ClaimAssessment(
+            claim_id=generated.claim_id, statement=claim.statement, status=ClaimStatus.SUPPORTED,
+            citation_status=CitationStatus.VALID, evidence_ids=source_ids,
+            supporting_evidence_ids=source_ids, claim_type=claim_type,
+        ))
+        rendered.append((claim.statement, source_ids))
     status, reason_codes = resolve_public_status(
-        supported_claim_count=surviving_count,
+        supported_claim_count=len(assessments),
         drop_reasons=drop_reasons,
         post_render_audit=audit,
         verified_reason=f"verified:offline_recovery:{family}",
     )
 
-    # Render sentence 1 = requested conclusion, followed by operand sources
-    rendered_lines: list[str] = []
-    src_refs = " ".join(f"[Source {i}]" for i in range(1, len(ev_ids) + 1))
-    if audit.safe_summary and not audit.rejected_claim_indices:
-        rendered_lines.append(f"{audit.safe_summary} {src_refs}".strip())
-    for i, c in enumerate(post_claims):
-        if i in audit.rejected_claim_indices:
-            continue
-        if i < len(ev_ids):
-            rendered_lines.append(f"{c.statement} [Source {i + 1}]")
-        elif not rendered_lines:
-            rendered_lines.append(f"{c.statement} {src_refs}".strip())
+    public_ids = tuple(dict.fromkeys(eid for _, ids in rendered for eid in ids))
+    number = {eid: i for i, eid in enumerate(public_ids, 1)}
+    claims = tuple(c.model_copy(update={"citations": tuple(number[eid] for eid in c.evidence_ids)}) for c in assessments)
+    # The requested calculation leads the response. Every rendered statement is assessed.
+    conclusions = {c.statement for c in assessments if c.claim_type == "calculation"}
+    ordered = sorted(rendered, key=lambda item: item[0] != summary_sentence and item[0] not in conclusions)
+    rendered_lines = [
+        statement + " " + " ".join(f"[Source {number[eid]}]" for eid in sources)
+        for statement, sources in ordered
+    ]
     if status == "PARTIAL" and (missing_reason or audit.missing_requirements):
         notes = list(audit.missing_requirements)
         if missing_reason and missing_reason not in " ".join(notes):
             notes.append(missing_reason)
         rendered_lines.append("Missing / unverified: " + "; ".join(notes))
 
-    if ev_ids:
-        gen_claim = GeneratedClaim.create(
-            request_id=request_id,
-            claim_text=rendered_lines[0] if rendered_lines else summary_sentence,
-            claim_type="calculation" if calcs else "qualitative",
-            cited_evidence_ids=tuple(ev_ids),
-            supporting_evidence_ids=tuple(ev_ids),
-            calculation_id=calcs[0].calculation_id if calcs else None,
-        )
-        ledger.add_claim(gen_claim)
+    verification = VerificationResult(
+        disposition=ResponseDisposition(status), claims=claims, reason_codes=reason_codes,
+        valid_citation_count=len(public_ids), invalid_citation_count=0,
+        supported_claim_count=sum(c.status == ClaimStatus.SUPPORTED for c in claims),
+        partial_claim_count=0, unsupported_claim_count=0, contradicted_claim_count=0, unverifiable_claim_count=0,
+    )
+    ledger.add_verification(verification, verifier_id="offline-recovery", verifier_version="2")
 
     return OfflineRecoveryResult(
         recovered=(status == "VERIFIED") or (status == "PARTIAL" and bool(rendered_lines)),
@@ -567,10 +688,190 @@ def _record_recovery_to_ledger(
         answer="\n".join(rendered_lines),
         plan=plan,
         calculations=tuple(calcs),
-        evidence_ids=tuple(ev_ids),
+        evidence_ids=public_ids,
         reason_codes=reason_codes,
         post_render_audit=audit,
         qualitative_refutation_mode=qualitative_refutation_mode,
+        snapshot=ledger.snapshot(),
+        verification=verification,
+    )
+
+
+def _withheld(plan: RecoveryPlan, reason: str, *, passes: int = 0) -> OfflineRecoveryResult:
+    return OfflineRecoveryResult(
+        recovered=False, recovery_passes_used=passes, family="no_applicable_offline_recovery",
+        status="ABSTAIN", answer="", plan=plan, calculations=(), evidence_ids=(),
+        reason_codes=(reason,), post_render_audit=None,
+    )
+
+
+def _period_compatible(*operands: RecoveredOperand) -> bool:
+    return (
+        len({o.fiscal_period for o in operands}) == 1
+        and len({o.period_end for o in operands if o.period_end is not None}) <= 1
+        and len({o.period_start for o in operands if o.period_start is not None}) <= 1
+    )
+
+
+def _period_volume(operand: RecoveredOperand) -> tuple[Decimal, str, tuple[str, ...]] | None:
+    if operand.value <= 0:
+        return None
+    if operand.unit == "MMBoe":
+        return operand.value, str(operand.value), ()
+    if operand.unit != "MBoe/d" or operand.period_start is None or operand.period_end is None:
+        return None
+    days = (operand.period_end - operand.period_start).days + 1
+    return operand.value * days / 1000, f"({operand.value} * {days} / 1000)", (str(days), "1000")
+
+
+def _is_sales_volume(operand: RecoveredOperand) -> bool:
+    return bool(
+        re.search(r"\b(?:sales volumes?|volumes? sold)\b", operand.verbatim_quote, re.I)
+        or re.search(r"\b(?:all|total)\s+production\s+(?:was|is)\s+sold\b", operand.full_page_text, re.I)
+    )
+
+
+_ASKS_CAUSE = re.compile(r"\b(?:why|drivers?|causes?|reasons?|tác nhân|nguyên nhân|vì sao|tại sao)\b", re.I)
+_CAUSE = re.compile(r"\b(?:due to|driven by|attribut(?:ed|able) to|because(?: of)?|result(?:ed|ing) from|"
+                    r"mainly from|do|nhờ|chủ yếu do|bắt nguồn từ)\b", re.I)
+_CAUSAL_METRICS = {
+    "operating_margin": r"operating margin|biên lợi nhuận hoạt động",
+    "operating_income": r"operating (?:income|profit)|lợi nhuận hoạt động",
+    "net_income": r"net (?:income|profit)|lợi nhuận sau thuế",
+    "gross_margin": r"gross margin|biên lợi nhuận gộp",
+    "revenue": r"revenue|net sales|doanh thu",
+}
+_DIRECTIONS = {
+    "decrease": r"\b(?:declin\w*|decreas\w*|fell|drop\w*|giảm|suy giảm)\b",
+    "increase": r"\b(?:increas\w*|grew|rose|ris\w*|tăng)\b",
+}
+
+
+def _recover_causal_passage(
+    pages: Sequence[RecoveryPage], *, question: str, issuer: str, request_id: str,
+    plan: RecoveryPlan, periods: tuple[str, ...],
+) -> OfflineRecoveryResult:
+    core = question.split("Filing context:", 1)[0]
+    metrics = [m for m, cue in _CAUSAL_METRICS.items() if re.search(rf"\b(?:{cue})\b", core, re.I)]
+    directions = [d for d, cue in _DIRECTIONS.items() if re.search(cue, core, re.I)]
+    if len(metrics) != 1 or len(directions) != 1 or not periods or plan.scope_mode != "consolidated":
+        return _withheld(plan, "missing_causal_scope_metric_direction_or_period", passes=1)
+    metric, direction = metrics[0], directions[0]
+    target = max(periods, key=lambda label: label[-4:])
+    movement: RecoveredOperand | None = None
+    for page in pages:
+        heading = ""
+        for sentence in re.finditer(r"[^\n]+?(?:[.!?](?=\s|$)|(?=\n|$))", page.text):
+            clause = sentence[0].strip()
+            if not clause:
+                continue
+            if len(clause) < 100 and not clause.endswith((".", "?", "!")) and not _CAUSE.search(clause):
+                heading = clause
+                continue
+            cause = _CAUSE.search(clause)
+            effect = clause[:cause.start()] if cause else clause
+            if not re.search(rf"\b(?:{_CAUSAL_METRICS[metric]})\b", effect, re.I):
+                continue
+            if not re.search(_DIRECTIONS[direction], effect, re.I) or re.search(
+                r"\b(?:did not|not|never|không)\b", effect, re.I,
+            ):
+                continue
+            explicit_years = _YEAR_RE.findall(effect)
+            if explicit_years and max(explicit_years) != target[-4:]:
+                continue
+            source_scope = f"{heading} {effect}"
+            if _REGIONAL_ROW.search(source_scope) and not re.search(r"\b(?:consolidated|hợp nhất)\b", effect, re.I):
+                continue
+            if not re.search(r"\b(?:consolidated|hợp nhất|company.wide|total|group)\b", source_scope, re.I):
+                # A general management discussion may identify the company-wide
+                # metric by name. A segment or ambiguous heading cannot do so.
+                if not re.search(r"\b(?:management.s discussion|MD&A|overall results)\b", source_scope, re.I):
+                    continue
+            start = sentence.start() + len(sentence[0]) - len(sentence[0].lstrip())
+            op = RecoveredOperand(
+                label=f"disclosed_{metric}", value=Decimal(0), unit="text", document_id=page.document_id,
+                document_hash=page.sha256, page_0based=page.page, page_span=(start, start + len(clause)),
+                verbatim_quote=clause, full_page_text=page.text, fiscal_period=target, scope="consolidated",
+            )
+            if cause:
+                ok, _, _ = verify_management_explanation_passage(
+                    clause, metric_id=metric, direction=direction, current_period=target,
+                    target_scope="consolidated", heading_context=heading,
+                )
+                if ok:
+                    return _record_recovery_to_ledger(
+                        request_id=request_id, issuer=issuer, question=question, operands=(op,),
+                        formula=None, calc_result=None, calc_unit="text", operation="qualitative_causal_binding",
+                        formula_constants=(), summary_sentence=clause, claim_statements=(clause,),
+                        family="F5_qualitative_causal_grounded", plan=plan, passes_used=1,
+                    )
+                continue
+            if target in {m.label for m in period_mentions(f"{heading} {effect}")}:
+                movement = op
+    if movement is None:
+        return _withheld(plan, "missing_causal_explanation_in_filing", passes=1)
+    return _record_recovery_to_ledger(
+        request_id=request_id, issuer=issuer, question=question, operands=(movement,),
+        formula=None, calc_result=None, calc_unit="text", operation="qualitative_causal_withdrawn",
+        formula_constants=(), summary_sentence=movement.verbatim_quote, claim_statements=(movement.verbatim_quote,),
+        family="F5_qualitative_causal_missing", plan=plan, passes_used=1,
+        missing_reason="missing_causal_explanation_in_filing",
+    )
+
+
+def _recover_cash_conversion_cycle(
+    pages: Sequence[RecoveryPage], question: str, request_id: str, issuer: str, plan: RecoveryPlan,
+) -> OfflineRecoveryResult:
+    definitions = (
+        ("inventories", r"^inventor(?:y|ies)\b"),
+        ("accounts_receivable", r"^accounts?\s+receivable\b"),
+        ("accounts_payable", r"^accounts?\s+payable\b"),
+        ("revenue", r"^(?:total\s+(?:operating\s+)?revenues?|net sales|revenues?)\b"),
+        ("cogs", r"^(?:cost\s+of\s+goods\s+sold|cost\s+of\s+sales|cost\s+of\s+revenues?)\b"),
+    )
+    target_year = plan.required_years[0] if len(plan.required_years) == 1 else None
+    ops = [_find_table_value_on_pages(pages, row_pattern=re.compile(pattern, re.I),
+                                    target_year=target_year, label=label) for label, pattern in definitions]
+    missing = "missing_ccc_components"
+    if all(o is not None for o in ops[:4]) and ops[-1] is None:
+        missing = "missing_cogs_line_item_proxy_not_requested"
+        if plan.proxy_allowed:
+            ops[-1] = _find_table_value_on_pages(
+                pages, row_pattern=re.compile(r"^total\s+operating\s+expenses?\b", re.I),
+                target_year=target_year, label="requested_operating_expenses_proxy",
+            )
+            missing = "missing_requested_opex_proxy"
+    facts = tuple(o for o in ops if o is not None)
+    statements = tuple(f"{o.label.replace('_', ' ')} ({o.fiscal_period}) was ${o.value}M." for o in facts)
+    if len(facts) == 5 and _period_compatible(*facts) and facts[3].value > 0 and facts[4].value > 0:
+        inv, receivables, payables, sales, cost = facts
+        steps = tuple(
+            RecoveryStep(operation, f"{num.value} / {den.value} * 365", num.value / den.value * 365, indices)
+            for operation, num, den, indices in (
+                ("days_inventory", inv, cost, (0, 4)),
+                ("days_sales_outstanding", receivables, sales, (1, 3)),
+                ("days_payable", payables, cost, (2, 4)),
+            )
+        )
+        dio, dso, dpo = (step.result for step in steps)
+        result = (dio + dso - dpo).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        basis = "closing balances, 365-day convention"
+        if cost.label != "cogs":
+            basis += ", requested operating expenses proxy"
+        return _record_recovery_to_ledger(
+            request_id=request_id, issuer=issuer, question=question, operands=facts,
+            formula=" + ".join((str(dio), f"{dso} - ({dpo})")), calc_result=result, calc_unit="days",
+            operation="cash_conversion_cycle", formula_constants=("365",),
+            summary_sentence=f"{issuer} CCC ({basis}) is {result} days.",
+            claim_statements=statements, family="F3_cash_conversion_cycle", plan=plan, passes_used=1, steps=steps,
+        )
+    if len(facts) == 5:
+        missing = "incompatible_ccc_operands"
+    return _record_recovery_to_ledger(
+        request_id=request_id, issuer=issuer, question=question, operands=facts,
+        formula=None, calc_result=None, calc_unit="days", operation="cash_conversion_cycle",
+        formula_constants=(), summary_sentence="", claim_statements=statements,
+        family="F3_ccc_partial", plan=plan, passes_used=1, missing_reason=missing,
     )
 
 
@@ -588,47 +889,51 @@ def run_single_pass_offline_recovery(
     plan = plan_output_requirements(question)
     issuer_name = issuer or scope.entity
     q_low = question.split("Filing context:", 1)[0].casefold()
-    pages = _iter_in_scope_pages(retriever, scope)
+    # Apply standalone guards too, since offline replay can call recovery outside the graph.
+    from src.runtime.evidence_gated_llm_reader import _narrow_scope_documents, check_pre_gate
+
+    scoped = ScopedFilingRetriever(retriever, scope)
+    allowed, _, reason = check_pre_gate(question, scope, scoped)
+    if not allowed:
+        return _withheld(plan, reason or "policy_blocked:pre_gate")
+    documents = _narrow_scope_documents(scope, question, scoped)
+    eligible = set(scoped.eligible_documents())
+    documents = tuple(d for d in documents if d in eligible)
+    if not documents:
+        reason = "missing_scope_metadata" if scoped.rejection_reasons else "no_requested_filing"
+        return _withheld(plan, f"source_prohibited:{reason}")
+    if documents != scope.documents:
+        scoped = ScopedFilingRetriever(retriever, replace(scope, documents=documents))
+    periods = tuple(m.label for m in period_mentions(question.split("Filing context:", 1)[0]))
+    if plan.output_kind != "qualitative" and (
+        any(not label.startswith("FY") for label in periods)
+        or re.search(r"\b(?:q[1-4]|quarter|ytd|interim)\b", q_low)
+    ):
+        return _withheld(plan, "period_binding_required:non_annual")
+    pages = _iter_in_scope_pages(scoped)
+    if not pages:
+        return _withheld(plan, next(iter(sorted(scoped.rejection_reasons)), "missing_source_page"), passes=1)
 
     # ------------------------------------------------------------------
     # Family 4: Multi-Period Series (YoY stepwise vs CAGR vs Cumulative)
     # ------------------------------------------------------------------
     if plan.output_kind == "period_series" and len(plan.required_years) >= 2:
-        # Identify target metric row pattern from question
-        if re.search(r"\b(?:o&g|oil.*gas|ngl)\s+sales\b", q_low):
-            row_pat = re.compile(r"\b(?:oil,?\s+gas\s+and\s+ngl\s+sales|oil\s+and\s+gas\s+sales)\b", re.I)
-            metric_lbl = "Oil, gas and NGL sales"
-        elif re.search(r"\boperating\s+margin\b", q_low):
-            row_pat = re.compile(r"\boperating\s+margin\b", re.I)
-            metric_lbl = "Operating margin"
-        elif re.search(r"\b(?:revenue|sales)\b", q_low):
-            row_pat = re.compile(r"\b(?:total\s+(?:operating\s+)?revenues?|revenues?)\b", re.I)
-            metric_lbl = "Revenue"
-        else:
-            row_pat = re.compile(r"\b(?:operating\s+income|net\s+income|ebitda|sales|revenue)\b", re.I)
-            metric_lbl = "Metric"
-
-        by_year: dict[str, RecoveredOperand] = {}
-        for op in initial_operands:
-            yrs = _YEAR_RE.findall(op.fiscal_period)
-            if yrs:
-                by_year[yrs[0]] = op
-
-        passes_used = 0
-        missing_years = [y for y in plan.required_years if y not in by_year]
-        if missing_years:
-            passes_used = 1
-            for yr in missing_years:
-                found = _find_table_value_on_pages(
-                    pages,
-                    row_pattern=row_pat,
-                    target_year=yr,
-                    unit="USD million",
-                    label=f"{metric_lbl}_{yr}",
-                    scope_label="consolidated",
-                )
-                if found is not None:
-                    by_year[yr] = found
+        metric = next((spec for spec in _SERIES_METRICS if re.search(spec[3], q_low)), None)
+        if metric is None or plan.scope_mode != "consolidated":
+            return _withheld(plan, "missing_metric_binding:period_series", passes=1)
+        metric_lbl, unit, label_pattern, _ = metric
+        row_pat = re.compile(label_pattern, re.I)
+        by_year = {
+            yr: fact for yr in plan.required_years
+            if (fact := _find_table_value_on_pages(
+                pages, row_pattern=row_pat, target_year=yr, unit=unit, label=metric_lbl,
+            )) is not None
+        }
+        passes_used = int(not all(any(
+            (op.document_id, op.page_0based, op.value, op.fiscal_period, op.unit) ==
+            (fact.document_id, fact.page_0based, fact.value, fact.fiscal_period, fact.unit)
+            for op in initial_operands
+        ) for fact in by_year.values()) or len(by_year) != len(plan.required_years))
 
         ordered_ops = [by_year[y] for y in plan.required_years if y in by_year]
         still_missing = [y for y in plan.required_years if y not in by_year]
@@ -652,27 +957,28 @@ def run_single_pass_offline_recovery(
             )
 
         if plan.period_mode == "yoy_stepwise":
-            step_strs: list[str] = []
-            formulas: list[str] = []
-            last_pct = Decimal("0")
-            for a_op, b_op in zip(ordered_ops, ordered_ops[1:]):
+            yoy_steps: list[RecoveryStep] = []
+            for i, (a_op, b_op) in enumerate(zip(ordered_ops, ordered_ops[1:])):
                 if a_op.value == 0:
                     continue
                 pct = ((b_op.value - a_op.value) / abs(a_op.value) * Decimal("100")).quantize(
                     Decimal("0.01"), rounding=ROUND_HALF_UP
                 )
-                last_pct = pct
                 sign_s = "+" if pct > 0 else ""
-                step_strs.append(f"{sign_s}{pct}% from {a_op.fiscal_period} to {b_op.fiscal_period}")
-                formulas.append(f"({b_op.value} - {a_op.value}) / {a_op.value} * 100")
-            summary = f"{issuer_name} {metric_lbl} YoY changes were: " + ", then ".join(step_strs) + "."
+                yoy_steps.append(RecoveryStep(
+                    "yoy_growth", f"({b_op.value} - ({a_op.value})) / {abs(a_op.value)} * 100",
+                    pct, (i, i + 1),
+                    f"{issuer_name} {metric_lbl} YoY change was {sign_s}{pct}% from "
+                    f"{a_op.fiscal_period} to {b_op.fiscal_period}.",
+                ))
+            summary = " ".join(step.conclusion or "" for step in yoy_steps)
             return _record_recovery_to_ledger(
                 request_id=request_id,
                 issuer=issuer_name,
                 question=question,
                 operands=ordered_ops,
-                formula="; ".join(formulas),
-                calc_result=last_pct,
+                formula=None,
+                calc_result=None,
                 calc_unit="%",
                 operation="yoy_stepwise",
                 formula_constants=("100",),
@@ -681,16 +987,19 @@ def run_single_pass_offline_recovery(
                 family="F4_period_yoy_stepwise",
                 plan=plan,
                 passes_used=passes_used,
+                steps=yoy_steps,
+                missing_reason="zero_base_for_yoy" if len(yoy_steps) != len(ordered_ops) - 1 else None,
             )
 
         v0, v1 = ordered_ops[0].value, ordered_ops[-1].value
         y0, y1 = int(plan.required_years[0]), int(plan.required_years[-1])
         n_yrs = max(1, y1 - y0)
         if plan.period_mode == "cagr" and v0 > 0 and v1 > 0:
-            ratio_f = float(v1 / v0)
-            cagr_pct = (Decimal(str(ratio_f ** (1.0 / n_yrs) - 1.0)) * Decimal("100")).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
-            )
+            with localcontext() as ctx:
+                ctx.prec = 32
+                cagr_pct = ((((v1 / v0).ln() / n_yrs).exp() - 1) * 100).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP,
+                )
             summary = f"{issuer_name} {metric_lbl} CAGR from FY{y0} to FY{y1} is {cagr_pct}%."
             return _record_recovery_to_ledger(
                 request_id=request_id,
@@ -712,7 +1021,7 @@ def run_single_pass_offline_recovery(
                 passes_used=passes_used,
             )
 
-        if v0 != 0:
+        if plan.period_mode == "cumulative_change" and v0 != 0:
             cum_pct = ((v1 - v0) / abs(v0) * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             summary = f"{issuer_name} {metric_lbl} cumulative change from FY{y0} to FY{y1} is {cum_pct}%."
             return _record_recovery_to_ledger(
@@ -720,7 +1029,7 @@ def run_single_pass_offline_recovery(
                 issuer=issuer_name,
                 question=question,
                 operands=(ordered_ops[0], ordered_ops[-1]),
-                formula=f"({v1} - {v0}) / {v0} * 100",
+                formula=f"({v1} - ({v0})) / {abs(v0)} * 100",
                 calc_result=cum_pct,
                 calc_unit="%",
                 operation="cumulative_change",
@@ -734,11 +1043,12 @@ def run_single_pass_offline_recovery(
                 plan=plan,
                 passes_used=passes_used,
             )
+        return _withheld(plan, "invalid_base_for_requested_growth", passes=passes_used)
 
     # ------------------------------------------------------------------
     # Family 2: Realized Price vs Total Revenue & Geographic Scope (Total vs U.S.)
     # ------------------------------------------------------------------
-    if plan.is_realized_price_query and not plan.is_total_revenue_query:
+    if plan.is_realized_price_query and not plan.is_total_revenue_query and plan.scope_mode == "consolidated":
         # 1) Prefer disclosed realized composite $/Boe price directly on page
         disclosed = _find_table_value_on_pages(
             pages,
@@ -812,46 +1122,41 @@ def run_single_pass_offline_recovery(
 
         tot_vol = _find_table_value_on_pages(
             pages,
-            row_pattern=re.compile(r"\b(?:total\s+(?:consolidated\s+)?(?:production|volumes?)|total\s+mmboe|total\s+crude\s+oil\s+equivalents?)\b", re.I),
+            row_pattern=re.compile(r"^total\s+(?:consolidated\s+)?(?:production|sales volumes?|volumes? sold)\b", re.I),
             exclude_row_pattern=re.compile(r"\bunited\s+states\b|\btrinidad\b|\binternational\b", re.I),
             target_year=plan.required_years[0] if plan.required_years else None,
             unit="MMBoe",
             label="total_production_mmboe",
             scope_label="consolidated",
         )
-        if comm_sales is not None and tot_vol is not None and tot_vol.value > 0:
-            price = (comm_sales.value / tot_vol.value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            summary = f"{issuer_name} average realized price received was ${price}/boe (${comm_sales.value} million commodity sales / {tot_vol.value} MMBoe)."
+        volume = _period_volume(tot_vol) if tot_vol is not None and _is_sales_volume(tot_vol) else None
+        if comm_sales is not None and tot_vol is not None and volume and _period_compatible(comm_sales, tot_vol):
+            vol_mmboe, vol_formula, constants = volume
+            price = (comm_sales.value / vol_mmboe).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            summary = f"{issuer_name} average realized price received was ${price}/boe (${comm_sales.value} million commodity sales / {vol_mmboe} MMBoe)."
             return _record_recovery_to_ledger(
                 request_id=request_id,
                 issuer=issuer_name,
                 question=question,
                 operands=(comm_sales, tot_vol),
-                formula=f"{comm_sales.value} / {tot_vol.value}",
+                formula=f"{comm_sales.value} / {vol_formula}",
                 calc_result=price,
                 calc_unit="$/boe",
                 operation="realized_price_from_commodity_sales",
-                formula_constants=(),
+                formula_constants=constants,
                 summary_sentence=summary,
                 claim_statements=[
                     f"Commodity sales were ${comm_sales.value} million ({comm_sales.fiscal_period}).",
-                    f"Total consolidated production was {tot_vol.value} MMBoe ({tot_vol.fiscal_period}).",
+                    f"Total consolidated production was {tot_vol.value} {tot_vol.unit} ({tot_vol.fiscal_period}).",
                 ],
                 family="F2_realized_price_computed",
                 plan=plan,
                 passes_used=1,
             )
-        if comm_components and tot_vol is not None and tot_vol.value > 0:
+        if (len(comm_components) == 3 and tot_vol is not None and volume
+                and _period_compatible(*comm_components, tot_vol)):
             total_comm = sum((c.value for c in comm_components), Decimal("0"))
-            # Detect if tot_vol is daily MBoe/d (e.g. > 500 and page mentions MBoe/d or MBoed) -> annualize by 366/1000 (2024 leap) or 365/1000
-            vol_mmboe = tot_vol.value
-            vol_formula = f"{tot_vol.value}"
-            consts: list[str] = []
-            if re.search(r"\b(?:mboe/d|mboed|thousands?\s+of\s+barrels\s+of\s+oil\s+equivalent\s+per\s+day)\b", tot_vol.full_page_text, re.I) and tot_vol.value > Decimal("500"):
-                days = Decimal("366") if "2024" in tot_vol.fiscal_period else Decimal("365")
-                vol_mmboe = (tot_vol.value * days / Decimal("1000")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-                vol_formula = f"({tot_vol.value} * {days} / 1000)"
-                consts = [str(days), "1000"]
+            vol_mmboe, vol_formula, consts = volume
             if vol_mmboe > 0:
                 price = (total_comm / vol_mmboe).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 parts_expr = " + ".join(str(c.value) for c in comm_components)
@@ -869,14 +1174,14 @@ def run_single_pass_offline_recovery(
                     summary_sentence=summary,
                     claim_statements=[
                         *[f"{c.label.replace('_', ' ')} ({c.fiscal_period}) was ${c.value} million." for c in comm_components],
-                        f"Total consolidated production ({tot_vol.fiscal_period}) was {vol_mmboe} MMBoe.",
+                        f"Total consolidated production ({tot_vol.fiscal_period}) was {tot_vol.value} {tot_vol.unit}.",
                     ],
                     family="F2_realized_price_computed",
                     plan=plan,
                     passes_used=1,
                 )
 
-    if plan.is_total_revenue_query:
+    if plan.is_total_revenue_query and plan.scope_mode == "consolidated":
         tot_rev = _find_table_value_on_pages(
             pages,
             row_pattern=re.compile(r"\btotal\s+(?:operating\s+)?revenues?\b", re.I),
@@ -905,13 +1210,15 @@ def run_single_pass_offline_recovery(
             )
 
     # Geographic scope recovery (consolidated Total vs U.S. sub-region on the SAME table)
-    if re.search(r"\b(?:production|volumes?|reserves?|production[- ]to[- ]1p)\b", q_low):
+    if (plan.output_kind in {"absolute_amount", "percentage_ratio", "multiple"}
+            and re.search(r"\b(?:production|volumes?|production[- ]to[- ]1p|reserve life|rli)\b", q_low)
+            and (plan.scope_mode == "consolidated" or plan.requested_subregion == "united_states")):
         if plan.scope_mode == "subregion" and plan.requested_subregion == "united_states":
-            row_pat = re.compile(r"\b(?:united\s+states|u\.?s\.?)\b", re.I)
+            row_pat = re.compile(r"^(?:united\s+states|u\.?s\.?)(?:\s+(?:production|volumes?))?$", re.I)
             excl_pat = re.compile(r"\btotal\b|\bconsolidated\b", re.I)
             sc_lbl = "geographic_subregion:united_states"
         else:
-            row_pat = re.compile(r"(?:^|\|)\s*(?:total(?:\s+company|\s+consolidated|\s+production|\s+volumes)?|consolidated\s+total)\b", re.I)
+            row_pat = re.compile(r"^(?:total\s+(?:company\s+|consolidated\s+)?(?:annual\s+)?(?:production|volumes?)|consolidated\s+total|total(?:\s+consolidated)?$)\b", re.I)
             excl_pat = re.compile(r"\bunited\s+states\b|\btrinidad\b|\binternational\b", re.I)
             sc_lbl = "consolidated"
 
@@ -928,19 +1235,25 @@ def run_single_pass_offline_recovery(
         reserves_op = (
             _find_table_value_on_pages(
                 pages,
-                row_pattern=re.compile(r"\b(?:total\s+(?:net\s+)?proved\s+reserves|net\s+proved\s+reserves|proved\s+reserves)\b", re.I),
+                row_pattern=re.compile(
+                    r"^(?:united states|u\.s\.)\s+(?:net\s+)?(?:proved reserves|1p)\b" if plan.scope_mode == "subregion"
+                    else r"^(?:total\s+(?:net\s+)?proved\s+reserves|net\s+proved\s+reserves|proved\s+reserves)\b",
+                    re.I,
+                ),
                 exclude_row_pattern=re.compile(r"\b(?:undeveloped|probable|possible|standardized\s+measure)\b", re.I),
                 target_year=plan.required_years[0] if plan.required_years else None,
                 unit="MMBoe",
                 label="proved_reserves_1p",
-                scope_label="consolidated",
+                scope_label=sc_lbl,
                 table_context_pattern=re.compile(r"\b(?:mmboe|proved\s+reserves)\b", re.I),
             )
             if re.search(r"\b(?:1p|proved\s+reserves|rli|reserve\s+life)\b", q_low)
             else None
         )
         # Domain-general physical consistency guard: annual production cannot exceed remaining total proved reserves!
-        if vol_op is not None and reserves_op is not None and reserves_op.value > 0 and reserves_op.value >= vol_op.value:
+        if (vol_op is not None and reserves_op is not None and vol_op.value > 0 and reserves_op.value > 0
+                and vol_op.unit == reserves_op.unit == "MMBoe" and _period_compatible(vol_op, reserves_op)
+                and vol_op.scope == reserves_op.scope):
             if plan.output_kind == "multiple":
                 rli = (reserves_op.value / vol_op.value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 summary = f"{issuer_name} reserve life index (RLI) is {rli} years ({reserves_op.value} MMBoe / {vol_op.value} MMBoe)."
@@ -1006,7 +1319,7 @@ def run_single_pass_offline_recovery(
     # ------------------------------------------------------------------
     # Family 3: Interest Coverage (Gross vs Net) & Cash Conversion Cycle (CCC)
     # ------------------------------------------------------------------
-    if plan.is_interest_coverage_query:
+    if plan.is_interest_coverage_query and plan.scope_mode == "consolidated":
         num_pat = (
             re.compile(r"\bebitdax\b", re.I)
             if plan.is_ebitdax_query
@@ -1024,7 +1337,7 @@ def run_single_pass_offline_recovery(
         gross_int = _find_table_value_on_pages(
             pages,
             row_pattern=re.compile(r"\b(?:gross\s+interest|interest\s+based\s+on\s+debt|interest\s+incurred|interest\s+expense)\b", re.I),
-            exclude_row_pattern=re.compile(r"\bnet\s+financing\b|\bfinancing\s+costs?,?\s*net\b|\binterest\s+income\b|\bcapitalized\s+interest\b", re.I),
+            exclude_row_pattern=re.compile(r"\bnet\s+(?:financing|interest)\b|\bfinancing\s+costs?,?\s*net\b|\binterest\s+income\b|\bcapitalized\s+interest\b", re.I),
             target_year=plan.required_years[0] if plan.required_years else None,
             unit="USD million",
             label="gross_interest_expense",
@@ -1048,7 +1361,7 @@ def run_single_pass_offline_recovery(
             denom_op = net_fin
             basis_note = "using net financing costs (only interest basis disclosed in filing)"
 
-        if num_op is not None and denom_op is not None and abs(denom_op.value) > 0:
+        if num_op is not None and denom_op is not None and abs(denom_op.value) > 0 and _period_compatible(num_op, denom_op):
             cov = (num_op.value / abs(denom_op.value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             summary = f"{issuer_name} interest coverage ({basis_note}) is {cov}x ({num_op.value} / {abs(denom_op.value)})."
             return _record_recovery_to_ledger(
@@ -1064,176 +1377,54 @@ def run_single_pass_offline_recovery(
                 summary_sentence=summary,
                 claim_statements=[
                     f"{num_lbl} ({num_op.fiscal_period}) was ${num_op.value} million.",
-                    f"{denom_op.label.replace('_', ' ')} ({denom_op.fiscal_period}) was ${abs(denom_op.value)} million.",
+                    f"{denom_op.label.replace('_', ' ')} ({denom_op.fiscal_period}) was ${denom_op.value} million.",
                 ],
                 family="F3_interest_coverage",
                 plan=plan,
                 passes_used=1,
+                missing_reason=("missing_gross_interest_expense" if denom_op is net_fin
+                                and plan.interest_basis != "net_explicit" else None),
             )
 
-    if plan.is_ccc_query:
-        inv_op = _find_table_value_on_pages(pages, row_pattern=re.compile(r"\binventor(?:y|ies)\b", re.I), label="inventories")
-        ar_op = _find_table_value_on_pages(pages, row_pattern=re.compile(r"\baccounts?\s+receivable\b", re.I), label="accounts_receivable")
-        ap_op = _find_table_value_on_pages(pages, row_pattern=re.compile(r"\baccounts?\s+payable\b", re.I), label="accounts_payable")
-        rev_op = _find_table_value_on_pages(pages, row_pattern=re.compile(r"\btotal\s+(?:operating\s+)?revenues?\b|\brevenues?\b", re.I), label="revenue")
-        cogs_op = _find_table_value_on_pages(
-            pages,
-            row_pattern=re.compile(r"\b(?:cost\s+of\s+goods\s+sold|cost\s+of\s+sales|cost\s+of\s+revenues?)\b", re.I),
-            exclude_row_pattern=re.compile(r"\btotal\s+operating\s+expenses?\b", re.I),
-            label="cogs",
-        )
-        opex_op = _find_table_value_on_pages(pages, row_pattern=re.compile(r"\btotal\s+operating\s+expenses?\b", re.I), label="total_operating_expenses")
-
-        present_ops = [x for x in (inv_op, ar_op, ap_op, rev_op, cogs_op) if x is not None]
-        if inv_op and ar_op and ap_op and rev_op and rev_op.value > 0:
-            if cogs_op is not None and cogs_op.value > 0:
-                dio = (inv_op.value / cogs_op.value) * Decimal("365")
-                dso = (ar_op.value / rev_op.value) * Decimal("365")
-                dpo = (ap_op.value / cogs_op.value) * Decimal("365")
-                ccc = (dio + dso - dpo).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-                summary = f"{issuer_name} Cash Conversion Cycle (CCC) is {ccc} days (DIO {dio:.2f}d + DSO {dso:.2f}d - DPO {dpo:.2f}d)."
-                return _record_recovery_to_ledger(
-                    request_id=request_id,
-                    issuer=issuer_name,
-                    question=question,
-                    operands=(inv_op, ar_op, ap_op, rev_op, cogs_op),
-                    formula=f"({inv_op.value}/{cogs_op.value}*365) + ({ar_op.value}/{rev_op.value}*365) - ({ap_op.value}/{cogs_op.value}*365)",
-                    calc_result=ccc,
-                    calc_unit="days",
-                    operation="cash_conversion_cycle",
-                    formula_constants=("365",),
-                    summary_sentence=summary,
-                    claim_statements=[
-                        f"Inventories were ${inv_op.value}M.",
-                        f"Accounts receivable were ${ar_op.value}M.",
-                        f"Accounts payable were ${ap_op.value}M.",
-                        f"Revenue was ${rev_op.value}M.",
-                        f"Cost of goods sold (COGS) was ${cogs_op.value}M.",
-                    ],
-                    family="F3_ccc_exact",
-                    plan=plan,
-                    passes_used=1,
-                )
-            if opex_op is not None and opex_op.value > 0:
-                if plan.proxy_allowed:
-                    dio = (inv_op.value / opex_op.value) * Decimal("365")
-                    dso = (ar_op.value / rev_op.value) * Decimal("365")
-                    dpo = (ap_op.value / opex_op.value) * Decimal("365")
-                    ccc = (dio + dso - dpo).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-                    summary = f"{issuer_name} Cash Conversion Cycle (CCC, explicitly using Total Operating Expenses proxy as requested) is {ccc} days."
-                    return _record_recovery_to_ledger(
-                        request_id=request_id,
-                        issuer=issuer_name,
-                        question=question,
-                        operands=(inv_op, ar_op, ap_op, rev_op, opex_op),
-                        formula=f"({inv_op.value}/{opex_op.value}*365) + ({ar_op.value}/{rev_op.value}*365) - ({ap_op.value}/{opex_op.value}*365)",
-                        calc_result=ccc,
-                        calc_unit="days",
-                        operation="cash_conversion_cycle_proxy",
-                        formula_constants=("365",),
-                        summary_sentence=summary,
-                        claim_statements=[
-                            f"Inventories were ${inv_op.value}M.",
-                            f"Accounts receivable were ${ar_op.value}M.",
-                            f"Accounts payable were ${ap_op.value}M.",
-                            f"Revenue was ${rev_op.value}M.",
-                            f"Total operating expenses (requested COGS proxy) were ${opex_op.value}M.",
-                        ],
-                        family="F3_ccc_explicit_proxy",
-                        plan=plan,
-                        passes_used=1,
-                    )
-                # Filing lacks COGS and user did NOT allow an OpEx proxy -> honest PARTIAL!
-                return _record_recovery_to_ledger(
-                    request_id=request_id,
-                    issuer=issuer_name,
-                    question=question,
-                    operands=(inv_op, ar_op, ap_op, rev_op),
-                    formula=None,
-                    calc_result=None,
-                    calc_unit="days",
-                    operation="cash_conversion_cycle",
-                    formula_constants=(),
-                    summary_sentence=f"Filing discloses inventories (${inv_op.value}M), receivables (${ar_op.value}M), payables (${ap_op.value}M), and revenue (${rev_op.value}M), but does not report COGS separately.",
-                    claim_statements=[
-                        f"Inventories were ${inv_op.value}M.",
-                        f"Accounts receivable were ${ar_op.value}M.",
-                        f"Accounts payable were ${ap_op.value}M.",
-                        f"Revenue was ${rev_op.value}M.",
-                    ],
-                    family="F3_ccc_missing_cogs_partial",
-                    plan=plan,
-                    passes_used=1,
-                    missing_reason="missing_cogs_line_item_proxy_not_requested",
-                )
-        elif present_ops:
-            return _record_recovery_to_ledger(
-                request_id=request_id,
-                issuer=issuer_name,
-                question=question,
-                operands=present_ops,
-                formula=None,
-                calc_result=None,
-                calc_unit="days",
-                operation="cash_conversion_cycle",
-                formula_constants=(),
-                summary_sentence="Incomplete balance sheet / income statement components for CCC.",
-                claim_statements=[f"{o.label} = ${o.value}M." for o in present_ops],
-                family="F3_ccc_incomplete",
-                plan=plan,
-                passes_used=1,
-                missing_reason="missing_ccc_components",
-            )
+    if plan.is_ccc_query and plan.scope_mode == "consolidated":
+        return _recover_cash_conversion_cycle(pages, question, request_id, issuer_name, plan)
 
     # ------------------------------------------------------------------
     # Family 1: Missing Derived Result (Ratio / Cost-per-BOE) vs Absolute Amount
     # ------------------------------------------------------------------
-    if plan.output_kind == "per_unit_ratio":
-        # Check if operands are already available in initial_operands (0 extra passes!) or need 1 pass
-        num_op = next((o for o in initial_operands if re.search(r"capex|cost|expense|spend|tax", o.label, re.I)), None)
-        den_op = next((o for o in initial_operands if re.search(r"prod|boe|vol|output", o.label, re.I)), None)
-        passes_used = 0
-        if num_op is None or den_op is None:
-            passes_used = 1
-            if num_op is None:
-                num_op = _find_table_value_on_pages(
-                    pages,
-                    row_pattern=re.compile(r"\b(?:capital\s+expenditures?|capex|additions\s+to\s+property|lease\s+and\s+well|operating\s+costs?)\b", re.I),
-                    target_year=plan.required_years[0] if plan.required_years else None,
-                    unit="USD million",
-                    label="cost_or_capex",
+    if (plan.output_kind == "per_unit_ratio" and plan.scope_mode == "consolidated"
+            and re.search(r"\b(?:capex|capital expenditures?)\b", q_low)
+            and not re.search(r"(?:\bper (?:bbl|mcf)|/(?:bbl|mcf))\b", q_low)):
+        num_op = _find_table_value_on_pages(
+            pages, row_pattern=re.compile(r"^(?:capital expenditures?|capex)\b", re.I),
+            target_year=plan.required_years[0] if plan.required_years else None, label="capital_expenditures",
+        )
+        den_op = _find_table_value_on_pages(
+            pages, row_pattern=re.compile(r"^total\s+(?:consolidated\s+)?(?:annual\s+)?(?:production|volumes?)\b", re.I),
+            target_year=plan.required_years[0] if plan.required_years else None, unit="MMBoe", label="production_volume",
+        )
+        if num_op is not None and den_op is not None and _period_compatible(num_op, den_op):
+            volume = _period_volume(den_op)
+            if volume:
+                vol, expression, constants = volume
+                quotient = (abs(num_op.value) / vol).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                summary = f"{issuer_name} capital expenditures per BOE were ${quotient}/boe."
+                matched = sum(any(
+                    (x.document_id, x.page_0based, x.value, x.fiscal_period, x.unit)
+                    == (op.document_id, op.page_0based, op.value, op.fiscal_period, op.unit)
+                    for x in initial_operands
+                ) for op in (num_op, den_op))
+                return _record_recovery_to_ledger(
+                    request_id=request_id, issuer=issuer_name, question=question, operands=(num_op, den_op),
+                    formula=f"{abs(num_op.value)} / {expression}", calc_result=quotient, calc_unit="$/boe",
+                    operation="capex_per_boe", formula_constants=constants, summary_sentence=summary,
+                    claim_statements=(
+                        f"Capital expenditures ({num_op.fiscal_period}) were ${num_op.value} million.",
+                        f"Production ({den_op.fiscal_period}) was {den_op.value} {den_op.unit}.",
+                    ),
+                    family="F1_capex_per_boe", plan=plan, passes_used=int(matched != 2),
                 )
-            if den_op is None:
-                den_op = _find_table_value_on_pages(
-                    pages,
-                    row_pattern=re.compile(r"\b(?:total\s+(?:consolidated\s+)?(?:annual\s+)?production|total\s+volumes?|production\s+for\s+20\d\d)\b", re.I),
-                    exclude_row_pattern=re.compile(r"\bunited\s+states\b|\btrinidad\b", re.I),
-                    target_year=plan.required_years[0] if plan.required_years else None,
-                    unit="MMBoe",
-                    label="total_production_mmboe",
-                )
-        if num_op is not None and den_op is not None and den_op.value > 0:
-            quot = (num_op.value / den_op.value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            summary = f"{issuer_name} cost/CapEx per BOE is ${quot}/boe (${num_op.value} million / {den_op.value} MMBoe)."
-            return _record_recovery_to_ledger(
-                request_id=request_id,
-                issuer=issuer_name,
-                question=question,
-                operands=(num_op, den_op),
-                formula=f"{num_op.value} / {den_op.value}",
-                calc_result=quot,
-                calc_unit="$/boe",
-                operation="per_unit_ratio",
-                formula_constants=(),
-                summary_sentence=summary,
-                claim_statements=[
-                    f"{num_op.label} ({num_op.fiscal_period}) was ${num_op.value} million.",
-                    f"{den_op.label} ({den_op.fiscal_period}) was {den_op.value} MMBoe.",
-                ],
-                family="F1_derived_per_unit_ratio",
-                plan=plan,
-                passes_used=passes_used,
-            )
+        return _withheld(plan, "missing_capex_or_period_volume", passes=1)
 
     if plan.output_kind == "absolute_amount":
         # Strictly return the requested absolute dollar figure (NEVER force an unrequested ratio!)
@@ -1286,12 +1477,13 @@ def run_single_pass_offline_recovery(
     # Family 5: Qualitative Missing Conclusion & Negative-Premise Separation
     # ------------------------------------------------------------------
     # 5a. Negative-premise trap: distinguish factual_refutation vs strict_refusal
-    if plan.is_negative_premise_query:
+    if plan.is_negative_premise_query and plan.scope_mode == "consolidated":
         debt_op = _find_table_value_on_pages(
             pages,
             row_pattern=re.compile(r"\b(?:total\s+debt|long[- ]term\s+debt)\b", re.I),
             unit="USD million",
             label="reported_debt",
+            target_year=plan.required_years[0] if plan.required_years else None,
         )
         if debt_op is not None and debt_op.value > 0:
             summary = f"Refuted: the filing reports ${debt_op.value} million in debt ({debt_op.fiscal_period}), contradicting the premise of zero debt."
@@ -1326,83 +1518,11 @@ def run_single_pass_offline_recovery(
             qualitative_refutation_mode="strict_refusal",
         )
 
-    # 5b. Causal / explanatory qualitative query: bind directly to verbatim causal sentence; withdraw if causal clause absent!
-    asks_why = bool(re.search(r"\b(?:why|driver|drivers|cause|causes|reason|reasons|contribution|tác\s+nhân|nguyên\s+nhân)\b", q_low))
-    if asks_why:
-        causal_re = re.compile(
-            r"[^.\n]*\b(?:primarily\s+due\s+to|due\s+to|driven\s+by|attributable\s+to|because\s+of|reflecting|resulting\s+from)\b[^.\n]*\.",
-            re.I,
+    # Recovery may quote a management explanation only after binding its conclusion.
+    if _ASKS_CAUSE.search(q_low):
+        return _recover_causal_passage(
+            pages, question=question, issuer=issuer_name, request_id=request_id, plan=plan, periods=periods,
         )
-        for doc_id, pg0, body, sha in pages:
-            m = causal_re.search(body)
-            if m:
-                sent = m.group(0).strip()
-                op = RecoveredOperand(
-                    label="disclosed_causal_driver",
-                    value=Decimal("0"),
-                    unit="text",
-                    document_id=doc_id,
-                    document_hash=sha,
-                    page_0based=pg0,
-                    page_span=(m.start(), m.end()),
-                    verbatim_quote=sent,
-                    full_page_text=body,
-                    fiscal_period=f"FY{plan.required_years[0]}" if plan.required_years else "FY2024",
-                    scope="consolidated",
-                )
-                return _record_recovery_to_ledger(
-                    request_id=request_id,
-                    issuer=issuer_name,
-                    question=question,
-                    operands=(op,),
-                    formula=None,
-                    calc_result=None,
-                    calc_unit="text",
-                    operation="qualitative_causal_binding",
-                    formula_constants=(),
-                    summary_sentence=sent,
-                    claim_statements=[sent],
-                    family="F5_qualitative_causal_grounded",
-                    plan=plan,
-                    passes_used=1,
-                )
-        # No causal clause exists in any in-scope source page -> withdraw explanation!
-        # If factual metric movement exists, return PARTIAL without causal claim; else ABSTAIN.
-        fact_re = re.compile(r"[^.\n]*\b(?:margin|operating\s+income|revenue)\b[^.\n]*\b(?:declined|decreased|fell|rose|increased)\b[^.\n]*\.", re.I)
-        for doc_id, pg0, body, sha in pages:
-            m = fact_re.search(body)
-            if m:
-                sent = m.group(0).strip()
-                op = RecoveredOperand(
-                    label="disclosed_metric_movement",
-                    value=Decimal("0"),
-                    unit="text",
-                    document_id=doc_id,
-                    document_hash=sha,
-                    page_0based=pg0,
-                    page_span=(m.start(), m.end()),
-                    verbatim_quote=sent,
-                    full_page_text=body,
-                    fiscal_period=f"FY{plan.required_years[0]}" if plan.required_years else "FY2024",
-                    scope="consolidated",
-                )
-                return _record_recovery_to_ledger(
-                    request_id=request_id,
-                    issuer=issuer_name,
-                    question=question,
-                    operands=(op,),
-                    formula=None,
-                    calc_result=None,
-                    calc_unit="text",
-                    operation="qualitative_causal_withdrawn",
-                    formula_constants=(),
-                    summary_sentence=sent,
-                    claim_statements=[sent],
-                    family="F5_qualitative_causal_missing",
-                    plan=plan,
-                    passes_used=1,
-                    missing_reason="missing_causal_explanation_in_filing",
-                )
 
     return OfflineRecoveryResult(
         recovered=False,

@@ -237,6 +237,8 @@ def public_result(result: SpecialistExecution) -> dict[str, Any]:
             "period": calculation.fiscal_period,
             "status": checked_calculations.get(calculation.calculation_id, calculation.validation_status),
             "rounding": calculation.rounding_policy,
+            "depends_on_calculation_ids": calculation.depends_on_calculation_ids,
+            "input_terms": [term.model_dump(mode="json") for term in calculation.input_terms],
             "inputs": [
                 {"value": value, "source_id": evidence_id}
                 for value, evidence_id in zip(calculation.normalized_inputs, calculation.input_evidence_ids, strict=True)
