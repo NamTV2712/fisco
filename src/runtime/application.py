@@ -74,6 +74,7 @@ def answer_question(
     published_by: date | None = None,
     on_progress: Callable[[ResearchProgress], None] | None = None,
     on_stage_trace: Callable[[StageTrace], None] | None = None,
+    request_id: str | None = None,
 ) -> SpecialistExecution:
     """Run one question through the filing graph owned by a runtime or graph.
 
@@ -104,6 +105,8 @@ def answer_question(
         bounds["pinned_document"] = pinned_document
     if published_by is not None:
         bounds["published_by"] = published_by
+    if request_id is not None:
+        bounds["request_id"] = request_id
     execution = graph.run(
         graph_question,
         force_research=mode == "research",

@@ -125,6 +125,7 @@ def score_faithfulness(
     contexts: Sequence[str],
     llm: LLMCompletionFn,
     budget: LLMBudgetTracker | None = None,
+    use_full_snapshot: bool = False,
 ) -> dict[str, Any]:
     """Compute RAGAS Faithfulness = supported_statements / total_statements with strict boolean verdict checks."""
     clean_ans = re.sub(r"\[Source\s+\d+\]", "", answer or "").strip()
@@ -135,8 +136,8 @@ def score_faithfulness(
         _FAITHFULNESS_PROMPT,
         {
             "question": question,
-            "answer": clean_ans[:2400],
-            "contexts": [c[:4200] for c in contexts[:6]],
+            "answer": clean_ans if use_full_snapshot else clean_ans[:2400],
+            "contexts": list(contexts) if use_full_snapshot else [c[:4200] for c in contexts[:6]],
         },
         budget=budget,
     )
@@ -174,6 +175,7 @@ def score_answer_relevancy(
     llm: LLMCompletionFn,
     embed_fn: EmbedFn,
     budget: LLMBudgetTracker | None = None,
+    use_full_snapshot: bool = False,
 ) -> dict[str, Any]:
     """Compute RAGAS Answer Relevancy = mean cosine_sim(embed(question), embed(q_gen_i)) * (0 if noncommittal else 1)."""
     clean_ans = re.sub(r"\[Source\s+\d+\]", "", answer or "").strip()
@@ -182,7 +184,7 @@ def score_answer_relevancy(
     parsed = _call_llm_json(
         llm,
         _ANSWER_RELEVANCY_PROMPT,
-        {"answer": clean_ans[:2000]},
+        {"answer": clean_ans if use_full_snapshot else clean_ans[:2000]},
         budget=budget,
     )
     raw_nc = parsed.get("noncommittal")
@@ -214,6 +216,7 @@ def score_context_precision(
     contexts: Sequence[str],
     llm: LLMCompletionFn,
     budget: LLMBudgetTracker | None = None,
+    use_full_snapshot: bool = False,
 ) -> dict[str, Any]:
     """Compute RAGAS Context Precision = Average Precision@K with strict rank & boolean validation."""
     if not contexts or not ground_truth.strip():
@@ -225,11 +228,12 @@ def score_context_precision(
             "duplicate_rank_count": 0,
             "out_of_range_rank_count": 0,
         }
-    numbered = [{"rank": idx, "text": ctx[:4200]} for idx, ctx in enumerate(contexts[:5], start=1)]
+    numbered = [{"rank": idx, "text": ctx if use_full_snapshot else ctx[:4200]}
+                for idx, ctx in enumerate(contexts if use_full_snapshot else contexts[:5], start=1)]
     parsed = _call_llm_json(
         llm,
         _CONTEXT_PRECISION_PROMPT,
-        {"question": question, "ground_truth": ground_truth[:1200], "contexts": numbered},
+        {"question": question, "ground_truth": ground_truth if use_full_snapshot else ground_truth[:1200], "contexts": numbered},
         budget=budget,
     )
     verdicts = parsed.get("verdicts")
@@ -285,6 +289,7 @@ def score_context_recall(
     contexts: Sequence[str],
     llm: LLMCompletionFn,
     budget: LLMBudgetTracker | None = None,
+    use_full_snapshot: bool = False,
 ) -> dict[str, Any]:
     """Compute RAGAS Context Recall = attributed_ground_truth_statements / total_ground_truth_statements."""
     if not contexts or not ground_truth.strip():
@@ -294,8 +299,8 @@ def score_context_recall(
         _CONTEXT_RECALL_PROMPT,
         {
             "question": question,
-            "ground_truth": ground_truth[:1500],
-            "contexts": [c[:4200] for c in contexts[:6]],
+            "ground_truth": ground_truth if use_full_snapshot else ground_truth[:1500],
+            "contexts": list(contexts) if use_full_snapshot else [c[:4200] for c in contexts[:6]],
         },
         budget=budget,
     )

@@ -97,7 +97,10 @@ def test_pre_gate_cover_share_count_and_user_dcf_exemptions() -> None:
     # Allowed: user-supplied DCF / scenario assumptions
     assert check_pre_gate("Using a DCF model, calculate the equity value given the following assumptions: WACC 9%.", scope)[0] is True
     # STILL BLOCKED: unfiled future fiscal year revenue or pure forecast
-    assert check_pre_gate("What was ACME's FY2025 total revenue?", scope)[0] is False
+    filing = type("ReportedPeriods", (), {"chunks": [
+        {"document_id": "ACME_FY2024_10K", "reporting_periods": ["FY2024", "FY2023"]},
+    ]})()
+    assert check_pre_gate("What was ACME's FY2025 total revenue?", scope, filing)[0] is False
     assert check_pre_gate("What will ACME's net income be in 2026?", scope)[0] is False
 
 

@@ -135,6 +135,8 @@ def restrict_prediction_reads(
         if path == root or not path.is_relative_to(root):
             return
         relative = path.relative_to(root)
+        if path.name in {"judgments.jsonl", "shadow-judgments.jsonl", "ragas-inputs.jsonl", "m30-locators.jsonl"}:
+            raise PermissionError(f"predictor cannot open evaluation artifacts: {path.name}")
         if path in files or any(path.is_relative_to(allowed) for allowed in roots):
             return
         if relative.parts[0] in {"src", "scripts", "configs", "tests"} and path.suffix in {".py", ".pyc"}:

@@ -40,7 +40,7 @@ def test_m22_companion_manifest_hygiene_and_sha256_integrity(tmp_path: Path) -> 
     assert not ok and code == "document_sha256_mismatch_invalidated"
 
 
-def test_m22_multi_issuer_consolidated_explanations_verified() -> None:
+def test_m22_companions_distinguish_consolidated_income_from_margin_causes() -> None:
     cache = VnPilotCache()
     companions = load_companion_disclosures(DEFAULT_COMPANION_MANIFEST)
     # Only run end-to-end PDF verification when local expanded companion PDFs are present on disk
@@ -55,7 +55,7 @@ def test_m22_multi_issuer_consolidated_explanations_verified() -> None:
         auto_fetch_top50=False,
         use_narrative_reranker=False,
     )
-    for ticker, metric in (("VNM", "revenue"), ("PNJ", "net_income")):
+    for ticker, metric, expected in (("VNM", "revenue", "VERIFIED"), ("PNJ", "net_income", "PARTIAL")):
         res = execute_variance_analysis(
             VarianceRequest(
                 market="VN",
@@ -70,8 +70,15 @@ def test_m22_multi_issuer_consolidated_explanations_verified() -> None:
             ),
             vn_provider=prov,
         )
-        assert res["status"] == "VERIFIED"
+        assert res["status"] == expected
         expl = res.get("management_explanations") or []
+        if ticker == "PNJ":
+            # Physical page 42 quantifies year-on-year net income. The listed
+            # cost and competition drivers explain the decline in net margin.
+            assert res["change"]["delta_raw"] == "141817105811"
+            assert len(res["cells"]) == 2
+            assert not expl
+            continue
         assert len(expl) >= 1
         direction = res["change"]["direction"]
         assert all(

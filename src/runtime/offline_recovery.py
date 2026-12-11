@@ -662,6 +662,8 @@ def _record_recovery_to_ledger(
     # The requested calculation leads the response. Every rendered statement is assessed.
     conclusions = {c.statement for c in assessments if c.claim_type == "calculation"}
     ordered = sorted(rendered, key=lambda item: item[0] != summary_sentence and item[0] not in conclusions)
+    by_statement_and_sources = {(claim.statement, claim.evidence_ids): claim for claim in claims}
+    claims = tuple(by_statement_and_sources[item] for item in ordered)
     rendered_lines = [
         statement + " " + " ".join(f"[Source {number[eid]}]" for eid in sources)
         for statement, sources in ordered
@@ -679,6 +681,21 @@ def _record_recovery_to_ledger(
         partial_claim_count=0, unsupported_claim_count=0, contradicted_claim_count=0, unverifiable_claim_count=0,
     )
     ledger.add_verification(verification, verifier_id="offline-recovery", verifier_version="2")
+    snapshot = ledger.snapshot()
+    retained = {claim.calculation_id for claim in snapshot.claims if claim.calculation_id is not None}
+    for calc in reversed(calcs):
+        if calc.calculation_id in retained:
+            retained.update(calc.depends_on_calculation_ids)
+    calcs = [calc for calc in calcs if calc.calculation_id in retained]
+    used_sources = set(public_ids)
+    used_sources.update(eid for calc in calcs for eid in calc.input_evidence_ids)
+    snapshot = snapshot.model_copy(update={
+        "calculations": tuple(calcs),
+        "evidence_records": tuple(
+            evidence for evidence in snapshot.evidence_records
+            if evidence.evidence_id in used_sources or evidence.calculation_id in retained
+        ),
+    })
 
     return OfflineRecoveryResult(
         recovered=(status == "VERIFIED") or (status == "PARTIAL" and bool(rendered_lines)),
@@ -692,7 +709,7 @@ def _record_recovery_to_ledger(
         reason_codes=reason_codes,
         post_render_audit=audit,
         qualitative_refutation_mode=qualitative_refutation_mode,
-        snapshot=ledger.snapshot(),
+        snapshot=snapshot,
         verification=verification,
     )
 

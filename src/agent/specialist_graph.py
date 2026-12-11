@@ -73,7 +73,9 @@ from src.policy.evidence_policy import EvidencePolicyDecision
 from src.research.planner import ResearchPlan, ResearchTask
 from src.research.filing_scope import FilingScope, ScopedFilingRetriever
 from src.retrieval.filing_sections import FilingSectionIndex
-from src.runtime.evidence_gated_llm_reader import LLMBudgetTracker, hard_source_policy_reason, run_evidence_gated_llm_reader
+from src.runtime.evidence_gated_llm_reader import (
+    LLMBudgetTracker, _abstain_result, hard_source_policy_reason, run_evidence_gated_llm_reader,
+)
 from src.runtime.offline_recovery import OfflineRecoveryResult, run_single_pass_offline_recovery
 from src.runtime.neuro_symbolic import LLMCompletionFn
 from src.runtime.sec_capability_ops import run_capability_operation
@@ -406,7 +408,8 @@ class SpecialistResearchGraph:
             if policy_block or bounded and (resolved_scope is None or not resolved_scope.documents):
                 executed_reader = "source_policy"
                 fallback_reason = policy_block or "eligible_filing_missing:no_in_scope_documents"
-                state = {**initial, "answer": "No eligible evidence for this request."}
+                answer, runtime.verification = _abstain_result(context=runtime, reason=fallback_reason)
+                state = {**initial, "answer": answer, "verification": runtime.verification}
             elif capability_scope is not None and capability.match is not None and capability_scope.entity:
                 catalog = self.router.extractor.catalog
                 aliases = catalog.aliases_for(capability_scope.entity)
@@ -601,6 +604,19 @@ class SpecialistResearchGraph:
                     state = {**state, "answer": answer, "verification": rec_ver, "status": rec_ver.disposition.value}
                 elif rec_res.reason_codes and cur_status_after_llm in {"UNSUPPORTED", "ABSTAIN", "REJECTED"}:
                     fallback_reason = rec_res.reason_codes[0]
+            if (
+                self.enable_offline_recovery and runtime.verification is not None
+                and runtime.verification.disposition == ResponseDisposition.VERIFIED
+                and _has_uncovered_multipart_clause(question, str(state.get("answer") or ""))
+            ):
+                runtime.verification = runtime.verification.model_copy(update={
+                    "disposition": ResponseDisposition.PARTIAL,
+                    "reason_codes": (*runtime.verification.reason_codes, "missing_multipart_requirements"),
+                })
+                runtime.ledger.add_verification(
+                    runtime.verification, verifier_id="whole-question-release", verifier_version="1",
+                )
+                state = {**state, "verification": runtime.verification, "status": "PARTIAL"}
         finally:
             stage_traces = recorder.snapshot()
             if on_stage_trace:
@@ -1575,7 +1591,7 @@ _MULTIPART_METRIC_CUES = frozenset({
     "litigation", "lawsuit", "risk", "risks", "guidance", "ratio", "acreage", "tax",
     "taxes", "cost", "costs", "expense", "expenses", "growth", "fcf", "fcfe", "roe",
     "roic", "wacc", "leverage", "liquidity", "backlog", "segment", "segments", "bbls",
-    "boe", "barrels",
+    "boe", "barrels", "capital",
 })
 
 
