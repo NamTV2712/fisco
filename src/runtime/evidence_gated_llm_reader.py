@@ -1617,7 +1617,7 @@ def _build_pageindex_lite_tree(
         spans = _get_doc_section_note_map(retriever, doc)
         if not spans:
             continue
-        entries: list[str] = ["p1: Cover Page (shares outstanding & filing metadata)"]
+        entries: list[str] = ["p1: Cover Page (verify disclosed fields)"]
         seen_sig: set[tuple[int, str]] = set()
         for start_pg, end_pg, title, _ in spans:
             sig = (start_pg, title[:28].casefold())
@@ -1724,15 +1724,19 @@ def _retrieve_followup_pages(
                          and (scope.allowed_documents is None or d in scope.allowed_documents))
     if not allowed_docs:
         return []
-    # 1. Inspect explicitly requested pages (and +1/+2 offset since PDF physical page numbers often exceed printed TOC numbers)
-    for req in requested_pages[:4]:
-        if not isinstance(req, dict):
-            continue
-        doc = str(req.get("document_id") or allowed_docs[0]).strip()
-        pg_1 = req.get("page_1based")
-        if doc not in allowed_docs or not isinstance(pg_1, int) or pg_1 < 1:
-            continue
-        for delta in (0, 1, 2, -1):
+    # Visit every explicitly requested physical page before offset guesses.
+    # One request must not exhaust the budget with its neighbours.
+    if max_new_pages <= 0:
+        return []
+    for delta in (0, 1, 2, -1):
+        for req in requested_pages[:4]:
+            if not isinstance(req, dict):
+                continue
+            default_doc = allowed_docs[0] if len(allowed_docs) == 1 else ""
+            doc = str(req.get("document_id") or default_doc).strip()
+            pg_1 = req.get("page_1based")
+            if doc not in allowed_docs or type(pg_1) is not int or pg_1 < 1:
+                continue
             pg_0 = pg_1 - 1 + delta
             if pg_0 < 0 or (doc, pg_0) in seen:
                 continue
@@ -1803,6 +1807,10 @@ _SYSTEM_PROMPT = (
     "Use an explicitly supported valuation basis for NAV and identify assumptions; "
     "For CCC use the requested balance convention, period day count and disclosed cost basis; "
     "Altman Z-Score = 1.2*(WC/TA) + 1.4*(RE/TA) + 3.3*(EBIT/TA) + 0.6*(MVE/TL) + 1.0*(Sales/TA). "
+    "A percentage margin requires a compatible numerator and revenue denominator for the same period. "
+    "For rankings compare every eligible row including negative amounts. Distinguish reportable segments "
+    "from corporate reconciliation rows and explain any distinction that changes the result. "
+    "Never substitute a different reporting date for a requested snapshot. "
     "Each formula_steps entry must be one arithmetic expression or one assignment (name = expression). "
     "Use raw signed numbers from cited rows, never prose, units, thousands separators, chained equals, "
     "or intermediate rounded results. Define every variable before use. Put display precision only in the answer. "
@@ -2353,7 +2361,8 @@ def run_evidence_gated_llm_reader(
         seen_pages = {(c["document_id"], c["page_0based"]) for c in candidates}
     parsed: dict[str, Any] | None = None
     if isinstance(retrieval_trace, dict):
-        retrieval_trace.update(policy=policy, pool_count=len(page_lookup) if level < 5 else pool_count,
+        retrieval_trace.update(pageindex_documents=[t["document_id"] for t in pageindex_tree],
+                               policy=policy, pool_count=len(page_lookup) if level < 5 else pool_count,
                                reranker_requested=level >= 4, statement_candidates=len(votes),
                                passage_queries=list(passage_queries(question)), eligible_documents=list(target_docs), requirements=[n.key for n in required],
                                missing=[n.key for n in missing_operands],
@@ -2513,6 +2522,8 @@ def run_evidence_gated_llm_reader(
             max_new_pages=min(max_pages, min(5, 2 * len(missing_operands)) if missing_operands else 5),
             max_chars_per_page=max_chars_per_page,
         )
+        if isinstance(retrieval_trace, dict):
+            retrieval_trace["followup_pages"] = [(c["document_id"], c["page_0based"]) for c in new_pages]
         if not new_pages:
             break
         for npg in new_pages:
@@ -2587,6 +2598,14 @@ def run_evidence_gated_llm_reader(
         summary=safe_summary,
         prior_drop_reasons=drop_reasons,
     )
+    # A different fiscal year cannot supply a single-quarter snapshot.
+    core = question.partition("Filing context:")[0]
+    years = set(re.findall(r"\b(?:FY\s*)?((?:19|20)\d{2})\b", core, re.I))
+    if len(years) == 1 and re.search(r"\bQ[1-4]\b", core, re.I):
+        claims_text = " ".join(vi.statement for vi in verified_items)
+        mentioned = set(re.findall(r"\b(?:FY\s*)?((?:19|20)\d{2})\b", claims_text, re.I))
+        if mentioned and not years.intersection(mentioned):
+            return _abstain_result(context=context, reason="missing_requested_snapshot", model_id=model_id)
     rejected_set = set(post_audit.rejected_claim_indices)
     surviving_items = [vi for idx, vi in enumerate(verified_items) if idx not in rejected_set]
     summary = post_audit.safe_summary

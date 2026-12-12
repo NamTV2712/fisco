@@ -527,6 +527,9 @@ def _check_summary_causal_grounding(
 def _detect_multipart_requirements(question: str) -> list[str]:
     """Identify explicit two-part metric questions (e.g., 'X & Y?', 'X and Y?')."""
     q = (question or "").split("Filing context:", 1)[0].strip().rstrip("?. ")
+    # A date range is a single comparison basis, even with trailing instructions.
+    q = re.sub(r"\bbetween\s+((?:fy\s*)?\d{2,4})\s+and\s+((?:fy\s*)?\d{2,4})\b",
+               r"between \1 to \2", q, flags=re.I)
     # Avoid splitting standard compound names like 'oil & gas', 'oil and gas', 'lease and well', 'research and development', 'selling, general and administrative', 'property, plant and equipment', 'cash and cash equivalents'
     protected = re.sub(
         r"\b(?:oil\s*(?:&|and)\s*gas|o&g|e&p|dd&a|sg&a|r&d|lease\s+and\s+well|cash\s+and\s+cash\s+equivalents|"

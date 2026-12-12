@@ -551,7 +551,10 @@ class SpecialistResearchGraph:
                 promote_multipart = (
                     multipart_gap
                     and new_status == "VERIFIED"
-                    and _clause_coverage_count(question, llm_answer) > _clause_coverage_count(question, str(state.get("answer") or ""))
+                    and not _has_uncovered_multipart_clause(question, llm_answer)
+                    and (_missing_percentage_margin(question, str(state.get("answer") or ""))
+                         or _clause_coverage_count(question, llm_answer) > _clause_coverage_count(
+                             question, str(state.get("answer") or "")))
                 )
                 if (new_status in {"VERIFIED", "PARTIAL"} and rank.get(new_status, 0) > rank.get(cur_status, 0)) or promote_multipart:
                     executed_reader = "evidence_gated_llm_reader"
@@ -605,8 +608,9 @@ class SpecialistResearchGraph:
                 elif rec_res.reason_codes and cur_status_after_llm in {"UNSUPPORTED", "ABSTAIN", "REJECTED"}:
                     fallback_reason = rec_res.reason_codes[0]
             if (
-                self.enable_offline_recovery and runtime.verification is not None
+                runtime.verification is not None
                 and runtime.verification.disposition == ResponseDisposition.VERIFIED
+                and (self.enable_offline_recovery or _missing_percentage_margin(question, str(state.get("answer") or "")))
                 and _has_uncovered_multipart_clause(question, str(state.get("answer") or ""))
             ):
                 runtime.verification = runtime.verification.model_copy(update={
@@ -1622,8 +1626,18 @@ def _output_clauses(question: str) -> list[set[str]]:
             if (tokens := _clause_metric_tokens(part))]
 
 
+def _missing_percentage_margin(question: str, answer: str) -> bool:
+    """Currency observations alone cannot answer an explicit percentage margin request."""
+    q = question.partition("Filing context:")[0]
+    if not re.search(r"(?:%|\bpercent(?:age)?)\s+margin\b", q, re.I):
+        return False
+    return not re.search(r"\d\s*(?:%|percent\b)", answer.partition("Missing / unverified:")[0], re.I)
+
+
 def _has_uncovered_multipart_clause(question: str, answer: str) -> bool:
     """Detect when a multi-part question ('X & Y' or 'X and Y') has a distinct metric clause omitted by the answer."""
+    if _missing_percentage_margin(question, answer):
+        return True
     clause_sets = _output_clauses(question)
     ans_toks = set(re.findall(r"[a-z]{3,}", (answer or "").casefold()))
     distinct_clauses: list[set[str]] = []

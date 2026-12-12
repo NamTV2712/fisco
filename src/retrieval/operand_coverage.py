@@ -144,6 +144,7 @@ def requirements(question: str) -> tuple[Requirement, ...]:
         (r"liquidity profile|working capital ratio", ("current_assets", "current_liabilities")),
         (r"cash (?:and|&) cash equivalents", ("cash",)),
         (r"dividend payout ratio", ("dividends", "net_income")),
+        (r"(?:depreciation and amortization|d&a)[^?]{0,80}(?:%|percent(?:age)?)\s+margin", ("depreciation", "revenue")),
         (r"cogs (?:% |percent )?margin", ("cogs", "revenue")),
         (r"gross margins?", ("gross_profit", "revenue")),
         (r"cash flows? from operating activities", ("cash_from_operations",)),

@@ -120,3 +120,34 @@ def test_rounded_intermediate_needs_own_support_before_ledger_write():
         terms, prior = _operand_terms(SimpleNamespace(executed_steps=steps, formula_literals=literals))
         assert Decimal("0.25") in prior
         assert (Decimal(literal) in terms) == external
+
+
+def test_margin_requires_derived_percentage_and_revenue():
+    from src.agent.specialist_graph import _has_uncovered_multipart_clause
+
+    question = "What is the FY2021 depreciation and amortization % margin?"
+    assert _has_uncovered_multipart_clause(question, "D&A expense was USD 120 million.")
+    assert not _has_uncovered_multipart_clause(question, "The margin was 6.0%.")
+    assert {x.metric for x in requirements(question)} >= {"depreciation", "revenue"}
+
+
+def test_date_range_is_not_a_second_financial_output():
+    from src.verification.conclusion_verifier import _detect_multipart_requirements
+
+    assert not _detect_multipart_requirements(
+        "Find average assets between FY2020 and FY2021. Round to two decimals."
+    )
+    assert _detect_multipart_requirements("Show revenue and operating income.")
+
+
+def test_exact_page_requests_precede_offset_guesses(monkeypatch):
+    from src.runtime import evidence_gated_llm_reader as reader
+
+    scope = SimpleNamespace(documents=("a", "b"), allowed_documents=None, pinned_document=None)
+    monkeypatch.setattr(reader, "_build_page_entry", lambda r, s, d, i, **kw: (d, i))
+    requested = [{"document_id": d, "page_1based": i}
+                 for d, i in [("x", 9), ("a", True), ("a", 5), ("b", 12)]]
+    result = reader._retrieve_followup_pages(None, scope, target_docs=scope.documents,
+                                             follow_up_queries=[], requested_pages=requested,
+                                             already_seen=set(), max_new_pages=2)
+    assert result == [("a", 4), ("b", 11)]
