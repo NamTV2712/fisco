@@ -122,7 +122,7 @@ def _budget(args: argparse.Namespace):
                                 profiles=_profiles(args.approved_rates), transport=transport)
 
 
-def _dev_graph(out: Path, companies: set[str]):
+def _dev_graph(out: Path, companies: set[str], pack: Path | None = None):
     from configs.financebench import P1_INDEX_ID
     from scripts.financebench_dev_pack import DEV_PACK
     from scripts.run_filing_evidence_replay import QueryVectors
@@ -134,6 +134,7 @@ def _dev_graph(out: Path, companies: set[str]):
     from src.retrieval.frozen_dense import FrozenDenseRetriever
     from src.retrieval.pdf_page_cache import FrozenPdfPages
 
+    DEV_PACK = pack or DEV_PACK
     chunks, vectors = development_vectors(companies, run=DEV_PACK)
     pages = FrozenPdfPages.from_run(DEV_PACK / "pages.jsonl", DEV_PACK,
                                     documents=frozenset(c["document_id"] for c in chunks))
@@ -157,19 +158,23 @@ def _worker(args: argparse.Namespace) -> None:
 
     out = args.out
     question_path = out / "questions.jsonl"
+    from scripts.financebench_105 import VALIDATION
     files = [
         VECTOR_CACHE, question_path, out / "provider.sqlite", out / "provider.sqlite-journal",
         *(DEV_PACK / name for name in ("embedded_chunks.jsonl", "embedding_manifest.json", "index_manifest.json",
                                        "pages.jsonl", "run_manifest.json")),
         *(FINRANK_BUNDLE / name for name in ("corpus.json", "filing-inventory.json", "pages.jsonl")),
     ]
+    if getattr(args, "suite", None) == "financebench_105":
+        files.extend(VALIDATION / name for name in ("embedded_chunks.jsonl", "embedding_manifest.json",
+                     "index_manifest.json", "pages.jsonl", "run_manifest.json"))
     if args.approved_rates is not None:
         files.append(args.approved_rates)
     restrict_prediction_reads(
         REPO, allowed_files=files,
         allowed_roots=(
             out, Path(sys.prefix), REPO / ".local/hf-cache", REPO / ".local/tokenizer",
-            DEV_PACK / "pdfs", FINRANK_BUNDLE / "index", FINRANK_BUNDLE / "filings", FINRANK_BUNDLE / "sec",
+            DEV_PACK / "pdfs", *([VALIDATION / "pdfs"] if getattr(args, "suite", None) == "financebench_105" else []), FINRANK_BUNDLE / "index", FINRANK_BUNDLE / "filings", FINRANK_BUNDLE / "sec",
         ),
     )
     roster = question_inputs(question_path, digest=args.questions_sha256)
@@ -190,7 +195,13 @@ def _worker(args: argparse.Namespace) -> None:
                 raise ValueError("resume checkpoint belongs to another question")
             rows.append(row)
             continue
-        if args.mode == "dry-run":
+        if getattr(args, "suite", None) == "financebench_105":
+            if active_suite != item.suite:
+                if item.suite not in {"financebench_dev60", "financebench_validation45"}:
+                    raise ValueError("Unexpected FinanceBench split")
+                graph, pages = _dev_graph(out, {q.issuer for q in roster if q.suite == item.suite},
+                                          VALIDATION if item.suite == "financebench_validation45" else DEV_PACK)
+        elif args.mode == "dry-run":
             from scripts.qualification_ragas import fixture_graph
 
             graph, pages = fixture_graph(item)
@@ -208,9 +219,12 @@ def _worker(args: argparse.Namespace) -> None:
         active_graph.enable_llm_fallback = True
         call = budget.callable("generator", f"{item.suite}/{item.id}")
         frames = []
+        prepared = []
 
         def propose(system: str, user: str) -> str:
             payload = json.loads(user)
+            prepared.append({"round": payload.get("retrieval_round"), "excerpts": payload.get("filing_excerpts", []),
+                             "input_bound": len(system.encode()) + len(user.encode()) + 512})
             response = call(system, user)
             propose.last_usage = call.last_usage
             frames.append({
@@ -222,6 +236,8 @@ def _worker(args: argparse.Namespace) -> None:
             })
             return response
 
+        if getattr(args, "suite", None) == "financebench_105":
+            propose.retrieval_trace = {}
         propose.model_id = call.model_id
         active_graph.llm_proposer = propose
         start = time.perf_counter()
@@ -247,6 +263,14 @@ def _worker(args: argparse.Namespace) -> None:
             inference_unavailable=call.unavailable, generation_context=frames,
             elapsed_ms=round((time.perf_counter() - start) * 1000, 2),
         )
+        if getattr(args, "suite", None) == "financebench_105":
+            row.update(prepared_context=prepared, provider_errors=call.unavailable,
+                       retrieval_trace=propose.retrieval_trace)
+            if args.mode == "full" and set(call.unavailable).intersection({
+                "shared_budget_exhausted", "provider_attempt_outcome_unknown", "previous_provider_attempt_unresolved",
+                "provider_usage_outside_reservation",
+            }):
+                raise RuntimeError(f"Provider stopped before checkpoint: {call.unavailable[-1]}")
         write_rows(checkpoint, (row,))
         rows.append(row)
         if len(rows) % 20 == 0:
@@ -294,6 +318,8 @@ def _manifest(args, questions_sha: str, sha: str) -> dict[str, Any]:
 def _launch_worker(args, questions_sha: str) -> None:
     command = [sys.executable, "-m", "scripts.qualify_product", args.mode, "--out", str(args.out),
                "--predict-worker", "--questions-sha256", questions_sha]
+    if getattr(args, "suite", None):
+        command.extend(["--suite", args.suite])
     if args.mode == "full":
         command.extend(["--approved-sha", args.approved_sha, "--approved-cap-usd", str(args.approved_cap_usd),
                         "--approved-rates", str(args.approved_rates)])
@@ -468,6 +494,7 @@ def _finish(args, sha: str) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=sorted(PREDICTION_MODES))
+    parser.add_argument("--suite", choices=["financebench_105"])
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--ragas-python", type=Path, help="Python executable with pinned ragas==0.4.4")
     parser.add_argument("--approved-sha")
@@ -484,7 +511,7 @@ def main() -> None:
     if args.mode == "full":
         if (args.approved_sha != sha or _git("status", "--porcelain", "--untracked-files=no")
                 or args.approved_cap_usd is None or args.approved_cap_usd <= 0 or args.approved_rates is None
-                or args.ragas_python is None):
+                or (args.ragas_python is None and not args.suite)):
             parser.error("full requires the approved exact clean SHA, explicit total cap, rates file and RAGAS Python")
         if not args.predict_worker and not os.getenv("GROQ_API_KEY"):
             from configs.settings import settings
@@ -505,6 +532,10 @@ def main() -> None:
         from scripts.run_m39_offline_abc_replay import prepare_questions
         from src.evaluation.qualification_receipts import write_once
 
+        if args.suite:
+            from scripts.financebench_105 import run
+            print(json.dumps(run(args, sha), indent=2))
+            return
         prepare = prepare_fixture_questions if args.mode == "dry-run" else prepare_questions
         questions_sha = prepare(args.out / "questions.jsonl")
         manifest = _manifest(args, questions_sha, sha)

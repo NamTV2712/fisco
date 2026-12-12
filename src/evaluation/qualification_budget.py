@@ -239,6 +239,7 @@ def groq_transport(request: CompletionRequest) -> Completion:
                 model=request.model, messages=[{"role": "system", "content": request.system},
                                                {"role": "user", "content": request.user}],
                 max_completion_tokens=request.max_output_tokens, temperature=0, **arguments,
+                **({"reasoning_effort": "low"} if request.model.startswith("openai/gpt-oss-") else {}),
             )
         except RateLimitError:
             raise RateLimited("provider HTTP 429") from None

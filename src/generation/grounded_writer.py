@@ -261,7 +261,16 @@ def calculation_sentence(calculation: DerivedCalculation, citations: list[int], 
     metrics_map = {m.metric_id: m.display_name for m in requirements.metrics} if requirements is not None else {}
     metric = metrics_map.get(calculation.metric_id, calculation.metric_id.replace("_", " "))
     if calculation.operation == "growth":
-        return (f"{company} {metric} growth was {value}% "
+        direction = ""
+        question = requirements.question if requirements else ""
+        verbs = re.findall(r"\b(grow|increase|rise|decline|decrease|fall)\b", question, re.I)
+        if (re.match(r"^\s*did\b", question, re.I) and len(verbs) == 1
+                and not re.search(r"\b(?:not|more|less|above|below|than|at least|by|and did)\b|%", question, re.I)
+                and len(calculation.normalized_inputs) == 2):
+            earlier, later = map(Decimal, calculation.normalized_inputs)
+            downward = verbs[0].casefold() in {"decline", "decrease", "fall"}
+            direction = "Yes, " if (later < earlier if downward else later > earlier) else "No, "
+        return (f"{direction}{company} {metric} growth was {value}% "
                 f"from {calculation.fiscal_period}{basis}. {markers}")
     unit = calculation.currency or calculation.unit or "units"
     if requirements and requirements.requested_scale and calculation.currency and calculation.unit != "%":

@@ -774,11 +774,11 @@ def _narrow_scope_documents(scope: FilingScope, question: str, retriever: Any = 
     get = getattr(retriever, "get_document_metadata", None)
     metadata = {d: (get(d) or {}) if callable(get) else {} for d in docs}
     forms: set[str] = set()
-    if re.search(r"\\bearnings\\s+release\\b", core, re.I):
+    if re.search(r"\bearnings\s+release\b", core, re.I):
         forms.update(("8K", "EARNINGS"))
-    if re.search(r"\\b10[- ]?k\\b", core, re.I):
+    if re.search(r"\b10[- ]?k\b", core, re.I):
         forms.add("10K")
-    if re.search(r"\\b10[- ]?q\\b", core, re.I):
+    if re.search(r"\b10[- ]?q\b", core, re.I):
         forms.add("10Q")
     if scope.explicit_form:
         forms = {scope.explicit_form}
@@ -786,7 +786,9 @@ def _narrow_scope_documents(scope: FilingScope, question: str, retriever: Any = 
         docs = tuple(d for d in docs if _normalize_form(
             metadata[d].get("form") or metadata[d].get("doc_type"),
         ) in forms)
-    if match := re.search(r"\\bQ([1-4])\\s*(?:of\\s+)?(?:FY\\s*)?(20\\d{2})\\b", core, re.I):
+    if len(set(re.findall(r"\b(?:FY\s*)?(20\d{2})\b", core, re.I))) > 1:
+        return docs
+    if match := re.search(r"\bQ([1-4])\s*(?:of\s+)?(?:FY\s*)?(20\d{2})\b", core, re.I):
         quarter, year = match.groups()
         same_quarter = tuple(
             d for d in docs if str(metadata[d].get("fiscal_year")) == year
@@ -928,11 +930,19 @@ _SEC_TOPIC_SECTION_CUES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
 )
 
 
+_NON_ASCII_RUN = re.compile(r"[^\x00-\x7f]+")
+
+
 def _bm25_tokenize(text: str) -> list[str]:
     if text and not text.isascii():
         from src.ingestion.vn_pdf_parser import strip_vietnamese_diacritics
 
-        text = strip_vietnamese_diacritics(text)
+        # SEC tables can contain megabytes of padding and only a few non-ASCII symbols.
+        # Fold just those spans on sparse pages, keeping the bulk path for Vietnamese.
+        if len(text) > 4096 and len(text) - len(text.encode("ascii", "ignore")) < len(text) // 32:
+            text = _NON_ASCII_RUN.sub(lambda m: strip_vietnamese_diacritics(m[0]), text)
+        else:
+            text = strip_vietnamese_diacritics(text)
     return [t for t in re.findall(r"[a-z0-9&]+", (text or "").lower()) if len(t) >= 2 and t not in _BM25_STOPWORDS]
 
 
@@ -1065,7 +1075,7 @@ def _get_doc_section_note_map(retriever: Any, doc: str) -> list[tuple[int, int, 
     raw_headings: list[tuple[int, str, str]] = []  # (pg, kind, title)
     for pg in page_nums:
         txt = get_page(doc, pg) or ""
-        if not txt.strip():
+        if not txt or txt.isspace():
             continue
         # Skip Table of Contents pages (many Item listings on a single front page)
         if pg <= 4 and txt.casefold().count("item ") >= 5:
@@ -1184,7 +1194,7 @@ _COMPOSITE_FACET_QUERIES: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = 
     (re.compile(r"\borganic\s+(?:revenue|sales)\s+growth\b", re.I),
      ("Net Revenue and Organic Revenue Growth Reported GAAP Foreign exchange Acquisitions Non-GAAP",)),
     (re.compile(r"\bcard\s*member\s+retention\b|\bretention\s+rate\b", re.I),
-     ("Card Member retention remained high cards-in-force attrition renewal",)),
+     ("retention rate attrition renewals comparative trends",)),
 )
 
 
@@ -1771,7 +1781,9 @@ _SYSTEM_PROMPT = (
     "2. If the user's question provides external market inputs (such as share price, average market cap, or a what-if shock like 'decrease 20%'), USE those user-supplied inputs together with exact reported figures from the 10-K excerpts (shares, debt, cash, revenue, EBIT, cash flows, buybacks, reserves) to compute or evaluate the answer.\n"
     "3. If a required Note, financial statement, reconciliation table, or disclosure page is missing from the current excerpts, inspect \"document_structure_tree\" (which already lists exact 1-based physical PDF page numbers), set \"answerable\": false, explain what is missing in \"unmet_reason\", AND supply exact \"requested_pages\" (using physical page numbers from the tree) plus 1-3 targeted \"follow_up_queries\" so Round 2 fetches those exact pages.\n"
     "4. Every claim MUST include a SHORT, EXACT, CONTIGUOUS verbatim substring (\"verbatim_quote\", 25-300 characters, NO ellipsis '...') copied directly from the specified \"document_id\" and \"page_1based\" using standard ASCII spaces and hyphens.\n"
-    "5. If arithmetic is needed, apply standard corporate finance conventions rigorously: "
+    "5. First resolve the requested operation, comparison set, periods and basis. Use only compatible operands. "
+    "For an assessment, distinguish analysis from disclosed facts and state limitations. For a direction question give a direct answer. "
+    "For a ranking verify every eligible candidate. Financial examples apply only when relevant and consistent with the explicit definition: "
     "EV = Market Cap (shares * price) + Total Debt (short-term + long-term) + Noncontrolling Interest - Cash & Cash Equivalents; "
     "EBITDAX = Operating Income + DD&A + Exploration Expenses; "
     "DACF = Operating Cash Flow + Interest Expense (or After-Tax Interest + Exploration); "
@@ -1781,12 +1793,12 @@ _SYSTEM_PROMPT = (
     "Altman Z-Score = 1.2*(WC/TA) + 1.4*(RE/TA) + 3.3*(EBIT/TA) + 0.6*(MVE/TL) + 1.0*(Sales/TA). "
     "FIRST state each raw input figure as its own factual claim with an exact verbatim_quote, THEN add a final calculation claim with numeric \"operands\" and EITHER a pure numeric \"formula\" OR sequential \"formula_steps\" using numbers, variable names, + - * / ** ( ), abs(), and round(). "
     "TABLE PRECISION DISCIPLINE: always verify exact column header (single-year Cash Flow/Income line vs multi-year cumulative authorization), exact total row (total per-BOE costs vs a single sub-line like LOE; future undiscounted E&P production+development costs in Standardized Measure vs annual CapEx), unit conversion, and sign convention ((x) is negative). "
-    "STANDARD ANALYST CONVENTIONS: (a) Unless the question explicitly specifies EBITDA or EBITDAX, Interest Coverage = Operating Income (EBIT) / Interest Expense (prefer gross interest expense when disclosed; if only net financing costs are available, state the net basis explicitly); "
+    "STANDARD ANALYST CONVENTIONS: (a) Use Interest Coverage = Operating Income (EBIT) / Interest Expense only if the requested definition uses operating income and its equivalence to EBIT is established. Honor explicit EBIT, EBITDA and EBITDAX definitions separately (prefer gross interest expense when disclosed; if only net financing costs are available, state the net basis explicitly); "
     "(b) For multi-year YoY questions, report EVERY individual year-over-year step; "
     "(c) Simplify cancelling scale units to standard analyst units (e.g., $ millions / MMBoe = $/Boe, never 'million USD per MMBoe'); "
     "(d) For average realized commodity price ($/Boe or $/Bbl), use the disclosed average realized price table or commodity product sales ONLY (never divide Total Operating Revenues including gathering/marketing/midstream by production); "
     "(e) Require evidence of the requested reporting scope. For company-wide requests verify the consolidated total. "
-    "Report ratios/percentages to 2 decimal places and ALWAYS state the final computed result clearly in \"summary_answer\".\n"
+    "Honor explicit formula definitions, precision, exclusions and units in the question. Average balances use opening and closing dates. Average annual ratios are calculated separately before averaging. Default to two decimal places where appropriate and ALWAYS state the final computed result clearly in \"summary_answer\".\n"
     "6. FOCUS-FIRST CONCISE SYNTHESIS: Make \"summary_answer\" direct, concise, and laser-focused (2-4 sentences) while 100% grounded in verified claims: open immediately with the exact company name, fiscal period, and direct answer/computed result addressing EVERY part of the question, followed only by the key figures and named drivers directly requested by the question. Do NOT pad with unrelated legal cases, tangential sections, or boilerplate risks not asked by the user. Stay strictly faithful to management's explicit materiality statements (e.g., if management states a dispute is not expected to have a material adverse effect, report that accurately without adding speculative contradictions).\n"
     "Respond strictly as a single JSON object:\n"
     "{\n"
@@ -2272,15 +2284,17 @@ def run_evidence_gated_llm_reader(
 
     # Step 2: Scoped Physical-Page Retrieval (Round 1) + Filing Table of Contents
     target_docs = _narrow_scope_documents(scope, question, context.retriever)
-    required = requirements(question) if len(target_docs) == 1 and len(scope.entities) <= 1 else ()
+    required = requirements(question) if target_docs and len(scope.entities) <= 1 else ()
     if not target_docs or max_pages < 1:
         return _abstain_result(context=context, reason="evidence_missing:no_retrieved_pages")
+    retrieval_trace = getattr(llm_proposer, "retrieval_trace", None)
     candidates = _retrieve_candidate_pages(
         context.retriever,
         scope,
         question,
         max_pages=max_pages,
         max_chars_per_page=max_chars_per_page,
+        **({"trace": retrieval_trace} if isinstance(retrieval_trace, dict) else {}),
     )
     if not candidates:
         return _abstain_result(context=context, reason="evidence_missing:no_retrieved_pages")
@@ -2294,6 +2308,10 @@ def run_evidence_gated_llm_reader(
     model_id = str(getattr(llm_proposer, "model_id", "evidence-gated-llm"))
     active_candidates, missing_operands = select_evidence(required, candidates, max_pages)
     parsed: dict[str, Any] | None = None
+    if isinstance(retrieval_trace, dict):
+        retrieval_trace.update(eligible_documents=list(target_docs), requirements=[n.key for n in required],
+                               missing=[n.key for n in missing_operands],
+                               initial_pages=[(c["document_id"], c["page_0based"]) for c in candidates])
     best_verified: tuple[dict[str, Any], list[_VerifiedClaimItem], list[str], set[Decimal]] | None = None
     repair_feedback: str | None = None
     max_r = max(1, min(max_rounds, 2))
@@ -2432,7 +2450,7 @@ def run_evidence_gated_llm_reader(
         requested_by_reader = bool(fq_list or parsed.get("requested_pages"))
         if missing_operands:
             fq_list = list(dict.fromkeys([need.query for need in missing_operands[:2]] + fq_list))
-        elif not raw_fq and not parsed.get("requested_pages") and len(target_docs) == 1:
+        elif not raw_fq and not parsed.get("requested_pages") and len(scope.entities) <= 1:
             fq_list = list(dict.fromkeys([*passage_queries(question), *fq_list]))[:2]
         raw_rp = parsed.get("requested_pages")
         rp_list = [x for x in raw_rp if isinstance(x, dict)] if isinstance(raw_rp, list) else []

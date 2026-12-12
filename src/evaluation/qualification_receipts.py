@@ -18,7 +18,7 @@ class QualificationQuestion(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
-    suite: Literal["financebench_dev60", "sec_dev24", "finrank_130", "dry_run"]
+    suite: Literal["financebench_dev60", "financebench_validation45", "sec_dev24", "finrank_130", "dry_run"]
     question: str = Field(min_length=1)
     issuer: str = Field(min_length=1)
     document: str | None = None

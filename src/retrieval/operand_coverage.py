@@ -64,6 +64,10 @@ def passage_queries(question: str) -> tuple[str, ...]:
     q = strip_vietnamese_diacritics(core).casefold()
     cues = (
         (r"why|drivers?|reasons?|due to|tai sao|nguyen nhan|vi sao", "management discussion results of operations drivers"),
+        (r"acquisitions?|acquired|mergers?", "business combinations acquisition consideration purchase price"),
+        (r"customer concentration|major customers?", "major customers concentration net sales receivables"),
+        (r"discontinued operations?|spin[ -]?off|separation", "discontinued operations separation transaction proceeds"),
+        (r"business segments?|reporting segments?", "segment information net revenues operating earnings"),
         (r"litigation|legal (?:issues|proceedings)|lawsuits?|tranh chap|kien tung", "legal proceedings contingencies"),
         (r"hedg\w+|derivatives?|phong ngua rui ro|phai sinh", "hedging derivative instruments market risk"),
         (r"risk[s]?|exposure|rui ro", "risk factors uncertainties"),
@@ -142,7 +146,39 @@ def requirements(question: str) -> tuple[Requirement, ...]:
         for metric in ("operating_income", "net_income", "revenue", "ebit", "ebitda", "ebitdax", "capex"):
             if re.search(rf"\b(?:{_ROWS[metric][0]})\b", q):
                 metrics.append(metric)
-    years = plan.required_years
+    # Keep balance dates distinct from the income or cash-flow interval.
+    normalized = re.sub(r"\bfy\s*['\u2019]?(\d{2})\b", r"FY20\1", q)
+    years = plan_output_requirements(normalized).required_years
+    annual = re.search(r"\bfy\s*(20\d{2})\b", normalized, re.I)
+    if annual and re.search(r"\b(?:defined? as|defined? \w+(?: \w+){0,4} as|formula)\b", q):
+        target = annual[1]
+        prior = str(int(target) - 1)
+        dates = set(re.findall(r"\b(?:fy\s*)?(20\d{2})\b", normalized, re.I))
+        if dates <= {target, prior} and len(dates) <= 2:
+            for pattern, flows, balances in (
+                (r"inventory turnover", ("cogs",), ("inventories",)),
+                (r"return on assets|roa", ("net_income",), ("total_assets",)),
+                (r"return on equity|roe", ("net_income",), ("equity",)),
+                (r"operating cash flow ratio", ("cash_from_operations",), ("current_liabilities",)),
+                (r"working capital ratio|current ratio", (), ("current_assets", "current_liabilities")),
+                (r"days payable outstanding|dpo", ("cogs",), ("accounts_payable",)),
+            ):
+                if not re.search(rf"\b(?:{pattern})\b", q):
+                    continue
+                items = [Requirement(m, target) for m in (*flows, *balances)]
+                if re.search(r"\b(?:average|avg|opening)\b", q):
+                    items.extend(Requirement(m, prior) for m in balances)
+                if re.search(r"\bchange in inventor(?:y|ies)\b", q):
+                    items.extend(Requirement("inventories", y) for y in (target, prior))
+                return tuple(items)
+    if re.search(r"\b(?:inventory turnover|days payable outstanding|dpo)\b", q):
+        metrics.extend(["cogs", "inventories" if "inventory turnover" in q else "accounts_payable"])
+    if "working capital ratio" in q:
+        metrics.extend(["current_assets", "current_liabilities"])
+    if re.search(r"\b(?:[2-8][ -]year average|annual average)\b", q) and len(years) == 2:
+        first, last = sorted(map(int, years))
+        if last - first < 8:
+            years = tuple(str(y) for y in range(first, last + 1))
     if len(years) == 2 and re.search(r"\b(?:each year|annually|every year|tung nam|hang nam|range)\b", q):
         first, last = sorted(map(int, years))
         if last - first < 8:
