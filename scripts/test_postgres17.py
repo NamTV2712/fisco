@@ -27,6 +27,7 @@ def main() -> int:
             time.sleep(1)
         else:
             raise RuntimeError("PostgreSQL failed readiness")
+        env["FISCO_DISPOSABLE_CONTAINER"] = container
         port = int(docker("port", container, "5432/tcp").split(":")[-1])
         env["FILINGSCOPE_TEST_DATABASE_URL"] = (
             f"postgresql://postgres:{env['POSTGRES_PASSWORD']}@127.0.0.1:{port}/fisco_test"

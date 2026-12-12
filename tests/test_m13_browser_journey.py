@@ -159,6 +159,14 @@ def test_analyst_reviewer_and_viewer_browser_journey(tmp_path: Path) -> None:
 
                     analyst = login("analyst")
                     analyst.locator("#cutoff").fill("2026-11-24")
+                    research = analyst.locator("#research-form")
+                    research.locator("input[name=question]").fill("What was Cisco revenue in FY2025?")
+                    research.locator("button").click()
+                    playwright.expect(analyst.locator("#research-result strong")).to_have_text(
+                        "VERIFIED", timeout=30_000,
+                    )
+                    analyst.locator("#research-result summary").first.click()
+                    playwright.expect(analyst.locator("#research-result details p").first).to_be_visible()
                     analyst.get_by_label("Name", exact=True).fill("Cisco quarterly review")
                     analyst.get_by_label("Tickers or CIKs").fill("CSCO")
                     analyst.get_by_role("button", name="Save watchlist").click()

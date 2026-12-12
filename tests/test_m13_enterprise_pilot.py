@@ -157,3 +157,79 @@ def test_research_request_ledger_and_basis(pilot):
             assert client.get(path).json()["source"]["value"] == "100"
             assert client.get(path.replace(config.workspace, "other")).status_code == 404
     assert received[0]["requested_scope"] == "parent"
+
+
+def test_search_requires_a_matching_workspace_generation_and_hash(pilot):
+    store, config = pilot
+    chunk = uuid.uuid4().hex
+    with store.connection() as db:
+        db.execute("""INSERT INTO filing_chunks
+                   (chunk_id, issuer_id, filing_id, content_sha256, chunk_text)
+                   VALUES (%s, 'issuer', 'filing', 'first', 'Revenue statement')""", (chunk,))
+        db.execute("INSERT INTO filing_chunk_grants VALUES (%s, 'g1', %s, 'first')",
+                   (config.workspace, chunk))
+
+    def search(workspace, generation):
+        return store.search_filing_chunks_fts(
+            workspace=workspace, generation=generation, market="US_SEC", issuer_id="issuer", query="revenue",
+        )
+
+    try:
+        assert [r["chunk_id"] for r in search(config.workspace, "g1")] == [chunk]
+        assert not search(config.workspace, "g2")
+        assert not search("another", "g1")
+        with store.connection() as db:
+            db.execute("UPDATE filing_chunks SET content_sha256='changed' WHERE chunk_id=%s", (chunk,))
+        assert not search(config.workspace, "g1")
+    finally:
+        with store.connection() as db:
+            db.execute("DELETE FROM filing_chunks WHERE chunk_id=%s", (chunk,))
+
+
+@pytest.mark.skipif(not os.getenv("FISCO_DISPOSABLE_CONTAINER"), reason="Local Docker restore only")
+def test_restore_postgres_and_public_filings(pilot, tmp_path, monkeypatch):
+    import subprocess
+    from dataclasses import replace
+
+    from src.enterprise import pilot_backup
+    from src.ingestion.vn_pdf_store import VnPilotCache
+
+    store, config = pilot
+    # Exercise actual pg_dump/pg_restore in the dedicated local container.
+    container = os.getenv("FISCO_DISPOSABLE_CONTAINER")
+    assert container
+    restored_db = "restore_" + uuid.uuid4().hex
+    docker = ["docker", "exec", container]
+    subprocess.run([*docker, "createdb", "-U", "postgres", restored_db], check=True)
+
+    def pg(command, args, store):
+        database = store.dsn.rsplit("/", 1)[1]
+        if command == "pg_dump":
+            with open(args[-1], "wb") as out:
+                subprocess.run([*docker, command, "-U", "postgres", *args[:-2], database], stdout=out, check=True)
+        else:
+            with open(args[-1], "rb") as stream:
+                subprocess.run(["docker", "exec", "-i", container, command, "-U", "postgres", "-d",
+                                database, *args[:-1]], stdin=stream, check=True)
+
+    monkeypatch.setattr(pilot_backup, "_pg", pg)
+    root = tmp_path / "source"
+    cache = VnPilotCache(root / "vn-pilot")
+    version = cache.versions[0]
+    data = b"%PDF-1.4 synthetic backup test"
+    _, digest = cache.store_verified_pdf_bytes(data)
+    cache.register_official_version(cache.get_event(version.event_id), replace(version, content_sha256=digest))
+    sec = root / "cache" / "sha256" / (hashlib.sha256(data).hexdigest() + ".blob")
+    sec.parent.mkdir(parents=True)
+    sec.write_bytes(data)
+    store.save_evidence_ledger(config.workspace, request_id="req", evidence_fingerprint="fp",
+                               knowledge_as_of="2024-01-01", snapshot={"source": digest})
+    backup = tmp_path / "backup"
+    pilot_backup.create_backup(store, root, backup)
+    destination = tmp_path / "restored"
+    new_store = PilotStore(store.dsn.rsplit("/", 1)[0] + "/" + restored_db)
+    pilot_backup.restore_backup(new_store, destination, backup)
+    assert new_store.get_evidence_ledger(config.workspace, "fp")["snapshot_json"]["source"] == digest
+    assert (destination / sec.relative_to(root)).read_bytes() == data
+    view = VnPilotCache.public_view(destination / "vn-pilot")
+    assert view.cached_pdf_path(view.get_version(version.version_id)).read_bytes() == data

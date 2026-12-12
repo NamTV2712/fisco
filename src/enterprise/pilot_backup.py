@@ -55,6 +55,33 @@ def create_backup(store: PilotStore, root: Path, destination: Path) -> dict[str,
             if path.parent.name == "sha256" and digest[7:] != path.stem:
                 raise ValueError(f"Content-addressed file failed validation: {name}")
             inventory[name] = digest
+        vn = root / "vn-pilot"
+        if vn.exists():
+            from src.ingestion.vn_pdf_store import VnPilotCache
+
+            view = VnPilotCache.public_view(vn)
+            versions = []
+            for version in view.versions:
+                source = view.cached_pdf_path(version)
+                if source is None:
+                    continue
+                digest = sha256_file(source)
+                if version.content_sha256 != digest[7:] or source.is_symlink():
+                    raise ValueError("Vietnam document hash mismatch")
+                target = staged / "vn-pilot" / "raw" / (digest[7:] + ".pdf")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+                if sha256_file(target) != digest:
+                    raise ValueError("Vietnam document changed during backup")
+                inventory[target.relative_to(staged).as_posix()] = digest
+                versions.append({**version.to_dict(), "local_path": None})
+            if versions:
+                registry = staged / "vn-pilot" / "registry.json"
+                registry.write_bytes(canonical_json_bytes({
+                    "schema": "fisco-vn-registry-v1", "versions": versions,
+                    "events": [event.to_dict() for event in view.events],
+                }))
+                inventory["vn-pilot/registry.json"] = sha256_file(registry)
         manifest = {"schema": "filingscope-pilot-backup-v1", "files": inventory}
         (staged / "manifest.json").write_bytes(canonical_json_bytes(manifest))
         staged.rename(destination)
@@ -100,7 +127,8 @@ def restore_backup(store: PilotStore, root: Path, backup: Path) -> dict[str, int
         raise ValueError("Backup is missing its PostgreSQL archive.")
     for name, digest in files.items():
         if name != "workspace.pg" and not re.fullmatch(
-            r"cache/(?:sha256/[0-9a-f]{64}\.(?:blob|zip)|urls/[0-9a-f]{64}\.json)", name,
+            r"cache/(?:sha256/[0-9a-f]{64}\.(?:blob|zip)|urls/[0-9a-f]{64}\.json)"
+            r"|vn-pilot/(?:raw/[0-9a-f]{64}\.pdf|registry\.json)", name,
         ):
             raise ValueError("Unexpected backup path.")
         path = backup / name

@@ -488,14 +488,26 @@ class PilotStore:
                                rendered_digest, knowledge_as_of, snapshot) -> str:
         ledger_id = f"ledger-{uuid.uuid4().hex[:16]}"
         db.execute(
-                """INSERT INTO evidence_ledgers
-                   (ledger_id, workspace_id, request_id, market, provider, evidence_fingerprint,
-                    rendered_digest, knowledge_as_of, snapshot_json)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                (ledger_id, workspace, request_id, market, provider, evidence_fingerprint,
-                 rendered_digest, knowledge_as_of, Jsonb(snapshot)),
-            )
+            """INSERT INTO evidence_ledgers
+               (ledger_id, workspace_id, request_id, market, provider, evidence_fingerprint,
+                rendered_digest, knowledge_as_of, snapshot_json)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (ledger_id, workspace, request_id, market, provider, evidence_fingerprint,
+             rendered_digest, knowledge_as_of, Jsonb(snapshot)),
+        )
         return ledger_id
+
+    def research_snapshot(self, workspace: str, request_id: str) -> dict[str, Any] | None:
+        with self.connection() as db:
+            row = db.execute(
+                """SELECT snapshot_json, rendered_digest FROM evidence_ledgers
+                   WHERE workspace_id=%s AND request_id=%s""", (workspace, request_id),
+            ).fetchone()
+        if not row:
+            return None
+        if content_key(row["snapshot_json"]) != row["rendered_digest"]:
+            raise Conflict("Research snapshot integrity check failed.")
+        return row["snapshot_json"]
 
     def get_evidence_ledger(self, workspace: str, evidence_fingerprint: str) -> dict[str, Any] | None:
         with self.connection() as db:
@@ -556,6 +568,8 @@ class PilotStore:
         market: str,
         issuer_id: str,
         query: str,
+        workspace: str,
+        generation: str,
         filing_id: str | None = None,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
@@ -566,10 +580,16 @@ class PilotStore:
                           ts_rank_cd(search_tsv, plainto_tsquery('simple', %s)) AS fts_rank
                    FROM filing_chunks
                    WHERE market=%s AND issuer_id=%s
-                     AND (%s IS NULL OR filing_id=%s)
+                     AND EXISTS (
+                         SELECT 1 FROM filing_chunk_grants g
+                         WHERE g.workspace_id=%s AND g.generation=%s
+                           AND g.chunk_id=filing_chunks.chunk_id
+                           AND g.content_sha256=filing_chunks.content_sha256
+                     )
+                     AND (%s::text IS NULL OR filing_id=%s)
                      AND search_tsv @@ plainto_tsquery('simple', %s)
-                   ORDER BY fts_rank DESC LIMIT %s""",
-                (query, market, issuer_id, filing_id, filing_id, query, limit),
+                   ORDER BY fts_rank DESC, chunk_id LIMIT %s""",
+                (query, market, issuer_id, workspace, generation, filing_id, filing_id, query, limit),
             ).fetchall()
 
     def save_scenario_run(

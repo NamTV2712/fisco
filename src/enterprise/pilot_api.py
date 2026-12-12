@@ -613,9 +613,8 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
     async def research_evidence(request: Request) -> Response:
         user = await principal(request, "grid:read")
         request_id = request.path_params["request_id"]
-        job = await run_in_threadpool(store.job, user.workspace_id, request_id)
-        result = (job or {}).get("result_json") or {}
-        if result.get("request_id") != request_id:
+        result = await run_in_threadpool(store.research_snapshot, user.workspace_id, request_id)
+        if not result or result.get("request_id") != request_id:
             raise HTTPException(404, "Unknown research request")
         for index, source in enumerate(result.get("sources") or [], start=1):
             if str(index) == request.path_params["source_id"]:
@@ -658,7 +657,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
             expected_digest = ver.content_sha256 if ver.content_sha256.startswith("sha256:") else f"sha256:{ver.content_sha256}"
             if actual_digest != expected_digest:
                 raise HTTPException(409, "The referenced Vietnam PDF could not be verified on this host.")
-        return JSONResponse({"version": ver.to_dict(), "verified_sha256": ver.content_sha256})
+        return JSONResponse({"version": {**ver.to_dict(), "local_path": None}, "verified_sha256": ver.content_sha256})
 
     async def vn_export(request: Request) -> Response:
         user = await principal(request, "export:draft")
