@@ -12,6 +12,9 @@ let lastScenarioInput = null;
 
 const I18N = {
   en: {
+    sourcePin: "Optional report ID", reuse: "Ask about this report", feedback: "Rate this answer",
+    helpful: "Helpful", wrong_value: "Incorrect value", wrong_source: "Wrong source", incomplete: "Incomplete",
+    saved: "Feedback saved", insufficient: "Insufficient evidence. Check the issuer, filing and reporting period.",
     research: "Filing research", question: "Financial question", ask: "Ask", market: "Market", basis: "Reporting basis",
     subtitle: "Peer research",
     language: "Language",
@@ -29,6 +32,10 @@ const I18N = {
     whyThisNumber: "Why this number?",
   },
   vi: {
+    sourcePin: "M\u00e3 b\u00e1o c\u00e1o (tu\u1ef3 ch\u1ecdn)", reuse: "H\u1ecfi ti\u1ebfp v\u1ec1 b\u00e1o c\u00e1o n\u00e0y",
+    feedback: "\u0110\u00e1nh gi\u00e1 c\u00e2u tr\u1ea3 l\u1eddi", helpful: "H\u1eefu \u00edch", wrong_value: "Sai s\u1ed1 li\u1ec7u",
+    wrong_source: "Sai ngu\u1ed3n", incomplete: "Thi\u1ebfu th\u00f4ng tin", saved: "\u0110\u00e3 l\u01b0u ph\u1ea3n h\u1ed3i",
+    insufficient: "Ch\u01b0a \u0111\u1ee7 b\u1eb1ng ch\u1ee9ng. Ki\u1ec3m tra doanh nghi\u1ec7p, b\u00e1o c\u00e1o v\u00e0 k\u1ef3.",
     research: "Tra cứu báo cáo", question: "Câu hỏi tài chính", ask: "Tra cứu",
     market: "Thị trường", basis: "Phạm vi báo cáo",
     subtitle: "Phân tích doanh nghiệp cùng ngành",
@@ -569,20 +576,65 @@ handle(byId("scenario-export"), "click", async () => {
 });
 const researchForm = byId("research-form");
 researchForm.elements.market.addEventListener("change", () => {
-  byId("basis-field").hidden = researchForm.elements.market.value !== "VN_HOSE";
+  const vn = researchForm.elements.market.value === "VN_HOSE";
+  byId("basis-field").hidden = !vn;
+  researchForm.elements.selected_source_id.value = "";
+  byId("research-result").replaceChildren();
 });
 handle(researchForm, "submit", async () => {
   const output = byId("research-result");
   output.replaceChildren();
-  const { market, question, scope } = Object.fromEntries(new FormData(researchForm));
+  const { market, question, scope, selected_source_id } = Object.fromEntries(new FormData(researchForm));
   const job = await runJob(`${base}/research/query`, {
     market, question, language: byId("lang-select").value, knowledge_as_of: cutoff(),
     scope: market === "VN_HOSE" && scope ? scope : null,
+    selected_source_id: selected_source_id.trim() || null,
   });
   const result = job.result_json;
-  output.append(node("strong", result.status), node("p", result.answer));
+  if (market !== researchForm.elements.market.value) return;
+  const copy = I18N[byId("lang-select").value] || I18N.en;
+  output.append(node("strong", result.status), node("p", result.answer || result.reason || copy.insufficient));
+  const rating = node("fieldset");
+  rating.append(node("legend", copy.feedback));
+  for (const category of ["helpful", "wrong_value", "wrong_source", "incomplete"]) {
+    const button = node("button", copy[category]);
+    button.type = "button";
+    button.dataset.feedback = category;
+    handle(button, "click", async () => {
+      rating.disabled = true;
+      try {
+        await api(`${base}/research/${job.job_id}/feedback`, { body: { category } });
+        rating.replaceChildren(node("span", copy.saved));
+      } finally {
+        rating.disabled = false;
+      }
+    });
+    rating.append(button);
+  }
+  output.append(rating);
+  const sourcePanels = new Map();
+  for (const calc of result.calculations || []) {
+    if (calc.status !== "VERIFIED" || !calc.formula) continue;
+    const calculation = node("section");
+    calculation.append(node("p", [calc.period, calc.formula, "=", calc.result, calc.unit].filter(Boolean).join(" ")));
+    for (const operand of calc.inputs || []) {
+      if (!operand.source_id) continue;
+      const idx = result.sources?.findIndex(s => (s.id || s.source_id) === operand.source_id);
+      if (!(idx >= 0)) continue;
+      const jump = node("button", `[${idx + 1}] ${operand.value}`);
+      jump.type = "button";
+      jump.addEventListener("click", () => {
+        const destination = sourcePanels.get(idx);
+        destination.open = true;
+        destination.querySelector("summary").focus();
+      });
+      calculation.append(jump);
+    }
+    output.append(calculation);
+  }
   for (const [i, source] of (result.sources || []).entries()) {
     const panel = node("details");
+    sourcePanels.set(i, panel);
     panel.append(node("summary", [i + 1, source.document || source.source_id || source.accession,
       source.page, source.period].filter(Boolean).join(" / ")));
     panel.addEventListener("toggle", async () => {
@@ -590,6 +642,16 @@ handle(researchForm, "submit", async () => {
       try {
         const evidence = await api(`${base}/research/${job.job_id}/evidence/${i + 1}`);
         const row = evidence.source;
+        const pin = market === "VN_HOSE" ? row.source_id : row.accession;
+        if (pin) {
+          const reuse = node("button", copy.reuse);
+          reuse.type = "button";
+          reuse.addEventListener("click", () => {
+            researchForm.elements.selected_source_id.value = pin;
+            researchForm.elements.question.select();
+          });
+          panel.append(reuse);
+        }
         panel.append(node("p", [row.row_label, row.quoted_span || row.value, row.unit, row.scope]
           .filter(v => v != null).join(" ")), openSource(row));
       } catch (error) {

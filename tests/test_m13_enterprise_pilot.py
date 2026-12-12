@@ -146,6 +146,7 @@ def test_research_request_ledger_and_basis(pilot):
             body = {"market": market, "question": "Revenue FY2023?", "language": "en"}
             if market == "VN_HOSE":
                 body["scope"] = "parent"
+                body["selected_source_id"] = "public-version"
             result = client.post(base + "/research/query", json=body, headers={"Idempotency-Key": market})
             assert result.status_code == 202, result.text
             job = result.json()["job_id"]
@@ -156,7 +157,18 @@ def test_research_request_ledger_and_basis(pilot):
             path = base + f"/research/{job}/evidence/1"
             assert client.get(path).json()["source"]["value"] == "100"
             assert client.get(path.replace(config.workspace, "other")).status_code == 404
+            feedback = base + f"/research/{job}/feedback"
+            assert client.post(feedback, json={"category": "wrong_source"}).status_code == 204
+            assert client.post(feedback, json={"category": "approve"}).status_code in {400, 422}
+            assert client.post(feedback.replace(config.workspace, "other"), json={"category": "helpful"}).status_code == 404
+            assert client.get(path).json()["source"]["value"] == "100"
+            with store.connection() as db:
+                assert db.execute(
+                    "SELECT 1 FROM audit_log WHERE workspace_id=%s AND target_id=%s AND action=%s",
+                    (config.workspace, job, "research.feedback.wrong_source"),
+                ).fetchone()
     assert received[0]["requested_scope"] == "parent"
+    assert received[0]["selected_source_id"] == "public-version"
 
 
 def test_search_requires_a_matching_workspace_generation_and_hash(pilot):

@@ -378,6 +378,12 @@ def _table_unit(context: str, requested: str, metadata: dict[str, Any]) -> str |
     ) else None
 
 
+_BALANCE_DATE_HEADER = re.compile(
+    r"^(?:at|as\s+of)\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)"
+    r"\s+(?:[1-9]|[12]\d|3[01]),?(?:[\s|]+20\d{2})+$", re.I,
+)
+
+
 _STATEMENT_HEADING = re.compile(
     r"\b(?P<balance>balance\s+sheets?|statements?\s+of\s+financial\s+position)\b"
     r"|\b(?:statements?\s+of\s+cash\s+flows?|cash\s+flows?\s+from|changes\s+in\s+(?:operating\s+assets|working\s+capital))\b",
@@ -430,7 +436,10 @@ def _find_table_value_on_pages(
             years = _YEAR_RE.findall(stripped)
             # A value like 2,024 is never a year. A year is a column only on
             # a standalone header or a reporting-date heading.
-            if years and (_PERIOD_HEADER.fullmatch(stripped) or _PERIOD_END_HEADER.search(stripped)):
+            if years and (
+                _PERIOD_HEADER.fullmatch(stripped) or _PERIOD_END_HEADER.search(stripped)
+                or (balance_section and _BALANCE_DATE_HEADER.fullmatch(stripped))
+            ):
                 active_years = years
                 active_header = " ".join(s.strip() for s in lines[max(0, line_index - 4):line_index + 1])
                 header_line = line_index
@@ -864,7 +873,9 @@ def _recover_cash_conversion_cycle(
     target_year = plan.required_years[0] if len(plan.required_years) == 1 else None
     ops = [_find_table_value_on_pages(pages, row_pattern=re.compile(pattern, re.I),
                                     target_year=target_year, label=label) for label, pattern in definitions]
-    missing = "missing_ccc_components"
+    missing = "missing_ccc_components:" + ",".join(
+        name for (name, _), operand in zip(definitions, ops, strict=True) if operand is None
+    )
     if all(o is not None for o in ops[:4]) and ops[-1] is None:
         missing = "missing_cogs_line_item_proxy_not_requested"
         if plan.proxy_allowed:

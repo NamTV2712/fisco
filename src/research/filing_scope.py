@@ -124,12 +124,11 @@ class FilingScope:
         return tuple(ent for ent in self.entities if not doc_map.get(ent))
 
     def allocate_per_entity_budget(self, total_k: int) -> dict[str, int]:
-        """Guarantee each requested issuer gets a dedicated retrieval budget slice."""
+        """Divide the limit in request order, including zero slots if the budget is smaller than the roster."""
         target_entities = self.entities or ((self.entity,) if self.entity else ())
         if not target_entities or total_k <= 0:
             return {}
-        base = max(1, total_k // len(target_entities))
-        rem = max(0, total_k - base * len(target_entities))
+        base, rem = divmod(total_k, len(target_entities))
         return {ent: base + (1 if idx < rem else 0) for idx, ent in enumerate(target_entities)}
 
     @classmethod
@@ -460,12 +459,16 @@ class ScopedFilingRetriever:
         if not docs or not getattr(self.retriever, "supports_document_scope", False):
             return []
         # Multi-issuer per-side budget enforcement when >1 entity has documents
-        if len(self.scope.entities) > 1 and document_ids is None:
-            budgets = self.scope.allocate_per_entity_budget(top_k)
+        if len(self.scope.entities) > 1:
             doc_map = dict(self.scope.documents_by_entity)
+            active = tuple(ent for ent in self.scope.entities if any(d in docs for d in doc_map.get(ent, ())))
+            if not active or top_k <= 0:
+                return []
+            base, extra = divmod(top_k, len(active))
+            budgets = {ent: base + int(i < extra) for i, ent in enumerate(active)}
             merged: list[dict[str, Any]] = []
-            for ent in self.scope.entities:
-                ent_docs = tuple(d for d in doc_map.get(ent, ()) if d in base_docs)
+            for ent in active:
+                ent_docs = tuple(d for d in doc_map.get(ent, ()) if d in docs)
                 ent_k = budgets.get(ent, 0)
                 if not ent_docs or ent_k <= 0:
                     continue

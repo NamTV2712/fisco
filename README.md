@@ -94,6 +94,30 @@ For historical milestones, SEC Inline XBRL replay (`docs/G2_SEC_INLINE_TRANSFORM
 
 ## Run the local demo (details)
 
+### Offline hybrid retrieval and analyst checks
+
+The Open-QA reader combines dense retrieval, page BM25 and section/statement signals. The experimental structured arm supplies extra votes only for pages already admitted by that scoped hybrid pool. BM25-only and dense-only are diagnostic controls. A new retrieval default needs paired final-answer review as well as page metrics. The live SEC structured fact route and VN VAS provider have separate coverage.
+
+To compare the reader on a prepared public development pack, point the commands below to a **label-free** qualification question file and use fresh output paths. Keep the original filing bundle and pinned models local.
+
+~~~powershell
+$env:HF_HOME = (Resolve-Path ".local/hf-cache").Path
+$env:HF_HUB_OFFLINE = "1"
+$env:TRANSFORMERS_OFFLINE = "1"
+$env:TIKTOKEN_CACHE_DIR = (Resolve-Path ".local/tokenizer").Path
+$questions = ".local/recheck/offline/questions.jsonl"
+.venv/Scripts/python.exe -m scripts.compare_chunk_retrieval $questions .local/pages-10.json --hybrid --budget 10
+.venv/Scripts/python.exe -m scripts.compare_chunk_retrieval $questions .local/pages-16.json --hybrid --budget 16
+~~~
+
+The script writes physical zero-based page rankings, hashes them, then loads development page annotations. It reports any-page and complete-page hits, reciprocal rank and binary nDCG. A missing reranker produces unmeasured rows. Compare arms within each budget. Primary statement reservations depend on the requested page count, so the first ten pages of a sixteen-page request can differ from a ten-page request.
+
+In the PostgreSQL pilot, choose a market and ask a question. Expand a source to reuse its filing ID for a new question. Changing markets clears the pin. SEC pins accept a single periodic filing accession for one explicit-period metric lookup. A comparative column may require the original filing to bind the period. Clear the pin or choose the original accession in that case. VN pins use the provider source ID and support reporting basis selection. Verify calculation inputs by opening the numbered source buttons. Feedback records a category in the workspace audit log and never approves a claim.
+
+For a disposable PostgreSQL 17 rehearsal with Docker, installed Playwright, Chrome and a prepared public Cisco cache, set FILINGSCOPE_TEST_BROWSER_PATH and FILINGSCOPE_TEST_SEC_CACHE and run `.venv/Scripts/python.exe -m scripts.test_postgres17 --browser`. This is separate from the single-user launcher below.
+
+### Single-user launcher
+
 Clone the [FiSco repository](https://github.com/NamTV2712/fisco) into a folder named `fisco` and open PowerShell there.
 
 Set `GROQ_API_KEY` in the environment or a local `.env`, then run

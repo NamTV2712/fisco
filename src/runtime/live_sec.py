@@ -1428,8 +1428,23 @@ class LiveSecService:
                 plan=plan.to_canonical_dict(),
             ))
 
+        if selected_source_id is not None and (
+            not re.fullmatch(r"[0-9]{10}-[0-9]{2}-[0-9]{6}", selected_source_id)
+            or plan.operation != "lookup" or len(resolved_by_ticker) != 1 or plan.unresolved_entities
+            or len(plan.required_cells) != 1 or len(plan.periods) != 1 or plan.periods[0].mode != "explicit"
+            or plan.topic or plan.dimensions or plan.definition_basis == "issuer_defined"
+            or plan.window_quarters > 1 or not plan.question_fully_accounted
+        ):
+            return self._abstain_result(
+                question=question, status="ABSTAIN", cutoff=cutoff, freshness_outcome="unsupported_pinned_lookup",
+                reason_codes=("unsupported_pinned_lookup",),
+                message_en="Use one SEC accession, one issuer, one metric and an explicit fiscal period.",
+                message_vi="Ch\u1ecdn m\u1ed9t m\u00e3 h\u1ed3 s\u01a1 SEC, m\u1ed9t doanh nghi\u1ec7p, m\u1ed9t ch\u1ec9 ti\u00eau v\u00e0 ghi r\u00f5 k\u1ef3.",
+                elapsed_ms=int((time.perf_counter() - started) * 1000), out_lang=out_lang, plan=plan.to_canonical_dict(),
+            )
+
         # PR2: Route explicit two-period single-issuer variance questions BEFORE single-period lookup!
-        if len(resolved_by_ticker) == 1 and plan.operation not in {
+        if selected_source_id is None and len(resolved_by_ticker) == 1 and plan.operation not in {
             "margin_bridge",
             "filing_diff",
             "peer_grid",
@@ -1566,6 +1581,7 @@ class LiveSecService:
         # 2. Periodic financial metrics (single or multi-issuer, explicit period or latest)
         if plan.required_cells:
             result = self._execute_metric_plan(
+                pinned_accession=selected_source_id,
                 question=question,
                 plan=plan,
                 resolved_by_ticker=resolved_by_ticker,
@@ -2062,6 +2078,7 @@ class LiveSecService:
         out_lang: str,
         started: float,
         emit: Callable[[ResearchProgress], None],
+        pinned_accession: str | None = None,
     ) -> dict[str, Any]:
         emit(ResearchProgress.CHECKING_SEC)
         force_revalidate = any(p.mode == "latest" for p in plan.periods)
@@ -2124,6 +2141,26 @@ class LiveSecService:
                 first_filed=None,
                 historical_tables=hist_tables,
             )
+            if pinned_accession is not None:
+                periodic_filings = [f for f in periodic_filings if f.accession_number == pinned_accession]
+                if not periodic_filings:
+                    return self._abstain_result(
+                        question=question, status="ABSTAIN", cutoff=cutoff, freshness_outcome="pin_outside_scope",
+                        reason_codes=("pin_outside_scope",),
+                        message_en="The selected SEC filing is unavailable for this issuer and cutoff.",
+                        message_vi="H\u1ed3 s\u01a1 SEC kh\u00f4ng kh\u1edbp doanh nghi\u1ec7p ho\u1eb7c ng\u00e0y ch\u1ed1t.",
+                        elapsed_ms=int((time.perf_counter() - started) * 1000), out_lang=out_lang,
+                        plan=plan.to_canonical_dict(),
+                    )
+                # Company Facts is issuer-wide. Bind facts before the resolver ever sees them.
+                facts_payload = {**facts_payload, "facts": {
+                    taxonomy: {
+                        concept: {**entry, "units": {
+                            unit: [v for v in values if v.get("accn") == pinned_accession]
+                            for unit, values in entry.get("units", {}).items()
+                        }} for concept, entry in concepts.items()
+                    } for taxonomy, concepts in facts_payload.get("facts", {}).items()
+                }}
             links = revision_links(periodic_filings)
             report_dates = {f.accession_number: f.report_date for f in periodic_filings if f.report_date}
             allowed_accessions = frozenset(f.accession_number for f in periodic_filings)
@@ -2200,6 +2237,16 @@ class LiveSecService:
                     cached_note=f"Could not acquire official filing HTML ({type(exc).__name__}).",
                     elapsed_ms=int((time.perf_counter() - started) * 1000),
                     out_lang=out_lang,
+                    plan=plan.to_canonical_dict(),
+                )
+            if pinned_accession is not None and cell.status == "verified" and (
+                not cell.operands or any(op.accession != pinned_accession for op in cell.operands)
+            ):
+                return self._abstain_result(
+                    question=question, status="ABSTAIN", cutoff=cutoff, freshness_outcome="unbound_operand",
+                    reason_codes=("unbound_operand",), message_en="An input cannot be traced to the pinned filing.",
+                    message_vi="Kh\u00f4ng truy \u0111\u01b0\u1ee3c d\u1eef li\u1ec7u v\u1ec1 h\u1ed3 s\u01a1 \u0111\u00e3 ghim.",
+                    elapsed_ms=int((time.perf_counter() - started) * 1000), out_lang=out_lang,
                     plan=plan.to_canonical_dict(),
                 )
             resolved_cells.append(cell)
@@ -2309,6 +2356,15 @@ class LiveSecService:
                     + (["currency_mismatch"] if "currency_mismatch" in cross_flags else [])
                 )
             ) or ("required_operands_incomplete",)
+            if pinned_accession and any(reason.startswith("original_period") for reason in reasons):
+                return self._abstain_result(
+                    question=question, status="ABSTAIN", cutoff=cutoff, freshness_outcome="pinned_period_unbound",
+                    reason_codes=("pinned_period_unbound", *reasons),
+                    message_en="The pinned filing alone does not establish the original period. Pin the original report or clear the pin.",
+                    message_vi="H\u1ed3 s\u01a1 \u0111\u00e3 ghim ch\u01b0a x\u00e1c nh\u1eadn \u0111\u01b0\u1ee3c k\u1ef3 g\u1ed1c. H\u00e3y ghim b\u00e1o c\u00e1o g\u1ed1c ho\u1eb7c b\u1ecf ghim.",
+                    elapsed_ms=int((time.perf_counter() - started) * 1000), out_lang=out_lang,
+                    plan=plan.to_canonical_dict(),
+                )
             verified_count = sum(1 for c in resolved_cells if c.status == "verified")
             missing_parts = [
                 f"{c.company or c.issuer_query} {c.metric_id} ({c.fiscal_period or 'unspecified'}): {c.reason}"
@@ -2465,7 +2521,7 @@ class LiveSecService:
                     "citation_status": "VALID",
                     "source_ids": c["source_ids"],
                     "requirement_ids": [c["cell_id"]],
-                    "calculation_id": None,
+                    "calculation_id": f"calc_live_{i}" if c["derived"] and resolved_cells[i - 1].formula_expression else None,
                     "reason_codes": ("numeric_claim_matches_cited_fact",),
                 } for i, c in enumerate(cell_dicts, start=1)],
             },

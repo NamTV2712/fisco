@@ -768,7 +768,8 @@ def _number_supported(val: Decimal, supported_pool: set[Decimal]) -> bool:
 
 def _narrow_scope_documents(scope: FilingScope, question: str, retriever: Any = None) -> tuple[str, ...]:
     """Prefer known quarter metadata and enforce requests that specify a filing form."""
-    docs = tuple(d for d in scope.documents if scope.pinned_document in (None, d))
+    docs = tuple(d for d in scope.documents if scope.pinned_document in (None, d)
+                 and (scope.allowed_documents is None or d in scope.allowed_documents))
     core = question.split("Filing context:", 1)[0]
     get = getattr(retriever, "get_document_metadata", None)
     metadata = {d: (get(d) or {}) if callable(get) else {} for d in docs}
@@ -928,17 +929,38 @@ _SEC_TOPIC_SECTION_CUES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
 
 
 def _bm25_tokenize(text: str) -> list[str]:
+    if text and not text.isascii():
+        from src.ingestion.vn_pdf_parser import strip_vietnamese_diacritics
+
+        text = strip_vietnamese_diacritics(text)
     return [t for t in re.findall(r"[a-z0-9&]+", (text or "").lower()) if len(t) >= 2 and t not in _BM25_STOPWORDS]
 
 
 def _expand_financial_query(question: str) -> str:
     core = question.split("Filing context:", 1)[0].strip()
-    energy = bool(re.search(r"\\b(?:oil|natural gas|crude|barrels?|boe|bbl|ngl|proved reserves|upstream|petroleum)\\b", core, re.I))
+    energy = bool(re.search(r"\b(?:oil|natural gas|crude|barrels?|boe|bbl|ngl|proved reserves|upstream|petroleum)\b", core, re.I))
     energy_only = {"asking", "production", "rli", "2p", "1p", "pud"}
     extras = [
         exp for acr, exp in _FINANCIAL_ACRONYM_EXPANSIONS.items()
+        if (acr not in energy_only or energy)
         if re.search(rf"(?i)(?<!\w){re.escape(acr)}(?!\w)", core)
     ]
+    from src.ingestion.vn_pdf_parser import strip_vietnamese_diacritics
+
+    # Retrieval hints only. Keep original wording and verbatim evidence unchanged.
+    folded = strip_vietnamese_diacritics(core).casefold()
+    for phrase, terms in (
+        ("doanh thu", "revenue net sales"),
+        ("loi nhuan hoat dong", "operating income"),
+        ("loi nhuan sau thue", "net income"),
+        ("loi nhuan truoc thue", "income before taxes"),
+        ("gia von hang ban", "cost of goods sold"),
+        ("hang ton kho", "inventory inventories"),
+        ("tong tai san", "total assets"),
+        ("chi phi lai vay", "interest expense"),
+    ):
+        if re.search(rf"\b{phrase}\b", folded):
+            extras.append(terms)
     return f"{core} {' '.join(extras)}".strip() if extras else core
 
 
@@ -1298,20 +1320,30 @@ def _format_page_excerpt_preserving_newlines(
     structured = "\n".join(ln for ln in formatted_lines if ln)
     if not structured:
         return ""
+    if max_chars <= 0:
+        return ""
     if len(structured) <= max_chars:
         return structured
     header_block = "\n".join(formatted_lines[:4]).strip()
     anchor = " ".join((anchor_snippet or "").split())[:60]
     pos = structured.find(anchor) if anchor else -1
     if pos < 0 and anchor:
-        pos = structured.casefold().find(anchor[:30].casefold())
+        # The stored chunk may have collapsed the whitespace that became column separators.
+        tokens = anchor.replace("|", " ").split()
+        match = re.search(r"(?:\s|\|)+".join(map(re.escape, tokens)), structured, re.I) if tokens else None
+        pos = match.start() if match else structured.casefold().find(anchor[:30].casefold())
     if pos > 0:
         header_prefix = (header_block + "\n...\n") if header_block and pos > len(header_block) else ""
-        avail = max(200, max_chars - len(header_prefix))
+        if len(header_prefix) + min(max_chars, max(80, len(anchor))) > max_chars:
+            header_prefix = ""
+        avail = max_chars - len(header_prefix)
         start = max(0, pos - avail // 3)
         nl = structured.rfind("\n", max(0, start - 120), start + 1)
-        if nl >= 0:
+        if nl >= 0 and nl + 1 + avail > pos:
             start = nl + 1
+        if header_prefix and start <= len(header_block):
+            header_prefix = ""
+            avail = max_chars
         return header_prefix + structured[start : start + avail]
     return structured[:max_chars]
 
@@ -1324,6 +1356,9 @@ def _retrieve_candidate_pages(
     max_pages: int = 10,
     max_chars_per_page: int = 3200,
     use_minilm_rerank: bool = False,
+    structured_hits: Sequence[tuple[str, int]] = (),
+    prioritize_coverage: bool = False,
+    trace: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Retrieve deduplicated in-scope physical pages via Multi-Facet BM25 + Section/Note Map + Dense + Local MiniLM Cross-Encoder RRF + statement/cover pinning."""
     get_page = getattr(retriever, "get_source_page", None)
@@ -1332,6 +1367,8 @@ def _retrieve_candidate_pages(
         return []
 
     target_docs = _narrow_scope_documents(scope, question, retriever)
+    if not target_docs:
+        return []
     expanded_q = _expand_financial_query(question)
     core_q = question.split("Filing context:", 1)[0].strip()
 
@@ -1343,7 +1380,7 @@ def _retrieve_candidate_pages(
     for ch in hits:
         doc = ch.get("document_id") or ch.get("doc_name")
         pg = ch.get("page_number")
-        if not isinstance(doc, str) or type(pg) is not int or doc not in scope.documents or not scope.contains(ch):
+        if not isinstance(doc, str) or type(pg) is not int or doc not in target_docs or not scope.contains(ch):
             continue
         key = (doc, pg)
         if key not in chunk_by_page:
@@ -1374,6 +1411,13 @@ def _retrieve_candidate_pages(
     for f_hits in facet_rankings:
         for rank, (_, doc, pg) in enumerate(f_hits[:10], start=1):
             rrf[(doc, pg)] += 0.90 / (18.0 + rank)
+    # A structured lexical hit only votes for a page already admitted by the scoped hybrid pool.
+    admitted = dict.fromkeys(k for k in structured_hits if k in rrf and k[0] in target_docs)
+    for rank, key in enumerate(admitted, start=1):
+        rrf[key] += 0.90 / (18.0 + rank)
+    if trace is not None:
+        trace.update(bm25=[(d, p) for _, d, p in bm25_hits], dense=dense_rank, structured=list(admitted),
+                     reranked=False)
     if not wants_exhibits:
         for key in list(rrf.keys()):
             if _is_boilerplate_exhibit_page(get_page(key[0], key[1]) or ""):
@@ -1384,6 +1428,8 @@ def _retrieve_candidate_pages(
     # 3b. Optional local pinned MiniLM Cross-Encoder reranking (opt-in; MS-MARCO web-trained model can downrank dense tables)
     if use_minilm_rerank:
         ce_rank = _rerank_pages_with_local_minilm(core_q, pre_ce_keys, retriever, set(_bm25_tokenize(expanded_q)), max_candidates=20)
+        if trace is not None:
+            trace["reranked"] = bool(ce_rank)
         for rank, key in enumerate(ce_rank, start=1):
             rrf[key] += 0.55 / (22.0 + rank)
 
@@ -1472,6 +1518,15 @@ def _retrieve_candidate_pages(
     unseen_stmt = [k for k in stmt_keys if k not in seen]
     reserved_slots = min(len(unseen_stmt) + min(1, len(facet_anchor_keys)), max(0, max_pages - len(selected)))
     primary_budget = max(len(selected), max_pages - reserved_slots)
+    if prioritize_coverage:
+        # Cover missing facets only. Preserve direct anchors, statement reservations and tie order.
+        pools = [{(d, p) for _, d, p in hits[:3] if (d, p) in rrf} for hits in facet_rankings]
+        missing = [pool for pool in pools if pool and not pool.intersection(seen)]
+        while missing and len(selected) < primary_budget:
+            best = max(ranked_keys, key=lambda key: sum(key in pool for pool in missing))
+            selected.append(best)
+            seen.add(best)
+            missing = [pool for pool in missing if best not in pool]
     for k in ranked_keys:
         if len(selected) >= primary_budget:
             break
@@ -1643,7 +1698,8 @@ def _retrieve_followup_pages(
     new_entries: list[dict[str, Any]] = []
     seen = set(already_seen)
 
-    allowed_docs = tuple(d for d in target_docs if d in scope.documents and (scope.pinned_document is None or d == scope.pinned_document))
+    allowed_docs = tuple(d for d in target_docs if d in scope.documents and scope.pinned_document in (None, d)
+                         and (scope.allowed_documents is None or d in scope.allowed_documents))
     if not allowed_docs:
         return []
     # 1. Inspect explicitly requested pages (and +1/+2 offset since PDF physical page numbers often exceed printed TOC numbers)

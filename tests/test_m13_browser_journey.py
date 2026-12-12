@@ -167,6 +167,35 @@ def test_analyst_reviewer_and_viewer_browser_journey(tmp_path: Path) -> None:
                     )
                     analyst.locator("#research-result summary").first.click()
                     playwright.expect(analyst.locator("#research-result details p").first).to_be_visible()
+                    analyst.locator("[data-feedback=helpful]").click()
+                    playwright.expect(analyst.locator("#research-result fieldset")).to_have_text("Feedback saved")
+                    analyst.locator("#research-result details button").first.click()
+                    pin = research.locator("[name=selected_source_id]")
+                    assert pin.input_value()
+                    research.locator("button").click()
+                    playwright.expect(analyst.locator("#research-result strong")).to_have_text(
+                        "ABSTAIN", timeout=30_000,
+                    )
+                    playwright.expect(analyst.locator("#research-result p").first).to_contain_text("original period")
+                    research.locator("input[name=question]").fill("What was Cisco free cash flow in FY2026?")
+                    research.locator("button").click()
+                    playwright.expect(analyst.locator("#research-result strong")).to_have_text(
+                        "VERIFIED", timeout=30_000,
+                    )
+                    operands = analyst.locator("#research-result section button")
+                    playwright.expect(operands).to_have_count(2)
+                    operands.nth(1).click()
+                    playwright.expect(analyst.locator("#research-result details[open] p")).to_be_visible()
+                    pin.fill("0000000000-00-000000")
+                    research.locator("button").click()
+                    playwright.expect(analyst.locator("#research-result strong")).to_have_text(
+                        "ABSTAIN", timeout=30_000,
+                    )
+                    playwright.expect(analyst.locator("#research-result summary")).to_have_count(0)
+                    research.locator("[name=market]").select_option("VN_HOSE")
+                    research.locator("[name=selected_source_id]").fill("public-report")
+                    research.locator("[name=market]").select_option("US_SEC")
+                    playwright.expect(research.locator("[name=selected_source_id]")).to_have_value("")
                     analyst.get_by_label("Name", exact=True).fill("Cisco quarterly review")
                     analyst.get_by_label("Tickers or CIKs").fill("CSCO")
                     analyst.get_by_role("button", name="Save watchlist").click()

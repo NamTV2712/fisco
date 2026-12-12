@@ -286,3 +286,71 @@ def test_two_round_toc_guided_followup_and_ellipsis_span() -> None:
     cited_evs = [r for r in res.ledger_snapshot.evidence_records if r.evidence_id in set(res.citation_evidence_ids)]
     assert cited_evs and cited_evs[0].page == 42 and cited_evs[0].page_text_span is not None
 
+
+
+def test_hybrid_respects_pins_and_excludes_injected_structural_hits():
+    from src.runtime.evidence_gated_llm_reader import _retrieve_candidate_pages, _retrieve_followup_pages
+
+    class IgnoringBackend(_StubPageRetriever):
+        def retrieve(self, query, **kwargs):
+            return self.chunks
+
+        def get_source_page(self, doc, page):
+            assert doc == "allowed"
+            return super().get_source_page(doc, page)
+
+    retriever = IgnoringBackend({("other", 1): "Revenue 900", ("allowed", 0): "Revenue 500"},
+                                {"other": "Corp", "allowed": "Corp"})
+    scope = FilingScope(entity="Corp", documents=("other", "allowed"), allowed_documents=frozenset({"allowed"}))
+    trace = {}
+    pages = _retrieve_candidate_pages(retriever, scope, "Revenue", structured_hits=[("other", 1), ("allowed", 0)],
+                                      trace=trace, prioritize_coverage=True)
+    assert [p["document_id"] for p in pages] == ["allowed"]
+    assert trace["structured"] == trace["dense"] == [("allowed", 0)]
+    assert not _retrieve_followup_pages(retriever, scope, target_docs=("other",), follow_up_queries=["Revenue"],
+                                        requested_pages=[], already_seen=set())
+
+
+def test_multi_entity_explicit_document_scope_preserves_budget():
+    from src.research.filing_scope import ScopedFilingRetriever
+
+    backend = _StubPageRetriever({("a", 0): "X", ("a", 1): "Y", ("b", 0): "Z"}, {"a": "A", "b": "B"})
+    scope = FilingScope(entity="A", documents=("a", "b"), entities=("A", "B"),
+                        documents_by_entity=(("A", ("a",)), ("B", ("b",))))
+    scoped = ScopedFilingRetriever(backend, scope)
+    assert sum(scope.allocate_per_entity_budget(1).values()) == 1
+    assert [c["document_id"] for c in scoped.retrieve("X", top_k=2, document_ids=("a", "b"))] == ["a", "b"]
+    assert len(scoped.retrieve("X", top_k=2, document_ids=("a",))) == 2
+
+
+def test_retrieval_metrics_keep_unmeasured_and_distinguish_complete_support():
+    from scripts.compare_chunk_retrieval import summarize_pages
+
+    labels = [{"id": "one", "aligned": True, "gold_pages_exact": [2, 6]}]
+    results = summarize_pages({"a": {"one": [2]}, "b": {"one": None}}, labels, 10)
+    assert results["a"]["any@10"] == 1 and results["a"]["all@10"] == 0
+    assert results["a"]["mrr@10"] == 1 and results["a"]["ndcg@10"] < 1
+    assert results["b"] == {"unmeasured": 1}
+
+
+def test_hybrid_excerpt_matches_table_anchor_after_formatting_and_bounds_header():
+    from src.runtime.evidence_gated_llm_reader import _format_page_excerpt_preserving_newlines as excerpt
+
+    header = "Balance sheet\nUSD million\nFY2024   FY2023\nAssets"
+    body = "\nOther items   1   2" * 60 + "\nInventory   127   98"
+    result = excerpt(header + body, "Inventory 127 98", 180)
+    assert "FY2024 | FY2023" in result and "Inventory | 127 | 98" in result
+    assert len(result) <= 180
+    for limit in (0, 20, 80, 100):
+        assert len(excerpt("Long title " * 60 + body, "Inventory 127 98", limit)) <= limit
+
+
+def test_cross_language_hints_and_energy_context_do_not_rewrite_source():
+    from src.runtime.evidence_gated_llm_reader import _bm25_tokenize, _expand_financial_query
+
+    query = "Doanh thu v\u00e0 l\u1ee3i nhu\u1eadn sau thu\u1ebf"
+    expanded = _expand_financial_query(query)
+    assert expanded.startswith(query) and "revenue" in expanded and "net income" in expanded
+    assert _bm25_tokenize(query) == _bm25_tokenize("doanh thu va loi nhuan sau thue")
+    assert "barrels" not in _expand_financial_query("Factory production volume")
+    assert "barrels" in _expand_financial_query("Oil production volume")

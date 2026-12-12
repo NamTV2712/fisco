@@ -143,6 +143,10 @@ class VnQueryInput(CutoffInput):
     scope: Literal["consolidated", "parent"] = "consolidated"
 
 
+class ResearchFeedbackInput(_Input):
+    category: Literal["helpful", "wrong_value", "wrong_source", "incomplete"]
+
+
 class ResearchQueryInput(VnQueryInput):
     market: Literal["US_SEC", "VN_HOSE"]
     scope: Literal["parent", "consolidated"] | None = None
@@ -603,12 +607,28 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
     async def research_query(request: Request) -> Response:
         user = await principal(request, "grid:run")
         payload = await _body(request, ResearchQueryInput)
-        if payload.market == "US_SEC" and (payload.scope or payload.selected_source_id):
-            raise HTTPException(400, "Explicit reporting basis and document pins require VN filings on this route.")
+        if payload.market == "US_SEC" and payload.scope:
+            raise HTTPException(400, "Explicit reporting basis requires a VN filing on this route.")
         data = payload.model_dump(exclude={"knowledge_as_of"})
         data.update(cutoff=_cutoff(payload.knowledge_as_of), actor=user.email, role=user.role)
         job = await run_in_threadpool(store.enqueue, user.workspace_id, "research_query", data, _key(request))
         return _job_reply(job)
+
+    async def research_feedback(request: Request) -> Response:
+        user = await principal(request, "grid:run")
+        payload = await _body(request, ResearchFeedbackInput)
+        request_id = request.path_params["request_id"]
+
+        def record():
+            result = store.research_snapshot(user.workspace_id, request_id)
+            if not result or result.get("request_id") != request_id:
+                raise HTTPException(404, "Unknown research request")
+            with store.connection() as db:
+                store.audit(db, user.workspace_id, user.email, user.role,
+                            "research.feedback." + payload.category, request_id)
+
+        await run_in_threadpool(record)
+        return Response(status_code=204)
 
     async def research_evidence(request: Request) -> Response:
         user = await principal(request, "grid:read")
@@ -739,6 +759,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
             Route(brief + "/evidence/{source_id}", evidence),
             Route(brief + "/export/{kind}", brief_export),
             Route(_API + "/research/query", research_query, methods=["POST"]),
+            Route(_API + "/research/{request_id}/feedback", research_feedback, methods=["POST"]),
             Route(_API + "/research/{request_id}/evidence/{source_id}", research_evidence),
             Route(_API + "/vn/query", vn_query, methods=["POST"]),
             Route(_API + "/vn/evidence/{source_id}", vn_evidence, methods=["GET"]),

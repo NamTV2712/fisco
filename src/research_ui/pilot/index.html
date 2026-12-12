@@ -38,6 +38,9 @@
             <select name="scope"><option value="">Auto</option><option value="parent">Parent</option>
               <option value="consolidated">Consolidated</option></select>
           </label>
+          <label id="pin-field"><span data-i18n="sourcePin">Optional report ID</span>
+            <input name="selected_source_id" maxlength="240" autocomplete="off">
+          </label>
           <button type="submit" data-i18n="ask">Ask</button>
         </form>
         <div id="research-result" aria-live="polite"></div>

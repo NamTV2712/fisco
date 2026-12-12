@@ -245,6 +245,17 @@ def test_f3_interest_coverage_three_way_and_ccc_three_way_counterfactuals() -> N
             else:
                 assert result.status == "VERIFIED" and "$500M" in result.answer
 
+        comparative = {
+            ("SYN_2024_10K", 7): (
+                "Consolidated balance sheets ($M)\nAt June 30  2023  2024\n"
+                "Inventories  400  500\nAccounts receivable, net  700  800\nAccounts payable  $ 120  $ 130"
+            )
+        }
+        reported = run_single_pass_offline_recovery(
+            question="Current CCC FY2024?", scope=scope, retriever=_ScopedStubRetriever(flows | comparative),
+        )
+        assert reported.status == "PARTIAL"
+        assert all(v in reported.answer for v in ("$500M", "$800M", "$130M", "revenue", "cogs"))
         ccc_exact = run_single_pass_offline_recovery(
             question="What is the current CCC?",
             scope=scope,
