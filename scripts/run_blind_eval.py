@@ -157,6 +157,7 @@ class _MountedBlindProviders:
             if not manifest_path.is_file():
                 raise FileNotFoundError(f"Blind corpus manifest not found: {manifest_path}")
             self.manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.allow_dev_fixture = False
         self._vn_provider: Any = None
         self._sec_graph: Any = None
 
@@ -214,7 +215,7 @@ class _MountedBlindProviders:
             vectors = load_frozen_vectors(index_dir, chunks, fingerprint=corpus.fingerprint)
             pdf_pages = FrozenPdfPages(bundle_dir / "pages.jsonl", expected_sha256=corpus.pages_sha256)
             index_id = corpus.index_id
-        elif (bundle_dir / "run_manifest.json").is_file():
+        elif self.allow_dev_fixture and (bundle_dir / "run_manifest.json").is_file():
             # Development-pack layout (only permitted when allow_dev_fixture=True)
             from scripts.run_m21_hybrid_benchmark import _load_dev60_retriever_and_router
 
@@ -259,7 +260,10 @@ class _MountedBlindProviders:
         graph = self._get_sec_graph()
         from src.local_research import public_result
 
-        res = graph.run(question.question)
+        from src.runtime.application import answer_question
+
+        graph.enable_offline_recovery = True
+        res = answer_question(graph, question.question, request_id=question.case_id)
         pub = public_result(res)
         return {
             "status": res.status,
@@ -292,6 +296,8 @@ def run_blind_predict(
 
     mounted = _MountedBlindProviders(corpus_manifest_path, mode=mode) if not callable(runner_fn) else None
 
+    if mounted is not None:
+        mounted.allow_dev_fixture = allow_dev_fixture
     predictions: dict[str, dict[str, Any]] = {}
     for q in questions:
         t0 = time.perf_counter()
@@ -438,6 +444,7 @@ def score_blind_predictions(
                 released_total += 1
                 released_missing_verdicts += 1
                 m_stats["released"] += 1
+                m_stats["missing_released"] = m_stats.get("missing_released", 0) + 1
             continue
 
         assert ans_strict is not None and corr_strict is not None and crit_strict is not None
@@ -477,6 +484,18 @@ def score_blind_predictions(
     upper_95 = wilson["wilson_95"][1] if wilson.get("wilson_95") else 1.0
     g6_passed = coverage >= 0.50 and upper_95 <= 0.05 and critical_errors == 0
     zero_error_passed = g6_passed and worst_case_errors == 0
+
+    for stats in by_market.values():
+        errors = stats["errors"] + stats.get("missing_released", 0)
+        rate = wilson_rate(errors, stats["released"])
+        stats["wilson_95_error_rate"] = rate
+        stats["release_coverage"] = stats["released"] / stats["total"]
+        if stats["critical"] or stats["release_coverage"] < 0.5 or errors > 0.05 * stats["released"]:
+            stats["g6_release_risk_gate"] = "FAIL"
+        elif rate["wilson_95"][1] <= 0.05:
+            stats["g6_release_risk_gate"] = "PASS"
+        else:
+            stats["g6_release_risk_gate"] = "INCONCLUSIVE_SAMPLE_SIZE"
 
     summary = {
         "schema": "fisco-m34-blind-scorecard-v2",

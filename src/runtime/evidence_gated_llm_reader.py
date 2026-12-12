@@ -690,7 +690,7 @@ def _augment_verified_pairwise_pool(claim_numbers: set[Decimal], *, max_base: in
         {
             abs(v)
             for v in claim_numbers
-            if v != 0 and not (v == v.to_integral_value() and Decimal(1900) <= abs(v) <= Decimal(2035))
+            if v != 0 and not (v == v.to_integral_value() and Decimal(1900) <= abs(v) <= Decimal(2199))
         },
         reverse=True,
     )[:max_base]
@@ -737,7 +737,7 @@ def _number_supported(val: Decimal, supported_pool: set[Decimal]) -> bool:
     if abs(val) in _SCALING_CONSTANTS:
         return True
     # Calendar years (1900-2035) MUST be explicitly present in cited source text (never blindly accepted)
-    if val == val.to_integral_value() and Decimal(1900) <= val <= Decimal(2035):
+    if val == val.to_integral_value() and Decimal(1900) <= val <= Decimal(2199):
         return val in supported_pool
     if val in supported_pool or abs(val) in supported_pool:
         return True
@@ -1719,14 +1719,14 @@ _SYSTEM_PROMPT = (
     "EV = Market Cap (shares * price) + Total Debt (short-term + long-term) + Noncontrolling Interest - Cash & Cash Equivalents; "
     "EBITDAX = Operating Income + DD&A + Exploration Expenses; "
     "DACF = Operating Cash Flow + Interest Expense (or After-Tax Interest + Exploration); "
-    "RLI (years) = Total Proved Reserves (MMBoe) / Annual Production (MMBoe = daily MBoe/d * 365 / 1000); "
+    "RLI (years) = Total Proved Reserves (MMBoe) / Annual Production (MMBoe = daily MBoe/d * actual reporting days / 1000); "
     "NAV (Equity) = Standardized Measure of Discounted Future Net Cash Flows (10% PV after tax) + Cash - Total Debt; "
     "CCC (days) = (Inventory/COGS + AR/Revenue - AP/COGS) * 365; "
     "Altman Z-Score = 1.2*(WC/TA) + 1.4*(RE/TA) + 3.3*(EBIT/TA) + 0.6*(MVE/TL) + 1.0*(Sales/TA). "
     "FIRST state each raw input figure as its own factual claim with an exact verbatim_quote, THEN add a final calculation claim with numeric \"operands\" and EITHER a pure numeric \"formula\" OR sequential \"formula_steps\" (e.g. [\"mkt_cap = 562 * 43.81\", \"ev = mkt_cap + 8851 - 846\", \"ratio = ev / 7993\"]) using numbers, variable names, + - * / ** ( ), abs(), and round(). "
-    "TABLE PRECISION DISCIPLINE: always verify exact column header (single-year FY2024 Cash Flow/Income line vs multi-year cumulative authorization), exact total row (total per-BOE costs vs a single sub-line like LOE; future undiscounted E&P production+development costs in Standardized Measure vs annual CapEx), unit conversion, and sign convention ((x) is negative). "
+    "TABLE PRECISION DISCIPLINE: always verify exact column header (single-year Cash Flow/Income line vs multi-year cumulative authorization), exact total row (total per-BOE costs vs a single sub-line like LOE; future undiscounted E&P production+development costs in Standardized Measure vs annual CapEx), unit conversion, and sign convention ((x) is negative). "
     "STANDARD ANALYST CONVENTIONS: (a) Unless the question explicitly specifies EBITDA or EBITDAX, Interest Coverage = Operating Income (EBIT) / Interest Expense (prefer gross interest expense when disclosed; if only net financing costs are available, state the net basis explicitly); "
-    "(b) For multi-year YoY questions (e.g., 2022 to 2024 YoY), report EVERY individual year-over-year step (e.g., 2022->2023 and 2023->2024) as well as the cumulative change; "
+    "(b) For multi-year YoY questions, report EVERY individual year-over-year step; "
     "(c) Simplify cancelling scale units to standard analyst units (e.g., $ millions / MMBoe = $/Boe, never 'million USD per MMBoe'); "
     "(d) For average realized commodity price ($/Boe or $/Bbl), use the disclosed average realized price table or commodity product sales ONLY (never divide Total Operating Revenues including gathering/marketing/midstream by production); "
     "(e) Unless the question specifies a region or segment, always use Total Consolidated figures (never a single geographic sub-region such as U.S. only). "
@@ -1769,85 +1769,57 @@ def _infer_claim_fiscal_period(
     full_page_text: str = "",
 ) -> str:
     """Infer concrete fiscal period (e.g. Q2 FY2024, FY2024, FY2022-FY2024) instead of defaulting blindly to 'FY'."""
-    for text in (statement, quote, document_id):
-        m_q = re.search(r"\bQ([1-4])\s*(?:FY)?\s*(20\d{2})\b", text or "", re.IGNORECASE)
-        if m_q:
-            return f"Q{m_q.group(1)} FY{m_q.group(2)}"
-        m_q2 = re.search(r"\b(20\d{2})\s*Q([1-4])\b", text or "", re.IGNORECASE)
-        if m_q2:
-            return f"Q{m_q2.group(2)} FY{m_q2.group(1)}"
-    stmt_years = sorted(set(re.findall(r"\b(20[0-3]\d)\b", statement or "")))
-    if len(stmt_years) == 1:
-        return f"FY{stmt_years[0]}"
-    if len(stmt_years) >= 2:
-        return f"FY{stmt_years[0]}-FY{stmt_years[-1]}"
-    quote_years = sorted(set(re.findall(r"\b(20[0-3]\d)\b", quote or "")))
-    if len(quote_years) == 1:
-        return f"FY{quote_years[0]}"
-    doc_years = sorted(set(re.findall(r"(?:FY|_|-|\b)(20[0-3]\d)(?:_|-|\b)", document_id or "")))
-    if doc_years:
-        return f"FY{doc_years[-1]}"
-    page_years = sorted(set(re.findall(r"\b(20[0-3]\d)\b", (full_page_text or "")[:600])))
-    if page_years:
-        return f"FY{page_years[-1]}"
+    years = set(re.findall(r"(?<!\d)(?:19|20|21)\d{2}(?!\d)", quote))
+    requested = set(re.findall(r"(?<!\d)(?:19|20|21)\d{2}(?!\d)", statement))
+    if len(years) != 1 or (requested and requested != years):
+        return "UNSPECIFIED"
+    year = next(iter(years))
+    quarter = re.search(r"\bQ([1-4])\s*(?:FY)?\s*" + year + r"\b", quote, re.I)
+    if quarter:
+        return f"Q{quarter[1]} FY{year}"
+    reverse = re.search(year + r"\s*Q([1-4])\b", quote, re.I)
+    if reverse:
+        return f"Q{reverse[1]} FY{year}"
+    if re.search(r"\b(?:FY|fiscal year|year ended)\s*" + year + r"\b", quote, re.I):
+        return f"FY{year}"
     return "UNSPECIFIED"
 
 
 def _infer_claim_scope(statement: str, quote: str) -> str:
-    combined = f"{statement} {quote}".casefold()
-    if re.search(r"\b(?:united\s+states|u\.?s\.?\s+(?:crude|natural|ngl|total|production|operations))\b", combined):
-        if "total" not in combined and "consolidated" not in combined:
-            return "geographic_subregion:united_states"
-    if re.search(r"\b(?:trinidad|other\s+international|international\s+operations)\b", combined):
-        if "total" not in combined and "consolidated" not in combined:
-            return "geographic_subregion:international"
-    return "consolidated"
+    text = quote.casefold()
+    if re.search(r"\b(?:parent company|standalone|separate financial statements)\b", text):
+        return "parent"
+    if re.search(r"\b(?:united states|u\.s\.?\s+(?:crude|natural|ngl|total|production|operations))\b", text):
+        return "geographic_subregion:united_states"
+    if re.search(r"\b(?:segment|region|division)\b", text):
+        return "segment"
+    return "consolidated" if re.search(r"\bconsolidated\b", text) else "unknown"
+
+
+def _signed_tokens(text: str):
+    for match in _NUM_TOKEN_RE.finditer(text.replace("\u2212", "-")):
+        literal = match.group().strip().rstrip("%").strip()
+        try:
+            number = Decimal(literal.strip("() ").replace(",", ""))
+        except DecimalException:
+            continue
+        if literal.startswith("(") and literal.endswith(")"):
+            number = -abs(number)
+        yield number, match
 
 
 def _locate_number_span_on_page(
-    full_page_text: str,
-    value: Decimal,
-    fallback_span: tuple[int, int],
-) -> tuple[int, int]:
-    """Locate the exact character span of an operand value inside its source page (preferring inside fallback_span)."""
-    if not full_page_text:
-        return fallback_span
-    abs_val = abs(value)
-    # Build canonical representations: e.g., 3645 -> "3,645", "3645"; 388.7 -> "388.7"
-    norm_str = format(abs_val.normalize(), "f")
-    if "." in norm_str:
-        int_part, dec_part = norm_str.split(".", 1)
-        dec_part = dec_part.rstrip("0")
-    else:
-        int_part, dec_part = norm_str, ""
-    try:
-        comma_int = f"{int(int_part):,}"
-    except ValueError:
-        comma_int = int_part
-    variants: list[str] = []
-    if dec_part:
-        variants.extend([f"{comma_int}.{dec_part}", f"{int_part}.{dec_part}"])
-    else:
-        variants.extend([comma_int, int_part])
-    variants = list(dict.fromkeys(v for v in variants if v))
-
-    # First search inside the verified quote's fallback span so we grab the exact occurrence
-    s_fb, e_fb = fallback_span
-    if 0 <= s_fb < e_fb <= len(full_page_text):
-        sub = full_page_text[s_fb:e_fb]
-        for v in variants:
-            m = re.search(rf"(?<![0-9]){re.escape(v)}(?![0-9])", sub)
-            if m:
-                start = s_fb + m.start()
-                end = s_fb + m.end()
-                if start < end:
-                    return (start, end)
-    # Otherwise search the whole source page
-    for v in variants:
-        m = re.search(rf"(?<![0-9]){re.escape(v)}(?![0-9])", full_page_text)
-        if m and m.start() < m.end():
-            return (m.start(), m.end())
-    return fallback_span
+    full_page_text: str, value: Decimal, fallback_span: tuple[int, int],
+) -> tuple[int, int] | None:
+    left, right = fallback_span
+    if not 0 <= left < right <= len(full_page_text):
+        return None
+    matches = [m for number, m in _signed_tokens(full_page_text[left:right]) if number == value]
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    start = left + match.start() + len(match.group()) - len(match.group().lstrip())
+    return start, start + len(match.group().strip())
 
 
 @dataclass(frozen=True)
@@ -1861,7 +1833,7 @@ class _VerifiedClaimItem:
     chunk_id: str | None
     full_page_text: str = ""
     fiscal_period: str = "UNSPECIFIED"
-    scope_label: str = "consolidated"
+    scope_label: str = "unknown"
     formula: str | None = None
     calc_result: Decimal | None = None
     operands: tuple[str, ...] = ()
@@ -1920,9 +1892,9 @@ def _verify_proposed_claims(
     verified_items: list[_VerifiedClaimItem] = []
     drop_reasons: list[str] = []
     question_params: set[Decimal] = set()
-    for qv in _extract_decimal_tokens(question.split("Filing context:", 1)[0]):
+    for qv, token in _signed_tokens(question.split("Filing context:", 1)[0]):
         # Never inject calendar years from the question as verified filing numbers
-        if qv == qv.to_integral_value() and Decimal(1900) <= abs(qv) <= Decimal(2035):
+        if qv == qv.to_integral_value() and Decimal(1900) <= abs(qv) <= Decimal(2199):
             continue
         question_params.add(qv)
         if Decimal("0") < abs(qv) < Decimal("100"):
@@ -2415,12 +2387,64 @@ def run_evidence_gated_llm_reader(
 
     # Extract explicit user-question numeric inputs (excluding calendar years) to distinguish them from filing operands
     question_input_vals: set[Decimal] = set()
-    for qv in _extract_decimal_tokens(question.split("Filing context:", 1)[0]):
-        if qv == qv.to_integral_value() and Decimal(1900) <= abs(qv) <= Decimal(2035):
+    for qv, token in _signed_tokens(question.split("Filing context:", 1)[0]):
+        if qv == qv.to_integral_value() and Decimal(1900) <= abs(qv) <= Decimal(2199):
             continue
         question_input_vals.add(qv)
-        if Decimal("0") < abs(qv) < Decimal("100"):
-            question_input_vals.add(abs(qv) / Decimal("100"))
+        if "%" in token.group():
+            question_input_vals.add(qv / Decimal("100"))
+
+    # Only a unique signed occurrence in a verified span can supply a filing literal.
+    facts = [item for item in surviving_items if item.formula is None]
+    step_bindings = {}
+    for calculation in surviving_items:
+        for step in calculation.executed_steps[:-1]:
+            for literal in step.literals:
+                candidates = [fact for fact in facts if _locate_number_span_on_page(
+                    fact.full_page_text, literal, fact.page_span)]
+                if len(candidates) < 2:
+                    continue
+                if re.fullmatch(r"(?:mkt|market)_?cap(?:italization)?", step.target_var or "", re.I):
+                    candidates = [fact for fact in candidates if re.search(r"\bshares?\b", fact.verbatim_quote, re.I)]
+                else:
+                    others = set(step.literals) - {literal}
+                    candidates = [fact for fact in candidates if others.intersection(
+                        number for number, _ in _signed_tokens(fact.verbatim_quote))]
+                if len(candidates) == 1:
+                    step_bindings[id(step), literal] = candidates[0]
+    for item in tuple(surviving_items):
+        if not item.formula:
+            continue
+        for value in (*item.formula_literals, *(Decimal(op) for op in item.operands)):
+            specs = [spec for spec in item.operand_specs if spec["value_dec"] == value]
+            if value in question_input_vals or (not specs and value in _SCALING_CONSTANTS):
+                continue
+            if any(step.result == value for step in item.executed_steps[:-1]):
+                continue
+            locations = {(fact.document_id, fact.page_0based, span) for fact in [*facts, item]
+                         if (span := _locate_number_span_on_page(fact.full_page_text, value, fact.page_span))}
+            for spec in specs:
+                if len(locations) != 1:
+                    break
+                doc, page, pos = next(iter(locations))
+                source = next(fact for fact in [*facts, item]
+                              if fact.document_id == doc and fact.page_0based == page
+                              and _locate_number_span_on_page(fact.full_page_text, value, fact.page_span) == pos)
+                if (spec["document_id"] not in (None, doc) or spec["page_1based"] not in (None, page + 1)
+                        or spec["scope"] not in (None, source.scope_label)
+                        or spec["fiscal_period"] not in (None, source.fiscal_period)):
+                    locations.clear()
+                    break
+            uses = [step for step in item.executed_steps if value in step.literals]
+            if not specs and uses and all((id(step), value) in step_bindings for step in uses):
+                continue
+            if len(locations) != 1:
+                drop_reasons.append("ambiguous_or_missing_signed_operand")
+                summary_safe = False
+                surviving_items.remove(item)
+                break
+    if not surviving_items:
+        return _abstain_result(context=context, reason="unbound_operand", model_id=model_id)
 
     # Step 5: Record EvidenceRecords, per-operand provenance, step-dependent DerivedCalculations & GeneratedClaims in EvidenceLedger
     citation_ids: list[str] = []
@@ -2474,17 +2498,6 @@ def run_evidence_gated_llm_reader(
             return added.evidence_id, len(citation_ids)
         return added.evidence_id, None
 
-    def _matches_dec(a: Decimal, b: Decimal) -> bool:
-        if a == b or abs(a) == abs(b):
-            return True
-        if b == 0:
-            return False
-        for mult in (Decimal("1"), Decimal("100"), Decimal("0.01"), Decimal("1000"), Decimal("0.001")):
-            sc = abs(b) * mult
-            if abs(abs(a) - sc) <= max(Decimal("0.01"), sc * Decimal("0.005")):
-                return True
-        return False
-
     def _resolve_operand_term(
         *,
         val_dec: Decimal,
@@ -2504,7 +2517,7 @@ def run_evidence_gated_llm_reader(
 
         # 1. Check previous step output / prior calculation output (derived dependency — strict magnitude match, NO x0.01 scaling!)
         for dep in reversed([*step_var_sources.values(), *prior_calc_outputs]):
-            if abs(val_dec - dep["value_dec"]) <= Decimal("0.01"):
+            if val_dec == dep["value_dec"]:
                 return (
                     CalculationInputTerm(
                         role="derived_step_output",
@@ -2531,14 +2544,14 @@ def run_evidence_gated_llm_reader(
                 continue
             if explicit_pg1 is not None and (fact["item"].page_0based + 1) != explicit_pg1:
                 continue
-            if any(_matches_dec(val_dec, fn) for fn in fact["quote_numbers"]):
+            if explicit_period and explicit_period != fact["item"].fiscal_period:
+                continue
+            if explicit_scope and explicit_scope != fact["item"].scope_label:
+                continue
+            candidate = fact["item"]
+            if _locate_number_span_on_page(candidate.full_page_text, val_dec, candidate.page_span):
                 matched_fact = fact
                 break
-        if matched_fact is None:
-            for fact in factual_registry:
-                if any(_matches_dec(val_dec, fn) for fn in fact["page_numbers"]):
-                    matched_fact = fact
-                    break
 
         if matched_fact is not None:
             f_item: _VerifiedClaimItem = matched_fact["item"]
@@ -2583,7 +2596,7 @@ def run_evidence_gated_llm_reader(
             )
 
         # 3. Check explicit user-question parameter (MUST NOT fabricate a filing evidence_id)
-        if any(_matches_dec(val_dec, qv) for qv in question_input_vals):
+        if val_dec in question_input_vals:
             return (
                 CalculationInputTerm(
                     role="user_question_input",
@@ -2724,14 +2737,15 @@ def run_evidence_gated_llm_reader(
 
                     # Numeric literals used in this intermediate step
                     for lit_i, lit_dec in enumerate(st.literals):
+                        binding = step_bindings.get((id(st), lit_dec))
                         term, t_eid, t_snum = _resolve_operand_term(
                             val_dec=lit_dec,
                             label=f"{st.target_var or f'step_{st_i}'}_lit_{lit_i}",
                             unit=None,
                             explicit_period=None,
                             explicit_scope=None,
-                            explicit_doc=None,
-                            explicit_pg1=None,
+                            explicit_doc=binding.document_id if binding else None,
+                            explicit_pg1=binding.page_0based + 1 if binding else None,
                             fallback_item=item,
                             step_var_sources=step_var_sources,
                             calc_idx=idx,
@@ -2890,7 +2904,7 @@ def run_evidence_gated_llm_reader(
                 list(steps_list[-1].literals) if len(steps_list) >= 2 else list(item.formula_literals)
             )
             for lit_i, lit_dec in enumerate(all_lits_to_check):
-                if any(_matches_dec(lit_dec, Decimal(t.value)) for t in final_terms):
+                if any(lit_dec == Decimal(t.value) for t in final_terms):
                     continue
                 term, t_eid, t_snum = _resolve_operand_term(
                     val_dec=lit_dec,

@@ -133,8 +133,8 @@ class PilotWorker:
                 str(payload["question"]),
                 knowledge_as_of=payload.get("cutoff"),
                 language=str(payload.get("language") or "vi"),
-                requested_scope=payload.get("scope"),
-                selected_source_id=payload.get("selected_source_id"),
+                **({"requested_scope": payload["scope"]} if payload.get("scope") else {}),
+                **({"selected_source_id": payload["selected_source_id"]} if payload.get("selected_source_id") else {}),
             )
             if kind == "research_query":
                 return self._research_result(job, res)

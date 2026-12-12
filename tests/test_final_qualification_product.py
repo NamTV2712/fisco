@@ -157,3 +157,25 @@ def test_hold_missing_price_without_discarding_valid_earnings():
     assert result.status == "PARTIAL"
     assert "-1,561,000,000" in result.answer
     assert "missing_multipart_requirements" in result.verification.reason_codes
+
+
+def test_financial_claim_binding_is_source_local():
+    from src.runtime.evidence_gated_llm_reader import (
+        _infer_claim_fiscal_period, _infer_claim_scope, _locate_number_span_on_page,
+    )
+
+    for name in ("issuer_FY2023", "issuer_FY2026"):
+        assert _infer_claim_fiscal_period("FY2024 revenue", "Revenue 100", name) == "UNSPECIFIED"
+    assert _infer_claim_scope("Consolidated sales", "European segment revenue") == "segment"
+    page = "Sales 100. Net income (100)"
+    assert _locate_number_span_on_page(page, Decimal("-100"), (0, 9)) is None
+    assert _locate_number_span_on_page(page, Decimal("100"), (11, len(page))) is None
+    assert _locate_number_span_on_page(page, Decimal("-100"), (11, len(page))) == (22, 27)
+
+
+def test_statement_instructions_are_not_extra_outputs():
+    from src.agent.specialist_graph import _has_uncovered_multipart_clause
+
+    question = "Use the statement of income and statement of cash flows. What is the EBITDA margin?"
+    assert not _has_uncovered_multipart_clause(question, "EBITDA margin is 5%.")
+    assert _has_uncovered_multipart_clause("What are revenue and dividend yield?", "Revenue was 100.")

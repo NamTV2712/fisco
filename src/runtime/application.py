@@ -63,6 +63,28 @@ class LocalTranslationUnavailableError(RuntimeError):
     """The request needs Vietnamese translation but no translator is configured."""
 
 
+def _financial_tokens(text: str):
+    """Guard numeric identities after localization, including signed percentages."""
+    import re
+    from collections import Counter
+
+    from decimal import Decimal
+
+    scales = {"million": 10**6, "tri\u1ec7u": 10**6, "billion": 10**9, "t\u1ef7": 10**9,
+              "thousand": 1000, "ngh\u00ecn": 1000}
+    tokens = Counter()
+    for match in re.finditer(r"([+-]?\d+(?:[.,]\d+)*)\s*(%|million\b|billion\b|thousand\b|tri\u1ec7u\b|t\u1ef7\b|ngh\u00ecn\b)?",
+                             text.replace("\u2212", "-").casefold()):
+        amount, scale = match.groups()
+        if re.fullmatch(r"[+-]?\d{1,3}(?:,\d{3})+", amount):
+            amount = amount.replace(",", "")
+        if amount.count(".") + amount.count(",") > 1:
+            tokens[amount, scale] += 1
+        else:
+            tokens[Decimal(amount.replace(",", ".")) * scales.get(scale, 1), scale == "%"] += 1
+    return tokens
+
+
 def answer_question(
     runtime: _RuntimeWithGraph | _QuestionGraph,
     question: str,
@@ -129,6 +151,8 @@ def answer_question(
             )
         else:
             localized_answer = translator.translate(execution.answer, target_language="vi")
+            if _financial_tokens(execution.answer) != _financial_tokens(localized_answer):
+                raise LocalTranslationUnavailableError("Translation changed financial values or citation numbers.")
 
     generation = execution.generation
     if generation is not None and localized_answer != execution.answer:

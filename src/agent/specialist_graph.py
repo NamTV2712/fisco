@@ -1600,19 +1600,23 @@ def _clause_metric_tokens(text: str) -> set[str]:
     return toks & _MULTIPART_METRIC_CUES
 
 
+def _output_clauses(question: str) -> list[set[str]]:
+    """Separate requested outputs from references to statements and formula inputs."""
+    text = question.split("Filing context:", 1)[0]
+    text = re.sub(
+        r"\b(?:statements? of (?:cash flows?|income|financial position|operations)|"
+        r"(?:income|cash flow|profit and loss|p&l) statements?|balance sheets?)\b",
+        " ", text, flags=re.I,
+    )
+    masked = _COMPOUND_FIN_PHRASES_RE.sub(" ", text)
+    return [tokens for part in re.split(r"\s+(?:&|and)\s+", masked, flags=re.I)
+            if (tokens := _clause_metric_tokens(part))]
+
+
 def _has_uncovered_multipart_clause(question: str, answer: str) -> bool:
     """Detect when a multi-part question ('X & Y' or 'X and Y') has a distinct metric clause omitted by the answer."""
-    core_q = question.split("Filing context:", 1)[0].strip()
-    masked = _COMPOUND_FIN_PHRASES_RE.sub(" ", core_q)
-    parts = [p.strip() for p in re.split(r"\s+(?:&|and)\s+", masked, flags=re.I) if p.strip()]
-    if len(parts) < 2:
-        return False
+    clause_sets = _output_clauses(question)
     ans_toks = set(re.findall(r"[a-z]{3,}", (answer or "").casefold()))
-    if not ans_toks:
-        return False
-    clause_sets = [c for c in (_clause_metric_tokens(p) for p in parts) if c]
-    if len(clause_sets) < 2:
-        return False
     distinct_clauses: list[set[str]] = []
     for cs in clause_sets:
         if not any(cs <= prev or prev <= cs for prev in distinct_clauses):
@@ -1624,11 +1628,8 @@ def _has_uncovered_multipart_clause(question: str, answer: str) -> bool:
 
 
 def _clause_coverage_count(question: str, answer: str) -> int:
-    core_q = question.split("Filing context:", 1)[0].strip()
-    masked = _COMPOUND_FIN_PHRASES_RE.sub(" ", core_q)
-    parts = [p.strip() for p in re.split(r"\s+(?:&|and)\s+", masked, flags=re.I) if p.strip()]
     ans_toks = set(re.findall(r"[a-z]{3,}", (answer or "").casefold()))
-    return sum(1 for p in parts if _clause_metric_tokens(p) & ans_toks)
+    return sum(bool(tokens & ans_toks) for tokens in _output_clauses(question))
 
 
 _RECOVERABLE_ROUTE_GAPS = frozenset({
