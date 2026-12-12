@@ -2207,6 +2207,28 @@ def _verify_proposed_claims(
     return verified_items, drop_reasons, all_verified_numbers
 
 
+def _missing_derived_output(question: str, claims: Sequence[_VerifiedClaimItem]) -> bool:
+    """Raw inputs alone cannot complete an explicitly requested ratio or cycle."""
+    core = question.split("Filing context:", 1)[0]
+    if re.search(r"\b(?:define|definition|methodology|formula for|why|how to calculate)\b", core, re.I):
+        return False
+    if re.search(r"\b(?:ccc|cash conversion cycle)\b", core, re.I):
+        metric, unit = r"\b(?:ccc|cash conversion cycle)\b", r"\d\s*days?\b"
+        calc_units = {"day", "days"}
+    elif re.search(r"\b(?:interest coverage|quick ratio|current ratio)\b", core, re.I):
+        metric = re.escape(re.search(r"\b(?:interest coverage|quick ratio|current ratio)\b", core, re.I)[0])
+        unit = r"\d\s*(?:x\b|times\b|:1\b)"
+        calc_units = {"x", "ratio", "times"}
+    else:
+        return False
+    return not any(
+        re.search(metric, item.statement, re.I) and (
+            re.search(unit, item.statement, re.I) or
+            (item.calc_result is not None and item.calc_unit in calc_units)
+        ) for item in claims
+    )
+
+
 def run_evidence_gated_llm_reader(
     *,
     question: str,
@@ -2227,8 +2249,13 @@ def run_evidence_gated_llm_reader(
     if llm_proposer is None:
         return _abstain_result(context=context, reason="llm_proposer_not_configured")
 
+    from src.retrieval.operand_coverage import merge_followup, requirements, select_evidence
+
     # Step 2: Scoped Physical-Page Retrieval (Round 1) + Filing Table of Contents
     target_docs = _narrow_scope_documents(scope, question, context.retriever)
+    required = requirements(question) if len(target_docs) == 1 and len(scope.entities) <= 1 else ()
+    if not target_docs or max_pages < 1:
+        return _abstain_result(context=context, reason="evidence_missing:no_retrieved_pages")
     candidates = _retrieve_candidate_pages(
         context.retriever,
         scope,
@@ -2246,7 +2273,7 @@ def run_evidence_gated_llm_reader(
     }
     seen_pages: set[tuple[str, int]] = {(c["document_id"], c["page_0based"]) for c in candidates}
     model_id = str(getattr(llm_proposer, "model_id", "evidence-gated-llm"))
-    active_candidates = list(candidates)
+    active_candidates, missing_operands = select_evidence(required, candidates, max_pages)
     parsed: dict[str, Any] | None = None
     best_verified: tuple[dict[str, Any], list[_VerifiedClaimItem], list[str], set[Decimal]] | None = None
     repair_feedback: str | None = None
@@ -2257,7 +2284,7 @@ def run_evidence_gated_llm_reader(
         user_payload: dict[str, Any] = {
             "question": question,
             "company": company_name or scope.entity,
-            "scoped_documents": list(scope.documents),
+            "scoped_documents": list(target_docs),
             "retrieval_round": round_idx + 1,
             "filing_excerpts": [
                 {
@@ -2269,6 +2296,12 @@ def run_evidence_gated_llm_reader(
                 for c in active_candidates
             ],
         }
+        if required:
+            user_payload["retrieval_hints"] = {
+                "requested_inputs": [r.key for r in required],
+                "not_bound_in_visible_table": [r.key for r in missing_operands],
+                "instruction": "Search cues only. Verify the exact definition, period, unit and scope in the excerpts.",
+            }
         if pageindex_tree and round_idx == 0:
             user_payload["document_structure_tree"] = pageindex_tree
         if toc_excerpts and round_idx == 0:
@@ -2307,7 +2340,10 @@ def run_evidence_gated_llm_reader(
             break
         parsed = candidate_parsed
 
-        if parsed.get("answerable"):
+        if type(parsed.get("answerable")) is not bool:
+            parsed = None
+            break
+        if parsed["answerable"]:
             raw_c = parsed.get("claims")
             if isinstance(raw_c, list) and raw_c:
                 v_items, d_reasons, v_nums = _verify_proposed_claims(
@@ -2317,9 +2353,16 @@ def run_evidence_gated_llm_reader(
                     page_lookup=page_lookup,
                     retriever=context.retriever,
                 )
-                if v_items and (
+                missing_result = _missing_derived_output(question, v_items)
+                if missing_result:
+                    d_reasons.append("missing_requested_financial_result")
+                previous = best_verified[1] if best_verified else []
+                retained = {(item.document_id, item.page_span) for item in previous if not item.formula}
+                current = {(item.document_id, item.page_span) for item in v_items}
+                if v_items and retained <= current and (
                     best_verified is None
-                    or (len(v_items), -len(d_reasons)) > (len(best_verified[1]), -len(best_verified[2]))
+                    or (not missing_result, -len(d_reasons), len(v_items))
+                    > (not _missing_derived_output(question, previous), -len(best_verified[2]), len(previous))
                 ):
                     best_verified = (parsed, v_items, d_reasons, v_nums)
                 # Accept immediately in 1 call if clean OR no critical calculation/complete-rejection failure
@@ -2327,8 +2370,26 @@ def run_evidence_gated_llm_reader(
                     r in {"ungrounded_operand", "ungrounded_formula_literal", "arithmetic_mismatch_with_decimal_eval", "invalid_or_unsafe_formula"}
                     for r in d_reasons
                 )
-                if v_items and not calc_drop:
+                if v_items and not calc_drop and not missing_result:
                     break
+                if missing_result and round_idx + 1 < max_r:
+                    repair_feedback = (
+                        "Preserve supported claims and citations. Return the requested financial result with its "
+                        "unit and formula. If an input is missing, withhold the calculation and identify the gap."
+                    )
+                    if missing_operands:
+                        extra = _retrieve_followup_pages(
+                            context.retriever, scope, target_docs=target_docs,
+                            follow_up_queries=[r.query for r in missing_operands[:2]], requested_pages=[],
+                            already_seen=seen_pages, max_new_pages=min(4, max_pages),
+                            max_chars_per_page=max_chars_per_page,
+                        )
+                        for item in extra:
+                            page_lookup[(item["document_id"], item["page_1based"])] = item
+                        active_candidates, missing_operands = merge_followup(
+                            required, active_candidates, extra, max_pages,
+                        )
+                    continue
                 # Trigger 1 bounded Verifier-Guided Self-Repair pass (zero extra retrieval latency)
                 if round_idx + 1 < max_r:
                     uniq_drops = ", ".join(dict.fromkeys(d_reasons)) or "no_claims_verified"
@@ -2349,6 +2410,9 @@ def run_evidence_gated_llm_reader(
         unmet_txt = str(parsed.get("unmet_reason") or "").strip()
         if not fq_list and unmet_txt:
             fq_list = [unmet_txt[:160]]
+        requested_by_reader = bool(fq_list or parsed.get("requested_pages"))
+        if missing_operands:
+            fq_list = list(dict.fromkeys([need.query for need in missing_operands[:2]] + fq_list))
         raw_rp = parsed.get("requested_pages")
         rp_list = [x for x in raw_rp if isinstance(x, dict)] if isinstance(raw_rp, list) else []
         if not fq_list and not rp_list:
@@ -2361,7 +2425,7 @@ def run_evidence_gated_llm_reader(
             follow_up_queries=fq_list,
             requested_pages=rp_list,
             already_seen=seen_pages,
-            max_new_pages=6,
+            max_new_pages=min(max_pages, min(6, 2 * len(missing_operands)) if missing_operands else 6),
             max_chars_per_page=max_chars_per_page,
         )
         if not new_pages:
@@ -2369,7 +2433,21 @@ def run_evidence_gated_llm_reader(
         for npg in new_pages:
             seen_pages.add((npg["document_id"], npg["page_0based"]))
             page_lookup[(npg["document_id"], npg["page_1based"])] = npg
-        active_candidates = list(candidates[:4]) + list(new_pages)
+        # Keep previously bound operands. On ties give newly requested material the first free slots.
+        if required:
+            previous_missing = missing_operands
+            active_candidates, missing_operands = merge_followup(
+                required, active_candidates, new_pages, max_pages,
+            )
+            if missing_operands == previous_missing:
+                if not requested_by_reader:
+                    break
+                # A requested clause can still matter even when no additional table row binds.
+                active_candidates, missing_operands = select_evidence(
+                    required, [*new_pages, *active_candidates], max_pages,
+                )
+        else:
+            active_candidates = list(candidates[:max(0, max_pages - len(new_pages))]) + list(new_pages)
 
     if best_verified is not None:
         parsed, verified_items, drop_reasons, all_verified_numbers = best_verified

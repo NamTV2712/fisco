@@ -863,12 +863,19 @@ def _recover_causal_passage(
 def _recover_cash_conversion_cycle(
     pages: Sequence[RecoveryPage], question: str, request_id: str, issuer: str, plan: RecoveryPlan,
 ) -> OfflineRecoveryResult:
+    core = question.split("Filing context:", 1)[0].casefold()
+    if len(plan.required_years) > 1:
+        return _withheld(plan, "multiple_ccc_periods_require_separate_calculations", passes=1)
+    use_average = bool(re.search(r"\b(?:avg|average|averaged|opening and closing)\b", core))
+    use_credit = bool(re.search(r"\bcredit sales\b", core))
+    use_purchases = bool(re.search(r"\bpurchases\b", core))
     definitions = (
-        ("inventories", r"^inventor(?:y|ies)\b"),
-        ("accounts_receivable", r"^accounts?\s+receivable\b"),
-        ("accounts_payable", r"^accounts?\s+payable\b"),
-        ("revenue", r"^(?:total\s+(?:operating\s+)?revenues?|net sales|revenues?)\b"),
-        ("cogs", r"^(?:cost\s+of\s+goods\s+sold|cost\s+of\s+sales|cost\s+of\s+revenues?)\b"),
+        ("inventories", r"^inventor(?:y|ies)(?:,? net)?$"),
+        ("accounts_receivable", r"^accounts?\s+receivable(?:,? net)?$"),
+        ("accounts_payable", r"^accounts?\s+payable$"),
+        ("credit_sales", r"^(?:net )?credit sales$") if use_credit else
+        ("revenue", r"^(?:total\s+(?:operating\s+)?revenues?|net sales|revenues?)$"),
+        ("cogs", r"^(?:cost\s+of\s+goods\s+sold|cost\s+of\s+sales|cost\s+of\s+revenues?)$"),
     )
     target_year = plan.required_years[0] if len(plan.required_years) == 1 else None
     ops = [_find_table_value_on_pages(pages, row_pattern=re.compile(pattern, re.I),
@@ -884,32 +891,67 @@ def _recover_cash_conversion_cycle(
                 target_year=target_year, label="requested_operating_expenses_proxy",
             )
             missing = "missing_requested_opex_proxy"
+    # Never substitute closing balances for requested averages or COGS for requested purchases.
+    if use_average:
+        for i, (label, pattern) in enumerate(definitions[:3]):
+            year = target_year or (ops[i].fiscal_period.removeprefix("FY") if ops[i] else None)
+            opening = _find_table_value_on_pages(
+                pages, row_pattern=re.compile(pattern, re.I), target_year=str(int(year)-1), label=label,
+            ) if year and year.isdigit() else None
+            ops.append(opening)
+            if not opening:
+                missing += f":missing_opening_{label}"
+    if use_purchases:
+        ops.append(_find_table_value_on_pages(
+            pages, row_pattern=re.compile(r"^(?:total )?purchases$", re.I),
+            target_year=target_year, label="purchases",
+        ))
+        if not ops[-1]:
+            missing += ":missing_purchases"
     facts = tuple(o for o in ops if o is not None)
     statements = tuple(f"{o.label.replace('_', ' ')} ({o.fiscal_period}) was ${o.value}M." for o in facts)
-    if len(facts) == 5 and _period_compatible(*facts) and facts[3].value > 0 and facts[4].value > 0:
-        inv, receivables, payables, sales, cost = facts
-        steps = tuple(
-            RecoveryStep(operation, f"{num.value} / {den.value} * 365", num.value / den.value * 365, indices)
-            for operation, num, den, indices in (
-                ("days_inventory", inv, cost, (0, 4)),
-                ("days_sales_outstanding", receivables, sales, (1, 3)),
-                ("days_payable", payables, cost, (2, 4)),
-            )
+    complete = all(o is not None for o in ops)
+    current = (*facts[:5], *([facts[-1]] if use_purchases and facts else []))
+    compatible = complete and _period_compatible(*current) and (
+        not use_average or _period_compatible(*facts[5:8])
+    )
+    nonstandard_days = re.search(r"\b(?:360|366|actual days|actual day count|actual reporting period)\b", core)
+    if compatible and not nonstandard_days and all(o.value >= 0 for o in facts) and (
+        facts[3].value > 0 and facts[4].value > 0 and (not use_purchases or facts[-1].value > 0)
+    ):
+        cost = facts[4]
+        def component(name, numerator, denominator):
+            balance = facts[numerator].value
+            expression = str(balance)
+            indices = (numerator, denominator)
+            if use_average:
+                opening = facts[numerator + 5].value
+                expression = f"(({opening} + {balance}) / 2)"
+                indices = (numerator + 5, *indices)
+                balance = (opening + balance) / 2
+            divisor = facts[denominator].value
+            return RecoveryStep(name, f"{expression} / {divisor} * 365", balance / divisor * 365, indices)
+
+        steps = (
+            component("days_inventory", 0, 4),
+            component("days_sales_outstanding", 1, 3),
+            component("days_payable", 2, len(facts)-1 if use_purchases else 4),
         )
         dio, dso, dpo = (step.result for step in steps)
         result = (dio + dso - dpo).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        basis = "closing balances, 365-day convention"
+        basis = "average balances" if use_average else "closing balances"
+        basis += f", 365-day convention, DSO using {facts[3].label}, DPO using {facts[-1 if use_purchases else 4].label}"
         if cost.label != "cogs":
             basis += ", requested operating expenses proxy"
         return _record_recovery_to_ledger(
             request_id=request_id, issuer=issuer, question=question, operands=facts,
             formula=" + ".join((str(dio), f"{dso} - ({dpo})")), calc_result=result, calc_unit="days",
-            operation="cash_conversion_cycle", formula_constants=("365",),
+            operation="cash_conversion_cycle", formula_constants=("365", "2") if use_average else ("365",),
             summary_sentence=f"{issuer} CCC ({basis}) is {result} days.",
             claim_statements=statements, family="F3_cash_conversion_cycle", plan=plan, passes_used=1, steps=steps,
         )
-    if len(facts) == 5:
-        missing = "incompatible_ccc_operands"
+    if complete:
+        missing = "unsupported_day_count" if nonstandard_days else "incompatible_ccc_operands"
     return _record_recovery_to_ledger(
         request_id=request_id, issuer=issuer, question=question, operands=facts,
         formula=None, calc_result=None, calc_unit="days", operation="cash_conversion_cycle",
@@ -1363,12 +1405,14 @@ def run_single_pass_offline_recovery(
     # Family 3: Interest Coverage (Gross vs Net) & Cash Conversion Cycle (CCC)
     # ------------------------------------------------------------------
     if plan.is_interest_coverage_query and plan.scope_mode == "consolidated":
-        num_pat = (
-            re.compile(r"\bebitdax\b", re.I)
-            if plan.is_ebitdax_query
-            else re.compile(r"\b(?:operating\s+income|ebit)\b", re.I)
-        )
-        num_lbl = "EBITDAX" if plan.is_ebitdax_query else "Operating income (EBIT)"
+        if len(plan.required_years) > 1:
+            return _withheld(plan, "multiple_interest_periods_require_separate_calculations", passes=1)
+        if re.search(r"\badjusted\b", q_low):
+            return _withheld(plan, "adjusted_numerator_definition_required", passes=1)
+        requested = next((m for m in ("EBITDAX", "EBITDA", "EBIT") if re.search(rf"\b{m}\b", q_low, re.I)), None)
+        num_pat = (re.compile(rf"^{requested}(?: \(non-gaap\))?$", re.I) if requested else
+                   re.compile(r"^(?:operating income|income from operations|ebit)$", re.I))
+        num_lbl = requested or "Operating income (EBIT)"
         num_op = _find_table_value_on_pages(
             pages,
             row_pattern=num_pat,
@@ -1380,7 +1424,7 @@ def run_single_pass_offline_recovery(
         gross_int = _find_table_value_on_pages(
             pages,
             row_pattern=re.compile(r"\b(?:gross\s+interest|interest\s+based\s+on\s+debt|interest\s+incurred|interest\s+expense)\b", re.I),
-            exclude_row_pattern=re.compile(r"\bnet\s+(?:financing|interest)\b|\bfinancing\s+costs?,?\s*net\b|\binterest\s+income\b|\bcapitalized\s+interest\b", re.I),
+            exclude_row_pattern=re.compile(r"\bnet\b|\binterest\s+income\b|\bcapitalized\s+interest\b", re.I),
             target_year=plan.required_years[0] if plan.required_years else None,
             unit="USD million",
             label="gross_interest_expense",
@@ -1401,8 +1445,18 @@ def run_single_pass_offline_recovery(
             denom_op = gross_int
             basis_note = "using gross interest expense"
         else:
-            denom_op = net_fin
-            basis_note = "using net financing costs (only interest basis disclosed in filing)"
+            # A disclosed net figure is useful context but cannot silently stand in for gross expense.
+            supported = tuple(o for o in (num_op, net_fin) if o is not None)
+            if supported:
+                return _record_recovery_to_ledger(
+                    request_id=request_id, issuer=issuer_name, question=question, operands=supported,
+                    formula=None, calc_result=None, calc_unit="x", operation="interest_coverage",
+                    formula_constants=(), summary_sentence="", claim_statements=tuple(
+                        f"{o.label.replace('_', ' ')} ({o.fiscal_period}) was {o.value} {o.unit}." for o in supported
+                    ), family="F3_interest_partial", plan=plan, passes_used=1,
+                    missing_reason="missing_gross_interest_expense",
+                )
+            return _withheld(plan, "missing_gross_interest_expense", passes=1)
 
         if num_op is not None and denom_op is not None and abs(denom_op.value) > 0 and _period_compatible(num_op, denom_op):
             cov = (num_op.value / abs(denom_op.value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)

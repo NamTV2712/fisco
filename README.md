@@ -110,6 +110,16 @@ $questions = ".local/recheck/offline/questions.jsonl"
 .venv/Scripts/python.exe -m scripts.compare_chunk_retrieval $questions .local/pages-16.json --hybrid --budget 16
 ~~~
 
+To compare a separate structured dense and FTS5 index against Hybrid, build it once with the same local embedding model. Keep each ranking output in a fresh path.
+
+~~~powershell
+.venv/Scripts/python.exe -m scripts.compare_chunk_retrieval $questions .local/structured-finrank --build-structured
+.venv/Scripts/python.exe -m scripts.compare_chunk_retrieval $questions .local/adaptive10-ranks.json --structured-index .local/structured-finrank --budget 10
+.venv/Scripts/python.exe -m scripts.compare_chunk_retrieval $questions .local/adaptive16-ranks.json --structured-index .local/structured-finrank --budget 16
+~~~
+
+The adaptive experiment keeps the Hybrid ranking when the alternative finds no additional bound financial inputs. Its trace records missing requirements and targeted searches. These bindings are retrieval hints only. Use the verifier and the request Ledger to establish answer support.
+
 The script writes physical zero-based page rankings, hashes them, then loads development page annotations. It reports any-page and complete-page hits, reciprocal rank and binary nDCG. A missing reranker produces unmeasured rows. Compare arms within each budget. Primary statement reservations depend on the requested page count, so the first ten pages of a sixteen-page request can differ from a ten-page request.
 
 In the PostgreSQL pilot, choose a market and ask a question. Expand a source to reuse its filing ID for a new question. Changing markets clears the pin. SEC pins accept a single periodic filing accession for one explicit-period metric lookup. A comparative column may require the original filing to bind the period. Clear the pin or choose the original accession in that case. VN pins use the provider source ID and support reporting basis selection. Verify calculation inputs by opening the numbered source buttons. Feedback records a category in the workspace audit log and never approves a claim.

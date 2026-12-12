@@ -354,3 +354,54 @@ def test_cross_language_hints_and_energy_context_do_not_rewrite_source():
     assert _bm25_tokenize(query) == _bm25_tokenize("doanh thu va loi nhuan sau thue")
     assert "barrels" not in _expand_financial_query("Factory production volume")
     assert "barrels" in _expand_financial_query("Oil production volume")
+
+
+def test_reader_targets_only_missing_financial_input_and_retains_bound_page(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.runtime import evidence_gated_llm_reader as reader
+
+    scope = FilingScope(entity="Corp", documents=("doc",), pinned_document="doc")
+    retriever = _StubPageRetriever({("doc", 0): "Summary"}, {"doc": "Corp"})
+    history, requests = [], []
+
+    def entry(n, body):
+        return dict(document_id="doc", page_0based=n, page_1based=n+1, section_header="Financials", excerpt=body)
+
+    def follow(*args, **kwargs):
+        requests.append(kwargs)
+        return [entry(4, "Consolidated financing ($M) | 2025\nInterest expense | 15")]
+
+    def propose(system, user):
+        history.append(json.loads(user))
+        return json.dumps({"answerable": False, "claims": []})
+
+    monkeypatch.setattr(reader, "_retrieve_candidate_pages", lambda *a, **kw: [
+        entry(0, "General information"), entry(1, "Consolidated results ($M) | 2025\nEBIT | 30"),
+    ])
+    monkeypatch.setattr(reader, "_retrieve_followup_pages", follow)
+    monkeypatch.setattr(reader, "_abstain_result", lambda **kw: kw["reason"])
+    result = reader.run_evidence_gated_llm_reader(
+        question="Interest coverage using EBIT in FY2025?", context=SimpleNamespace(
+            retriever=retriever, budget_tracker=SimpleNamespace(llm_calls=0, input_tokens=0, output_tokens=0),
+        ),
+        scope=scope, llm_proposer=propose, max_pages=2,
+    )
+    assert result.startswith("unanswerable:")
+    assert len(requests) == 1 and requests[0]["target_docs"] == ("doc",)
+    assert len(requests[0]["follow_up_queries"]) == 1
+    assert "2025 gross interest expense" in requests[0]["follow_up_queries"][0]
+    assert history[0]["retrieval_hints"]["not_bound_in_visible_table"] == ["gross_interest@2025"]
+    assert history[1]["retrieval_hints"]["not_bound_in_visible_table"] == []
+    assert sorted(p["page_1based"] for p in history[1]["filing_excerpts"]) == [2, 5]
+
+
+def test_derived_request_cannot_be_completed_with_raw_inputs():
+    from types import SimpleNamespace
+
+    from src.runtime.evidence_gated_llm_reader import _missing_derived_output
+
+    question = "Calculate interest coverage using EBIT."
+    row = SimpleNamespace(statement="EBIT was 24 million.", calc_result=None, calc_unit="USD")
+    assert _missing_derived_output(question, [row])
+    assert not _missing_derived_output(question, [row, SimpleNamespace(statement="Interest coverage was 2.4x.")])

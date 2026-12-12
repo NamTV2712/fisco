@@ -275,6 +275,7 @@ def test_f3_interest_coverage_three_way_and_ccc_three_way_counterfactuals() -> N
     # 3-way interest coverage controls
     assert ic_gross.status == "VERIFIED" and "19.30x" in ic_gross.answer
     assert ic_net_only.status == "PARTIAL" and "missing_gross_interest_expense" in ic_net_only.answer
+    assert not ic_net_only.calculations
     assert ic_user_net.status == "VERIFIED" and "21.32x" in ic_user_net.answer and "requested net" in ic_user_net.answer
 
     # 3-way CCC controls
@@ -644,3 +645,74 @@ def test_recovery_api_reopens_two_sources_from_request_ledger(tmp_path):
         finally:
             server.shutdown()
             thread.join(timeout=5)
+
+
+def test_average_ccc_respects_requested_denominators_and_period():
+    body = ("Consolidated balance sheet & income statement ($M) | 2025 | 2024\n"
+            "Inventories | 120 | 80\nAccounts receivable | 110 | 90\nAccounts payable | 40 | 60\n"
+            "Credit sales | 1000 | 900\nCost of sales | 500 | 450\nPurchases | 250 | 245\nRevenue | 1220 | 1200")
+
+    def answer(text, question="CCC FY2025 using average balances, credit sales and purchases?"):
+        return run_single_pass_offline_recovery(
+            question=question, scope=FilingScope(entity="Corp", documents=("filing",)),
+            retriever=_ScopedStubRetriever({("filing", 1): text}),
+        )
+
+    complete = answer(body)
+    assert complete.status == "VERIFIED", complete.answer
+    assert complete.calculations[-1].result == Decimal("36.50")
+    assert len(complete.calculations[-1].input_terms) == 11
+    for label in ("Credit sales", "Purchases", "Cost of sales", "2024"):
+        incomplete = answer(body.replace(label, "unavailable"))
+        assert incomplete.status != "VERIFIED" and not incomplete.calculations
+    assert not answer(body, "CCC using 360 days FY2025?").calculations
+
+
+def test_interest_coverage_respects_requested_numerator():
+    body = ("Consolidated income statement ($M) | 2025\nOperating income | 30\n"
+            "EBIT | 40\nEBITDA | 50\nInterest expense, net | 4\nGross interest expense | 5")
+    for metric, expected in (("EBIT", 8), ("EBITDA", 10)):
+        res = run_single_pass_offline_recovery(
+            question=f"Interest coverage using {metric} FY2025?", scope=FilingScope(entity="Test", documents=("d",)),
+            retriever=_ScopedStubRetriever({("d", 0): body}),
+        )
+        assert res.status == "VERIFIED" and res.calculations[-1].result == expected
+
+
+def test_operand_selection_deduplicates_and_tracks_unresolved_period_and_basis():
+    from src.retrieval.operand_coverage import requirements, select_evidence
+
+    required = requirements("Interest coverage using EBIT FY2025 and FY2024?")
+    assert len(required) == 4
+
+    def page(n, body):
+        return dict(document_id="d", page_0based=n, excerpt=body)
+
+    earnings = page(2, "Consolidated income statement ($M) | 2025 | 2024\nEBIT | 40 | 35")
+    gross = page(3, "Consolidated financing ($M) | 2025\nGross interest expense | 5")
+    net = page(1, "Consolidated financing ($M) | 2025\nInterest expense, net | 4")
+    ranked, missing = select_evidence(required, [net, earnings, earnings, gross], 2)
+    assert ranked == [earnings, gross]
+    assert [r.key for r in missing] == ["gross_interest@2024"]
+    assert missing[0].query.startswith("consolidated 2024 gross interest expense")
+    for text in ("Segment income ($M) | 2024\nInterest expense | 5",
+                 "Consolidated finance ($M) | 2025\nInterest expense | 5",
+                 "Consolidated finance (VND) | 2024\nInterest expense | 5"):
+        assert select_evidence(missing, [page(4, text)], 2)[1] == missing
+    assert not requirements("EBIT interest coverage Q1 FY2025?")
+    assert not requirements("US segment interest coverage FY2025?")
+
+
+def test_new_followup_cannot_evict_supported_inputs_or_promote_unbound_repeats():
+    from src.retrieval.operand_coverage import merge_followup, requirements
+
+    required = requirements("Interest coverage using EBIT FY2025?")
+    def page(n, row):
+        return dict(document_id="a", page_0based=n, excerpt="Consolidated results ($M) | 2025\n" + row)
+
+    base = [page(1, "EBIT | 40"), page(2, "Revenue | 200")]
+    untouched, missing = merge_followup(required, base, [page(3, "Interest expense, net | 4")], 2)
+    assert untouched == base and len(missing) == 1
+    gross = page(4, "Gross interest expense | 5")
+    improved, missing = merge_followup(required, base, [gross, gross], 2)
+    assert improved == [base[0], gross] and not missing

@@ -60,6 +60,157 @@ def predict(questions, structured):
     return results
 
 
+def structured_index(folder, runtime, documents):
+    """Build an isolated development generation. Both channels use exactly the same table groups."""
+    import numpy as np
+
+    embedder = runtime.retriever.embedder
+    pages = runtime.pages
+    generation = {
+        "model": embedder.model_name, "revision": embedder.model_revision,
+        "code": embedder.code_revision, "index": runtime.corpus.index_id,
+        "chunker": hashlib.sha256(Path("src/ingestion/pdf_ingestion.py").read_bytes()).hexdigest(),
+        "documents": sorted(documents),
+    }
+    folder.mkdir(parents=True, exist_ok=True)
+    for doc in sorted(documents):
+        rows = [{"page_number": pg, "text": pages.get(doc, pg)} for pg in pages.page_numbers(doc)]
+        chunks, _ = chunk_pdf_pages(rows, document_metadata={"doc_name": doc, "company": doc}, structured=True)
+        if not chunks:
+            raise ValueError("No source chunks")
+        bodies = [c["text"] for c in chunks]
+        signature = hashlib.sha256(json.dumps([generation, chunks], sort_keys=True).encode()).hexdigest()
+        location = folder / signature
+        location.mkdir(exist_ok=True)
+        db_path = location / "chunks.sqlite"
+        vec_path = location / "vectors.npy"
+        manifest = location / "manifest.json"
+        if not manifest.exists():
+            with sqlite3.connect(db_path) as db:
+                db.execute("DROP TABLE IF EXISTS passages")
+                db.execute("CREATE VIRTUAL TABLE passages USING fts5(body)")
+                db.executemany("INSERT INTO passages(body) VALUES (?)", [(text,) for text in bodies])
+            db.close()
+            batches = []
+            print("Indexing", doc, len(bodies), flush=True)
+            for offset in range(0, len(bodies), 16):
+                checkpoint = location / f"{offset}.npy"
+                if not checkpoint.exists():
+                    batch = np.asarray(embedder.embed_documents(
+                        bodies[offset:offset+16], batch_size=4, show_progress_bar=False,
+                    ), dtype=np.float32)
+                    with checkpoint.with_suffix(".tmp").open("wb") as handle:
+                        np.save(handle, batch, allow_pickle=False)
+                    checkpoint.with_suffix(".tmp").replace(checkpoint)
+                batches.append(np.load(checkpoint, allow_pickle=False))
+            vectors = np.concatenate(batches)
+            norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+            if len(vectors) != len(bodies) or not np.isfinite(norms).all() or (norms == 0).any():
+                raise ValueError("Invalid structured embedding generation")
+            np.save(vec_path, vectors / norms, allow_pickle=False)
+            manifest.write_text(json.dumps({
+                **generation, "signature": signature, "count": len(bodies),
+                "hashes": {file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in (db_path, vec_path)},
+            }), encoding="utf8")
+        receipt = json.loads(manifest.read_bytes())
+        if receipt["signature"] != signature or any(
+            receipt["hashes"][file.name] != hashlib.sha256(file.read_bytes()).hexdigest() for file in (db_path, vec_path)
+        ):
+            raise ValueError("Structured index digest mismatch")
+        yield doc, chunks, db_path, np.load(vec_path, allow_pickle=False)
+
+
+def operand_experiment(questions, budget, folder):
+    """Pair the current scoped reader with structured dense + FTS and a bounded operand search."""
+    import time
+    from functools import lru_cache
+
+    import numpy as np
+
+    from scripts.run_m39_offline_abc_replay import FINRANK_BUNDLE
+    from src.research.filing_scope import FilingScope, ScopedFilingRetriever
+    from src.retrieval.operand_coverage import merge_followup, requirements, select_evidence
+    from src.runtime.evidence_gated_llm_reader import (
+        _build_page_entry, _expand_financial_query, _retrieve_candidate_pages, _retrieve_followup_pages,
+    )
+    from src.runtime.filing_bundle import load_filing_runtime
+
+    runtime = load_filing_runtime(FINRANK_BUNDLE)
+    backend = runtime.retriever
+    backend.embedder.embed_query = lru_cache(maxsize=512)(backend.embedder.embed_query)
+    arms = {mode: {} for mode in ("hybrid", "dual_index", "operand_rerank", "targeted", "adaptive")}
+    trace = {}
+    for doc, chunks, path, matrix in structured_index(folder, runtime, {q["document"] for q in questions}):
+        db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            for row in questions:
+                if row["document"] != doc:
+                    continue
+                key, query = row["id"], row["question"]
+                scope = FilingScope(entity=row["issuer"], documents=(doc,), pinned_document=doc)
+                retriever = ScopedFilingRetriever(backend, scope)
+                need = requirements(query)
+                start = time.perf_counter()
+                base = _retrieve_candidate_pages(retriever, scope, query, max_pages=budget)
+                split = time.perf_counter()
+                expanded = _expand_financial_query(query)
+                vec = np.asarray(backend.embedder.embed_query(expanded), dtype=np.float32)
+                dense = np.argsort(-(matrix @ vec), kind="stable")[:64]
+                sparse = [i-1 for (i,) in db.execute(
+                    "SELECT rowid FROM passages WHERE passages MATCH ? ORDER BY rank,rowid LIMIT 64",
+                    (_fts_query(expanded),),
+                )]
+                entries = {p["page_0based"]: p for p in base}
+                scores = Counter({pg: 1 / (15 + i) for i, pg in enumerate(entries, 1)})
+                for channel in (dense, sparse):
+                    seen = set()
+                    for pos in channel:
+                        chunk = chunks[pos]
+                        page = chunk["page_number"]
+                        if page in seen:
+                            continue
+                        seen.add(page)
+                        if page not in entries:
+                            entry = _build_page_entry(retriever, scope, doc, page)
+                            if not entry:
+                                continue
+                            entries[page] = entry
+                        scores[page] += 0.5 / (15 + len(seen))
+                        if len(seen) >= budget:
+                            break
+                pool = [entries[pg] for pg, _ in scores.most_common()]
+                selected, missing = select_evidence(need, pool, budget)
+                ranked_at = time.perf_counter()
+                follow = []
+                if missing:
+                    follow = _retrieve_followup_pages(
+                        retriever, scope, target_docs=(doc,), follow_up_queries=[m.query for m in missing[:2]],
+                        requested_pages=[], already_seen={(doc, pg) for pg in entries}, max_new_pages=min(4, len(missing)*2),
+                    )
+                final, remaining = merge_followup(need, selected, follow, budget)
+                # A second index must supply new evidence before displacing the original reader ranking.
+                adaptive, _ = merge_followup(need, base, final, budget)
+                finished = time.perf_counter()
+                missing_by_arm = {}
+                for name, pages in (("hybrid", base), ("dual_index", pool[:budget]),
+                                    ("operand_rerank", selected), ("targeted", final), ("adaptive", adaptive)):
+                    if any(p["document_id"] != doc for p in pages):
+                        raise ValueError("Document outside pinned scope")
+                    arms[name][key] = [p["page_0based"] for p in pages]
+                    missing_by_arm[name] = [m.key for m in select_evidence(need, pages, budget)[1]]
+                trace[key] = {
+                    "issuer": row["issuer"], "generation": path.parent.name,
+                    "required": [r.key for r in need], "missing": missing_by_arm,
+                    "queries": [m.query for m in missing[:2]], "extra_pages": len(follow),
+                    "remaining": [m.key for m in remaining],
+                    "baseline_ms": (split-start)*1000, "additional_ms": (ranked_at-split)*1000,
+                    "followup_ms": (finished-ranked_at)*1000,
+                }
+        finally:
+            db.close()
+    return arms, trace
+
+
 def hybrid_predictions(questions, budget):
     """Compare physical page rankings on one immutable development bundle, without labels."""
     from functools import lru_cache
@@ -160,24 +311,41 @@ def main():
     parser.add_argument("questions", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--hybrid", action="store_true")
+    parser.add_argument("--build-structured", action="store_true")
+    parser.add_argument("--structured-index", type=Path)
     parser.add_argument("--budget", type=int, choices=(10, 16), default=10)
     args = parser.parse_args()
-    if args.out.exists():
+    if args.structured_index and args.build_structured:
+        parser.error("Choose either --structured-index or --build-structured")
+    if args.out.exists() and not args.build_structured:
         raise FileExistsError("Choose a fresh output file to preserve the prior predictions.")
     questions = [q for line in args.questions.read_bytes().splitlines()
                  if (q := json.loads(line))["suite"] == "finrank_130"]
     if len(questions) != 130 or len({row["id"] for row in questions}) != 130:
         raise ValueError("Expected the complete FinRank development roster")
     with offline_socket_guard():
-        predictions = hybrid_predictions(questions, args.budget) if args.hybrid else {
-            mode: predict(questions, mode == "structured") for mode in ("current", "structured")
-        }
+        if args.build_structured:
+            from scripts.run_m39_offline_abc_replay import FINRANK_BUNDLE
+            from src.runtime.filing_bundle import load_filing_runtime
+
+            runtime = load_filing_runtime(FINRANK_BUNDLE)
+            for doc, chunks, _, _ in structured_index(args.out, runtime, {q["document"] for q in questions}):
+                print(doc, len(chunks), flush=True)
+            return
+        if args.structured_index:
+            predictions, trace = operand_experiment(questions, args.budget, args.structured_index)
+            with args.out.with_suffix(".trace.json").open("x", encoding="utf8") as stream:
+                json.dump(trace, stream, sort_keys=True)
+        else:
+            predictions = hybrid_predictions(questions, args.budget) if args.hybrid else {
+                mode: predict(questions, mode == "structured") for mode in ("current", "structured")
+            }
     frozen = json.dumps(predictions, sort_keys=True).encode()
     with args.out.open("xb") as stream:
         stream.write(frozen)
     print("Prediction SHA-256", hashlib.sha256(frozen).hexdigest())
     gold = json.loads(Path("docs/scorecards/m39_baseline_retrieval.json").read_bytes())["rows"]
-    if args.hybrid:
+    if args.hybrid or args.structured_index:
         print(json.dumps(summarize_pages(predictions, gold, args.budget), indent=2))
         return
     for mode, results in predictions.items():
