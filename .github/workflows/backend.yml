@@ -60,7 +60,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:17-alpine
         env:
           POSTGRES_USER: fisco
           POSTGRES_PASSWORD: fisco_staging_password

@@ -318,6 +318,42 @@ def _vietnam_dev24(output: Path) -> dict[str, Any]:
     }
 
 
+def _grounded_diagnostic(rows, out: Path, digest: str) -> dict:
+    """Score displayed content separately from availability of hosted inference."""
+    from scripts.score_dev60_v2 import (
+        ComplexityRouter, DEV_PACK, FrozenPdfPages, GRADER_V2_VERSION, judge_grounded_v2,
+        linked_locations, load_dev_questions,
+    )
+    from src.evaluation.qualification_receipts import write_once
+
+    _, gold = load_dev_questions(DEV_PACK)
+    pages = FrozenPdfPages.from_run(DEV_PACK / "pages.jsonl", DEV_PACK)
+    extractor = ComplexityRouter().extractor
+    results = []
+    for row in rows:
+        if row["suite"] != "financebench_dev60":
+            continue
+        label = gold[row["id"]]
+        claims = (row.get("verification") or {}).get("claims", [])
+        case = {**row, "claims": claims, "verification": {"claims": claims}}
+        verdict = judge_grounded_v2(
+            label, case, requested_scale=extractor.extract(label["question"]).requested_scale,
+            reopenable_locations=linked_locations(case, pages),
+        )
+        results.append({"id": row["id"], "measurement": row["measurement"], "status": row["status"], **verdict})
+    if len(results) != len(gold) or {item["id"] for item in results} != set(gold):
+        raise ValueError("Development diagnostic requires the complete Dev60 snapshot")
+    executed = [r for r in results if r["measurement"] == "EXECUTED"]
+    summary = {
+        "version": GRADER_V2_VERSION, "prediction_sha256": digest,
+        "displayed_pass": sum(r["passed"] for r in results), "total": len(results),
+        "executed_pass": sum(r["passed"] for r in executed), "executed": len(executed),
+        "verdicts": dict(Counter(r["verdict"] for r in results)),
+    }
+    write_once(out / "grounded-v2.json", json.dumps({**summary, "cases": results}, indent=2).encode())
+    return summary
+
+
 def _finish(args, sha: str) -> dict[str, Any]:
     from scripts.qualification_ragas import evaluate_locked_snapshot, fixture_labels
     from scripts.run_m39_offline_abc_replay import audit_archived_finrank, load_labels, score_candidate, summarize_judgments
@@ -363,6 +399,7 @@ def _finish(args, sha: str) -> dict[str, Any]:
         chunks, _ = development_vectors({q.issuer for q in roster if q.suite == "financebench_dev60"}, run=DEV_PACK)
         judgments = score_candidate(args.out, source_chunks={c["chunk_id"]: c for c in chunks})
         measurement = summarize_judgments(rows, judgments)
+        measurement["dev60_diagnostic"] = _grounded_diagnostic(rows, args.out, digest)
         measurement["historical_reconciliation"] = audit_archived_finrank(args.out)
         if args.mode == "offline":
             measurement["vietnam_dev24"] = _vietnam_dev24(args.out)
