@@ -123,3 +123,37 @@ def test_http_review_persists_approval_and_blocks_mismatched_edits(pilot) -> Non
         other = path.replace(config.workspace, "another-workspace")
         assert viewer.get(other).status_code == 404
         assert len(store.alerts(config.workspace)) == 1
+
+
+def test_research_request_ledger_and_basis(pilot):
+    from types import SimpleNamespace
+
+    from src.enterprise.pilot_worker import PilotWorker
+
+    store, config = pilot
+    store.migrate(config.workspace)
+    received = []
+
+    def answer(question, **kwargs):
+        received.append(kwargs)
+        return {"status": "VERIFIED", "answer": question, "sources": [{"value": "100"}]}
+
+    service = SimpleNamespace(client=None, answer_live_question=answer)
+    worker = PilotWorker(store, service, config.workspace, vn_provider=SimpleNamespace(answer_question=answer))
+    base = f"/api/v1/workspaces/{config.workspace}"
+    with _browser(store, config, "analyst") as client:
+        for market in ("VN_HOSE", "US_SEC"):
+            body = {"market": market, "question": "Revenue FY2023?", "language": "en"}
+            if market == "VN_HOSE":
+                body["scope"] = "parent"
+            result = client.post(base + "/research/query", json=body, headers={"Idempotency-Key": market})
+            assert result.status_code == 202, result.text
+            job = result.json()["job_id"]
+            assert worker.run_one()
+            row = client.get(base + "/jobs/" + job).json()["result_json"]
+            assert row["request_id"] == job
+            assert store.get_evidence_ledger(config.workspace, row["evidence_fingerprint"])["request_id"] == job
+            path = base + f"/research/{job}/evidence/1"
+            assert client.get(path).json()["source"]["value"] == "100"
+            assert client.get(path.replace(config.workspace, "other")).status_code == 404
+    assert received[0]["requested_scope"] == "parent"

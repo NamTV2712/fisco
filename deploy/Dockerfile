@@ -15,6 +15,7 @@ RUN uv sync --locked --extra enterprise --no-dev
 COPY configs ./configs
 COPY src ./src
 COPY scripts ./scripts
+COPY docs/examples/vn_pilot_sources.csv docs/examples/vn_companion_disclosures.json docs/examples/vn_top50_catalog.json ./docs/examples/
 COPY deploy/postgres ./deploy/postgres
 
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1

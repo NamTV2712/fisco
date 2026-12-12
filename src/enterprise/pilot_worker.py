@@ -88,26 +88,56 @@ class PilotWorker:
 
     def _get_vn_provider(self) -> Any:
         if self._vn_provider is None:
+            from src.ingestion.vn_pdf_store import VnPilotCache
             from src.runtime.vietnam_provider import VietnamVasProvider
 
             self._vn_provider = VietnamVasProvider(
-                root=self.service.root.parent / "vn-pilot",
+                cache=VnPilotCache.public_view(self.service.root / "vn-pilot"),
                 auto_fetch_top50=False,
                 auto_fetch_hose=False,
             )
         return self._vn_provider
 
+    def _research_result(self, job, response):
+        payload = job["payload_json"]
+        request_id = job["job_id"]
+        result = {**response, "request_id": request_id, "market": payload["market"],
+                  "knowledge_as_of": payload["cutoff"]}
+        fingerprint = content_key(result.get("sources") or [])
+        result["evidence_fingerprint"] = fingerprint
+
+        def persist(db: Connection) -> None:
+            self.store.insert_evidence_ledger(
+                db, job["workspace_id"], request_id=request_id, evidence_fingerprint=fingerprint,
+                knowledge_as_of=payload["cutoff"], snapshot=result, market=payload["market"],
+                provider="sec_edgar" if payload["market"] == "US_SEC" else "vietnam_vas",
+                rendered_digest=content_key(result),
+            )
+            self.store.audit(db, job["workspace_id"], payload["actor"], payload["role"], "research.query", request_id)
+
+        return result, persist
+
     def process(self, job: dict[str, Any]) -> tuple[dict[str, Any], Callable[[Connection], None] | None]:
         payload = job["payload_json"]
         kind = job["job_type"]
         workspace = job["workspace_id"]
-        if kind == "vn_query":
+        if kind == "research_query" and payload["market"] == "US_SEC":
+            res = self.service.answer_live_question(
+                payload["question"], knowledge_as_of=payload["cutoff"], language=payload["language"],
+                market=payload["market"], selected_source_id=payload.get("selected_source_id"),
+            )
+            return self._research_result(job, res)
+        if kind in {"vn_query", "research_query"}:
             vn_prov = self._get_vn_provider()
             res = vn_prov.answer_question(
                 str(payload["question"]),
                 knowledge_as_of=payload.get("cutoff"),
                 language=str(payload.get("language") or "vi"),
+                requested_scope=payload.get("scope"),
+                selected_source_id=payload.get("selected_source_id"),
             )
+            if kind == "research_query":
+                return self._research_result(job, res)
             srcs = list(res.get("sources") or [])
             pdf_tags = sorted(
                 {

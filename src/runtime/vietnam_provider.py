@@ -1822,6 +1822,7 @@ class VietnamVasProvider:
         knowledge_as_of: date | str | None = None,
         language: str = "auto",
         selected_source_id: str | None = None,
+        requested_scope: str | None = None,
         _allow_llm_nlu: bool = True,
     ) -> dict[str, Any]:
         """Answer a Vietnamese or English question over Vietnam filings with strict 0-false-VERIFIED guards."""
@@ -1830,6 +1831,18 @@ class VietnamVasProvider:
         cutoff_iso = cutoff.isoformat()
         is_vi = bool(re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", question, re.I))
         out_lang = ("vi" if is_vi else "en") if language == "auto" else language
+
+        if requested_scope not in {None, "parent", "consolidated"}:
+            raise ValueError("Invalid reporting basis")
+        inferred_scope = _extract_vn_requested_scope(question)
+        if requested_scope and inferred_scope and inferred_scope != requested_scope:
+            return {
+                "status": "ABSTAIN", "market": self.market, "provider": self.provider_id,
+                "answer": ("Please clarify the reporting basis." if out_lang == "en"
+                           else "Vui lòng xác nhận phạm vi báo cáo."),
+                "cells": [], "sources": [],
+                "verification": {"disposition": "ABSTAIN", "reason_codes": ["reporting_scope_conflict"]},
+            }
 
         # Cross-scope substitution trap guard (M20): refuse requests asking to substitute standalone/parent/commercial-bank
         # figures or explanations for consolidated-scope metrics (e.g. BID standalone CIR -> consolidated CIR, DGC parent -> consolidated).
@@ -1922,7 +1935,7 @@ class VietnamVasProvider:
             }
 
         issuer = issuers[0]
-        req_scope = _extract_vn_requested_scope(question)
+        req_scope = requested_scope or inferred_scope
         req_period = _extract_vn_requested_period(question)
 
         # On-demand official HOSE PDF fetch (single PDF per requested ticker+period) when enabled
@@ -2154,7 +2167,7 @@ class VietnamVasProvider:
                     itype = compiled.get("intent_type")
                     c_metric = compiled.get("metric_id")
                     c_period = compiled.get("period") or req_period or ""
-                    c_scope = compiled.get("scope") or req_scope or ""
+                    c_scope = req_scope or compiled.get("scope") or ""
                     c_issuers = compiled.get("issuers") or [issuer.ticker]
                     if itype == "peer_compare" and c_metric and len(c_issuers) >= 2:
                         resolved_peers = [self.resolve_issuer(t) for t in c_issuers if t in self._all_issuers()]
@@ -2177,6 +2190,7 @@ class VietnamVasProvider:
                             knowledge_as_of=cutoff_iso,
                             language=out_lang,
                             selected_source_id=selected_source_id,
+                            requested_scope=req_scope,
                             _allow_llm_nlu=False,
                         )
                         re_res["nlu_compiler"] = {"used_llm_fallback": True, "compiled_plan": compiled}

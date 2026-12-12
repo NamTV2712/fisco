@@ -348,6 +348,16 @@ class VnPilotCache:
         self._versions: dict[str, VnDocumentVersion] = {}
         self._load_manifest_and_registry()
 
+    @classmethod
+    def public_view(cls, root: Path) -> VnPilotCache:
+        """Read only public disclosures in the enterprise research workspace."""
+        cache = cls(root)
+        cache._events = {key: event for key, event in cache._events.items()
+                         if event.owner_workspace is None and event.source_type != "user_upload"}
+        cache._versions = {key: version for key, version in cache._versions.items()
+                           if version.event_id in cache._events}
+        return cache
+
     def _load_manifest_and_registry(self) -> None:
         ev_list, ver_list = load_vn_pilot_manifest(self.manifest_path)
         for ev in ev_list:

@@ -476,9 +476,18 @@ class PilotStore:
         market: str = "US_SEC",
         provider: str = "sec_edgar",
     ) -> str:
-        ledger_id = f"ledger-{uuid.uuid4().hex[:16]}"
         with self.connection() as db:
-            db.execute(
+            return self.insert_evidence_ledger(
+                db, workspace, request_id=request_id, market=market, provider=provider,
+                evidence_fingerprint=evidence_fingerprint, rendered_digest=rendered_digest,
+                knowledge_as_of=knowledge_as_of, snapshot=snapshot,
+            )
+
+    @staticmethod
+    def insert_evidence_ledger(db, workspace, *, request_id, market, provider, evidence_fingerprint,
+                               rendered_digest, knowledge_as_of, snapshot) -> str:
+        ledger_id = f"ledger-{uuid.uuid4().hex[:16]}"
+        db.execute(
                 """INSERT INTO evidence_ledgers
                    (ledger_id, workspace_id, request_id, market, provider, evidence_fingerprint,
                     rendered_digest, knowledge_as_of, snapshot_json)

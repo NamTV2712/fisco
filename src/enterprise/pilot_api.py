@@ -143,6 +143,13 @@ class VnQueryInput(CutoffInput):
     scope: Literal["consolidated", "parent"] = "consolidated"
 
 
+class ResearchQueryInput(VnQueryInput):
+    market: Literal["US_SEC", "VN_HOSE"]
+    scope: Literal["parent", "consolidated"] | None = None
+    language: Literal["auto", "vi", "en"] = "auto"
+    selected_source_id: StrictStr | None = Field(default=None, min_length=1, max_length=240)
+
+
 class VnExportInput(CutoffInput):
     issuers: list[StrictStr] = Field(min_length=1, max_length=10)
     kpis: list[StrictStr] | None = Field(default=None, max_length=16)
@@ -212,10 +219,11 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
     def _get_vn_provider() -> Any:
         nonlocal vn_provider
         if vn_provider is None:
+            from src.ingestion.vn_pdf_store import VnPilotCache
             from src.runtime.vietnam_provider import VietnamVasProvider
 
             vn_root = config.vn_cache_root if config.vn_cache_root is not None else (config.cache_root / "vn-pilot")
-            vn_provider = VietnamVasProvider(root=vn_root, auto_fetch_top50=False, auto_fetch_hose=False)
+            vn_provider = VietnamVasProvider(cache=VnPilotCache.public_view(vn_root), auto_fetch_top50=False, auto_fetch_hose=False)
         return vn_provider
 
     oauth = OAuth()
@@ -592,6 +600,28 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         data = await run_in_threadpool(export_peer_grid_xlsx, json.loads(result.body))
         return Response(data, media_type=_XLSX, headers={"Content-Disposition": 'attachment; filename="peer-grid.xlsx"'})
 
+    async def research_query(request: Request) -> Response:
+        user = await principal(request, "grid:run")
+        payload = await _body(request, ResearchQueryInput)
+        if payload.market == "US_SEC" and (payload.scope or payload.selected_source_id):
+            raise HTTPException(400, "Explicit reporting basis and document pins require VN filings on this route.")
+        data = payload.model_dump(exclude={"knowledge_as_of"})
+        data.update(cutoff=_cutoff(payload.knowledge_as_of), actor=user.email, role=user.role)
+        job = await run_in_threadpool(store.enqueue, user.workspace_id, "research_query", data, _key(request))
+        return _job_reply(job)
+
+    async def research_evidence(request: Request) -> Response:
+        user = await principal(request, "grid:read")
+        request_id = request.path_params["request_id"]
+        job = await run_in_threadpool(store.job, user.workspace_id, request_id)
+        result = (job or {}).get("result_json") or {}
+        if result.get("request_id") != request_id:
+            raise HTTPException(404, "Unknown research request")
+        for index, source in enumerate(result.get("sources") or [], start=1):
+            if str(index) == request.path_params["source_id"]:
+                return JSONResponse({"request_id": request_id, "source": source})
+        raise HTTPException(404, "Unknown evidence")
+
     async def vn_query(request: Request) -> Response:
         user = await principal(request, "grid:run")
         payload = await _body(request, VnQueryInput)
@@ -604,7 +634,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
                 "question": payload.question,
                 "cutoff": _cutoff(payload.knowledge_as_of),
                 "language": payload.language,
-                "scope": payload.scope,
+                "scope": payload.scope if "scope" in payload.model_fields_set else None,
                 "market": market,
                 "actor": user.email,
                 "role": user.role,
@@ -709,6 +739,8 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
             Route(brief + "/revisions/{revision_id}/approve", approve, methods=["POST"]),
             Route(brief + "/evidence/{source_id}", evidence),
             Route(brief + "/export/{kind}", brief_export),
+            Route(_API + "/research/query", research_query, methods=["POST"]),
+            Route(_API + "/research/{request_id}/evidence/{source_id}", research_evidence),
             Route(_API + "/vn/query", vn_query, methods=["POST"]),
             Route(_API + "/vn/evidence/{source_id}", vn_evidence, methods=["GET"]),
             Route(_API + "/vn/export.xlsx", vn_export, methods=["POST"]),

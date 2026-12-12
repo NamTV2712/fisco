@@ -12,6 +12,7 @@ let lastScenarioInput = null;
 
 const I18N = {
   en: {
+    research: "Filing research", question: "Financial question", ask: "Ask", market: "Market", basis: "Reporting basis",
     subtitle: "Peer research",
     language: "Language",
     trendsTitle: "Quarterly peer trends",
@@ -28,6 +29,8 @@ const I18N = {
     whyThisNumber: "Why this number?",
   },
   vi: {
+    research: "Tra cứu báo cáo", question: "Câu hỏi tài chính", ask: "Tra cứu",
+    market: "Thị trường", basis: "Phạm vi báo cáo",
     subtitle: "Phân tích doanh nghiệp cùng ngành",
     language: "Ngôn ngữ",
     trendsTitle: "Xu hướng quý nhóm doanh nghiệp",
@@ -526,6 +529,7 @@ async function start() {
   byId("cutoff").value = session.knowledge_as_of;
   byId("create-watchlist").hidden = !has("watchlist:write");
   byId("poll").hidden = !has("watchlist:write");
+  byId("research").hidden = !has("grid:run");
   byId("refresh-grid").hidden = !has("grid:run");
   byId("explain").hidden = !has("grid:run");
   byId("create-brief").hidden = !has("brief:create_draft");
@@ -562,6 +566,38 @@ handle(byId("scenario-export"), "click", async () => {
   const a = Object.assign(document.createElement("a"), { href: url, download: "scenario.xlsx" });
   a.click();
   URL.revokeObjectURL(url);
+});
+const researchForm = byId("research-form");
+researchForm.elements.market.addEventListener("change", () => {
+  byId("basis-field").hidden = researchForm.elements.market.value !== "VN_HOSE";
+});
+handle(researchForm, "submit", async () => {
+  const output = byId("research-result");
+  output.replaceChildren();
+  const { market, question, scope } = Object.fromEntries(new FormData(researchForm));
+  const job = await runJob(`${base}/research/query`, {
+    market, question, language: byId("lang-select").value, knowledge_as_of: cutoff(),
+    scope: market === "VN_HOSE" && scope ? scope : null,
+  });
+  const result = job.result_json;
+  output.append(node("strong", result.status), node("p", result.answer));
+  for (const [i, source] of (result.sources || []).entries()) {
+    const panel = node("details");
+    panel.append(node("summary", [i + 1, source.document || source.source_id || source.accession,
+      source.page, source.period].filter(Boolean).join(" / ")));
+    panel.addEventListener("toggle", async () => {
+      if (!panel.open || panel.childElementCount > 1) return;
+      try {
+        const evidence = await api(`${base}/research/${job.job_id}/evidence/${i + 1}`);
+        const row = evidence.source;
+        panel.append(node("p", [row.row_label, row.quoted_span || row.value, row.unit, row.scope]
+          .filter(v => v != null).join(" ")), openSource(row));
+      } catch (error) {
+        status(error.message);
+      }
+    });
+    output.append(panel);
+  }
 });
 handle(byId("sign-out"), "click", async () => {
   await api("/auth/logout", { method: "POST" });

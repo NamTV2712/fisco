@@ -25,6 +25,23 @@
   <main>
     <p id="status" role="status">Checking workspace session…</p>
     <div id="workspace" hidden>
+      <section id="research" hidden>
+        <h2 data-i18n="research">Filing research</h2>
+        <form id="research-form">
+          <label><span data-i18n="market">Market</span>
+            <select name="market"><option value="US_SEC">US SEC</option><option value="VN_HOSE">VN HOSE</option></select>
+          </label>
+          <label><span data-i18n="question">Financial question</span>
+            <input name="question" required minlength="3" maxlength="1000" size="50">
+          </label>
+          <label id="basis-field" hidden><span data-i18n="basis">Reporting basis</span>
+            <select name="scope"><option value="">Auto</option><option value="parent">Parent</option>
+              <option value="consolidated">Consolidated</option></select>
+          </label>
+          <button type="submit" data-i18n="ask">Ask</button>
+        </form>
+        <div id="research-result" aria-live="polite"></div>
+      </section>
       <section aria-labelledby="watchlist-title">
         <h1 id="watchlist-title">Watchlists</h1>
         <form id="create-watchlist" hidden>
