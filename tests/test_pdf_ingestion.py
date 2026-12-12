@@ -75,3 +75,21 @@ def test_pdf_chunking_collapses_pathological_layout_whitespace_before_embedding(
     assert len(chunks[0]["text"]) < 100
     assert "Revenue" in chunks[0]["text"]
     assert "$100 million" in chunks[0]["text"]
+
+
+def test_structured_table_repeats_header_and_retains_normalized_offsets():
+    header = "Metric 2024 2023"
+    rows = [f"Revenue {n} {n+1}" for n in range(10)]
+    text = "\n".join([header, *rows])
+    chunks, _ = chunk_pdf_pages(
+        [{"page_number": 4, "text": text}], document_metadata={"doc_name": "doc", "company": "Acme"},
+        chunk_size=24, overlap=2, structured=True,
+    )
+    assert len(chunks) > 1
+    restored = []
+    for chunk in chunks:
+        assert chunk["token_count"] <= 24
+        assert text[slice(*chunk["header_span"])].strip() == header
+        assert chunk["text"].startswith(header)
+        restored.extend(text[slice(*chunk["row_span"])].splitlines())
+    assert restored == rows

@@ -11,7 +11,7 @@ from typing import Any
 from pypdf import PdfReader
 
 from configs.financebench import PDF_CHUNK_OVERLAP, PDF_CHUNK_SIZE
-from src.ingestion.chunker import chunk_text, count_tokens
+from src.ingestion.chunker import chunk_text, count_tokens, row_groups
 
 
 class PdfIngestionError(RuntimeError):
@@ -92,12 +92,41 @@ def ingest_pdf_document(
     return chunks, stats
 
 
+def structured_page_pieces(text: str, budget: int, overlap: int):
+    """Experimental page-local grouping with source offsets into normalized page text."""
+    lines = text.splitlines(keepends=True)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    index = 0
+    while index < len(lines):
+        end = index + 1
+        header = lines[index].strip()
+        if len(re.findall(r"\b(?:19|20)\d{2}\b", header)) >= 2:
+            while end < len(lines) and len(re.findall(r"\d[\d,.]*", lines[end])) >= 2:
+                end += 1
+        if end > index + 1:
+            rows = [line.strip() for line in lines[index + 1:end]]
+            groups = list(row_groups(header, rows, budget))
+            for n, (start, piece) in enumerate(groups):
+                stop = groups[n + 1][0] if n + 1 < len(groups) else len(rows)
+                yield piece, {"header_span": (offsets[index], offsets[index + 1]),
+                              "row_span": (offsets[index + 1 + start], offsets[index + 1 + stop])}
+        else:
+            while end < len(lines) and len(re.findall(r"\b(?:19|20)\d{2}\b", lines[end])) < 2:
+                end += 1
+            for piece in chunk_text(text[offsets[index]:offsets[end]], budget, overlap):
+                yield piece, {"parent_span": (offsets[index], offsets[end])}
+        index = end
+
+
 def chunk_pdf_pages(
     pages: list[dict[str, Any]],
     *,
     document_metadata: Mapping[str, Any],
     chunk_size: int = PDF_CHUNK_SIZE,
     overlap: int = PDF_CHUNK_OVERLAP,
+    structured: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Chunk previously extracted pages without dropping their page indexes."""
     doc_name = document_metadata.get("doc_name")
@@ -117,8 +146,9 @@ def chunk_pdf_pages(
         nonempty_pages += 1
         extracted_chars += len(text)
         page_number = page["page_number"]
-        pieces = chunk_text(text, chunk_size=chunk_size, overlap=overlap)
-        for chunk_index, piece in enumerate(pieces):
+        pieces = (structured_page_pieces(text, chunk_size, overlap) if structured
+                  else ((piece, {}) for piece in chunk_text(text, chunk_size=chunk_size, overlap=overlap)))
+        for chunk_index, (piece, spans) in enumerate(pieces):
             chunks.append(
                 {
                     "chunk_id": f"financebench_{doc_key}_p{page_number:04d}_c{chunk_index:03d}",
@@ -142,6 +172,7 @@ def chunk_pdf_pages(
                     "chunk_index": chunk_index,
                     "token_count": count_tokens(piece),
                     "text": piece,
+                    **spans,
                 }
             )
 

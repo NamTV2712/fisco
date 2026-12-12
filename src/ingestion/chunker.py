@@ -133,12 +133,30 @@ def build_chunks_for_filing(filing_data: dict) -> list[Chunk]:
     return chunks
 
 
+def row_groups(header: str, rows: list[str], budget: int):
+    """Repeat the original header and keep row coordinates across group boundaries."""
+    if not rows:
+        return
+    start = 0
+    current = header
+    for index, row in enumerate(rows):
+        if count_tokens(header + "\n" + row) > budget:
+            raise ValueError(f"Financial row {index} with header exceeds token budget {budget}")
+        candidate = current + "\n" + row
+        if count_tokens(candidate) > budget:
+            yield start, current
+            start, current = index, header + "\n" + row
+        else:
+            current = candidate
+    yield start, current
+
+
 def build_table_chunks(
     html_path: Path,
     tables: list[Tag],
     filing_data: dict,
 ) -> list[Chunk]:
-    """Build one supplemental chunk for each parsed financial statement table."""
+    """Build bounded row groups for each parsed financial statement table."""
     table_chunks: list[Chunk] = []
     accession_nodash = filing_data["accession_number"].replace("-", "")
 
@@ -153,27 +171,25 @@ def build_table_chunks(
             table_name=caption,
             table_unit=extract_table_unit(table),
         )
-        token_count = count_tokens(markdown)
-
-        if token_count > CHUNK_CONFIG["financial_statements"]["chunk_size"]:
-            logger.warning(
-                "Table chunk exceeds 900 tokens (%d) for %s: %s",
-                token_count,
-                html_path,
-                caption[:80],
-            )
-
-        table_chunks.append(Chunk(
-            chunk_id=f"{filing_data['ticker']}_{accession_nodash}_financial_table_{index:04d}",
-            ticker=filing_data["ticker"],
-            section="financial_table",
-            accession_number=filing_data["accession_number"],
-            filing_date=filing_data["filing_date"],
-            report_date=filing_data["report_date"],
-            chunk_index=index,
-            token_count=token_count,
-            text=markdown,
-        ))
+        budget = CHUNK_CONFIG["financial_statements"]["chunk_size"]
+        header, separator, body = markdown.partition("|---")
+        if not separator:
+            raise ValueError("Financial table header missing")
+        rule, _, data = body.partition("\n")
+        header += separator + rule
+        for group, (start, text) in enumerate(row_groups(header, data.splitlines(), budget)):
+            identity = f"{filing_data['ticker']}_{accession_nodash}_financial_table_{index:04d}"
+            table_chunks.append(Chunk(
+                chunk_id=identity if group == 0 else f"{identity}_row_{start}",
+                ticker=filing_data["ticker"],
+                section="financial_table",
+                accession_number=filing_data["accession_number"],
+                filing_date=filing_data["filing_date"],
+                report_date=filing_data["report_date"],
+                chunk_index=len(table_chunks),
+                token_count=count_tokens(text),
+                text=text,
+            ))
 
     logger.info("%s/financial_table -> %d chunk(s)", filing_data["ticker"], len(table_chunks))
     return table_chunks
