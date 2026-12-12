@@ -2212,21 +2212,40 @@ def _missing_derived_output(question: str, claims: Sequence[_VerifiedClaimItem])
     core = question.split("Filing context:", 1)[0]
     if re.search(r"\b(?:define|definition|methodology|formula for|why|how to calculate)\b", core, re.I):
         return False
-    if re.search(r"\b(?:ccc|cash conversion cycle)\b", core, re.I):
-        metric, unit = r"\b(?:ccc|cash conversion cycle)\b", r"\d\s*days?\b"
-        calc_units = {"day", "days"}
-    elif re.search(r"\b(?:interest coverage|quick ratio|current ratio)\b", core, re.I):
-        metric = re.escape(re.search(r"\b(?:interest coverage|quick ratio|current ratio)\b", core, re.I)[0])
-        unit = r"\d\s*(?:x\b|times\b|:1\b)"
-        calc_units = {"x", "ratio", "times"}
-    else:
+    from src.ingestion.vn_pdf_parser import strip_vietnamese_diacritics
+
+    normalized = strip_vietnamese_diacritics(core).casefold()
+    if re.search(r"\b(?:vi sao|nguyen nhan|dinh nghia|cong thuc|drivers?|explain|discuss)\b", normalized):
         return False
-    return not any(
-        re.search(metric, item.statement, re.I) and (
-            re.search(unit, item.statement, re.I) or
-            (item.calc_result is not None and item.calc_unit in calc_units)
-        ) for item in claims
+    ratios = (
+        r"interest coverage(?: ratio)?|kha nang thanh toan lai vay",
+        r"quick ratio|thanh toan nhanh",
+        r"current ratio|thanh toan hien hanh",
     )
+    margins = (
+        r"gross (?:profit )?margin|bien loi nhuan gop",
+        r"net (?:profit )?margin|bien loi nhuan rong",
+        r"operating (?:profit )?margin|bien loi nhuan hoat dong",
+        r"effective tax rate|thue suat thuc te",
+    )
+    checks = [
+        (r"ccc|cash conversion cycle|chu ky chuyen doi tien", r"\d\s*(?:days?|ngay)\b", {"day", "days"}),
+        *((m, r"\d\s*(?:x\b|times\b|:1\b|lan\b)", {"x", "ratio", "times"}) for m in ratios),
+        *((m, r"\d\s*(?:%|percent\b|phan tram\b)", {"%", "percent"}) for m in margins),
+    ]
+    for metric, unit, calc_units in checks:
+        pattern = re.compile(rf"\b(?:{metric})\b")
+        if not pattern.search(normalized):
+            continue
+        for item in claims:
+            statement = strip_vietnamese_diacritics(item.statement).casefold()
+            if pattern.search(statement) and (
+                re.search(unit, statement) or (item.calc_result is not None and item.calc_unit in calc_units)
+            ):
+                break
+        else:
+            return True
+    return False
 
 
 def run_evidence_gated_llm_reader(
@@ -2249,7 +2268,7 @@ def run_evidence_gated_llm_reader(
     if llm_proposer is None:
         return _abstain_result(context=context, reason="llm_proposer_not_configured")
 
-    from src.retrieval.operand_coverage import merge_followup, requirements, select_evidence
+    from src.retrieval.operand_coverage import merge_followup, passage_queries, requirements, select_evidence
 
     # Step 2: Scoped Physical-Page Retrieval (Round 1) + Filing Table of Contents
     target_docs = _narrow_scope_documents(scope, question, context.retriever)
@@ -2413,6 +2432,8 @@ def run_evidence_gated_llm_reader(
         requested_by_reader = bool(fq_list or parsed.get("requested_pages"))
         if missing_operands:
             fq_list = list(dict.fromkeys([need.query for need in missing_operands[:2]] + fq_list))
+        elif not raw_fq and not parsed.get("requested_pages") and len(target_docs) == 1:
+            fq_list = list(dict.fromkeys([*passage_queries(question), *fq_list]))[:2]
         raw_rp = parsed.get("requested_pages")
         rp_list = [x for x in raw_rp if isinstance(x, dict)] if isinstance(raw_rp, list) else []
         if not fq_list and not rp_list:
@@ -2443,9 +2464,9 @@ def run_evidence_gated_llm_reader(
                 if not requested_by_reader:
                     break
                 # A requested clause can still matter even when no additional table row binds.
-                active_candidates, missing_operands = select_evidence(
-                    required, [*new_pages, *active_candidates], max_pages,
-                )
+                proposed, gaps = select_evidence(required, [*new_pages, *active_candidates], max_pages)
+                if set(gaps).issubset(previous_missing):
+                    active_candidates, missing_operands = proposed, gaps
         else:
             active_candidates = list(candidates[:max(0, max_pages - len(new_pages))]) + list(new_pages)
 

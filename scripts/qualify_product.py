@@ -26,6 +26,52 @@ VECTOR_CACHE = REPO / ".local/milestones/m14-note-reader-v2/query-vectors.sqlite
 PREDICTION_MODES = {"offline", "full", "dry-run"}
 
 
+def _audit_routes(rows, out):
+    """Explain the initial planner decision separately from inference and final disposition."""
+    from src.retrieval.operand_coverage import passage_queries, requirements
+
+    audit = []
+    for row in rows:
+        if row["suite"] != "finrank_130":
+            continue
+        trace = row["execution_trace"]
+        reason = trace.get("first_unmet_requirement")
+        fallback = trace.get("fallback_reason") or ""
+        missing = bool(row["inference_unavailable"])
+        if row["status"] in {"VERIFIED", "PARTIAL"}:
+            outcome = "released"
+        elif fallback.startswith("eligible_filing_missing"):
+            outcome = "missing_eligible_filing"
+        elif missing:
+            outcome = "inference_unavailable"
+        elif reason == "predictive_or_advisory_request_unsupported":
+            outcome = "capability_restriction"
+        else:
+            outcome = "review_required"
+        audit.append({
+            "id": row["id"], "initial_route": row["route"], "status": row["status"],
+            "reader": trace["executed_reader"], "reason": reason, "fallback": fallback,
+            "inference_unavailable": missing, "outcome": outcome,
+            "table_hints": [m.key for m in requirements(row["question"])],
+            "passage_hint_count": len(passage_queries(row["question"])),
+        })
+    if len({r["id"] for r in audit}) != len(audit):
+        raise ValueError("Duplicate route audit IDs")
+    path = out / "routing-audit.jsonl"
+    content = "".join(json.dumps(r, sort_keys=True) + "\n" for r in audit).encode()
+    if path.exists():
+        if path.read_bytes() != content:
+            raise ValueError("Route audit differs on resume")
+    else:
+        path.write_bytes(content)
+    return {
+        "rows": len(audit), "outcomes": dict(Counter(r["outcome"] for r in audit)),
+        "initial_routes": dict(Counter(r["initial_route"] for r in audit)),
+        "table_hints": sum(bool(r["table_hints"]) for r in audit),
+        "passage_hints": sum(bool(r["passage_hint_count"]) for r in audit),
+    }
+
+
 def _git(*args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=REPO, text=True).strip()
 
@@ -399,6 +445,7 @@ def _finish(args, sha: str) -> dict[str, Any]:
         chunks, _ = development_vectors({q.issuer for q in roster if q.suite == "financebench_dev60"}, run=DEV_PACK)
         judgments = score_candidate(args.out, source_chunks={c["chunk_id"]: c for c in chunks})
         measurement = summarize_judgments(rows, judgments)
+        measurement["finrank_routes"] = _audit_routes(rows, args.out)
         measurement["dev60_diagnostic"] = _grounded_diagnostic(rows, args.out, digest)
         measurement["historical_reconciliation"] = audit_archived_finrank(args.out)
         if args.mode == "offline":

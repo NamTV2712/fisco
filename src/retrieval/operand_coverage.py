@@ -58,6 +58,24 @@ _ROWS = {
 }
 
 
+def passage_queries(question: str) -> tuple[str, ...]:
+    """Bilingual disclosure cues for scoped follow-up. They never count as bound financial facts."""
+    core = question.partition("Filing context:")[0].strip()
+    q = strip_vietnamese_diacritics(core).casefold()
+    cues = (
+        (r"why|drivers?|reasons?|due to|tai sao|nguyen nhan|vi sao", "management discussion results of operations drivers"),
+        (r"litigation|legal (?:issues|proceedings)|lawsuits?|tranh chap|kien tung", "legal proceedings contingencies"),
+        (r"hedg\w+|derivatives?|phong ngua rui ro|phai sinh", "hedging derivative instruments market risk"),
+        (r"risk[s]?|exposure|rui ro", "risk factors uncertainties"),
+        (r"strategy|strategic|chien luoc", "business strategy management discussion"),
+        (r"buybacks?|repurchases?|mua lai co phieu", "share repurchase authorization capital allocation"),
+        (r"dividends?|co tuc", "dividends capital allocation policy"),
+        (r"competition|competitive|canh tranh", "competition competitive conditions"),
+        (r"regulat\w+|compliance|tuan thu", "regulation compliance impact"),
+    )
+    return tuple(f"{core[:100]} {cue}" for pattern, cue in cues if re.search(rf"\b(?:{pattern})\b", q))[:2]
+
+
 def requirements(question: str) -> tuple[Requirement, ...]:
     core = question.split("Filing context:", 1)[0]
     plan = plan_output_requirements(core)
@@ -89,6 +107,18 @@ def requirements(question: str) -> tuple[Requirement, ...]:
             metrics.extend([numerator, "revenue"])
     # Cross-statement requirements are hints, including only filing operands (never a market price).
     for pattern, fields in (
+        (r"gross profit|loi nhuan gop", ["gross_profit"]),
+        (r"operating income|operating profit|loi nhuan hoat dong", ["operating_income"]),
+        (r"total assets|tong tai san", ["total_assets"]),
+        (r"total debt|tong no vay", ["total_debt"]),
+        (r"cash and cash equivalents|tien va (?:cac khoan )?tuong duong tien", ["cash"]),
+        (r"inventories|inventory|hang ton kho", ["inventories"]),
+        (r"accounts? receivable|phai thu khach hang", ["accounts_receivable"]),
+        (r"accounts? payable|phai tra nguoi ban", ["accounts_payable"]),
+        (r"cost of goods sold|cogs|gia von hang ban", ["cogs"]),
+        (r"bien loi nhuan gop|gross profit (?:&|and) margin", ["gross_profit", "revenue"]),
+        (r"bien loi nhuan rong", ["net_income", "revenue"]),
+        (r"bien loi nhuan hoat dong", ["operating_income", "revenue"]),
         (r"return on assets|roa", ["net_income", "total_assets"]),
         (r"return on equity|roe", ["net_income", "equity"]),
         (r"debt.to.equity", ["total_debt", "equity"]),
@@ -98,8 +128,8 @@ def requirements(question: str) -> tuple[Requirement, ...]:
         (r"capital expenditures?|capex", ["capex"]),
         (r"net income|net profit|loi nhuan sau thue", ["net_income"]),
         (r"net sales|revenues?|doanh thu", ["revenue"]),
-        (r"cash flow from operations|operating cash flow|cfo", ["cash_from_operations"]),
-        (r"cash dividends? paid|dividends? paid", ["dividends"]),
+        (r"cash flow from operations|operating cash flow|cfo|dong tien (?:thuan )?tu hoat dong kinh doanh", ["cash_from_operations"]),
+        (r"cash dividends? paid|dividends? paid|dividend payout amount|total dividend payout|co tuc da tra", ["dividends"]),
         (r"(?:share|stock) (?:buybacks?|repurchases?)", ["repurchases"]),
         (r"depreciation and amortization|dd&a", ["depreciation"]),
     ):
@@ -113,6 +143,10 @@ def requirements(question: str) -> tuple[Requirement, ...]:
             if re.search(rf"\b(?:{_ROWS[metric][0]})\b", q):
                 metrics.append(metric)
     years = plan.required_years
+    if len(years) == 2 and re.search(r"\b(?:each year|annually|every year|tung nam|hang nam|range)\b", q):
+        first, last = sorted(map(int, years))
+        if last - first < 8:
+            years = tuple(str(y) for y in range(first, last + 1))
     # An explicit filing context can suggest a search period, never authorize a claim.
     if not years and not re.search(r"\b(?:previous|prior|before|last|yoy|cagr|since)\b", q):
         context = question.partition("Filing context:")[2]
@@ -184,6 +218,6 @@ def merge_followup(required, current, extra, limit):
             protected.append(page)
             missing.difference_update(covered)
     improved, after = select_evidence(required, [*protected, *extra, *kept], limit)
-    if len(after) >= len(missing):
+    if not set(after).issubset(missing) or len(after) >= len(missing):
         return list(current[:limit]), tuple(r for r in required if r in missing)
     return improved, after

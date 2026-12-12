@@ -8,6 +8,28 @@ FiSco is an AI-powered financial analysis platform for investors and analysts. I
 
 The Python and LangGraph runtime routes requests to direct SEC fact lookup or filing research. Retrieval combines pinned `nomic-embed-text-v1.5` embeddings with scoped FTS5 full-text search and optional MiniLM cross-encoder reranking. Financial calculations use `Decimal`, and claim-level verification checks every published result against its evidence.
 
+## Analyst-assisted release checkpoint
+
+Serving policy uses scoped Hybrid retrieval. The structured index is opt-in for development measurements. The open-QA reader can search for missing table rows and bilingual disclosure passages. A search cue never proves a claim. Analysts must inspect citations before accepting an answer. The credit memo workflow and the development question runner have different coverage.
+
+Resume from a clean main checkout with the prepared development models and public filings. Use the [operator runbook](docs/OPERATOR_RUNBOOK.md) for deployment prerequisites. In PowerShell, preserve existing immutable output folders and run only missing steps.
+
+~~~powershell
+$sha = git rev-parse --short HEAD
+$out = ".local/milestones/upgrade/$sha"
+$env:HF_HOME = (Resolve-Path .local/hf-cache).Path
+$env:TIKTOKEN_CACHE_DIR = (Resolve-Path .local/tokenizer).Path
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:PYTHONUTF8 = '1'
+.venv/Scripts/python.exe -m scripts.run_offline_checks
+.venv/Scripts/python.exe -m scripts.test_postgres17 --browser
+.venv/Scripts/python.exe -m scripts.qualify_product offline --out "$out/offline"
+.venv/Scripts/python.exe -m scripts.qualify_product dry-run --out "$out/dry-run" --ragas-python .venv-eval/Scripts/python.exe
+~~~
+
+Set FILINGSCOPE_TEST_BROWSER_PATH and FILINGSCOPE_TEST_SEC_CACHE for the browser rehearsal. Inspect offline/routing-audit.jsonl alongside predictions and judgments. Initial route, unavailable inference, executed reader and final status describe different stages. For a failed run preserve the directory and check the manifest before resuming. Require successful checks on the exact SHA before handoff. Hosted measurement, sealed evaluations and deployment each need explicit approval. Roll back using the previous image, compatible database snapshot and pinned corpus generation. Reopen a previously approved memo and compare document hashes before restoring traffic.
+
 ## Why did Cisco’s product gross margin fall 270 bp?
 
 Five signed drivers reconcile Cisco's product gross margin from 64.5% to 61.8%. Open the [90-second walkthrough](docs/examples/margin-bridge/cisco-walkthrough.mp4), inspect the [recalculated workbook](docs/examples/margin-bridge/cisco-product.xlsx), or read the [pilot scorecard and P&G replay](docs/M11_M14_PILOT_AND_MARGIN_BRIDGE.md).

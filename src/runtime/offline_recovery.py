@@ -391,6 +391,30 @@ _STATEMENT_HEADING = re.compile(
 )
 
 
+_DATED_COLUMNS = re.compile(
+    r"(?:(?:as of|at)\s+)?(?P<date>(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}),?\s+20\d{2}"
+    r"(?:[\s|]+(?P=date),?\s+20\d{2})+", re.I,
+)
+_COMPACT_VALUE = re.compile(r"\$?\s*(?:\(\d+(?:,\d{3})*(?:\.\d+)?\)|[+-]?\d+(?:,\d{3})*(?:\.\d+)?)")
+
+
+def _compact_money_row(line: str, pattern: re.Pattern[str], columns: int):
+    """Recover flattened PDF columns only after a full label and exact numeric suffix."""
+    first = re.search(r"\s+(?=\$|\(?[+-]?\d)", line)
+    if not first or not pattern.fullmatch(line[:first.start()]):
+        return None
+    remainder = line[first.end():]
+    cells = []
+    for _ in range(columns):
+        token = _COMPACT_VALUE.match(remainder)
+        if not token or (token.end() < len(remainder) and not remainder[token.end()].isspace()):
+            return None
+        cells.append(token.group())
+        remainder = remainder[token.end():].lstrip()
+    return None if remainder else (line[:first.start()], cells)
+
+
 def _find_table_value_on_pages(
     pages: Sequence[RecoveryPage],
     *,
@@ -429,7 +453,7 @@ def _find_table_value_on_pages(
             offset += ln_len
             if not stripped or _TOC_LINE_RE.search(stripped):
                 continue
-            if requires_balance:
+            if requires_balance or label in {"current_assets", "current_liabilities", "total_assets", "equity", "cash"}:
                 for heading in _STATEMENT_HEADING.finditer(stripped):
                     balance_section = bool(heading.group("balance"))
                     active_years = []
@@ -438,7 +462,7 @@ def _find_table_value_on_pages(
             # a standalone header or a reporting-date heading.
             if years and (
                 _PERIOD_HEADER.fullmatch(stripped) or _PERIOD_END_HEADER.search(stripped)
-                or (balance_section and _BALANCE_DATE_HEADER.fullmatch(stripped))
+                or (balance_section and (_BALANCE_DATE_HEADER.fullmatch(stripped) or _DATED_COLUMNS.fullmatch(stripped)))
             ):
                 active_years = years
                 active_header = " ".join(s.strip() for s in lines[max(0, line_index - 4):line_index + 1])
@@ -450,7 +474,10 @@ def _find_table_value_on_pages(
                 continue
             row_label, *cells = re.split(r"\s*\|\s*|\s{2,}|\t+", stripped)
             if not cells or not row_pattern.search(row_label):
-                continue
+                compact = _compact_money_row(stripped, row_pattern, len(active_years)) if unit == "USD million" else None
+                if not compact:
+                    continue
+                row_label, cells = compact
             if requires_balance and not balance_section:
                 continue
             if exclude_row_pattern and exclude_row_pattern.search(row_label):

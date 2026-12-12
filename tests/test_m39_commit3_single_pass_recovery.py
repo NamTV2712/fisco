@@ -716,3 +716,53 @@ def test_new_followup_cannot_evict_supported_inputs_or_promote_unbound_repeats()
     gross = page(4, "Gross interest expense | 5")
     improved, missing = merge_followup(required, base, [gross, gross], 2)
     assert improved == [base[0], gross] and not missing
+
+
+def test_compact_pdf_money_rows_require_matching_headers_and_all_columns():
+    import re
+
+    from src.runtime.offline_recovery import RecoveryPage, _find_table_value_on_pages
+
+    def read(row, headings="December 31, 2024 December 31, 2023"):
+        body = f"Consolidated balance sheets (in millions)\n{headings}\n{row}"
+        page = RecoveryPage("doc", 5, body, "sha", {})
+        return _find_table_value_on_pages(
+            [page], row_pattern=re.compile("Total current assets"), target_year="2023", label="current_assets",
+        )
+
+    value = read("Total current assets $ 2,024 $ (300)")
+    assert value.value == -300 and value.column == 1
+    assert value.full_page_text[slice(*value.page_span)] == value.verbatim_quote
+    assert read("Total current assets 300 400", "June 30, 2023 June 30, 2024").value == 300
+    assert read("Total current assets 300 400", "June 30, 2023 December 31, 2024") is None
+    for row in ("Total current assets 300", "Total current assets 400 300 50",
+                "Total current assets 400 300%", "Total current assets 400 300 USD thousands",
+                "Total current assets segment 100 200"):
+        assert read(row) is None
+
+
+def test_bilingual_requirements_and_passage_cues_are_separate():
+    from src.retrieval.operand_coverage import passage_queries, requirements
+
+    assert requirements("Bien loi nhuan gop FY2021") == requirements("Gross margin FY2021")
+    assert requirements("Tong tai san FY2021") == requirements("Total assets FY2021")
+    assert not requirements("Legal proceedings and litigation risks?")
+    assert passage_queries("Vi sao loi nhuan giam?")[0].endswith("results of operations drivers")
+    assert not passage_queries("Total assets? Filing context: litigation")
+    assert len(passage_queries("Why did hedging risk affect dividends?")) == 2
+
+
+def test_route_audit_distinguishes_offline_gaps_from_capability(tmp_path):
+    from scripts.qualify_product import _audit_routes
+
+    row = dict(suite="finrank_130", route="UNSUPPORTED", id="a", question="Asset risk?",
+               status="UNSUPPORTED", inference_unavailable=True,
+               execution_trace={"executed_reader": "unsupported_route",
+                                "first_unmet_requirement": "metric_not_recognized"})
+    recovered = dict(row, id="b", status="PARTIAL")
+    denied = dict(row, id="c", inference_unavailable=False,
+                  execution_trace={"executed_reader": "source_policy",
+                                   "first_unmet_requirement": "predictive_or_advisory_request_unsupported"})
+    outcome = _audit_routes([row, recovered, denied], tmp_path)
+    assert outcome["outcomes"] == {"inference_unavailable": 1, "released": 1, "capability_restriction": 1}
+    assert outcome == _audit_routes([row, recovered, denied], tmp_path)

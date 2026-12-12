@@ -405,3 +405,17 @@ def test_derived_request_cannot_be_completed_with_raw_inputs():
     row = SimpleNamespace(statement="EBIT was 24 million.", calc_result=None, calc_unit="USD")
     assert _missing_derived_output(question, [row])
     assert not _missing_derived_output(question, [row, SimpleNamespace(statement="Interest coverage was 2.4x.")])
+
+
+def test_derived_result_must_cover_every_requested_margin():
+    from types import SimpleNamespace
+
+    from src.runtime.evidence_gated_llm_reader import _missing_derived_output
+
+    gross = SimpleNamespace(statement="Gross profit margin was 32%.")
+    net = SimpleNamespace(statement="Net margin was 8%.")
+    question = "Calculate gross profit margin and net margin."
+    assert _missing_derived_output(question, [gross])
+    assert not _missing_derived_output(question, [gross, net])
+    assert not _missing_derived_output("Bien loi nhuan rong?", [net])
+    assert not _missing_derived_output("Explain the net margin decline.", [])
