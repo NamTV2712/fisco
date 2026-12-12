@@ -378,6 +378,13 @@ def _table_unit(context: str, requested: str, metadata: dict[str, Any]) -> str |
     ) else None
 
 
+_STATEMENT_HEADING = re.compile(
+    r"\b(?P<balance>balance\s+sheets?|statements?\s+of\s+financial\s+position)\b"
+    r"|\b(?:statements?\s+of\s+cash\s+flows?|cash\s+flows?\s+from|changes\s+in\s+(?:operating\s+assets|working\s+capital))\b",
+    re.I,
+)
+
+
 def _find_table_value_on_pages(
     pages: Sequence[RecoveryPage],
     *,
@@ -403,6 +410,8 @@ def _find_table_value_on_pages(
             )
         )
         lines = body.splitlines(keepends=True)
+        requires_balance = label in {"inventories", "accounts_receivable", "accounts_payable"}
+        balance_section = False
         active_years: list[str] = []
         active_header = ""
         header_line = -100
@@ -414,6 +423,10 @@ def _find_table_value_on_pages(
             offset += ln_len
             if not stripped or _TOC_LINE_RE.search(stripped):
                 continue
+            if requires_balance:
+                for heading in _STATEMENT_HEADING.finditer(stripped):
+                    balance_section = bool(heading.group("balance"))
+                    active_years = []
             years = _YEAR_RE.findall(stripped)
             # A value like 2,024 is never a year. A year is a column only on
             # a standalone header or a reporting-date heading.
@@ -428,6 +441,8 @@ def _find_table_value_on_pages(
                 continue
             row_label, *cells = re.split(r"\s*\|\s*|\s{2,}|\t+", stripped)
             if not cells or not row_pattern.search(row_label):
+                continue
+            if requires_balance and not balance_section:
                 continue
             if exclude_row_pattern and exclude_row_pattern.search(row_label):
                 continue

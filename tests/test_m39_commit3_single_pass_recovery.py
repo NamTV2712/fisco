@@ -229,6 +229,22 @@ def test_f3_interest_coverage_three_way_and_ccc_three_way_counterfactuals() -> N
             retriever=_ScopedStubRetriever(pages_both),
         )
 
+        flows = {
+            ("SYN_2024_10K", 3): (
+                "Consolidated statements of cash flows ($M) | 2024\n"
+                "Inventories | 97\nAccounts receivable | 88\nAccounts payable | (33)"
+            )
+        }
+        for inputs in (flows, flows | pages_ccc_full, pages_ccc_full | flows):
+            result = run_single_pass_offline_recovery(
+                question="What is the current CCC?", scope=scope, retriever=_ScopedStubRetriever(inputs),
+            )
+            assert all(value not in result.answer for value in ("$97M", "$88M", "$-33M"))
+            if len(inputs) == 1:
+                assert result.status != "VERIFIED"
+            else:
+                assert result.status == "VERIFIED" and "$500M" in result.answer
+
         ccc_exact = run_single_pass_offline_recovery(
             question="What is the current CCC?",
             scope=scope,
