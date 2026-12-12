@@ -137,7 +137,7 @@ def _dev_graph(out: Path, companies: set[str]):
     chunks, vectors = development_vectors(companies, run=DEV_PACK)
     pages = FrozenPdfPages.from_run(DEV_PACK / "pages.jsonl", DEV_PACK,
                                     documents=frozenset(c["document_id"] for c in chunks))
-    router = ComplexityRouter(CorpusMap.from_chunks(chunks, index_generation_id=P1_INDEX_ID))
+    router = ComplexityRouter(CorpusMap.from_chunks(chunks, index_generation_id=P1_INDEX_ID).with_cover_symbols(pages))
     cache = out / "dev-query-vectors.sqlite"
     if not cache.exists() and VECTOR_CACHE.is_file():
         shutil.copyfile(VECTOR_CACHE, cache)

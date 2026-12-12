@@ -89,6 +89,20 @@ class CompanyCatalog:
         self._aliases = normalized
         self._names = names
         self._alias_owners = dict(alias_owners)
+        self._identifier_owners: dict[str, set[str]] = defaultdict(set)
+        self._issuer_ciks: dict[str, set[int]] = defaultdict(set)
+
+    def register_identifiers(self, entity: str, symbols: Iterable[str], ciks: Iterable[str]) -> None:
+        """Keep identifiers separate from legal names and from document ownership."""
+        if entity not in self._aliases:
+            return
+        for symbol in symbols:
+            if re.fullmatch(r"[A-Z]{2,5}", symbol):
+                self._identifier_owners[symbol].add(entity)
+        for cik in ciks:
+            if re.fullmatch(r"\d{1,10}", cik) and int(cik):
+                self._issuer_ciks[entity].add(int(cik))
+                self._identifier_owners[f"CIK {int(cik)}"].add(entity)
 
     @classmethod
     def from_document_rows(
@@ -147,6 +161,28 @@ class CompanyCatalog:
                 candidate = (found.start(), -len(alias), alias)
                 if current is None or candidate < current:
                     matches[entity_id] = candidate
+        for token, owners in self._identifier_owners.items():
+            if token.startswith("CIK "):
+                found = re.search(rf"\bCIK\s*[:#]?\s*0*{token[4:]}\b", text, re.I)
+            else:
+                found = re.search(rf"(?<!\w){token}(?!\w)", text, re.I)
+                if token in {"EPS", "EBIT", "ROE", "ROA", "FCF", "NAV", "CFO", "CEO", "USD", "GAAP", "SEC"}:
+                    found = re.search(rf"(?:\$|\bticker\s*[:=]?\s*){token}(?!\w)", text, re.I)
+                    if not found:
+                        continue
+                # An unmarked common word or a short lowercase token is not a ticker.
+                if found and not (found[0][-len(token):].isupper() or (len(token) >= 3 and found[0][0].isupper()
+                                                        and found[0][-1].isupper())):
+                    continue
+            if not found:
+                continue
+            competing = self._alias_owners.get(normalize_entity(token), set())
+            if len(owners | competing) != 1:
+                return ()
+            entity = next(iter(owners))
+            if len(self._issuer_ciks[entity]) > 1:
+                return ()
+            matches.setdefault(entity, (found.start(), -len(token), token))
         ordered = sorted(matches.items(), key=lambda item: (item[1][0], item[0]))
         result = []
         for entity_id, (_, _, alias) in ordered:

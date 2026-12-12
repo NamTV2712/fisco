@@ -418,3 +418,55 @@ def test_qualitative_evidence_uses_corpus_company_aliases() -> None:
 
     assert decision.action == DecisionAction.ANSWER
     assert decision.coverage.findings[0].status == CoverageStatus.FOUND
+
+
+def test_cover_aliases_reach_planner_and_filing_scope_without_changing_identity():
+    from src.agent.complexity_router import ComplexityRouter
+    from src.research.corpus_map import CorpusMap
+    from src.research.filing_scope import FilingScope
+
+    class Pages:
+        def get(self, doc, page):
+            assert page == 0
+            return ("Trading Symbol(s) Name of each exchange on which registered\n"
+                    "Common Stock, Par Value $1.00 RHZ The New York Stock Exchange\n"
+                    "Notes due 2030 RHZ30 NYSE")
+
+    rows = [{"document_id": "annual", "company": "River Hill Zinc Inc.", "cik": "0000000123"},
+            {"document_id": "prior", "company": "River Hill Zinc Inc.", "cik": "0000000123"}]
+    bare = CorpusMap.from_chunks(rows)
+    corpus = bare.with_cover_symbols(Pages())
+    catalog = ComplexityRouter(corpus).extractor.catalog
+    assert bare.indexed_company_entity_ids == corpus.indexed_company_entity_ids
+    assert not bare.company_catalog.identify("RHZ")
+    for name in ("RHZ", "RhZ", "River Hill Zinc", "CIK: 123", "CIK 0000000123"):
+        scope = FilingScope.resolve(f"{name}'s revenue FY2022?", corpus)
+        assert scope.entity == catalog.identify(name)[0].entity_id == "RIVER_HILL_ZINC"
+        assert set(scope.documents) == {"annual", "prior"}
+    assert FilingScope.resolve("RHZ revenue", corpus, pinned_document="annual").documents == ("annual",)
+    for query in ("RHZ30", "123", "Revenue?", "preRHZ", "rhz"):
+        assert not catalog.identify(query)
+    duplicate = CorpusMap.from_chunks(rows + [{"document_id": "other", "company": "Other Ltd"}])
+    assert not FilingScope.resolve("RHZ revenue", duplicate.with_cover_symbols(Pages())).documents
+
+
+def test_cover_ignores_conflicting_tickers_and_narrative_mentions():
+    from src.research.corpus_map import CorpusMap
+
+    class Pages:
+        def get(self, doc, page):
+            return ("Trading Symbol Name of each exchange on which registered Common Stock XYZ NASDAQ"
+                    if doc == "stock" else "Our competitor trades under the symbol RTY on NYSE")
+
+    corpus = CorpusMap.from_chunks([
+        {"company": "Red Valley", "document_id": "stock", "ticker": "RDV"},
+        {"company": "Stone Bank", "document_id": "letter"},
+    ]).with_cover_symbols(Pages())
+    assert not corpus.company_catalog.identify("XYZ RTY")
+    assert corpus.company_catalog.identify("RDV")[0].entity_id == "RDV"
+    catalog = CompanyCatalog({"RIVER": ("River",)})
+    catalog.register_identifiers("RIVER", ["EPS"], ["123"])
+    assert not catalog.identify("Calculate EPS")
+    assert catalog.identify("$EPS")[0].entity_id == "RIVER"
+    catalog.register_identifiers("RIVER", [], ["456"])
+    assert not catalog.identify("CIK 123")

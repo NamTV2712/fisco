@@ -239,13 +239,7 @@ class ComplexityRouter:
         if corpus_map is None:
             self.extractor = EvidenceRequirementExtractor()
         else:
-            rows = [
-                {"company": company, "ticker": ticker}
-                for document in corpus_map.documents
-                for company in document.company_names
-                for ticker in (document.tickers or (None,))
-            ]
-            self.extractor = EvidenceRequirementExtractor.from_document_rows(rows)
+            self.extractor = EvidenceRequirementExtractor(corpus_map.company_catalog)
         self.graph = self._build_graph()
 
     def classify(self, question: str) -> ComplexityDecision:

@@ -17,6 +17,14 @@ _FORM_CODE_RE = re.compile(r"\b(10|8)\s*[-–]?\s*([kq])(?:\s*/\s*a)?\b", re.I)
 _ACCESSION = re.compile(r"[0-9]{10}-[0-9]{2}-[0-9]{6}")
 
 
+_COVER_SYMBOL = re.compile(
+    r"(?i:\btrading symbols?(?:\(s\))?\s+name of (?:each )?exchange\s*on which registered\s+"
+    r"(?:class [a-z] )?(?:common stock|ordinary shares|common shares)\b"
+    r"(?:,?\s+(?:no|par|value|per|share|of|cents?|\$?[\d./-]+)){0,12})"
+    r"\s+([A-Z]{1,5})\s+(?i:(?:the )?(?:new york stock exchange|nyse|nasdaq)\b)"
+)
+
+
 class SourceAvailability(StrEnum):
     AVAILABLE = "AVAILABLE"
     MISSING = "MISSING"
@@ -39,6 +47,7 @@ class CorpusDocument(BaseModel):
     company_names: tuple[str, ...] = ()
     company_entity_ids: tuple[str, ...] = ()
     tickers: tuple[str, ...] = ()
+    cover_symbols: tuple[str, ...] = ()
     ciks: tuple[str, ...] = ()
     form_types: tuple[str, ...] = ()
     accessions: tuple[str, ...] = ()
@@ -54,6 +63,8 @@ class CorpusDocument(BaseModel):
     @model_serializer(mode="wrap")
     def _serialize(self, handler):
         data = handler(self)
+        if not self.cover_symbols:
+            data.pop("cover_symbols", None)
         if not self.accessions:
             data.pop("accessions", None)
         if not self.publication_dates:
@@ -285,9 +296,24 @@ class CorpusMap(BaseModel):
             source_coverage=source_coverage,
         )
 
+    def with_cover_symbols(self, pages: Any) -> "CorpusMap":
+        """Derive search aliases from the registered equity row of pinned SEC covers only."""
+        if pages is None:
+            return self
+        documents = []
+        for doc in self.documents:
+            if (len(doc.company_entity_ids) == 1 and len(doc.company_names) == 1
+                    and len(doc.ciks) <= 1 and len(doc.tickers) <= 1):
+                text = " ".join((pages.get(doc.document_id, 0) or "")[:12000].split())
+                symbols = tuple(sorted(set(_COVER_SYMBOL.findall(text))))
+                if len(symbols) == 1 and (not doc.tickers or set(doc.tickers) == set(symbols)):
+                    doc = doc.model_copy(update={"cover_symbols": symbols})
+            documents.append(doc)
+        return self.model_copy(update={"documents": tuple(documents)})
+
     @property
     def company_catalog(self) -> CompanyCatalog:
-        return CompanyCatalog.from_document_rows(
+        catalog = CompanyCatalog.from_document_rows(
             [
                 {"company": company, "ticker": ticker}
                 for document in self.documents
@@ -295,6 +321,11 @@ class CorpusMap(BaseModel):
                 for ticker in (document.tickers or (None,))
             ]
         )
+
+        for doc in self.documents:
+            if len(doc.company_entity_ids) == 1:
+                catalog.register_identifiers(doc.company_entity_ids[0], doc.cover_symbols, doc.ciks)
+        return catalog
 
     @property
     def indexed_company_entity_ids(self) -> frozenset[str]:

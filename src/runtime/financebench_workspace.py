@@ -142,7 +142,7 @@ def load_financebench_runtime(
     pages = FrozenPdfPages.from_run(page_path, p1_run) if page_path is not None else None
     if retrieval_policy != "dense" and pages is None:
         raise ValueError("statement-aware retrieval requires the pinned physical-page cache")
-    router = ComplexityRouter(CorpusMap.from_chunks(chunks, index_generation_id=P1_INDEX_ID))
+    router = ComplexityRouter(CorpusMap.from_chunks(chunks, index_generation_id=P1_INDEX_ID).with_cover_symbols(pages))
     trusted_documents = frozenset(inputs["documents"])
     ranker = (FinancialStatementRanker(
         pages, router.extractor, trusted_statement_documents=trusted_documents,
