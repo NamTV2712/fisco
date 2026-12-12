@@ -55,6 +55,7 @@ def labels_for(items):
 
 
 def run(args, sha):
+    import os
     from scripts.qualify_product import _budget, _launch_worker, _profiles
     from scripts.score_dev60_v2 import ComplexityRouter, FrozenPdfPages, GRADER_V2_VERSION, judge_grounded_v2, linked_locations
     from src.runtime.evidence_gated_llm_reader import _SYSTEM_PROMPT
@@ -75,7 +76,7 @@ def run(args, sha):
                     model_profiles={k: asdict(v) for k, v in _profiles(args.approved_rates).items()},
                     approved_cap=str(args.approved_cap_usd or 0), frozen_m6=pack.M6_GRADER,
                     grader=GRADER_V2_VERSION, prompt=sha256_bytes(_SYSTEM_PROMPT.encode()),
-                    retrieval_policy="statement + scoped page hybrid",
+                    retrieval_policy="statement + scoped page hybrid/" + os.getenv("FISCO_READER_POLICY", "R0"),
                     corpus={k: sha256_bytes((v / "run_manifest.json").read_bytes()) for k, v in packs.items()})
     if manifest["corpus"][VAL] != "4ad7a67a59668dad96a437c2656ffb08bc5028cb05876466f111323196d8276b":
         raise ValueError("Validation corpus changed")
@@ -111,3 +112,44 @@ def run(args, sha):
     write_rows(out / "judgments.jsonl", judgments)
     write_once(out / "summary.json", json.dumps(summary, indent=2).encode())
     return summary
+
+def audit_reader_context(directory):
+    """Post-score audit of the exposed roster. No access from the prediction worker."""
+    from collections import defaultdict
+    from math import ceil
+
+    from src.evaluation.qualification_receipts import load_frozen_predictions
+
+    items = roster()
+    digest, rows = load_frozen_predictions(directory / "predictions.jsonl", items)
+    summary = json.loads((directory / "summary.json").read_bytes())
+    if digest != summary["prediction_sha256"]:
+        raise ValueError("Summary mismatch")
+    labels = labels_for(items)
+    results = []
+    timings = defaultdict(list)
+    for row in rows:
+        timings[row["suite"]].append(row["elapsed_ms"])
+        if not row["prepared_context"]:
+            continue
+        trace = row["retrieval_trace"]
+        reference = {(e["doc_name"], e["evidence_page_num"]) for e in labels[row["id"]]["evidence"]}
+        if not reference:
+            raise ValueError("Missing reference pages")
+        stages = {key: list(dict.fromkeys(map(tuple, trace.get(key, ())))) for key in ("bm25", "dense")}
+        stages["first"] = [(e["document_id"], e["page_1based"] - 1)
+                           for e in row["prepared_context"][0]["excerpts"]]
+        stages["combined"] = list(dict.fromkeys((e["document_id"], e["page_1based"] - 1)
+                                                for c in row["prepared_context"] for e in c["excerpts"]))
+        metrics = {}
+        for stage, pages in stages.items():
+            for depth in (5, 10, 16):
+                overlap = reference.intersection(pages[:depth])
+                metrics[f"{stage}_any@{depth}"] = bool(overlap)
+                metrics[f"{stage}_all@{depth}"] = overlap == reference
+                metrics[f"{stage}_recall@{depth}"] = len(overlap) / len(reference)
+        results.append(dict(id=row["id"], metrics=metrics, reranked=trace.get("reranked", False),
+                            structured=bool(trace.get("structured")), pool=trace.get("pool_count")))
+    return dict(prediction_sha256=digest, rows=results, reader_count=len(results),
+                p95={k: sorted(t)[ceil(.95 * len(t))-1] for k, t in timings.items()},
+                totals={m: sum(r["metrics"][m] for r in results) for m in results[0]["metrics"]} if results else {})

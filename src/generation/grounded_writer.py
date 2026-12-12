@@ -353,7 +353,12 @@ class DeterministicWriter:
                 continue
             citations = sorted({evidence_numbers[item] for item in calculation.input_evidence_ids})
             operands = []
-            for evidence_id in calculation.input_evidence_ids:
+            displayed = set()
+            # Prefer the original requirement-linked observation over an incidental
+            # comparative value from another filing for the same period.
+            ordered_ids = sorted(calculation.input_evidence_ids,
+                                 key=lambda eid: not evidence_records[eid].requirement_ids)
+            for evidence_id in ordered_ids:
                 record = evidence_records[evidence_id]
                 period = record.period_identity.label if record.period_identity else record.fiscal_period
                 metric = metric_names.get(record.metric_id or calculation.metric_id, calculation.metric_id.replace("_", " "))
@@ -371,7 +376,11 @@ class DeterministicWriter:
                     value = calculation.normalized_inputs[input_index]
                     if record.currency:
                         value = f"{record.currency} {value}"
-                if period and value:
+                # Comparative columns may reproduce the same operand across annual filings.
+                # Preserve every calculation input in the Ledger and cite the first identical display once.
+                display_key = (metric, period, value, record.company)
+                if period and value and display_key not in displayed:
+                    displayed.add(display_key)
                     citation = evidence_numbers[evidence_id]
                     operands.append(
                         f"{(calculation.company or 'The company').rstrip('.')} reported {metric} of {value} for {period}. "

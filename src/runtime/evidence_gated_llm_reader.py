@@ -442,7 +442,9 @@ def _trace_decimal_steps(
                 cleaned = rhs_colon.strip()
         if "=" in cleaned and "==" not in cleaned and ">=" not in cleaned and "<=" not in cleaned:
             parts = [p.strip() for p in cleaned.split("=")]
-            if len(parts) >= 2 and re.fullmatch(r"[+-]?\d+(?:\.\d+)?\s*[a-zA-Z/%]{0,8}", parts[-1]):
+            # Keep literal assignments. Strip only a displayed result following an expression.
+            is_binding = len(parts) == 2 and parts[0].isidentifier()
+            if not is_binding and re.fullmatch(r"[+-]?\d+(?:\.\d+)?\s*[a-zA-Z/%]{0,8}", parts[-1]):
                 parts = parts[:-1]
             if len(parts) == 2:
                 lhs = re.sub(r"[^A-Za-z0-9_]+", "_", parts[0]).strip("_")
@@ -1366,6 +1368,8 @@ def _retrieve_candidate_pages(
     max_pages: int = 10,
     max_chars_per_page: int = 3200,
     use_minilm_rerank: bool = False,
+    pool_size: int | None = None,
+    row_needs: tuple = (),
     structured_hits: Sequence[tuple[str, int]] = (),
     prioritize_coverage: bool = False,
     trace: dict[str, Any] | None = None,
@@ -1421,8 +1425,11 @@ def _retrieve_candidate_pages(
     for f_hits in facet_rankings:
         for rank, (_, doc, pg) in enumerate(f_hits[:10], start=1):
             rrf[(doc, pg)] += 0.90 / (18.0 + rank)
-    # A structured lexical hit only votes for a page already admitted by the scoped hybrid pool.
-    admitted = dict.fromkeys(k for k in structured_hits if k in rrf and k[0] in target_docs)
+    # Independent statement votes require scoped chunk metadata before admission.
+    admitted = dict.fromkeys(
+        k for k in structured_hits if k[0] in target_docs and
+        (k in rrf or (pool_size and callable(get_chunks) and any(scope.contains(c) for c in get_chunks(*k))))
+    )
     for rank, key in enumerate(admitted, start=1):
         rrf[key] += 0.90 / (18.0 + rank)
     if trace is not None:
@@ -1563,6 +1570,8 @@ def _retrieve_candidate_pages(
             selected.append(k)
 
     pages: list[dict[str, Any]] = []
+    if pool_size:
+        selected = list(dict.fromkeys([*selected, *ranked_keys]))[:pool_size]
     for doc, pg in selected:
         raw_text = get_page(doc, pg)
         if not raw_text or not raw_text.strip():
@@ -1574,6 +1583,9 @@ def _retrieve_candidate_pages(
             continue
         body = " ".join(raw_text.split())
         excerpt = _format_page_excerpt_preserving_newlines(raw_text, str(rep_ch.get("text") or ""), max_chars_per_page)
+        if row_needs:
+            from src.retrieval.operand_coverage import row_context
+            excerpt = row_context(raw_text, row_needs, max_chars_per_page, excerpt)
         pages.append({
             "document_id": doc,
             "page_0based": pg,
@@ -1584,7 +1596,7 @@ def _retrieve_candidate_pages(
             "rep_chunk": rep_ch,
             "page_chunks": valid_chunks or [rep_ch],
         })
-        if len(pages) >= max_pages:
+        if len(pages) >= (pool_size or max_pages):
             break
     return pages
 
@@ -1791,6 +1803,10 @@ _SYSTEM_PROMPT = (
     "Use an explicitly supported valuation basis for NAV and identify assumptions; "
     "For CCC use the requested balance convention, period day count and disclosed cost basis; "
     "Altman Z-Score = 1.2*(WC/TA) + 1.4*(RE/TA) + 3.3*(EBIT/TA) + 0.6*(MVE/TL) + 1.0*(Sales/TA). "
+    "Each formula_steps entry must be one arithmetic expression or one assignment (name = expression). "
+    "Use raw signed numbers from cited rows, never prose, units, thousands separators, chained equals, "
+    "or intermediate rounded results. Define every variable before use. Put display precision only in the answer. "
+    "Return a direct conclusion for every requested part. "
     "FIRST state each raw input figure as its own factual claim with an exact verbatim_quote, THEN add a final calculation claim with numeric \"operands\" and EITHER a pure numeric \"formula\" OR sequential \"formula_steps\" using numbers, variable names, + - * / ** ( ), abs(), and round(). "
     "TABLE PRECISION DISCIPLINE: always verify exact column header (single-year Cash Flow/Income line vs multi-year cumulative authorization), exact total row (total per-BOE costs vs a single sub-line like LOE; future undiscounted E&P production+development costs in Standardized Measure vs annual CapEx), unit conversion, and sign convention ((x) is negative). "
     "STANDARD ANALYST CONVENTIONS: (a) Use Interest Coverage = Operating Income (EBIT) / Interest Expense only if the requested definition uses operating income and its equivalence to EBIT is established. Honor explicit EBIT, EBITDA and EBITDAX definitions separately (prefer gross interest expense when disclosed; if only net financing costs are available, state the net basis explicitly); "
@@ -2288,17 +2304,30 @@ def run_evidence_gated_llm_reader(
     if not target_docs or max_pages < 1:
         return _abstain_result(context=context, reason="evidence_missing:no_retrieved_pages")
     retrieval_trace = getattr(llm_proposer, "retrieval_trace", None)
+    import os
+    from src.retrieval.operand_coverage import statement_candidates
+
+    policy = os.environ.get("FISCO_READER_POLICY", "R0")
+    if policy not in {f"R{i}" for i in range(8)}:
+        raise ValueError("unknown reader policy")
+    level = int(policy[1])
+    votes = statement_candidates(context.retriever, target_docs, required) if level >= 3 else []
+    options = {}
+    if level >= 2:
+        options.update(row_needs=required, structured_hits=votes, pool_size=40 if level >= 5 else max_pages,
+                       use_minilm_rerank=level >= 4)
     candidates = _retrieve_candidate_pages(
         context.retriever,
         scope,
         question,
+        **options,
         max_pages=max_pages,
         max_chars_per_page=max_chars_per_page,
         **({"trace": retrieval_trace} if isinstance(retrieval_trace, dict) else {}),
     )
     if not candidates:
         return _abstain_result(context=context, reason="evidence_missing:no_retrieved_pages")
-    pageindex_tree = _build_pageindex_lite_tree(context.retriever, target_docs)
+    pageindex_tree = _build_pageindex_lite_tree(context.retriever, target_docs) if level in (0, 7) else []
     toc_excerpts = _extract_toc_excerpts(context.retriever, target_docs, max_chars=800 if pageindex_tree else 1400)
 
     page_lookup: dict[tuple[str, int], dict[str, Any]] = {
@@ -2306,15 +2335,22 @@ def run_evidence_gated_llm_reader(
     }
     seen_pages: set[tuple[str, int]] = {(c["document_id"], c["page_0based"]) for c in candidates}
     model_id = str(getattr(llm_proposer, "model_id", "evidence-gated-llm"))
+    pool_count = len(candidates)
     active_candidates, missing_operands = select_evidence(required, candidates, max_pages)
+    if level >= 5:
+        candidates = active_candidates
+        page_lookup = {(c["document_id"], c["page_1based"]): c for c in candidates}
+        seen_pages = {(c["document_id"], c["page_0based"]) for c in candidates}
     parsed: dict[str, Any] | None = None
     if isinstance(retrieval_trace, dict):
-        retrieval_trace.update(eligible_documents=list(target_docs), requirements=[n.key for n in required],
+        retrieval_trace.update(policy=policy, pool_count=len(page_lookup) if level < 5 else pool_count,
+                               reranker_requested=level >= 4, statement_candidates=len(votes),
+                               passage_queries=list(passage_queries(question)), eligible_documents=list(target_docs), requirements=[n.key for n in required],
                                missing=[n.key for n in missing_operands],
                                initial_pages=[(c["document_id"], c["page_0based"]) for c in candidates])
     best_verified: tuple[dict[str, Any], list[_VerifiedClaimItem], list[str], set[Decimal]] | None = None
     repair_feedback: str | None = None
-    max_r = max(1, min(max_rounds, 2))
+    max_r = max(1, min(max_rounds, 2 if level in (0, 6, 7) else 1))
 
     # Step 3 & 4: Bounded 1-to-2 Round Proposal with TOC Follow-Up OR Verifier-Guided Self-Repair
     for round_idx in range(max_r):
@@ -2464,7 +2500,7 @@ def run_evidence_gated_llm_reader(
             follow_up_queries=fq_list,
             requested_pages=rp_list,
             already_seen=seen_pages,
-            max_new_pages=min(max_pages, min(6, 2 * len(missing_operands)) if missing_operands else 6),
+            max_new_pages=min(max_pages, min(5, 2 * len(missing_operands)) if missing_operands else 5),
             max_chars_per_page=max_chars_per_page,
         )
         if not new_pages:
@@ -2592,7 +2628,7 @@ def run_evidence_gated_llm_reader(
             specs = [spec for spec in item.operand_specs if spec["value_dec"] == value]
             if value in question_input_vals or (not specs and value in _SCALING_CONSTANTS):
                 continue
-            if any(step.result == value for step in item.executed_steps[:-1]):
+            if not specs and value not in item.formula_literals and any(step.result == value for step in item.executed_steps[:-1]):
                 continue
             locations = {(fact.document_id, fact.page_0based, span) for fact in [*facts, item]
                          if (span := _locate_number_span_on_page(fact.full_page_text, value, fact.page_span))}
@@ -2739,7 +2775,7 @@ def run_evidence_gated_llm_reader(
                 op_eid, _ = _register_source_record(
                     item_ref=f_item,
                     span=op_span,
-                    raw_value=val_str,
+                    raw_value=f_item.full_page_text[slice(*op_span)],
                     metric=label or f"calc_{calc_idx}_op_{term_idx}",
                     section="Evidence-Gated Formula Operand",
                     fiscal_period=op_period,
@@ -2807,10 +2843,12 @@ def run_evidence_gated_llm_reader(
         op_span = _locate_number_span_on_page(fallback_item.full_page_text, val_dec, fallback_item.page_span)
         op_period = explicit_period or fallback_item.fiscal_period
         op_doc_hash = get_sha(fallback_item.document_id) if callable(get_sha) else None
+        if op_span is None:
+            raise ValueError("missing_verified_operand_span")
         op_eid, _ = _register_source_record(
             item_ref=fallback_item,
             span=op_span,
-            raw_value=val_str,
+            raw_value=fallback_item.full_page_text[slice(*op_span)],
             metric=label or f"calc_{calc_idx}_op_{term_idx}",
             section="Evidence-Gated Formula Operand",
             fiscal_period=op_period,

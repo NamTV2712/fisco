@@ -63,11 +63,11 @@ def passage_queries(question: str) -> tuple[str, ...]:
     core = question.partition("Filing context:")[0].strip()
     q = strip_vietnamese_diacritics(core).casefold()
     cues = (
-        (r"why|drivers?|reasons?|due to|tai sao|nguyen nhan|vi sao", "management discussion results of operations drivers"),
+        (r"why|drove|drivers?|reasons?|due to|tai sao|nguyen nhan|vi sao", "management discussion results of operations drivers"),
         (r"acquisitions?|acquired|mergers?", "business combinations acquisition consideration purchase price"),
         (r"customer concentration|major customers?", "major customers concentration net sales receivables"),
         (r"discontinued operations?|spin[ -]?off|separation", "discontinued operations separation transaction proceeds"),
-        (r"business segments?|reporting segments?", "segment information net revenues operating earnings"),
+        (r"product categor(?:y|ies)|business segments?|reporting segments?", "segment information net revenues operating earnings"),
         (r"litigation|legal (?:issues|proceedings)|lawsuits?|tranh chap|kien tung", "legal proceedings contingencies"),
         (r"hedg\w+|derivatives?|phong ngua rui ro|phai sinh", "hedging derivative instruments market risk"),
         (r"risk[s]?|exposure|rui ro", "risk factors uncertainties"),
@@ -136,6 +136,17 @@ def requirements(question: str) -> tuple[Requirement, ...]:
         (r"cash dividends? paid|dividends? paid|dividend payout amount|total dividend payout|co tuc da tra", ["dividends"]),
         (r"(?:share|stock) (?:buybacks?|repurchases?)", ["repurchases"]),
         (r"depreciation and amortization|dd&a", ["depreciation"]),
+    ):
+        if re.search(rf"\b(?:{pattern})\b", q):
+            metrics.extend(fields)
+    for pattern, fields in (
+        (r"inventor(?:y|ies)", ("inventories",)),
+        (r"liquidity profile|working capital ratio", ("current_assets", "current_liabilities")),
+        (r"cash (?:and|&) cash equivalents", ("cash",)),
+        (r"dividend payout ratio", ("dividends", "net_income")),
+        (r"cogs (?:% |percent )?margin", ("cogs", "revenue")),
+        (r"gross margins?", ("gross_profit", "revenue")),
+        (r"cash flows? from operating activities", ("cash_from_operations",)),
     ):
         if re.search(rf"\b(?:{pattern})\b", q):
             metrics.extend(fields)
@@ -257,3 +268,46 @@ def merge_followup(required, current, extra, limit):
     if not set(after).issubset(missing) or len(after) >= len(missing):
         return list(current[:limit]), tuple(r for r in required if r in missing)
     return improved, after
+
+
+def statement_candidates(retriever, documents, needs):
+    """Rank registered statement pages by relevant row labels, never by expected answers."""
+    tables = getattr(getattr(retriever, "pdf_pages", None), "statements", {})
+    if not needs or not tables:
+        return []
+    terms = {n.metric: re.compile(rf"\b(?:{_ROWS[n.metric][0]})\b", re.I) for n in needs}
+    ranked = {}
+    for doc in documents:
+        for pg, _ in tables.get(doc, ()):
+            body = retriever.get_source_page(doc, pg) or ""
+            hits = sum(bool(pattern.search(body)) for pattern in terms.values())
+            if hits:
+                years = sum(y in body for y in {n.year for n in needs if n.year})
+                ranked[doc, pg] = (hits, years)
+    return sorted(ranked, key=ranked.get, reverse=True)[:20]
+
+
+def row_context(raw, needs, limit, fallback):
+    """Retain the original title, column header and exact row windows on long pages."""
+    if not needs or len(raw) <= limit or limit < 1200:
+        return fallback
+    lines = raw.splitlines(keepends=True)
+    patterns = [re.compile(rf"\b(?:{_ROWS[m][0]})\b", re.I) for m in dict.fromkeys(n.metric for n in needs)]
+    hits = [i for i, line in enumerate(lines) if re.search(r"\d", line) and any(p.search(line) for p in patterns)]
+    if not hits:
+        return fallback
+    head = raw[:750].rsplit("\n", 1)[0]
+    if "\n" not in head or not re.search(r"\b20\d{2}\b", head):
+        return fallback
+    result = head
+    end = len(head.splitlines())
+    for i in hits:
+        if i < end:
+            continue
+        start = max(end, i-1)
+        block = "".join(lines[start:i+2])
+        if len(result) + len(block) + 7 > limit:
+            return fallback
+        result += "\n[...]\n" + block
+        end = i+2
+    return result if len(result) > len(head) else fallback

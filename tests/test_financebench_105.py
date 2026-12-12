@@ -41,3 +41,69 @@ def test_sparse_unicode_tokenization_matches_full_normalization():
 
     text = "Revenue " * 600 + "Gi\u00e1 b\u00e1n \u0110\u1ed3ng e\u0301quity \u2014 \u20ac"
     assert _bm25_tokenize(text) == _bm25_tokenize(strip_vietnamese_diacritics(text))
+
+
+def test_signed_literal_assignment_survives_and_remains_grounded():
+    from decimal import Decimal
+
+    from src.runtime.evidence_gated_llm_reader import _trace_decimal_steps
+
+    value, steps, literals = _trace_decimal_steps(["cash = 128", "debt = 32", "net = cash - debt"])
+    assert value == Decimal("96")
+    assert set(literals) == {Decimal("128"), Decimal("32")}
+    assert steps[-1].var_deps == ("cash", "debt")
+    assert _trace_decimal_steps(["cash = 128", "bad = cash / 0"])[0] is None
+
+
+def test_statement_votes_and_window_respect_scope_and_row():
+    from src.retrieval.operand_coverage import row_context, statement_candidates
+
+    needs = requirements("What are inventories for FY2023?")
+    assert {n.key for n in needs} == {"inventories@2023"}
+    text = "Consolidated Balance Sheets\nUSD thousands | 2023 | 2022\n" + "Other | 1 | 2\n"*200
+    text += "Inventories | (900) | 820\n"
+    documents = []
+    def page(doc, index):
+        documents.append(doc)
+        return text
+    backend = SimpleNamespace(pdf_pages=SimpleNamespace(statements={"a": [(1, "bs")], "b": [(2, "bs")]}),
+                              get_source_page=page)
+    assert statement_candidates(backend, ("a",), needs) == [("a", 1)]
+    assert documents == ["a"]
+    excerpt = row_context(text, needs, 1400, "fallback")
+    assert len(excerpt) <= 1400 and "2023 | 2022" in excerpt and "(900) | 820" in excerpt
+    assert row_context(text.replace("2023 | 2022", "unknown"), needs, 1400, "fallback") == "fallback"
+
+
+def test_signed_operand_span_preserves_printed_thousands_separator():
+    from decimal import Decimal
+
+    from src.runtime.evidence_gated_llm_reader import _locate_number_span_on_page
+
+    line = "Inventory | 8,451 | 7,303"
+    span = _locate_number_span_on_page(line, Decimal("8451"), (0, len(line)))
+    assert span and line[slice(*span)] == "8,451"
+    assert _locate_number_span_on_page(line, Decimal("-8451"), (0, len(line))) is None
+
+
+def test_comparative_operand_prefers_requirement_bound_source(monkeypatch):
+    from src.generation import grounded_writer
+
+    def observation(key, period, amount, linked):
+        return SimpleNamespace(evidence_id=key, requirement_ids=("req",) if linked else (),
+                               metric_id="income", fiscal_period=period, period_identity=None,
+                               currency="USD", raw_value=amount, original_scale=None, company="Issuer")
+    comparison = observation("prior", "FY2018", "410", False)
+    original = observation("primary", "FY2018", "410", True)
+    current = observation("current", "FY2019", "420", True)
+    calculation = SimpleNamespace(input_evidence_ids=("prior", "current", "primary"), metric_id="income",
+                                  company="Issuer")
+    report = SimpleNamespace(calculations=(calculation,), requirements=SimpleNamespace(metrics=()),
+                             revision_policy=None, sources=[SimpleNamespace(records=[comparison, current]),
+                                                            SimpleNamespace(records=[original])])
+    monkeypatch.setattr(grounded_writer, "calculation_sentence", lambda *args: "result")
+    _, text = grounded_writer.DeterministicWriter.calculation_entries(report)[0]
+    assert text.count("FY2018") == 1
+    assert "FY2018. [Source 2]" in text
+    assert "FY2019. [Source 1]" in text
+    assert calculation.input_evidence_ids == ("prior", "current", "primary")

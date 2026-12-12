@@ -1296,7 +1296,10 @@ class SpecialistResearchGraph:
         runtime: SpecialistRuntime,
     ) -> VerificationResult:
         cells_by_chunk = defaultdict(list)
+        facts_by_chunk = defaultdict(list)
         for record in runtime.ledger.snapshot().evidence_records:
+            if record.metric_id and record.raw_value and record.chunk_id:
+                facts_by_chunk[record.chunk_id].append(record)
             if record.table_row is not None and record.table_column is not None and record.metric_id:
                 cells_by_chunk[record.chunk_id].append(record)
 
@@ -1305,8 +1308,14 @@ class SpecialistResearchGraph:
             for chunk_id in chunk_ids:
                 cells = [r.evidence_id for r in cells_by_chunk[chunk_id]
                          if set(requirement_ids).intersection(r.requirement_ids)]
+                # A comparative page may contain several years. Link the uniquely
+                # matching requirement to its fact instead of the page-level record.
+                facts = [r for r in facts_by_chunk[chunk_id]
+                         if set(requirement_ids).intersection(r.requirement_ids)]
                 if cells:
                     found.update(cells)
+                elif len(facts) == 1 and len(requirement_ids) == 1:
+                    found.add(facts[0].evidence_id)
                 elif base := runtime.preferred_evidence_by_chunk_id.get(chunk_id) or runtime.evidence_id_by_chunk_id.get(chunk_id):
                     found.add(base)
             return tuple(sorted(found))
