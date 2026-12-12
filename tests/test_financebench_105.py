@@ -107,3 +107,16 @@ def test_comparative_operand_prefers_requirement_bound_source(monkeypatch):
     assert "FY2018. [Source 2]" in text
     assert "FY2019. [Source 1]" in text
     assert calculation.input_evidence_ids == ("prior", "current", "primary")
+
+
+def test_rounded_intermediate_needs_own_support_before_ledger_write():
+    from decimal import Decimal
+
+    from src.runtime.evidence_gated_llm_reader import _operand_terms, _trace_decimal_steps
+
+    for literal, external in [("0.25", False), ("0.249", True)]:
+        result, steps, literals = _trace_decimal_steps(["fraction = 11 / 44", f"pct = {literal} * 100"])
+        assert result is not None
+        terms, prior = _operand_terms(SimpleNamespace(executed_steps=steps, formula_literals=literals))
+        assert Decimal("0.25") in prior
+        assert (Decimal(literal) in terms) == external

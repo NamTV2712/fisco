@@ -1927,6 +1927,16 @@ class _VerifiedClaimItem:
     calc_unit: str = "number"
 
 
+def _operand_terms(item: _VerifiedClaimItem) -> tuple[set[Decimal], set[Decimal]]:
+    """Only exact earlier outputs satisfy derived dependencies in the Ledger."""
+    prior_results = set()
+    external_terms = set(item.formula_literals)
+    for step in item.executed_steps:
+        external_terms.update(value for value in step.literals if value not in prior_results)
+        prior_results.add(step.result)
+    return external_terms, prior_results
+
+
 def _abstain_result(
     *,
     context: Any,
@@ -2624,11 +2634,12 @@ def run_evidence_gated_llm_reader(
     for item in tuple(surviving_items):
         if not item.formula:
             continue
-        for value in (*item.formula_literals, *(Decimal(op) for op in item.operands)):
+        external_terms, prior_results = _operand_terms(item)
+        for value in (*sorted(external_terms), *(Decimal(op) for op in item.operands)):
             specs = [spec for spec in item.operand_specs if spec["value_dec"] == value]
             if value in question_input_vals or (not specs and value in _SCALING_CONSTANTS):
                 continue
-            if not specs and value not in item.formula_literals and any(step.result == value for step in item.executed_steps[:-1]):
+            if not specs and value not in external_terms and value in prior_results:
                 continue
             locations = {(fact.document_id, fact.page_0based, span) for fact in [*facts, item]
                          if (span := _locate_number_span_on_page(fact.full_page_text, value, fact.page_span))}
