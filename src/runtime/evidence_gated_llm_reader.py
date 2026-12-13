@@ -723,10 +723,8 @@ def _filter_safe_summary_sentences(
     if not text:
         return ""
     extended_pool = all_verified_numbers | _augment_verified_pairwise_pool(verified_claim_numbers)
-    # Fast path: entire summary is safe
     if all(_number_supported(sn, extended_pool) for sn in _extract_decimal_tokens(text)):
         return text
-    # Sentence-level filtering so one ungrounded sentence never wipes out grounded analytical synthesis
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+(?=[A-Z$0-9(])", text) if s.strip()]
     kept = [
         s for s in sentences
@@ -735,31 +733,52 @@ def _filter_safe_summary_sentences(
     return " ".join(kept).strip()
 
 
-def _number_supported(val: Decimal, supported_pool: set[Decimal]) -> bool:
-    if abs(val) in _SCALING_CONSTANTS:
+def _number_supported(
+    val: Decimal,
+    supported_pool: set[Decimal],
+    *,
+    allowed_scale_multipliers: tuple[Decimal, ...] = (
+        Decimal("1"),
+        Decimal("100"),
+        Decimal("0.01"),
+        Decimal("1000"),
+        Decimal("0.001"),
+        Decimal("1000000"),
+        Decimal("0.000001"),
+        Decimal("1000000000"),
+        Decimal("0.000000001"),
+    ),
+    allow_sign_flip: bool = False,
+    allow_formula_constants: bool = True,
+) -> bool:
+    """Sign-preserving, precision-bounded numeric support check with explicit scale multipliers."""
+    if allow_formula_constants and abs(val) in _SCALING_CONSTANTS:
         return True
-    # Calendar years (1900-2035) MUST be explicitly present in cited source text (never blindly accepted)
     if val == val.to_integral_value() and Decimal(1900) <= val <= Decimal(2199):
         return val in supported_pool
-    if val in supported_pool or abs(val) in supported_pool:
+    if val in supported_pool:
         return True
+    if allow_sign_flip and (-val) in supported_pool:
+        return True
+
+    val_exp = val.as_tuple().exponent
+    decimals = -val_exp if isinstance(val_exp, int) and val_exp < 0 else 0
+    quant = Decimal("1").scaleb(-decimals)
+
     for ref in supported_pool:
         if ref == 0:
             continue
-        # Match rounding (up to 1.5% relative or 0.02 absolute) or percentage x100 / scale x1e3 / x1e6 / x1e9
-        for mult in (
-            Decimal("1"),
-            Decimal("100"),
-            Decimal("0.01"),
-            Decimal("1000"),
-            Decimal("0.001"),
-            Decimal("1000000"),
-            Decimal("0.000001"),
-            Decimal("1000000000"),
-            Decimal("0.000000001"),
-        ):
+        for mult in allowed_scale_multipliers:
             scaled = ref * mult
-            if abs(abs(val) - abs(scaled)) <= max(Decimal("0.02"), abs(scaled) * Decimal("0.015")):
+            if not allow_sign_flip and ((val < 0) != (scaled < 0)):
+                continue
+            target = abs(scaled) if allow_sign_flip else scaled
+            cmp_val = abs(val) if allow_sign_flip else val
+            if cmp_val == target:
+                return True
+            ref_exp = target.normalize().as_tuple().exponent
+            ref_decimals = -ref_exp if isinstance(ref_exp, int) and ref_exp < 0 else 0
+            if ref_decimals > decimals and target.quantize(quant, rounding=ROUND_HALF_UP) == cmp_val:
                 return True
     return False
 
@@ -769,9 +788,11 @@ def _number_supported(val: Decimal, supported_pool: set[Decimal]) -> bool:
 # ---------------------------------------------------------------------------
 
 def _narrow_scope_documents(scope: FilingScope, question: str, retriever: Any = None) -> tuple[str, ...]:
-    """Prefer known quarter metadata and enforce requests that specify a filing form."""
+    """Order and filter authorized documents using verified fiscal metadata and explicit form constraints."""
     docs = tuple(d for d in scope.documents if scope.pinned_document in (None, d)
                  and (scope.allowed_documents is None or d in scope.allowed_documents))
+    if not docs:
+        return ()
     core = question.split("Filing context:", 1)[0]
     get = getattr(retriever, "get_document_metadata", None)
     metadata = {d: (get(d) or {}) if callable(get) else {} for d in docs}
@@ -785,15 +806,89 @@ def _narrow_scope_documents(scope: FilingScope, question: str, retriever: Any = 
     if scope.explicit_form:
         forms = {scope.explicit_form}
     if forms:
-        docs = tuple(d for d in docs if _normalize_form(
-            metadata[d].get("form") or metadata[d].get("doc_type"),
+        filtered = tuple(d for d in docs if _normalize_form(
+            metadata[d].get("verified_form") or metadata[d].get("form") or metadata[d].get("doc_type"),
         ) in forms)
+        docs = filtered
+    if not docs:
+        return ()
+
+    # Rank and scope remaining authorized documents via verified FilingDocumentInventory when available
+    inventory = getattr(retriever, "filing_inventory", None)
+    if inventory is not None and hasattr(inventory, "rank_documents"):
+        from src.decision.financial_question_plan import compile_financial_question_plan
+
+        plan = compile_financial_question_plan(core)
+        docs = inventory.rank_documents(plan, docs)
+        # Filter out strictly stale older filings (e.g. FY2015 10-K for a FY2022 question)
+        # when verified filings covering the requested fiscal period(s) exist in scope.
+        all_plan_periods = tuple(dict.fromkeys([*plan.periods, *plan.opening_periods]))
+        req_years = sorted({
+            int(m.group(1))
+            for p in all_plan_periods
+            for m in re.finditer(r"FY((?:19|20)\d{2})", p)
+        })
+        req_quarters = sorted({
+            (int(m.group(1)), int(m.group(2)))
+            for p in plan.periods
+            for m in re.finditer(r"Q([1-4])\s+FY((?:19|20)\d{2})", p)
+        })
+        is_guidance = bool(
+            re.search(
+                r"\b(?:guidance|outlook|expected|projected|forecast|accelerate|decelerate)\b",
+                core,
+                re.I,
+            )
+        )
+        if req_quarters and len(req_years) == 1 and not is_guidance:
+            q_docs = tuple(
+                d for d in docs
+                if (rec := inventory.get(d)) is not None
+                and rec.fiscal_quarter is not None
+                and rec.fiscal_year_label is not None
+                and (rec.fiscal_quarter, rec.fiscal_year_label) in req_quarters
+            )
+            if q_docs:
+                docs = q_docs
+        elif req_years:
+            min_yr, max_yr = req_years[0], req_years[-1]
+            lower_bound = min_yr - 1 if is_guidance else min_yr
+            # Keep filings whose fiscal year is >= lower_bound when at least one matches max_yr
+            matching_max = [
+                d for d in docs
+                if (rec := inventory.get(d)) is not None
+                and rec.fiscal_year_label is not None
+                and (
+                    rec.fiscal_year_label == max_yr
+                    or f"FY{max_yr}" in rec.comparative_periods
+                )
+            ]
+            if matching_max:
+                relevant = tuple(
+                    d for d in docs
+                    if (rec := inventory.get(d)) is not None
+                    and rec.fiscal_year_label is not None
+                    and rec.fiscal_year_label >= lower_bound
+                    and (
+                        rec.fiscal_year_label in req_years
+                        or (is_guidance and rec.fiscal_year_label == min_yr - 1)
+                        or any(f"FY{y}" in rec.comparative_periods for y in req_years)
+                        or rec.fiscal_year_label == max_yr
+                    )
+                )
+                if relevant:
+                    docs = relevant
+
     if len(set(re.findall(r"\b(?:FY\s*)?(20\d{2})\b", core, re.I))) > 1:
         return docs
     if match := re.search(r"\bQ([1-4])\s*(?:of\s+)?(?:FY\s*)?(20\d{2})\b", core, re.I):
         quarter, year = match.groups()
         same_quarter = tuple(
-            d for d in docs if str(metadata[d].get("fiscal_year")) == year
+            d for d in docs if str(metadata[d].get("fiscal_year") or (
+                metadata[d].get("reporting_periods")[0]
+                if isinstance(metadata[d].get("reporting_periods"), (list, tuple)) and metadata[d].get("reporting_periods")
+                else ""
+            )) == year
             and str(metadata[d].get("fiscal_quarter", "")).upper().removeprefix("Q") == quarter
         )
         if same_quarter:
@@ -849,6 +944,11 @@ _FINANCIAL_ACRONYM_EXPANSIONS: dict[str, str] = {
     "customer": "major customers concentration percent of total revenue",
     "production": "production volumes average daily barrels oil equivalent",
     "p.a.": "annual full year total",
+    "gross margin": "gross profit cost of products sold cost of goods sold cost of sales",
+    "liquidated": "tangible book value per share stockholders equity common shares",
+    "bankrupted": "tangible book value per share stockholders equity",
+    "bankruptcy": "tangible book value per share stockholders equity",
+    "spinning": "spin-off separation discontinued operations divestiture",
 }
 
 _BM25_STOPWORDS = frozenset({
@@ -1386,8 +1486,8 @@ def _retrieve_candidate_pages(
     expanded_q = _expand_financial_query(question)
     core_q = question.split("Filing context:", 1)[0].strip()
 
-    # 1. Single-pass dense retrieval (expanded_q is always a superset of raw question -> cuts CPU BGE latency ~40%)
-    hits = list(retriever.retrieve(expanded_q, top_k=max(20, max_pages * 3), document_ids=target_docs))
+    # 1. Single-pass dense retrieval (up to 40 scoped candidates)
+    hits = list(retriever.retrieve(expanded_q, top_k=max(40, max_pages * 4), document_ids=target_docs))
 
     dense_rank: list[tuple[str, int]] = []
     chunk_by_page: dict[tuple[str, int], dict[str, Any]] = {}
@@ -1416,9 +1516,9 @@ def _retrieve_candidate_pages(
     # M37 FF2: Demote boilerplate Item 15 Exhibit Index / Signatures pages unless explicitly requested
     wants_exhibits = bool(_EXHIBITS_QUERY_RE.search(core_q))
     rrf: dict[tuple[str, int], float] = defaultdict(float)
-    for rank, (_, doc, pg) in enumerate(bm25_hits[:30], start=1):
+    for rank, (_, doc, pg) in enumerate(bm25_hits[:40], start=1):
         rrf[(doc, pg)] += 1.85 / (15.0 + rank)
-    for rank, key in enumerate(dense_rank[:30], start=1):
+    for rank, key in enumerate(dense_rank[:40], start=1):
         rrf[key] += 1.45 / (15.0 + rank)
     for rank, key in enumerate(section_rank[:14], start=1):
         rrf[key] += 0.85 / (18.0 + rank)
@@ -1440,6 +1540,35 @@ def _retrieve_candidate_pages(
             if _is_boilerplate_exhibit_page(get_page(key[0], key[1]) or ""):
                 rrf[key] *= 0.15
 
+    # Prefer verified higher-ranked fiscal documents from FilingDocumentInventory on close retrieval scores
+    # and prefer 10-K over 10-Q / short earnings releases on annual questions unless explicitly asked.
+    doc_rank_map = {doc: idx for idx, doc in enumerate(target_docs)}
+    asks_earnings = bool(
+        re.search(
+            r"\bearnings\s+release\b|\bguidance\b|\boutlook\b|\bexpected\b|\bprojected\b|\bforecast\b",
+            core_q,
+            re.I,
+        )
+    )
+    asks_quarter = bool(re.search(r"\bQ[1-4]\b|\b(?:first|second|third|fourth)\s+quarter\b|\b10[- ]?q\b", core_q, re.I))
+    inv_ref = getattr(retriever, "filing_inventory", None)
+    has_10k_in_scope = bool(
+        inv_ref is not None
+        and any((r := inv_ref.get(d)) is not None and r.filing_form == "10K" for d in target_docs)
+    )
+    for key in list(rrf.keys()):
+        d_idx = doc_rank_map.get(key[0], 3)
+        if d_idx == 0:
+            rrf[key] *= 1.18
+        elif d_idx == 1:
+            rrf[key] *= 1.05
+        if inv_ref is not None:
+            rec = inv_ref.get(key[0])
+            if rec is not None and not asks_earnings and rec.filing_form == "EARNINGS":
+                rrf[key] *= 0.72
+            if rec is not None and not asks_quarter and not asks_earnings and has_10k_in_scope and rec.filing_form == "10Q":
+                rrf[key] *= 0.65
+
     pre_ce_keys = [k for k, _ in sorted(rrf.items(), key=lambda x: x[1], reverse=True)]
 
     # 3b. Optional local pinned MiniLM Cross-Encoder reranking (opt-in; MS-MARCO web-trained model can downrank dense tables)
@@ -1452,11 +1581,11 @@ def _retrieve_candidate_pages(
 
     ranked_keys = [k for k, _ in sorted(rrf.items(), key=lambda x: x[1], reverse=True)]
 
-    # 4. 1-page continuation boost for top-2 pages (multi-page reserves / MD&A / note tables)
+    # 4. 1-page continuation boost for top-ranked pages (multi-page segment / MD&A / note tables)
     continuation_keys: list[tuple[str, int]] = []
-    for doc, pg in ranked_keys[:2]:
-        for adj in (pg - 1, pg + 1):
-            if adj >= 0 and (doc, adj) not in ranked_keys[:max_pages] and bm25_score_map.get((doc, adj), 0.0) > 0.0:
+    for doc, pg in ranked_keys[:5]:
+        for adj in (pg + 1, pg - 1):
+            if adj >= 0 and (doc, adj) not in continuation_keys and bm25_score_map.get((doc, adj), 0.0) > 0.0:
                 continuation_keys.append((doc, adj))
 
     # 5. Primary Consolidated Financial Statement (balanced 1 IS + 1 BS + 1 CF) + Cover Page (p0 & p1) pinning
@@ -1466,7 +1595,12 @@ def _retrieve_candidate_pages(
             if get_page(target_docs[0], cov_pg):
                 stmt_keys.append((target_docs[0], cov_pg))
     pdf_pages = getattr(retriever, "pdf_pages", None)
-    if _STATEMENT_METRIC_HINT_RE.search(expanded_q) and target_docs:
+    # Pin consolidated statements only when the question actually involves statement metrics/operands
+    # (avoid crowding out MD&A / segment / narrative pages on pure qualitative or segment questions).
+    is_segment_or_narrative = bool(
+        re.search(r"\b(?:segment|segments|business\s+line|product\s+categor|customer\s+concentration|major\s+customer|retention|retain|acquisitions?|spin[\s-]?off|spinning\s+off|tangible\s+book\s+value)\b", core_q, re.I)
+    )
+    if _STATEMENT_METRIC_HINT_RE.search(expanded_q) and target_docs and not is_segment_or_narrative:
         _stmt_role_patterns: tuple[tuple[str, re.Pattern[str]], ...] = (
             ("income", re.compile(r"consolidated\s+statements?\s+of\s+(?:operations|income|comprehensive\s+income|earnings|comprehensive\s+earnings)", re.I)),
             ("balance", re.compile(r"consolidated\s+balance\s+sheets?", re.I)),
@@ -1475,7 +1609,7 @@ def _retrieve_candidate_pages(
         best_by_role: dict[str, tuple[int, int, float, str, int]] = {}
         seen_st: set[tuple[str, int]] = set(stmt_keys)
 
-        def _consider_stmt_page(doc_cand: str, pg_cand: int, *, verified_stmt: int) -> None:
+        def _consider_stmt_page(doc_cand: str, pg_cand: int, *, verified_stmt: int, doc_rank: int = 0) -> None:
             if (doc_cand, pg_cand) in seen_st or pg_cand < 2:
                 return
             full_txt = get_page(doc_cand, pg_cand) or ""
@@ -1483,29 +1617,33 @@ def _retrieve_candidate_pages(
             if not head_txt:
                 return
             head_low = head_txt.casefold()
-            if "table of contents" in head_low or "notes to consolidated financial statements" in head_low[:160]:
+            # Many SEC filings print a running "Table of Contents" hyperlink at the top of statement pages.
+            # Reject actual TOC index pages (listing Item 1/2/3/7) or Notes headers, not genuine statements.
+            if "notes to consolidated financial statements" in head_low[:160]:
+                return
+            if "table of contents" in head_low[:120] and re.search(r"\bitem\s+1\b.*\bitem\s+2\b", full_txt[:1500], re.I | re.S):
                 return
             for role_name, pat in _stmt_role_patterns:
-                if pat.search(head_txt[:260]):
-                    # Prefer verified statement tables with numeric figures over narrative mentions
-                    has_nums = 1 if len(re.findall(r"\b\d{1,3},\d{3}\b", full_txt)) >= 6 else 0
-                    score = (verified_stmt, has_nums, bm25_score_map.get((doc_cand, pg_cand), 0.0), doc_cand, pg_cand)
+                if pat.search(head_txt[:320]):
+                    has_nums = 1 if len(re.findall(r"\b\d{1,3},\d{3}\b", full_txt)) >= 4 else 0
+                    # Prefer top-ranked fiscal document (from verified FilingDocumentInventory) + verified statement
+                    score = (-doc_rank, verified_stmt, has_nums, bm25_score_map.get((doc_cand, pg_cand), 0.0), doc_cand, pg_cand)
                     prev = best_by_role.get(role_name)
-                    if prev is None or score[:3] > prev[:3]:
+                    if prev is None or score[:4] > prev[:4]:
                         best_by_role[role_name] = score
                     break
 
-        for doc in target_docs[:2]:
+        for doc_idx, doc in enumerate(target_docs):
             if pdf_pages is not None and hasattr(pdf_pages, "statements"):
                 for pg, _kind in pdf_pages.statements.get(doc, ()):
-                    _consider_stmt_page(doc, pg, verified_stmt=1)
+                    _consider_stmt_page(doc, pg, verified_stmt=1, doc_rank=doc_idx)
             for start_pg, _end_pg, title, _ in _get_doc_section_note_map(retriever, doc):
                 if any(pat.search(title) for _, pat in _stmt_role_patterns):
-                    _consider_stmt_page(doc, start_pg, verified_stmt=0)
+                    _consider_stmt_page(doc, start_pg, verified_stmt=0, doc_rank=doc_idx)
 
-        # Emit up to 1 Income Statement + 1 Balance Sheet + 1 Cash Flow Statement (sorted by BM25 relevance)
-        role_picks = sorted(best_by_role.values(), key=lambda x: (x[0], x[1], x[2]), reverse=True)
-        for _, _, _, doc, pg in role_picks[:3]:
+        # Emit up to 1 Income Statement + 1 Balance Sheet + 1 Cash Flow Statement (prioritizing verified top-ranked doc)
+        role_picks = sorted(best_by_role.values(), key=lambda x: x[:4], reverse=True)
+        for _, _, _, _, doc, pg in role_picks[:3]:
             if (doc, pg) not in seen_st:
                 seen_st.add((doc, pg))
                 stmt_keys.append((doc, pg))
@@ -1520,7 +1658,7 @@ def _retrieve_candidate_pages(
     for _, doc, pg in bm25_hits[:2]:
         if wants_exhibits or not _is_boilerplate_exhibit_page(get_page(doc, pg) or ""):
             direct_anchors.append((doc, pg))
-    for doc, pg in dense_rank[:1]:
+    for doc, pg in dense_rank[:2]:
         if wants_exhibits or not _is_boilerplate_exhibit_page(get_page(doc, pg) or ""):
             direct_anchors.append((doc, pg))
 
@@ -1531,9 +1669,10 @@ def _retrieve_candidate_pages(
         if k not in seen and len(selected) < max_pages:
             seen.add(k)
             selected.append(k)
-    # 2) Top fused RRF pages while reserving exact space for pinned statements/cover + top-1 facet anchor
+    # 2) Top fused RRF pages while reserving exact space for pinned statements/cover + top-1 facet anchor + top-2 continuations
     unseen_stmt = [k for k in stmt_keys if k not in seen]
-    reserved_slots = min(len(unseen_stmt) + min(1, len(facet_anchor_keys)), max(0, max_pages - len(selected)))
+    unseen_cont = [k for k in continuation_keys[:3] if k not in seen and k not in unseen_stmt]
+    reserved_slots = min(len(unseen_stmt) + min(1, len(facet_anchor_keys)) + min(2, len(unseen_cont)), max(0, max_pages - len(selected)))
     primary_budget = max(len(selected), max_pages - reserved_slots)
     if prioritize_coverage:
         # Cover missing facets only. Preserve direct anchors, statement reservations and tie order.
@@ -1560,7 +1699,7 @@ def _retrieve_candidate_pages(
         if k not in seen and len(selected) < max_pages:
             seen.add(k)
             selected.append(k)
-    for k in continuation_keys[:1]:
+    for k in continuation_keys[:3]:
         if k not in seen and len(selected) < max_pages:
             seen.add(k)
             selected.append(k)
@@ -1613,7 +1752,7 @@ def _build_pageindex_lite_tree(
 ) -> list[dict[str, Any]]:
     """Build a compact zero-cost PageIndex-Lite hierarchical document tree with exact 1-based physical page ranges ($0 indexing)."""
     trees: list[dict[str, Any]] = []
-    for doc in docs[:2]:
+    for doc in docs[:4]:
         spans = _get_doc_section_note_map(retriever, doc)
         if not spans:
             continue
@@ -1729,7 +1868,7 @@ def _retrieve_followup_pages(
     if max_new_pages <= 0:
         return []
     for delta in (0, 1, 2, -1):
-        for req in requested_pages[:4]:
+        for req in requested_pages[:8]:
             if not isinstance(req, dict):
                 continue
             default_doc = allowed_docs[0] if len(allowed_docs) == 1 else ""
@@ -1738,9 +1877,19 @@ def _retrieve_followup_pages(
             if doc not in allowed_docs or type(pg_1) is not int or pg_1 < 1:
                 continue
             pg_0 = pg_1 - 1 + delta
-            if pg_0 < 0 or (doc, pg_0) in seen:
+            if pg_0 < 0:
                 continue
-            entry = _build_page_entry(retriever, scope, doc, pg_0, max_chars_per_page=max_chars_per_page)
+            if (doc, pg_0) in seen:
+                # Permit an expanded re-read on delta=0 when an explicitly requested page may have been clipped earlier
+                if delta != 0:
+                    continue
+                entry = _build_page_entry(retriever, scope, doc, pg_0, max_chars_per_page=max(max_chars_per_page, 6000))
+                if entry is not None:
+                    new_entries.append(entry)
+                    if len(new_entries) >= max_new_pages:
+                        return new_entries
+                continue
+            entry = _build_page_entry(retriever, scope, doc, pg_0, max_chars_per_page=max(max_chars_per_page, 4800))
             if entry is not None:
                 seen.add((doc, pg_0))
                 new_entries.append(entry)
@@ -2302,7 +2451,7 @@ def run_evidence_gated_llm_reader(
     llm_proposer: LLMCompletionFn | None,
     company_name: str = "",
     budget_tracker: LLMBudgetTracker | None = None,
-    max_pages: int = 10,
+    max_pages: int = 12,
     max_chars_per_page: int = 3200,
     max_rounds: int = 2,
 ) -> tuple[str, VerificationResult]:
@@ -2329,40 +2478,44 @@ def run_evidence_gated_llm_reader(
     if policy not in {f"R{i}" for i in range(8)}:
         raise ValueError("unknown reader policy")
     level = int(policy[1])
-    votes = statement_candidates(context.retriever, target_docs, required) if level >= 3 else []
-    options = {}
-    if level >= 2:
-        options.update(row_needs=required, structured_hits=votes, pool_size=40 if level >= 5 else max_pages,
-                       use_minilm_rerank=level >= 4)
+    cell_index = getattr(context.retriever, "cell_index", None)
+    votes = statement_candidates(context.retriever, target_docs, required) if (required or level >= 3) else []
+    options: dict[str, Any] = {
+        "row_needs": required,
+        "structured_hits": votes,
+        "pool_size": 40,
+    }
+    if level >= 4:
+        options["use_minilm_rerank"] = True
+    effective_page_chars = max(max_chars_per_page, 4800) if required else max_chars_per_page
     candidates = _retrieve_candidate_pages(
         context.retriever,
         scope,
         question,
         **options,
         max_pages=max_pages,
-        max_chars_per_page=max_chars_per_page,
+        max_chars_per_page=effective_page_chars,
         **({"trace": retrieval_trace} if isinstance(retrieval_trace, dict) else {}),
     )
+    if hasattr(context.budget_tracker, "retrieval_calls"):
+        context.budget_tracker.retrieval_calls += 1
     if not candidates:
         return _abstain_result(context=context, reason="evidence_missing:no_retrieved_pages")
     pageindex_tree = _build_pageindex_lite_tree(context.retriever, target_docs) if level in (0, 7) else []
     toc_excerpts = _extract_toc_excerpts(context.retriever, target_docs, max_chars=800 if pageindex_tree else 1400)
 
+    pool_count = len(candidates)
+    active_candidates, missing_operands = select_evidence(required, candidates, max_pages, cell_index=cell_index)
+    candidates = active_candidates
     page_lookup: dict[tuple[str, int], dict[str, Any]] = {
         (c["document_id"], c["page_1based"]): c for c in candidates
     }
     seen_pages: set[tuple[str, int]] = {(c["document_id"], c["page_0based"]) for c in candidates}
     model_id = str(getattr(llm_proposer, "model_id", "evidence-gated-llm"))
-    pool_count = len(candidates)
-    active_candidates, missing_operands = select_evidence(required, candidates, max_pages)
-    if level >= 5:
-        candidates = active_candidates
-        page_lookup = {(c["document_id"], c["page_1based"]): c for c in candidates}
-        seen_pages = {(c["document_id"], c["page_0based"]) for c in candidates}
     parsed: dict[str, Any] | None = None
     if isinstance(retrieval_trace, dict):
         retrieval_trace.update(pageindex_documents=[t["document_id"] for t in pageindex_tree],
-                               policy=policy, pool_count=len(page_lookup) if level < 5 else pool_count,
+                               policy=policy, pool_count=pool_count,
                                reranker_requested=level >= 4, statement_candidates=len(votes),
                                passage_queries=list(passage_queries(question)), eligible_documents=list(target_docs), requirements=[n.key for n in required],
                                missing=[n.key for n in missing_operands],
@@ -2479,7 +2632,7 @@ def run_evidence_gated_llm_reader(
                         for item in extra:
                             page_lookup[(item["document_id"], item["page_1based"])] = item
                         active_candidates, missing_operands = merge_followup(
-                            required, active_candidates, extra, max_pages,
+                            required, active_candidates, extra, max_pages, cell_index=cell_index,
                         )
                     continue
                 # Trigger 1 bounded Verifier-Guided Self-Repair pass (zero extra retrieval latency)
@@ -2519,9 +2672,11 @@ def run_evidence_gated_llm_reader(
             follow_up_queries=fq_list,
             requested_pages=rp_list,
             already_seen=seen_pages,
-            max_new_pages=min(max_pages, min(5, 2 * len(missing_operands)) if missing_operands else 5),
-            max_chars_per_page=max_chars_per_page,
+            max_new_pages=min(max_pages, max(len(rp_list), 5)),
+            max_chars_per_page=effective_page_chars,
         )
+        if hasattr(context.budget_tracker, "retrieval_calls"):
+            context.budget_tracker.retrieval_calls += 1
         if isinstance(retrieval_trace, dict):
             retrieval_trace["followup_pages"] = [(c["document_id"], c["page_0based"]) for c in new_pages]
         if not new_pages:
@@ -2533,13 +2688,13 @@ def run_evidence_gated_llm_reader(
         if required:
             previous_missing = missing_operands
             active_candidates, missing_operands = merge_followup(
-                required, active_candidates, new_pages, max_pages,
+                required, active_candidates, new_pages, max_pages, cell_index=cell_index,
             )
             if missing_operands == previous_missing:
                 if not requested_by_reader:
                     break
                 # A requested clause can still matter even when no additional table row binds.
-                proposed, gaps = select_evidence(required, [*new_pages, *active_candidates], max_pages)
+                proposed, gaps = select_evidence(required, [*new_pages, *active_candidates], max_pages, cell_index=cell_index)
                 if set(gaps).issubset(previous_missing):
                     active_candidates, missing_operands = proposed, gaps
         else:

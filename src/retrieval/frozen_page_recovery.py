@@ -63,6 +63,50 @@ def _ocr_cover(path: Path, page_index: int, digest: str) -> RecoveredCover | Non
     return RecoveredCover(" ".join(box.text for box in [*ordered, stop]), bbox, "paddle_cover_ocr", digest)
 
 
+def _native_full_page(path: Path, page_index: int, digest: str) -> RecoveredCover | None:
+    import pypdfium2 as pdfium
+
+    with pdfium.PdfDocument(str(path)) as pdf:
+        if page_index < 0 or page_index >= len(pdf):
+            return None
+        page = pdf[page_index]
+        textpage = page.get_textpage()
+        text = textpage.get_text_bounded() or ""
+        if not text.strip():
+            return None
+        return RecoveredCover(text, None, "pdfium_native_page", digest)
+
+
+def recover_full_page_text(path: Path, page_index: int, pdf_sha256: str) -> RecoveredCover | None:
+    """Recover full native PDF text for a verified pinned PDF page before falling back to OCR."""
+    if page_index < 0 or not path.is_file():
+        return None
+    try:
+        with path.open("rb") as stream:
+            actual = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+        if actual != pdf_sha256:
+            return None
+        try:
+            native = _native_full_page(path, page_index, actual)
+            if native is not None:
+                return native
+        except ImportError:
+            from pypdf import PdfReader
+
+            with path.open("rb") as stream:
+                reader = PdfReader(stream)
+                if page_index >= len(reader.pages):
+                    return None
+                text = reader.pages[page_index].extract_text() or ""
+            if text.strip():
+                return RecoveredCover(text, None, "pypdf_plain", actual)
+        if page_index == 0:
+            return _ocr_cover(path, page_index, actual)
+        return None
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return None
+
+
 def recover_cover(path: Path, page_index: int, pdf_sha256: str) -> RecoveredCover | None:
     if page_index != 0 or not path.is_file():
         return None

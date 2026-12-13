@@ -720,6 +720,8 @@ def _read_acquisitions(
     pages = _disclosure_candidates(retriever, scope, docs, query)
     seen = {(d, p) for d, p, _ in pages}
     pages = pages + _scan_doc_pages_for_keywords(retriever, scope, docs, ("note", "acquisitions"), seen=seen)
+    seen.update((d, p) for d, p, _ in pages)
+    pages = pages + _scan_doc_pages_for_keywords(retriever, scope, docs, ("acquisitions",), seen=seen)
     get_page = getattr(retriever, "get_source_page", None)
     get_chunks = getattr(retriever, "get_page_chunks", None)
     if not callable(get_page):
@@ -728,8 +730,8 @@ def _read_acquisitions(
     if not match.periods:
         return {"status": "ABSTAIN", "stop_category": TraceStopCategory.OPERAND_MISSING,
                 "reason": "operand_missing:requested_acquisition_set_unverified"}
-    note = re.compile(r"(?im)^\s*Note\s+\d+\s*[-–—.:]\s*Acquisitions\b[^\r\n]*")
-    next_note = re.compile(r"(?im)^\s*Note\s+\d+\s*[-–—.:]\s*\S")
+    note = re.compile(r"(?im)^\s*(?:Note\s+\d+\s*[-–—.:]\s*|\d+\.\s+)(?:Acquisitions?|Business\s+Combinations?)\b[^\r\n]*")
+    next_note = re.compile(r"(?im)^\s*(?:Note\s+\d+\s*[-–—.:]\s*\S|\d+\.\s+[A-Z][A-Za-z ,&-]{3,})")
     year_header = re.compile(r"(?im)^\s*(?:fiscal year|year ended\s+[A-Za-z]+\s+\d{1,2},)\s*(\d{4})\s*$")
     disposal_subheading = re.compile(r"(?im)^\s*(?:Disposal(?:s)?\s+of\b|Divestitures?\b)")
     for doc, pg, rep_chunk in pages:

@@ -24,6 +24,7 @@ class _QuestionGraph(Protocol):
         on_stage_trace: Callable[[StageTrace], None] | None = None,
         pinned_document: str | None = None,
         published_by: date | None = None,
+        issuer_context: str | None = None,
     ) -> SpecialistExecution: ...
 
 
@@ -94,6 +95,7 @@ def answer_question(
     translator: _QuestionTranslator | None = None,
     pinned_document: str | None = None,
     published_by: date | None = None,
+    issuer_context: str | None = None,
     on_progress: Callable[[ResearchProgress], None] | None = None,
     on_stage_trace: Callable[[StageTrace], None] | None = None,
     request_id: str | None = None,
@@ -127,6 +129,8 @@ def answer_question(
         bounds["pinned_document"] = pinned_document
     if published_by is not None:
         bounds["published_by"] = published_by
+    if issuer_context is not None:
+        bounds["issuer_context"] = issuer_context
     if request_id is not None:
         bounds["request_id"] = request_id
     execution = graph.run(

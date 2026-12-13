@@ -173,22 +173,64 @@ class FilingScope:
         corpus_generation: str | None = None,
         explicit_form: str | None = None,
         allowed_documents: frozenset[str] | None = None,
+        issuer_context: str | None = None,
     ) -> FilingScope:
         catalog = corpus.company_catalog
         matches = catalog.identify(question)
-        if len(matches) != 1:
-            return cls(
-                "",
-                (),
-                published_by,
-                frozenset(),
-                workspace_id=workspace_id,
-                corpus_generation=corpus_generation,
-                pinned_document=pinned_document,
-                explicit_form=_normalize_form(explicit_form),
-                allowed_documents=allowed_documents,
-            )
-        entity = matches[0].entity_id
+        entity: str | None = None
+        if issuer_context and issuer_context.strip():
+            ctx_clean = issuer_context.strip()
+            ctx_entity = catalog.metadata_entity_id(ctx_clean)
+            if not ctx_entity:
+                ctx_hits = catalog.identify(ctx_clean)
+                if len(ctx_hits) == 1:
+                    ctx_entity = ctx_hits[0].entity_id
+            if not ctx_entity:
+                return cls(
+                    "",
+                    (),
+                    published_by,
+                    frozenset(),
+                    workspace_id=workspace_id,
+                    corpus_generation=corpus_generation,
+                    pinned_document=pinned_document,
+                    explicit_form=_normalize_form(explicit_form),
+                    allowed_documents=allowed_documents,
+                )
+            if not matches:
+                entity = ctx_entity
+            elif len(matches) == 1 and (
+                matches[0].entity_id == ctx_entity
+                or normalize_entity(matches[0].canonical_name) == normalize_entity(ctx_clean)
+            ):
+                entity = matches[0].entity_id
+            else:
+                # Contradictory issuer mention vs workspace issuer_context -> fail closed
+                return cls(
+                    "",
+                    (),
+                    published_by,
+                    frozenset(),
+                    workspace_id=workspace_id,
+                    corpus_generation=corpus_generation,
+                    pinned_document=pinned_document,
+                    explicit_form=_normalize_form(explicit_form),
+                    allowed_documents=allowed_documents,
+                )
+        else:
+            if len(matches) != 1:
+                return cls(
+                    "",
+                    (),
+                    published_by,
+                    frozenset(),
+                    workspace_id=workspace_id,
+                    corpus_generation=corpus_generation,
+                    pinned_document=pinned_document,
+                    explicit_form=_normalize_form(explicit_form),
+                    allowed_documents=allowed_documents,
+                )
+            entity = matches[0].entity_id
         docs = tuple(
             d.document_id
             for d in corpus.documents_for_company(entity)

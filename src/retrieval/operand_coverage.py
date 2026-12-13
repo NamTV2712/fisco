@@ -26,12 +26,12 @@ class Requirement:
 
 # A search alias is broader than a binding pattern. Never treat these hints as facts.
 _ROWS = {
-    "revenue": (r"(?:total )?(?:revenue[s]?|net sales)", "net sales total revenues income statement"),
-    "cogs": (r"cost of (?:goods sold|sales|revenues?)", "cost of goods sold cost of sales"),
-    "inventories": (r"inventor(?:y|ies)", "balance sheet inventories"),
-    "accounts_receivable": (r"accounts? receivable(?:,? net)?", "balance sheet accounts receivable net"),
-    "accounts_payable": (r"accounts? payable", "balance sheet accounts payable"),
-    "operating_income": (r"operating (?:income|profit)|income from operations", "operating income statement"),
+    "revenue": (r"(?:total )?(?:net )?(?:operating )?(?:revenue[s]?|net sales|sales to customers)", "net sales total revenues sales to customers income statement"),
+    "cogs": (r"cost of (?:goods sold|sales|revenues?|products sold)", "cost of goods sold cost of sales cost of products sold"),
+    "inventories": (r"(?:merchandise )?inventor(?:y|ies)(?:,?\s*net)?", "balance sheet merchandise inventories"),
+    "accounts_receivable": (r"(?:trade )?accounts? receivable(?: trade)?(?:,?\s*net)?|receivables,?\s*net", "balance sheet accounts receivable net"),
+    "accounts_payable": (r"(?:trade )?(?:accounts? )?payables?", "balance sheet accounts payable trade payables"),
+    "operating_income": (r"operating (?:income|profit)(?:\s*\(loss\))?|income from operations", "operating income statement"),
     "ebit": (r"ebit|earnings before interest and taxes", "EBIT earnings before interest taxes"),
     "ebitda": (r"ebitda", "EBITDA reconciliation"),
     "ebitdax": (r"ebitdax(?: \(non-gaap\))?", "EBITDAX reconciliation"),
@@ -40,17 +40,17 @@ _ROWS = {
     "net_interest": (r"net financing costs?|financing costs?,? net|net interest expense", "net financing costs note"),
     "current_assets": (r"total current assets", "balance sheet total current assets"),
     "current_liabilities": (r"total current liabilities", "balance sheet total current liabilities"),
-    "cash_from_operations": (r"net cash (?:provided by|from) operating activities", "cash from operating activities"),
-    "capex": (r"capital expenditures|purchases of property,? plant and equipment", "cash flows capital expenditures"),
-    "net_income": (r"net (?:income|earnings)", "net income earnings statement"),
+    "cash_from_operations": (r"(?:net )?cash (?:flows? )?(?:provided by|from) (?:operating activities|operations)", "cash from operating activities"),
+    "capex": (r"capital expenditures|(?:purchases|payments|additions) (?:of|for|to) property(?:,? plant)? and equipment", "cash flows capital expenditures property equipment"),
+    "net_income": (r"(?:consolidated )?net (?:income|earnings)(?:\s+attributable to [^\n]+)?", "net income earnings statement attributable"),
     "total_assets": (r"total assets", "balance sheet total assets"),
     "equity": (r"total (?:shareholders.? |stockholders.? )?equity", "balance sheet stockholders equity"),
     "total_debt": (r"total debt", "total debt short term long term borrowings"),
     "cash": (r"cash and cash equivalents", "balance sheet cash cash equivalents"),
-    "dividends": (r"(?:cash )?dividends paid", "cash flows dividends paid"),
+    "dividends": (r"(?:cash )?dividends(?: paid)?(?: to (?:shareholders|shareowners))?|payments? of dividends", "cash flows dividends paid"),
     "repurchases": (r"(?:repurchase|purchase)s? of (?:treasury|common) stock", "cash flows repurchases common stock"),
-    "pretax_income": (r"income before (?:income )?taxes", "earnings income before income taxes"),
-    "tax_expense": (r"(?:total )?income tax expense|provision for income taxes", "provision income tax expense"),
+    "pretax_income": (r"(?:income|earnings) before (?:provision for )?(?:income )?taxes", "earnings income before income taxes"),
+    "tax_expense": (r"(?:total )?income tax expense|provision for (?:income )?taxes", "provision income tax expense"),
     "depreciation": (r"depreciation(?:,? depletion)? and amortization", "depreciation depletion and amortization"),
     "gross_profit": (r"gross profit", "gross profit statement"),
     "purchases": (r"(?:total )?purchases", "inventory purchases"),
@@ -214,16 +214,61 @@ def requirements(question: str) -> tuple[Requirement, ...]:
     return tuple(dict.fromkeys(result))
 
 
-def bindings(required, page: dict[str, Any]) -> frozenset[Requirement]:
-    """Only count evidence visible to the reader, never a number elsewhere on the PDF page."""
+_REQ_TO_CELL_METRICS: dict[str, tuple[str, ...]] = {
+    "revenue": ("revenue",),
+    "cogs": ("cost_of_revenue",),
+    "inventories": ("net_inventory",),
+    "accounts_receivable": ("current_net_accounts_receivable",),
+    "accounts_payable": ("accounts_payable",),
+    "operating_income": ("operating_income",),
+    "current_assets": ("current_assets",),
+    "current_liabilities": ("current_liabilities",),
+    "cash_from_operations": ("operating_cash_flow",),
+    "capex": ("capital_expenditures",),
+    "net_income": ("net_income", "net_income_attributable"),
+    "total_assets": ("total_assets",),
+    "equity": ("stockholders_equity",),
+    "cash": ("cash_and_equivalents",),
+    "dividends": ("dividends",),
+    "depreciation": ("depreciation_and_amortization",),
+    "gross_profit": ("gross_profit",),
+}
+
+
+def bindings(required, page: dict[str, Any], *, cell_index: Any = None) -> frozenset[Requirement]:
+    """Count evidence visible to the reader via verified FinancialCells first, then row-level fallback."""
     text = page["excerpt"]
+    matched: set[Requirement] = set()
+
+    # 1. Verified FinancialCell bindings on this exact physical page (ensuring value is visible in excerpt)
+    if cell_index is not None and required:
+        doc_id = page.get("document_id")
+        pg_0 = page.get("page_0based")
+        if isinstance(doc_id, str) and type(pg_0) is int:
+            page_cells = [c for c in cell_index.cells_for_document(doc_id) if c.page_0based == pg_0]
+            if page_cells:
+                norm_excerpt = " ".join(text.split())
+                for need in required:
+                    target_metrics = _REQ_TO_CELL_METRICS.get(need.metric, (need.metric,))
+                    want_period = f"FY{need.year}" if need.year else None
+                    for cell in page_cells:
+                        if cell.canonical_metric not in target_metrics:
+                            continue
+                        if want_period is not None and cell.fiscal_period != want_period:
+                            continue
+                        if cell.printed_value in text or cell.printed_value in norm_excerpt:
+                            matched.add(need)
+                            break
+
+    remaining = [need for need in required if need not in matched]
+    if not remaining:
+        return frozenset(matched)
     if not re.search(r"\bconsolidated\b", text[:600], re.I) or re.search(
         r"\b(?:segment|standalone|parent.only|regional)\b", text[:600], re.I
     ):
-        return frozenset()
+        return frozenset(matched)
     view = RecoveryPage(page["document_id"], page["page_0based"], text, "", {})
-    matched = set()
-    for need in required:
+    for need in remaining:
         if not need.year:
             continue
         if need.metric in {"current_assets", "current_liabilities", "total_assets", "equity", "cash"} and not re.search(
@@ -239,12 +284,14 @@ def bindings(required, page: dict[str, Any]) -> frozenset[Requirement]:
     return frozenset(matched)
 
 
-def select_evidence(required, pages, limit):
+def select_evidence(required, pages, limit, *, cell_index: Any = None):
     """Select unique physical pages by marginal operand coverage, preserving rank on ties."""
     unique = {}
     for p in pages:
         unique.setdefault((p["document_id"], p["page_0based"]), p)
-    pool = [(p, bindings(required, p)) for p in unique.values()] if required else [(p, ()) for p in unique.values()]
+    pool = [
+        (p, bindings(required, p, cell_index=cell_index)) for p in unique.values()
+    ] if required else [(p, frozenset()) for p in unique.values()]
     selected = []
     missing = set(required)
     while pool and len(selected) < limit:
@@ -255,60 +302,84 @@ def select_evidence(required, pages, limit):
     return selected, tuple(req for req in required if req in missing)
 
 
-def merge_followup(required, current, extra, limit):
+def merge_followup(required, current, extra, limit, *, cell_index: Any = None):
     """Keep evidence covering a need, give fresh pages unused slots before unbound repeats."""
-    kept, _ = select_evidence(required, current, limit)
+    kept, _ = select_evidence(required, current, limit, cell_index=cell_index)
     protected = []
     missing = set(required)
     for page in kept:
-        covered = bindings(required, page) & missing
+        covered = bindings(required, page, cell_index=cell_index) & missing
         if covered:
             protected.append(page)
             missing.difference_update(covered)
-    improved, after = select_evidence(required, [*protected, *extra, *kept], limit)
+    improved, after = select_evidence(required, [*protected, *extra, *kept], limit, cell_index=cell_index)
     if not set(after).issubset(missing) or len(after) >= len(missing):
         return list(current[:limit]), tuple(r for r in required if r in missing)
     return improved, after
 
 
 def statement_candidates(retriever, documents, needs):
-    """Rank registered statement pages by relevant row labels, never by expected answers."""
-    tables = getattr(getattr(retriever, "pdf_pages", None), "statements", {})
-    if not needs or not tables:
+    """Rank registered statement pages using verified FinancialCellIndex first, then label matching."""
+    if not needs:
         return []
-    terms = {n.metric: re.compile(rf"\b(?:{_ROWS[n.metric][0]})\b", re.I) for n in needs}
-    ranked = {}
-    for doc in documents:
+    ranked: dict[tuple[str, int], tuple[int, int, int]] = {}
+    cell_index = getattr(retriever, "cell_index", None)
+    if cell_index is not None:
+        for doc_idx, doc in enumerate(documents):
+            for cell in cell_index.cells_for_document(doc):
+                key = (doc, cell.page_0based)
+                prev_cells, prev_hits, prev_rank = ranked.get(key, (0, 0, -doc_idx))
+                for need in needs:
+                    target_metrics = _REQ_TO_CELL_METRICS.get(need.metric, (need.metric,))
+                    want_period = f"FY{need.year}" if need.year else None
+                    if cell.canonical_metric in target_metrics and (want_period is None or cell.fiscal_period == want_period):
+                        prev_cells += 1
+                        break
+                if prev_cells:
+                    ranked[key] = (prev_cells, prev_hits, -doc_idx)
+    tables = getattr(getattr(retriever, "pdf_pages", None), "statements", {})
+    terms = {n.metric: re.compile(rf"\b(?:{_ROWS[n.metric][0]})\b", re.I) for n in needs if n.metric in _ROWS}
+    for doc_idx, doc in enumerate(documents):
         for pg, _ in tables.get(doc, ()):
             body = retriever.get_source_page(doc, pg) or ""
             hits = sum(bool(pattern.search(body)) for pattern in terms.values())
             if hits:
                 years = sum(y in body for y in {n.year for n in needs if n.year})
-                ranked[doc, pg] = (hits, years)
-    return sorted(ranked, key=ranked.get, reverse=True)[:20]
+                prev = ranked.get((doc, pg), (0, 0, -doc_idx))
+                ranked[(doc, pg)] = (prev[0], max(prev[1], hits + years), -doc_idx)
+    return sorted(ranked, key=ranked.get, reverse=True)[:24]
 
 
 def row_context(raw, needs, limit, fallback):
-    """Retain the original title, column header and exact row windows on long pages."""
+    """Retain the original title, column header and complete matched row windows on long pages (never clip mid-row)."""
     if not needs or len(raw) <= limit or limit < 1200:
         return fallback
     lines = raw.splitlines(keepends=True)
-    patterns = [re.compile(rf"\b(?:{_ROWS[m][0]})\b", re.I) for m in dict.fromkeys(n.metric for n in needs)]
+    patterns = [re.compile(rf"\b(?:{_ROWS[m][0]})\b", re.I) for m in dict.fromkeys(n.metric for n in needs) if m in _ROWS]
+    if not patterns:
+        return fallback
     hits = [i for i, line in enumerate(lines) if re.search(r"\d", line) and any(p.search(line) for p in patterns)]
     if not hits:
         return fallback
-    head = raw[:750].rsplit("\n", 1)[0]
+    # Preserve full table header (title, unit declaration, column headers) up to first 1100 chars
+    head_limit = min(1100, limit // 3)
+    head = raw[:head_limit].rsplit("\n", 1)[0]
     if "\n" not in head or not re.search(r"\b20\d{2}\b", head):
+        head = "".join(lines[:min(12, len(lines))])
+    if not re.search(r"\b20\d{2}\b", head):
         return fallback
     result = head
     end = len(head.splitlines())
     for i in hits:
         if i < end:
             continue
-        start = max(end, i-1)
-        block = "".join(lines[start:i+2])
+        start = max(end, i - 1)
+        block = "".join(lines[start:i + 2])
+        # Never drop a matched row just because neighboring context was slightly tight; try exact row first
         if len(result) + len(block) + 7 > limit:
-            return fallback
+            block = lines[i]
+            if len(result) + len(block) + 7 > limit:
+                continue
         result += "\n[...]\n" + block
-        end = i+2
+        end = i + 2
     return result if len(result) > len(head) else fallback

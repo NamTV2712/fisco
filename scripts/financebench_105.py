@@ -70,11 +70,21 @@ def run(args, sha):
     items = roster()
     digest = write_rows(out / "questions.jsonl", [q.model_dump() for q in items])
     packs = {DEV: pack.DEV_PACK, VAL: VALIDATION}
+    from src.evaluation.filing_adjudication import (
+        ADJUDICATION_PROTOCOL_VERSION,
+        FROZEN_V2_GRADER_SHA256,
+        verify_frozen_scorers,
+    )
     if pack.grader_fingerprint() != pack.M6_GRADER:
         raise ValueError("Frozen M6 changed")
+    verify_frozen_scorers()
     manifest = dict(git_sha=sha, mode=args.mode, questions_sha256=digest,
                     model_profiles={k: asdict(v) for k, v in _profiles(args.approved_rates).items()},
                     approved_cap=str(args.approved_cap_usd or 0), frozen_m6=pack.M6_GRADER,
+                    v2_grader_sha256=FROZEN_V2_GRADER_SHA256,
+                    adjudication_protocol=ADJUDICATION_PROTOCOL_VERSION,
+                    issuer_context_protocol="authorized_workspace_issuer_v1",
+                    operation_engine_version="wp4_deterministic_v1",
                     grader=GRADER_V2_VERSION, prompt=sha256_bytes(_SYSTEM_PROMPT.encode()),
                     retrieval_policy="statement + scoped page hybrid/" + os.getenv("FISCO_READER_POLICY", "R0"),
                     corpus={k: sha256_bytes((v / "run_manifest.json").read_bytes()) for k, v in packs.items()})

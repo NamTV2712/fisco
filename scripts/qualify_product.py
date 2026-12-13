@@ -118,8 +118,12 @@ def _budget(args: argparse.Namespace):
     mode = {"offline": "offline", "full": "hosted", "dry-run": "fake"}[args.mode]
     transport = {"offline": None, "full": groq_transport, "dry-run": fake_transport}[args.mode]
     cap = {"offline": Decimal(0), "full": args.approved_cap_usd, "dry-run": Decimal(50)}[args.mode]
-    return SharedProviderBudget(args.out / "provider.sqlite", mode=mode, cap_usd=cap,
-                                profiles=_profiles(args.approved_rates), transport=transport)
+    db_path = getattr(args, "budget_db", None) or (args.out / "provider.sqlite")
+    backoff = 1.5 if mode == "hosted" else 0.0
+    return SharedProviderBudget(
+        db_path, mode=mode, cap_usd=cap, profiles=_profiles(args.approved_rates),
+        transport=transport, rate_limit_backoff_seconds=backoff,
+    )
 
 
 def _dev_graph(out: Path, companies: set[str], pack: Path | None = None):
@@ -130,6 +134,7 @@ def _dev_graph(out: Path, companies: set[str], pack: Path | None = None):
     from src.agent.specialist_graph import SpecialistResearchGraph
     from src.evaluation.filing_dev import development_vectors
     from src.research.corpus_map import CorpusMap
+    from src.research.filing_inventory import FilingDocumentInventory
     from src.retrieval.financial_statement_ranker import FinancialStatementRanker
     from src.retrieval.frozen_dense import FrozenDenseRetriever
     from src.retrieval.pdf_page_cache import FrozenPdfPages
@@ -138,29 +143,45 @@ def _dev_graph(out: Path, companies: set[str], pack: Path | None = None):
     chunks, vectors = development_vectors(companies, run=DEV_PACK)
     pages = FrozenPdfPages.from_run(DEV_PACK / "pages.jsonl", DEV_PACK,
                                     documents=frozenset(c["document_id"] for c in chunks))
-    router = ComplexityRouter(CorpusMap.from_chunks(chunks, index_generation_id=P1_INDEX_ID).with_cover_symbols(pages))
+    corpus_map = CorpusMap.from_chunks(chunks, index_generation_id=P1_INDEX_ID).with_cover_symbols(pages)
+    router = ComplexityRouter(corpus_map)
+    inventory = FilingDocumentInventory.build(pages, chunks, corpus_map=corpus_map)
+    trusted_documents = frozenset(doc for doc, rec in inventory.records.items() if rec.pdf_sha256 and not rec.conflicts)
     cache = out / "dev-query-vectors.sqlite"
     if not cache.exists() and VECTOR_CACHE.is_file():
         shutil.copyfile(VECTOR_CACHE, cache)
-    retriever = FrozenDenseRetriever(chunks, vectors, QueryVectors(cache), pdf_pages=pages,
-                                    statement_ranker=FinancialStatementRanker(pages, router.extractor))
-    return SpecialistResearchGraph(router=router, retriever=retriever), pages
+    ranker = FinancialStatementRanker(
+        pages, router.extractor, trusted_statement_documents=trusted_documents, inventory=inventory,
+    )
+    retriever = FrozenDenseRetriever(
+        chunks, vectors, QueryVectors(cache), pdf_pages=pages,
+        statement_ranker=ranker, trusted_statement_documents=trusted_documents,
+    )
+    ticker_by_company: dict[str, str] = {}
+    for chunk in chunks:
+        comp, tkr = chunk.get("company"), chunk.get("ticker")
+        if isinstance(comp, str) and isinstance(tkr, str):
+            ticker_by_company.setdefault(comp, tkr)
+    return SpecialistResearchGraph(router=router, retriever=retriever, ticker_by_company=ticker_by_company), pages
 
 
 def _worker(args: argparse.Namespace) -> None:
     from scripts.financebench_dev_pack import DEV_PACK
     from scripts.run_m39_offline_abc_replay import FINRANK_BUNDLE
     from src.evaluation.qualification_receipts import (
-        freeze_predictions, load_frozen_predictions, question_inputs, restrict_prediction_reads, write_rows,
+        freeze_predictions, load_frozen_predictions, question_inputs, restrict_prediction_reads, sha256_bytes, write_rows,
     )
     from src.local_research import public_result
     from src.runtime.application import answer_question
+    from src.runtime.evidence_gated_llm_reader import _SYSTEM_PROMPT
+    from src.verification.citation_resolver import CitationResolver
 
     out = args.out
     question_path = out / "questions.jsonl"
+    budget_db = getattr(args, "budget_db", None) or (out / "provider.sqlite")
     from scripts.financebench_105 import VALIDATION
     files = [
-        VECTOR_CACHE, question_path, out / "provider.sqlite", out / "provider.sqlite-journal",
+        VECTOR_CACHE, question_path, budget_db, Path(f"{budget_db}-journal"), Path(f"{budget_db}-wal"), Path(f"{budget_db}-shm"),
         *(DEV_PACK / name for name in ("embedded_chunks.jsonl", "embedding_manifest.json", "index_manifest.json",
                                        "pages.jsonl", "run_manifest.json")),
         *(FINRANK_BUNDLE / name for name in ("corpus.json", "filing-inventory.json", "pages.jsonl")),
@@ -184,15 +205,25 @@ def _worker(args: argparse.Namespace) -> None:
         return
 
     budget = _budget(args)
+    prompt_sha = sha256_bytes(_SYSTEM_PROMPT.encode("utf-8"))
+    gen_model_id = budget.profiles["generator"].model
     active_suite = None
     graph, pages = None, None
     rows: list[dict[str, Any]] = []
     for item in roster:
+        expected_ckpt_fp = sha256_bytes(
+            json.dumps(
+                [args.questions_sha256, item.suite, item.id, item.question, item.issuer, prompt_sha, gen_model_id],
+                sort_keys=True,
+            ).encode("utf-8")
+        )
         checkpoint = out / "completed" / item.suite / f"{item.id}.jsonl"
         if checkpoint.is_file():
             row = json.loads(checkpoint.read_bytes())
             if (row["suite"], row["id"], row["question"]) != (item.suite, item.id, item.question):
                 raise ValueError("resume checkpoint belongs to another question")
+            if row.get("checkpoint_fingerprint") and row["checkpoint_fingerprint"] != expected_ckpt_fp:
+                raise ValueError(f"stale or mixed-candidate checkpoint detected for {item.id}")
             rows.append(row)
             continue
         if getattr(args, "suite", None) == "financebench_105":
@@ -242,35 +273,53 @@ def _worker(args: argparse.Namespace) -> None:
         active_graph.llm_proposer = propose
         start = time.perf_counter()
         execution = answer_question(active_graph, item.question, pinned_document=item.pinned_document,
+                                    issuer_context=item.issuer,
                                     request_id=f"qual-{item.suite}-{item.id}")
         row = public_result(execution)
         sources = {s["id"]: s for s in row["sources"]}
+        ledger_records = {
+            rec.evidence_id: rec
+            for rec in execution.ledger_snapshot.evidence_records
+        }
         for evidence_id in execution.citation_evidence_ids:
             source = sources.get(evidence_id)
-            if not source or source.get("page_text_span") is None or pages is None:
+            if not source or pages is None:
                 continue
-            body = pages.get(source["document"], source["page"] - 1) or ""
-            left, right = source["page_text_span"]
-            raw = source.get("value")
-            source["span_reopened"] = bool(
-                raw and (body[left:right] == raw or " ".join(body.split())[left:right] == raw),
-            )
+            rec = ledger_records.get(evidence_id)
+            resolver_payload = dict(source)
+            if rec is not None:
+                resolver_payload.setdefault("page_text_span", rec.page_text_span)
+                resolver_payload.setdefault("raw_value", rec.raw_value)
+                resolver_payload.setdefault("pdf_extraction", rec.pdf_extraction)
+                resolver_payload.setdefault("pdf_sha256", rec.pdf_sha256)
+                resolver_payload.setdefault("table_cell_id", rec.table_cell_id)
+                resolver_payload.setdefault("calculation_id", rec.calculation_id)
+            resolution = CitationResolver.resolve(resolver_payload, pages)
+            source["span_reopened"] = resolution.reopened
+            source["span_match_method"] = resolution.match_method
         missing_inference = call.unavailable and row["status"] != "VERIFIED"
         row.update(
             id=item.id, suite=item.suite, question=item.question, issuer=item.issuer,
             execution_class="product_execution", recovery_passes=execution.recovery_passes,
             measurement="UNMEASURED" if missing_inference else "EXECUTED",
             inference_unavailable=call.unavailable, generation_context=frames,
+            checkpoint_fingerprint=expected_ckpt_fp,
             elapsed_ms=round((time.perf_counter() - start) * 1000, 2),
         )
         if getattr(args, "suite", None) == "financebench_105":
             row.update(prepared_context=prepared, provider_errors=call.unavailable,
                        retrieval_trace=propose.retrieval_trace)
-            if args.mode == "full" and set(call.unavailable).intersection({
-                "shared_budget_exhausted", "provider_attempt_outcome_unknown", "previous_provider_attempt_unresolved",
-                "provider_usage_outside_reservation",
-            }):
-                raise RuntimeError(f"Provider stopped before checkpoint: {call.unavailable[-1]}")
+            if args.mode == "full":
+                if "shared_budget_exhausted" in set(call.unavailable):
+                    raise RuntimeError("Provider stopped before checkpoint: shared_budget_exhausted")
+                if set(call.unavailable).intersection({
+                    "provider_attempt_outcome_unknown",
+                    "previous_provider_attempt_unresolved",
+                    "provider_usage_outside_reservation",
+                }) and row["status"] != "VERIFIED":
+                    # WP10: Write immutable UNMEASURED checkpoint preserving reservation and continue remaining questions.
+                    row["status"] = "UNMEASURED"
+                    row["measurement"] = "UNMEASURED"
         write_rows(checkpoint, (row,))
         rows.append(row)
         if len(rows) % 20 == 0:
@@ -320,6 +369,8 @@ def _launch_worker(args, questions_sha: str) -> None:
                "--predict-worker", "--questions-sha256", questions_sha]
     if getattr(args, "suite", None):
         command.extend(["--suite", args.suite])
+    if getattr(args, "budget_db", None):
+        command.extend(["--budget-db", str(args.budget_db)])
     if args.mode == "full":
         command.extend(["--approved-sha", args.approved_sha, "--approved-cap-usd", str(args.approved_cap_usd),
                         "--approved-rates", str(args.approved_rates)])
@@ -500,6 +551,7 @@ def main() -> None:
     parser.add_argument("--approved-sha")
     parser.add_argument("--approved-cap-usd", type=Decimal)
     parser.add_argument("--approved-rates", type=Path)
+    parser.add_argument("--budget-db", type=Path, help="Optional shared cumulative SQLite budget ledger path")
     parser.add_argument("--predict-worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--questions-sha256", help=argparse.SUPPRESS)
     args = parser.parse_args()

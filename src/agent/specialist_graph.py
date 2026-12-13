@@ -45,6 +45,12 @@ from src.agent.specialists import (
 )
 from src.decision.capability_registry import resolve_capability
 from src.decision.financial_formulas import COMPOUND_FORMULA_OPERATIONS
+from src.decision.financial_question_plan import (
+    FinancialQuestionPlan,
+    compile_financial_question_plan,
+    resolve_issuer_with_context,
+)
+from src.runtime.financial_operation_engine import execute_financial_operation, record_operation_to_ledger
 from src.decision.models import CoverageStatus, DecisionResult, EvidenceCoverage, EvidenceFact
 from src.decision.company_catalog import DEFAULT_COMPANY_ALIASES
 from src.decision.policy import EvidenceDecisionLayer
@@ -84,6 +90,7 @@ from src.runtime.sec_disclosure_reader import DISCLOSURE_OPERATION_IDS, run_disc
 from src.runtime.sec_frozen_variance import detect_sec_margin_variance_question, try_answer_frozen_sec_margin_variance
 from src.verification.frozen_margin import verify_frozen_margin
 from src.verification.atomic_claim_verifier import AtomicClaimVerifier
+from src.verification.candidate_arbitration import CandidateAssessment, arbitrate_candidates
 from src.verification.claim_verifier import ClaimLevelVerifier
 from src.verification.models import ClaimAssessment, ClaimStatus, ResponseDisposition, VerificationResult
 from src.verification.response_policy import verify_and_release
@@ -268,17 +275,34 @@ class SpecialistResearchGraph:
         pinned_document: str | None = None,
         published_by: date | None = None,
         filing_scope: FilingScope | None = None,
+        issuer_context: str | None = None,
         on_stage_trace: Callable[[StageTrace], None] | None = None,
     ) -> SpecialistExecution:
         request_id = request_id or f"request-{uuid.uuid4().hex}"
         recorder = StageRecorder(request_id)
         if on_progress:
             on_progress(ResearchProgress.UNDERSTANDING_QUESTION)
+        _, issuer_source, auth_issuer, _ = resolve_issuer_with_context(
+            question, self.router.extractor.catalog, issuer_context
+        )
+        effective_question = (
+            f"{auth_issuer}: {question}"
+            if issuer_source == "workspace_context" and auth_issuer
+            else question
+        )
         routing_started = datetime.now(UTC)
         try:
-            route = route or self.router.route(
-                question, force_research=force_research, source_inventory=self.source_inventory,
-            )
+            if route is None:
+                route = self.router.route(
+                    effective_question, force_research=force_research, source_inventory=self.source_inventory,
+                )
+                if effective_question != question:
+                    updated_plan = (
+                        route.research_plan.model_copy(update={"question": question})
+                        if route.research_plan is not None
+                        else None
+                    )
+                    route = route.model_copy(update={"question": question, "research_plan": updated_plan})
         except Exception:
             recorder.add("routing", routing_started, StageStatus.FAILED, failure_reason=StageFailure.STAGE_ERROR)
             if on_stage_trace:
@@ -287,7 +311,15 @@ class SpecialistResearchGraph:
         recorder.add("routing", routing_started, StageStatus.COMPLETE)
         if route.question != question:
             raise ValueError("router execution belongs to a different question")
-        requirements = self.router.extractor.extract(question)
+        requirements = self.router.extractor.extract(effective_question)
+        if effective_question != question and requirements.question != question:
+            requirements = requirements.model_copy(update={"question": question})
+        question_plan: FinancialQuestionPlan = compile_financial_question_plan(
+            question,
+            extractor=self.router.extractor,
+            issuer_context=issuer_context,
+            precomputed_requirements=requirements,
+        )
         if route.selected_path == ExecutionPath.UNSUPPORTED:
             allowed_steps = route.budget.max_graph_steps
         else:
@@ -331,10 +363,15 @@ class SpecialistResearchGraph:
                 allowed_documents=authorized_docs, workspace_id=filing_scope.workspace_id if filing_scope else None,
                 corpus_generation=filing_scope.corpus_generation if filing_scope else None,
                 explicit_form=filing_scope.explicit_form if filing_scope else None,
+                issuer_context=issuer_context,
             )
 
-        resolved_scope = request_scope() if self.enable_offline_recovery or bounded else None
-        policy_block = hard_source_policy_reason(question) if self.enable_offline_recovery else None
+        resolved_scope = request_scope() if self.enable_offline_recovery or bounded or issuer_context else None
+        policy_block = (
+            "source_prohibited:issuer_context_conflict"
+            if question_plan.issuer_resolution_source == "conflict"
+            else (hard_source_policy_reason(question) if self.enable_offline_recovery else None)
+        )
         if (filing_scope is not None and resolved_scope is not None and active_retriever is not None
                 and resolved_scope.documents):
             guard = ScopedFilingRetriever(active_retriever, resolved_scope)
@@ -350,12 +387,14 @@ class SpecialistResearchGraph:
         ):
             capability_scope = resolved_scope or FilingScope.resolve(
                 question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by,
+                issuer_context=issuer_context,
             )
             active_retriever = ScopedFilingRetriever(active_retriever, capability_scope)
         elif active_retriever is not None and self.router.corpus_map is not None and (
                 bounded or self.enable_margin_variance_reader and detect_sec_margin_variance_question(question)):
             scope = resolved_scope or FilingScope.resolve(
                 question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by,
+                issuer_context=issuer_context,
             )
             active_retriever = ScopedFilingRetriever(active_retriever, scope)
         elif bounded:
@@ -404,12 +443,90 @@ class SpecialistResearchGraph:
         executed_reader = "specialist_research_graph"
         fallback_reason: str | None = None
         recovery_passes = 0
+        _ENGINE_OPERATIONS = frozenset({
+            "operating_cash_flow_ratio",
+            "working_capital_ratio",
+            "working_capital",
+            "quick_ratio",
+            "da_margin",
+            "fcf_conversion",
+            "inventory_turnover",
+            "roa",
+            "dividend_payout_ratio",
+            "dpo",
+            "unadjusted_ebitda",
+            "ebitda_less_capex",
+            "ebitda_margin",
+            "mean_annual_ebitda_margin",
+            "mean_annual_net_margin",
+            "mean_annual_operating_margin",
+            "mean_annual_gross_margin",
+            "operating_margin_change",
+            "gross_margin_change",
+            "net_margin_change",
+        })
         try:
+            op_handled = False
             if policy_block or bounded and (resolved_scope is None or not resolved_scope.documents):
                 executed_reader = "source_policy"
                 fallback_reason = policy_block or "eligible_filing_missing:no_in_scope_documents"
                 answer, runtime.verification = _abstain_result(context=runtime, reason=fallback_reason)
                 state = {**initial, "answer": answer, "verification": runtime.verification}
+                op_handled = True
+            elif (
+                resolved_scope is not None
+                and resolved_scope.documents
+                and self.retriever is not None
+                and getattr(self.retriever, "cell_index", None) is not None
+                and not question_plan.exclusions
+                and (
+                    question_plan.operation in _ENGINE_OPERATIONS
+                    or (
+                        question_plan.operation in {"ranking", "cash_flow_category_ranking"}
+                        and "cash_flow_category" in question_plan.dimensions
+                    )
+                )
+            ):
+                op_started = datetime.now(UTC)
+                inventory = getattr(self.retriever, "filing_inventory", None)
+                ranked_docs = (
+                    inventory.rank_documents(question_plan, resolved_scope.documents)
+                    if inventory is not None and hasattr(inventory, "rank_documents")
+                    else resolved_scope.documents
+                )
+                op_res = execute_financial_operation(question_plan, self.retriever.cell_index, ranked_docs)
+                if op_res.succeeded:
+                    op_answer, op_ver, op_cits = record_operation_to_ledger(
+                        op_res, plan=question_plan, ledger=runtime.ledger, request_id=request_id
+                    )
+                    executed_reader = "financial_operation_engine"
+                    runtime.verification = op_ver
+                    runtime.margin_citations = op_cits
+                    recorder.add("financial_operation_engine", op_started, StageStatus.COMPLETE)
+                    op_task = SpecialistTaskResult(
+                        worker_id="financial_operation_engine",
+                        status=SpecialistStatus.COMPLETE,
+                        evidence_ids=op_cits,
+                        observations=(
+                            SpecialistObservation(key="operation", value=op_res.operation),
+                            SpecialistObservation(key="formatted_result", value=op_res.formatted_result or ""),
+                        ),
+                    )
+                    runtime.save_result(op_task)
+                    state = {
+                        **initial,
+                        "trace": ["question_plan", "financial_operation_engine", "claim_verifier"],
+                        "specialist_results": [op_task],
+                        "evidence_ids": list(op_cits),
+                        "answer": op_answer,
+                        "generation": None,
+                        "verification": op_ver,
+                        "status": op_ver.disposition.value,
+                    }
+                    allowed_steps = max(allowed_steps, 3)
+                    op_handled = True
+            if op_handled:
+                pass
             elif capability_scope is not None and capability.match is not None and capability_scope.entity:
                 catalog = self.router.extractor.catalog
                 aliases = catalog.aliases_for(capability_scope.entity)
@@ -486,6 +603,7 @@ class SpecialistResearchGraph:
                 ):
                     disc_scope = resolved_scope or FilingScope.resolve(
                         question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by,
+                        issuer_context=issuer_context,
                     )
                     if disc_scope.entity:
                         executed_reader = "sec_disclosure_fallback_reader"
@@ -525,6 +643,7 @@ class SpecialistResearchGraph:
             ):
                 llm_scope = resolved_scope or FilingScope.resolve(
                     question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by,
+                    issuer_context=issuer_context,
                 )
                 prev_verification = runtime.verification
                 prev_decision = runtime.decision
@@ -546,21 +665,67 @@ class SpecialistResearchGraph:
                     budget_tracker=self.llm_budget_tracker,
                 )
                 recorder.add("evidence_gated_llm_reader", llm_started, StageStatus.COMPLETE)
-                rank = {"UNSUPPORTED": 0, "ABSTAIN": 1, "REJECTED": 1, "PARTIAL": 2, "VERIFIED": 3}
                 new_status = llm_verification.disposition.value
-                promote_multipart = (
-                    multipart_gap
-                    and new_status == "VERIFIED"
-                    and not _has_uncovered_multipart_clause(question, llm_answer)
-                    and (_missing_percentage_margin(question, str(state.get("answer") or ""))
-                         or _clause_coverage_count(question, llm_answer) > _clause_coverage_count(
-                             question, str(state.get("answer") or "")))
+                requires_calc = question_plan.operation_category == "calculation"
+                cur_ans_str = str(state.get("answer") or "")
+                cur_supported = prev_verification.supported_claim_count if prev_verification is not None else 0
+                cur_unsupported = prev_verification.unsupported_claim_count if prev_verification is not None else 0
+                cur_contra = prev_verification.contradicted_claim_count if prev_verification is not None else 0
+                cur_has_calc = bool(
+                    prev_verification is not None
+                    and any(
+                        (c.claim_type == "calculation" or c.calculation is not None) and c.status == ClaimStatus.SUPPORTED
+                        for c in prev_verification.claims
+                    )
+                ) and not _missing_percentage_margin(question, cur_ans_str)
+                llm_has_calc = any(
+                    (c.claim_type == "calculation" or c.calculation is not None) and c.status == ClaimStatus.SUPPORTED
+                    for c in llm_verification.claims
+                ) and not _missing_percentage_margin(question, llm_answer)
+                req_out_total = max(1, sum(1 for o in question_plan.required_outputs if o.required))
+                cur_covered = 0 if cur_status not in {"VERIFIED", "PARTIAL"} else (
+                    max(0, req_out_total - (1 if multipart_gap else 0))
                 )
-                if (new_status in {"VERIFIED", "PARTIAL"} and rank.get(new_status, 0) > rank.get(cur_status, 0)) or promote_multipart:
+                llm_gap = _has_uncovered_multipart_clause(question, llm_answer)
+                llm_covered = 0 if new_status not in {"VERIFIED", "PARTIAL"} else (
+                    max(0, req_out_total - (1 if llm_gap else 0))
+                )
+                det_assessment = CandidateAssessment(
+                    candidate_id="deterministic",
+                    reader_name=executed_reader,
+                    disposition=cur_status,
+                    source_policy_compliant=True,
+                    unresolved_contradictions=cur_contra,
+                    required_outputs_total=req_out_total,
+                    required_outputs_covered=cur_covered,
+                    supported_fact_count=cur_supported,
+                    verified_calculation_count=1 if cur_has_calc else 0,
+                    requires_calculation=requires_calc,
+                    has_terminal_calculation=cur_has_calc,
+                    unsupported_claim_count=cur_unsupported,
+                    is_deterministic=True,
+                )
+                llm_assessment = CandidateAssessment(
+                    candidate_id="evidence_gated_llm",
+                    reader_name="evidence_gated_llm_reader",
+                    disposition=new_status,
+                    source_policy_compliant=True,
+                    unresolved_contradictions=llm_verification.contradicted_claim_count,
+                    required_outputs_total=req_out_total,
+                    required_outputs_covered=llm_covered,
+                    supported_fact_count=llm_verification.supported_claim_count,
+                    verified_calculation_count=1 if llm_has_calc else 0,
+                    requires_calculation=requires_calc,
+                    has_terminal_calculation=llm_has_calc,
+                    unsupported_claim_count=llm_verification.unsupported_claim_count,
+                    is_deterministic=False,
+                )
+                winner = arbitrate_candidates((det_assessment, llm_assessment))
+                if winner is not None and winner.candidate_id == "evidence_gated_llm" and new_status in {"VERIFIED", "PARTIAL"}:
                     executed_reader = "evidence_gated_llm_reader"
                     fallback_reason = (
                         "deterministic_multipart_gap_escalated_to_evidence_gated_llm"
-                        if promote_multipart
+                        if multipart_gap
                         else f"deterministic_{cur_status.lower()}_escalated_to_evidence_gated_llm"
                     )
                     runtime.verification = llm_verification
@@ -572,7 +737,7 @@ class SpecialistResearchGraph:
                         "status": new_status,
                     }
                 else:
-                    # Strictly preserve deterministic state when evidence-gated LLM could not improve disposition
+                    # Strictly preserve deterministic state when evidence-gated LLM could not improve arbitration
                     runtime.verification = prev_verification
                     runtime.decision = prev_decision
                     runtime.generation = prev_generation

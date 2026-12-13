@@ -176,8 +176,11 @@ _CELL_VALUE = re.compile(
 _ALIGNED_LABELS = {
     **_LABELS, "total net revenue": "revenue", "total operating revenues": "revenue",
     "net revenue": "revenue", "net revenues": "revenue", "operating revenues": "revenue",
+    "net operating revenues": "revenue", "sales to customers": "revenue", "total net revenues": "revenue",
+    "gross profit": "gross_profit",
     "operating income (loss)": "operating_income", "operating income/(loss)": "operating_income",
     "net income (loss)": "net_income", "net income/(loss)": "net_income",
+    "consolidated net income": "net_income", "consolidated net earnings": "net_income",
     "operating margin": "operating_margin", "gross margin": "gross_margin",
     "diluted earnings per share": "earnings_per_share", "diluted eps": "earnings_per_share",
     "total cost of revenue": "cost_of_revenue",
@@ -186,19 +189,32 @@ _ALIGNED_LABELS = {
     "cost of products sold": "cost_of_revenue", "cost of sales": "cost_of_revenue",
     "depreciation and amortization": "depreciation_and_amortization",
     "depreciation and amortization of property, equipment and intangibles": "depreciation_and_amortization",
+    "depreciation and amortization of property and equipment": "depreciation_and_amortization",
     "depreciation, amortization and accretion": "depreciation_and_amortization",
+    "depreciation, depletion and amortization": "depreciation_and_amortization",
     "net cash provided by (used in) operating activities": "operating_cash_flow",
     "net cash used in operating activities": "operating_cash_flow",
+    "net cash flows provided by operating activities": "operating_cash_flow",
+    "net cash flows from operating activities": "operating_cash_flow",
+    "net cash from operating activities": "operating_cash_flow",
+    "cash flows provided by operating activities": "operating_cash_flow",
+    "cash provided by operating activities": "operating_cash_flow",
     "cash provided (used) by operations": "operating_cash_flow",
     "cash provided by operations": "operating_cash_flow",
     "net cash provided by investing activities": "investing_cash_flow",
     "net cash provided by (used in) investing activities": "investing_cash_flow",
     "net cash used in investing activities": "investing_cash_flow",
+    "net cash flows used in investing activities": "investing_cash_flow",
+    "net cash flows provided by investing activities": "investing_cash_flow",
+    "net cash flows from investing activities": "investing_cash_flow",
     "cash provided (used) by investing activities": "investing_cash_flow",
     "cash used by investing activities": "investing_cash_flow",
     "net cash provided by financing activities": "financing_cash_flow",
     "net cash provided by (used in) financing activities": "financing_cash_flow",
     "net cash used in financing activities": "financing_cash_flow",
+    "net cash flows used in financing activities": "financing_cash_flow",
+    "net cash flows provided by financing activities": "financing_cash_flow",
+    "net cash flows from financing activities": "financing_cash_flow",
     "cash provided (used) by financing activities": "financing_cash_flow",
     "cash used by financing activities": "financing_cash_flow",
     "capital expenditures": "capital_expenditures",
@@ -207,21 +223,34 @@ _ALIGNED_LABELS = {
     "purchases of property, plant and equipment": "capital_expenditures",
     "purchases of property, plant and equipment (pp&e)": "capital_expenditures",
     "purchases of property and equipment": "capital_expenditures",
+    "payments for property and equipment": "capital_expenditures",
     "additions to property, plant and equipment": "capital_expenditures",
+    "additions to property and equipment": "capital_expenditures",
     "dividends paid": "dividends",
     "dividends paid to shareholders": "dividends",
+    "dividends paid to shareowners": "dividends",
+    "dividends paid to common shareholders": "dividends",
     "cash dividends paid": "dividends", "dividend payments": "dividends",
+    "payments of dividends": "dividends", "payment of dividends": "dividends",
 }
+_NOTE_MARKER = r"(?:\(Notes?\s+\d+(?:\s*(?:,|and|&)\s*\d+)*\))"
 _ALIGNED_ROW = re.compile(
     rf"^({'|'.join(re.escape(label) for label in sorted(_ALIGNED_LABELS, key=len, reverse=True))})"
-    rf"(?:\d{{1,2}}(?=\s+[$€£]))?\s*(?:{_FOOTNOTE}|\(Note\s+\d+\)|\(\d{{1,2}}\)(?=\s+[$€£]))?\s+(.+)$", re.I,
+    rf"(?:\d{{1,2}}(?=\s+[$€£]))?\s*(?:{_FOOTNOTE}|{_NOTE_MARKER}|\(\d{{1,2}}\)(?=\s+[$€£]))?\s+(.+)$", re.I,
+)
+_ATTRIBUTABLE_NET_INCOME_ROW = re.compile(
+    rf"^((?:consolidated\s+)?net\s+(?:income|earnings)\s+attributable\s+to\s+[a-z0-9 &.,'-]{{2,80}}?)"
+    rf"\s*(?:{_FOOTNOTE}|{_NOTE_MARKER})?\s+((?:{_CURRENCY_CODE}\b|[$€£]|[−–—-]|\(\s*[$€£]?\s*\d|\d).+)$",
+    re.I,
 )
 _VALUE_START = re.compile(rf"^(?:{_CURRENCY_CODE}\b|[$€£]|[−–—-]|\(\s*[$€£]?\s*\d|\d)", re.I)
 _BALANCE_LABELS = {
     "accounts receivable, net": "current_net_accounts_receivable",
     "trade receivables, net": "current_net_accounts_receivable",
+    "accounts receivable trade": "current_net_accounts_receivable",
     "receivables, net": "current_net_accounts_receivable",
     "net accounts receivable": "current_net_accounts_receivable",
+    "accounts receivable": "current_net_accounts_receivable",
     "total current assets": "current_assets",
     "total noncurrent assets": "noncurrent_assets",
     "total non-current assets": "noncurrent_assets",
@@ -231,21 +260,29 @@ _BALANCE_LABELS = {
     "trade accounts payable": "accounts_payable",
     "short-term investments": "short_term_investments",
     "short term investments": "short_term_investments",
+    "marketable securities": "short_term_investments",
+    "short-term marketable securities": "short_term_investments",
     "inventories": "net_inventory",
     "inventory": "net_inventory",
+    "merchandise inventories": "net_inventory",
+    "merchandise inventory": "net_inventory",
+    "inventories, net": "net_inventory",
     "property, plant and equipment, net": "net_property_plant_equipment",
     "property and equipment, net": "net_property_plant_equipment",
     "total shareholders' equity": "stockholders_equity",
     "total stockholders' equity": "stockholders_equity",
 }
 _BALANCE_ROW = re.compile(
-    rf"^({'|'.join(re.escape(label) for label in sorted(_BALANCE_LABELS, key=len, reverse=True))})\s+(.+)$", re.I,
+    rf"^({'|'.join(re.escape(label) for label in sorted(_BALANCE_LABELS, key=len, reverse=True))})"
+    rf"\s*(?:{_FOOTNOTE}|{_NOTE_MARKER})?\s+(.+)$", re.I,
 )
 _BALANCE_NOTE_AMOUNTS = rf"\$\s*{_AMOUNT} and \$\s*{_AMOUNT}(?:, respectively)?(?=\s)"
 _DOT_LEADER = re.compile(r"(?:\.{2,}|…+|·{2,})\s*")
 _RECEIVABLE_ALLOWANCES = re.compile(
-    rf"^(?:trade accounts receivable, less allowances of|accounts receivable, net of allowance for doubtful accounts of) "
-    rf"{_BALANCE_NOTE_AMOUNTS}", re.I,
+    rf"^(?:trade (?:accounts )?receivables?(?:,\s*|\s*\()(?:less|net of) allowances?(?: for doubtful accounts)?(?: of)?\s+"
+    rf"|accounts receivable(?: trade)?(?:,\s*|\s*\()(?:less|net of) allowances? for doubtful accounts(?: of)?\s+)"
+    rf"(?:{_BALANCE_NOTE_AMOUNTS}|\$\s*{_AMOUNT}\s*\(\d{{4}},\s*\$\s*{_AMOUNT}\)|[^)]+\))",
+    re.I,
 )
 _ACCUMULATED_DEPRECIATION = re.compile(
     rf"^(property, plant and equipment|property and equipment), net of accumulated depreciation of {_BALANCE_NOTE_AMOUNTS}",
@@ -538,7 +575,22 @@ def _parse_dates(header: list[str], years: list[int]) -> list[date | None]:
             return [None] * len(years)
     matches = list(_DATE.finditer(joined))
     if len(matches) == len(years):
-        pairs = [(match[1], match[2]) for match in matches]
+        parsed_dates: list[date] = []
+        try:
+            for col_year, match in zip(years, matches, strict=True):
+                month_num = _MONTH_NUMBERS[match[1].casefold()]
+                day_num = int(match[2])
+                explicit_year = int(match[3])
+                # 52/53-week fiscal calendars ending in early January often label the column with
+                # the prior fiscal year (e.g. "At January 1, 2023" above column "2022").
+                if explicit_year == col_year + 1 and month_num == 1 and day_num <= 10:
+                    use_year = explicit_year
+                else:
+                    use_year = col_year
+                parsed_dates.append(date(use_year, month_num, day_num))
+            return parsed_dates
+        except ValueError:
+            return [None] * len(years)
     else:
         partial = list(_PARTIAL_DATE.finditer(joined))
         if len(partial) == len(years):
@@ -593,13 +645,20 @@ def _column_periods(
             left is not None and right is not None and 350 <= (left - right).days <= 380
             for left, right in zip(dates, dates[1:])
         )
+        consecutive_annual = (
+            len(years) >= 2
+            and not months
+            and all(left - right == 1 for left, right in zip(years, years[1:]))
+            and years[0] == fiscal_year
+            and confirmed_period_end is not None
+        )
         if kind == PeriodKind.DURATION and not (
-            _ANNUAL_HEADER.search(body) or months == [12] or len(dates) > 1 and anniversary_dates
+            _ANNUAL_HEADER.search(body) or months == [12] or (len(dates) > 1 and anniversary_dates) or consecutive_annual
         ):
             return ()
         current_column = -1 if ascending_balance else 0
         current_end, current_year = dates[current_column], years[current_column]
-        if (current_year != fiscal_year or current_end and current_end.month <= 2) and (
+        if (current_year != fiscal_year or (current_end and current_end.month <= 2)) and (
             confirmed_period_end is None or current_end != confirmed_period_end
         ):
             return ()
@@ -723,6 +782,8 @@ def _subtotal(body: list[str], columns: int) -> tuple[int, str] | None:
 
 
 def _balance_rows(body: list[str]) -> list[tuple[int, str, str]]:
+    has_current_assets_heading = any(re.fullmatch(r"current assets:?", row, re.I) for row in body)
+    has_total_current_assets = any(re.match(r"^total current assets\s", row, re.I) for row in body)
     current_assets = False
     current_assets_complete = False
     assets_complete = False
@@ -739,6 +800,10 @@ def _balance_rows(body: list[str]) -> list[tuple[int, str, str]]:
         pair = f"{row} {body[index + 1]}" if index + 1 < len(body) else ""
         quad = " ".join(body[index:index + 4]) if index + 3 < len(body) else ""
         if (re.fullmatch(r"current assets:?", row, re.I) or re.fullmatch(r"current assets:?", pair, re.I)) and not assets_complete:
+            current_assets = True
+        elif re.fullmatch(r"non[- ]?current assets:?", row, re.I):
+            current_assets = False
+        elif re.fullmatch(r"assets:?", row, re.I) and has_total_current_assets and not has_current_assets_heading and not assets_complete:
             current_assets = True
         elif re.match(r"^total current assets\s", row, re.I):
             current_assets = False
@@ -887,15 +952,43 @@ def parse_statement_columns(
     change = bool(_CHANGE.search(header[-1]))
     restated = bool(_REVISION.search(top)) or amended
     candidates: list[tuple[int, str, str]] = []
+    _WRAP_PREFIXES = frozenset({
+        "operating", "total", "total current", "net cash provided by", "net cash used in",
+        "net cash provided by (used in)", "depreciation and", "cost of", "consolidated net",
+        "net income attributable to", "net earnings attributable to", "cash flows provided by",
+        "payments for", "purchases of", "merchandise",
+    })
+    is_cash_flow_stmt = "cash flow" in title_text.casefold()
     for row_index, row in enumerate(body):
         if _statement_kind(row) is not None:
             break
-        if match := _ALIGNED_ROW.fullmatch(row):
+        effective_row = row
+        if (
+            row_index > 0
+            and not re.search(r"\d", body[row_index - 1])
+            and body[row_index - 1].strip(" :").casefold() in _WRAP_PREFIXES
+            and re.search(r"\d", row)
+        ):
+            effective_row = f"{body[row_index - 1].strip()} {row}"
+        if match := _ALIGNED_ROW.fullmatch(effective_row):
             if _VALUE_START.search(match[2]):
                 candidates.append((row_index, match[1].casefold(), match[2]))
+                continue
+        if (
+            not is_cash_flow_stmt
+            and kind == PeriodKind.DURATION
+            and not _NONCONTROLLING_INTEREST.search(effective_row)
+            and (attr_match := _ATTRIBUTABLE_NET_INCOME_ROW.fullmatch(effective_row))
+        ):
+            if _VALUE_START.search(attr_match[2]):
+                candidates.append((row_index, "net_income_attributable", attr_match[2]))
+                continue
+        if is_cash_flow_stmt and (div_match := re.fullmatch(r"dividends(?:\s+paid)?(?:\s+to\s+[a-z0-9 &.,'-]{2,40})?\s+(.+)", effective_row, re.I)):
+            if not _NONCONTROLLING_INTEREST.search(effective_row) and _VALUE_START.search(div_match[1]):
+                candidates.append((row_index, "dividends paid", div_match[1]))
     if exact_balance_sheet:
         candidates.extend(_balance_rows(body))
-    if kind == PeriodKind.DURATION and not any(_ALIGNED_LABELS[label] == "revenue" for _, label, _ in candidates):
+    if kind == PeriodKind.DURATION and not any(_ALIGNED_LABELS.get(label, label) == "revenue" for _, label, _ in candidates):
         if subtotal := _subtotal(body, len(periods)):
             candidates.append((subtotal[0], "total revenue", subtotal[1]))
     results = []

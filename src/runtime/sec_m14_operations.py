@@ -381,8 +381,8 @@ def _execute_interest_coverage(
                 raw_ratio = (adjusted_ebit / c_interest.amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 if adjusted_ebit < 0:
                     conclusion = (
-                        f"Because {target_period} Adjusted EBIT is negative ({raw_ratio}x), "
-                        f"{company_name}'s interest coverage ratio is 0 (negative coverage). {src_refs}"
+                        f"{company_name}'s {target_period} Adjusted EBIT interest coverage ratio is {raw_ratio}x "
+                        f"(negative coverage: Adjusted EBIT is negative, indicating operating earnings do not cover interest expense). {src_refs}"
                     )
                 else:
                     conclusion = (
@@ -585,14 +585,21 @@ def _execute_capital_intensity(
     capex_abs = abs(capex_cell.amount)
     capex_rev_pct = (capex_abs / rev_cell.amount * Decimal(100)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
     ppe_assets_pct = (ppe_cell.amount / assets_cell.amount * Decimal(100)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-    is_intensive = capex_rev_pct >= Decimal("10.0") or ppe_assets_pct >= Decimal("35.0")
+    # Analytical screening thresholds (configured policy convention, disclosed explicitly in the answer).
+    capex_rev_threshold = Decimal("10.0")
+    ppe_assets_threshold = Decimal("35.0")
+    is_intensive = capex_rev_pct >= capex_rev_threshold or ppe_assets_pct >= ppe_assets_threshold
     verdict = "Yes" if is_intensive else "No"
     sw = _SCALE_DISPLAY.get(rev_cell.scale, rev_cell.scale)
     answer = "\n".join([
         f"{company_name} reported {rev_cell.row_label} of {rev_cell.unit} {rev_cell.amount:,.0f} {sw} for {target_period}. [Source 1]",
         f"{company_name} reported {ppe_cell.row_label} of {ppe_cell.unit} {ppe_cell.amount:,.0f} {sw} and {assets_cell.row_label} of {assets_cell.unit} {assets_cell.amount:,.0f} {sw} for {target_period}. [Source 2] [Source 3]",
         f"{company_name} reported capital expenditures ({capex_cell.row_label}) of {capex_cell.unit} {capex_abs:,.0f} {sw} for {target_period}. [Source 4]",
-        f"{verdict}. Based on {target_period} financial statements, {company_name}'s CAPEX/Revenue ratio was {capex_rev_pct}% and Fixed Assets/Total Assets ratio was {ppe_assets_pct}%. [Source 1] [Source 2] [Source 3] [Source 4]",
+        (
+            f"{verdict}. Based on {target_period} financial statements, {company_name}'s CAPEX/Revenue ratio was {capex_rev_pct}% "
+            f"and Fixed Assets/Total Assets ratio was {ppe_assets_pct}% (analytical screening convention: CAPEX/Revenue >= {capex_rev_threshold}% "
+            f"or Net PP&E/Total Assets >= {ppe_assets_threshold}%; not an issuer-disclosed classification). [Source 1] [Source 2] [Source 3] [Source 4]"
+        ),
     ])
     return {
         "status": "VERIFIED",

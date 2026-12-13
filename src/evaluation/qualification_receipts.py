@@ -47,6 +47,14 @@ def write_once(path: Path, payload: bytes) -> str:
             os.fsync(handle.fileno())
         try:
             os.link(tmp, path)
+        except PermissionError:
+            if os.name != "nt":
+                raise
+            try:
+                os.rename(tmp, path)
+            except FileExistsError:
+                if path.read_bytes() != payload:
+                    raise ValueError(f"immutable artifact {path.name} differs")
         except FileExistsError:
             if path.read_bytes() != payload:
                 raise ValueError(f"immutable artifact {path.name} differs")
@@ -135,7 +143,18 @@ def restrict_prediction_reads(
         if path == root or not path.is_relative_to(root):
             return
         relative = path.relative_to(root)
-        if path.name in {"judgments.jsonl", "shadow-judgments.jsonl", "ragas-inputs.jsonl", "m30-locators.jsonl"}:
+        if path.name in {
+            "judgments.jsonl",
+            "judgments-v2.jsonl",
+            "judgments-m6.jsonl",
+            "shadow-judgments.jsonl",
+            "ragas-inputs.jsonl",
+            "m30-locators.jsonl",
+            "review-package.jsonl",
+            "review-key-map.json",
+            "independent-review.jsonl",
+            "dispute-review.jsonl",
+        }:
             raise PermissionError(f"predictor cannot open evaluation artifacts: {path.name}")
         if path in files or any(path.is_relative_to(allowed) for allowed in roots):
             return

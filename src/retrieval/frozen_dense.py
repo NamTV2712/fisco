@@ -55,6 +55,8 @@ class FrozenDenseRetriever:
         self.model_lock = threading.Lock()
         self.pdf_pages = pdf_pages
         self.statement_ranker = statement_ranker
+        self.filing_inventory = getattr(statement_ranker, "inventory", None)
+        self._cell_index = None
         self.trusted_statement_documents = trusted_statement_documents
         if retrieval_policy not in RETRIEVAL_POLICIES:
             raise ValueError(f"retrieval_policy must be one of {sorted(RETRIEVAL_POLICIES)}")
@@ -85,6 +87,18 @@ class FrozenDenseRetriever:
                     self._statement_chunks[key] = chunk
         self.statement_document_ids = frozenset(doc for doc, _ in self._statement_chunks)
 
+    @property
+    def cell_index(self):
+        if self._cell_index is None and self.pdf_pages is not None:
+            from src.retrieval.financial_cell_index import FinancialCellIndex
+
+            self._cell_index = FinancialCellIndex(
+                self.pdf_pages,
+                self.filing_inventory,
+                trusted_documents=self.trusted_statement_documents or None,
+            )
+        return self._cell_index
+
     def get_source_page(self, document: str, page_number: int) -> str | None:
         return self.pdf_pages.get(document, page_number) if self.pdf_pages is not None else None
 
@@ -92,7 +106,20 @@ class FrozenDenseRetriever:
         return self.pdf_pages.pdf_sha256.get(document) if self.pdf_pages is not None else None
 
     def get_document_metadata(self, document: str):
-        return self._document_metadata.get(document)
+        base = self._document_metadata.get(document)
+        inv = self.filing_inventory.get(document) if self.filing_inventory is not None else None
+        if inv is None:
+            return base
+        enriched = dict(base or {})
+        if inv.fiscal_year_label is not None:
+            enriched.setdefault("fiscal_year", inv.fiscal_year_label)
+        if inv.fiscal_quarter is not None:
+            enriched.setdefault("fiscal_quarter", f"Q{inv.fiscal_quarter}")
+        if inv.reporting_end_date is not None:
+            enriched.setdefault("reporting_end_date", inv.reporting_end_date.isoformat())
+        if inv.filing_form is not None:
+            enriched.setdefault("verified_form", inv.filing_form)
+        return enriched
 
     def get_cover_recovery(self, document: str, page_number: int):
         return self.pdf_pages.cover_recovery(document, page_number) if self.pdf_pages is not None else None

@@ -14,7 +14,7 @@ from src.decision.statement_columns import statement_period_kind
 from src.ingestion.financial_note_tables import FinancialNoteTable, note_table_page, read_note_tables
 from src.ingestion.period_identity import PeriodKind
 from src.ingestion.segment_note_tables import read_segment_note_tables, segment_note_page
-from src.retrieval.frozen_page_recovery import RecoveredCover, recover_cover
+from src.retrieval.frozen_page_recovery import RecoveredCover, recover_cover, recover_full_page_text
 
 
 class FrozenPdfPages:
@@ -67,6 +67,7 @@ class FrozenPdfPages:
         self._cached_read = lru_cache(maxsize=64)(self._read_page)
         self._cached_notes = lru_cache(maxsize=128)(self._read_note_tables)
         self._cached_cover = lru_cache(maxsize=24)(self._recover_cover)
+        self._cached_full_page = lru_cache(maxsize=64)(self._recover_full_page)
 
     @classmethod
     def from_run(cls, path: Path, run_directory: Path, *, documents: frozenset[str] | None = None) -> FrozenPdfPages:
@@ -100,6 +101,15 @@ class FrozenPdfPages:
         if self.pdf_directory is None or not digest or not re.fullmatch(r"[A-Za-z0-9_.-]+", document):
             return None
         return recover_cover(self.pdf_directory / f"{document}.pdf", page_number, digest)
+
+    def recover_page_text(self, document: str, page_number: int) -> RecoveredCover | None:
+        return self._cached_full_page(document, page_number)
+
+    def _recover_full_page(self, document: str, page_number: int) -> RecoveredCover | None:
+        digest = self.pdf_sha256.get(document)
+        if self.pdf_directory is None or not digest or not re.fullmatch(r"[A-Za-z0-9_.-]+", document):
+            return None
+        return recover_full_page_text(self.pdf_directory / f"{document}.pdf", page_number, digest)
 
     def _read_page(self, key: tuple[str, int]) -> str:
         offset, length, expected = self._locations[key]
