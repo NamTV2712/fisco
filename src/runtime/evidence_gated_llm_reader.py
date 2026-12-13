@@ -1752,7 +1752,8 @@ def _build_pageindex_lite_tree(
 ) -> list[dict[str, Any]]:
     """Build a compact zero-cost PageIndex-Lite hierarchical document tree with exact 1-based physical page ranges ($0 indexing)."""
     trees: list[dict[str, Any]] = []
-    for doc in docs[:4]:
+    per_doc_cap = min(max_entries, 24) if len(docs) > 2 else max_entries
+    for doc in docs[:3]:
         spans = _get_doc_section_note_map(retriever, doc)
         if not spans:
             continue
@@ -1763,6 +1764,8 @@ def _build_pageindex_lite_tree(
             if sig in seen_sig:
                 continue
             seen_sig.add(sig)
+            if len(entries) >= per_doc_cap:
+                break
             p_rng = f"p{start_pg + 1}" if end_pg <= start_pg else f"p{start_pg + 1}-{end_pg + 1}"
             entries.append(f"{p_rng}: {title[:72]}")
             if len(entries) >= max_entries:
@@ -2487,7 +2490,7 @@ def run_evidence_gated_llm_reader(
     }
     if level >= 4:
         options["use_minilm_rerank"] = True
-    effective_page_chars = max(max_chars_per_page, 4800) if required else max_chars_per_page
+    effective_page_chars = max(max_chars_per_page, 3800) if required else max_chars_per_page
     candidates = _retrieve_candidate_pages(
         context.retriever,
         scope,
