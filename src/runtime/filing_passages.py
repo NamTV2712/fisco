@@ -109,28 +109,68 @@ def compare_guidance_series(
     *,
     requested_operational: bool | None = None,
 ) -> dict[str, object]:
-    """Compare historical growth against midpoint guidance using compatible definitions (WP3.2)."""
+    """Compare historical growth against midpoint guidance using strictly compatible definitions (WP5 E.2)."""
     if not forecasts:
         return {"matched": False, "reason": "no_forecast_series"}
     want_op = historical.operational if requested_operational is None else requested_operational
+    # Never fall back to an incompatible currency or adjustment basis!
     primary = next(
-        (f for f in forecasts if f.adjusted == historical.adjusted and f.operational == want_op),
+        (
+            f
+            for f in forecasts
+            if f.adjusted == historical.adjusted
+            and f.operational == want_op
+            and f.operational == historical.operational
+        ),
         None,
     )
     if primary is None:
-        primary = forecasts[0]
+        return {
+            "matched": False,
+            "reason": "no_compatible_forecast_basis",
+            "historical": historical,
+            "primary_forecast": None,
+            "primary_delta_pp": None,
+            "primary_accelerates": None,
+            "alternatives": [
+                {
+                    "record": alt,
+                    "comparable": False,
+                    "delta_pp": None,
+                    "accelerates": None,
+                    "basis_differs_from_historical": True,
+                }
+                for alt in forecasts
+            ],
+        }
     alternatives = [f for f in forecasts if f is not primary]
     primary_delta = primary.growth_midpoint - historical.growth_midpoint
     primary_accel = primary_delta > 0
-    alt_comparisons = [
-        {
-            "record": alt,
-            "delta_pp": alt.growth_midpoint - historical.growth_midpoint,
-            "accelerates": (alt.growth_midpoint - historical.growth_midpoint) > 0,
-            "basis_differs_from_historical": (alt.operational != historical.operational or alt.adjusted != historical.adjusted),
-        }
-        for alt in alternatives
-    ]
+    alt_comparisons = []
+    for alt in alternatives:
+        basis_differs = alt.operational != historical.operational or alt.adjusted != historical.adjusted
+        if basis_differs:
+            # Never compute cross-basis arithmetic acceleration/deceleration as like-for-like!
+            alt_comparisons.append(
+                {
+                    "record": alt,
+                    "comparable": False,
+                    "delta_pp": None,
+                    "accelerates": None,
+                    "basis_differs_from_historical": True,
+                }
+            )
+        else:
+            d_alt = alt.growth_midpoint - historical.growth_midpoint
+            alt_comparisons.append(
+                {
+                    "record": alt,
+                    "comparable": True,
+                    "delta_pp": d_alt,
+                    "accelerates": d_alt > 0,
+                    "basis_differs_from_historical": False,
+                }
+            )
     return {
         "matched": True,
         "historical": historical,
@@ -287,12 +327,14 @@ def _extract(plan, record, body):
             re.I,
         )
         if m and check.classification == "non_applicable_financial_institution":
+            issuer_label = plan.authorized_issuer or "this issuer"
             yield (
                 m[0],
                 (
-                    "A conventional gross margin comparison is not meaningful here. The income statement "
-                    "nets interest expense against interest income and reports a provision for credit losses. "
-                    "There is no comparable sales and cost-of-goods-sold subtotal for the requested stability test."
+                    f"No — gross margin is not a relevant metric for a financial institution like {issuer_label}. "
+                    "Its consolidated statement of income nets interest expense against interest income and reports a "
+                    "provision for credit losses rather than cost of goods sold and gross profit. "
+                    "Relevant banking profitability measures instead include net interest margin, efficiency ratio, and return on equity."
                 ),
             )
     elif plan.operation == "restructuring_purpose":
@@ -567,33 +609,99 @@ def find_complementary_passages(plan, index, doc, rec, primary_passages):
                 return extras
         return extras
 
-    # 3. Item 1 business overview complementing bank income-statement non-applicability
+    # 3. Item 1 business overview complementing bank income-statement non-applicability (WP4 clean multi-column filter)
     if op in {"bank_margin_applicability", "gross_margin_consistency"}:
         for page in index.pages.page_numbers(doc):
             if page in primary_pages or page > 15:
                 continue
-            body = " ".join((index.pages.get(doc, page) or "").split())
+            raw_pg = index.pages.get(doc, page) or ""
+            body = " ".join(raw_pg.split())
             if not re.search(r"\bItem\s+1\.\s*Business\b", body[:400], re.I):
                 continue
-            m_bank = re.search(
-                r"([^.]*?\b(?:financial holding company|financial services firm|bank holding company|commercial banking)\b[^.]*\.)",
+            # Prefer clean, non-interleaved prose sentences; reject merged multi-column fragments
+            for m_bank in re.finditer(
+                r"([A-Z][^.]*?\b(?:financial holding company|financial services firm|bank holding company|commercial banking)\b[^.]*\.)",
                 body,
                 re.I,
-            )
-            if m_bank and body.count(m_bank[1].strip()) == 1:
+            ):
                 quote = m_bank[1].strip()
-                extras.append(
-                    Passage(
-                        doc,
-                        page,
-                        rec.pdf_sha256,
+                # Reject merged multi-column interleaving (unbalanced parens/quotes or mid-sentence column headers)
+                if quote.count("(") != quote.count(")") or quote.count("“") != quote.count("”"):
+                    continue
+                if re.search(r"\b(?:For management reporting purposes|reportable business|NYSE:)\b", quote, re.I):
+                    # Try to find a clean shorter clause strictly within the left column (e.g. "is a leading financial services firm...")
+                    m_clean = re.search(
+                        r"(is a leading financial services firm[^.]{0,120}?\.)",
                         body,
-                        quote,
-                        f'The business overview confirms the issuer operates as a financial institution: "{quote}"',
-                        evidence_role="definition",
+                        re.I,
                     )
+                    if m_clean and body.count(m_clean[1].strip()) == 1:
+                        clean_q = m_clean[1].strip()
+                        extras.append(
+                            Passage(
+                                doc,
+                                page,
+                                rec.pdf_sha256,
+                                body,
+                                clean_q,
+                                f'Item 1 business overview confirms the issuer operates as a financial services firm: "{clean_q}"',
+                                evidence_role="business_model_description",
+                            )
+                        )
+                        return extras
+                    continue
+                if body.count(quote) == 1:
+                    extras.append(
+                        Passage(
+                            doc,
+                            page,
+                            rec.pdf_sha256,
+                            body,
+                            quote,
+                            f'The business overview confirms the issuer operates as a financial institution: "{quote}"',
+                            evidence_role="business_model_description",
+                        )
+                    )
+                    return extras
+        return extras
+
+    # 4. Complementary capital-metrics summary for book_value_scenario (WP4)
+    if op == "book_value_scenario":
+        m_tbv = re.search(r"tangible book value per share was \$([\d,.]+)", primary_passages[0].statement, re.I)
+        if m_tbv:
+            tbv_str = m_tbv[1]
+            for page in index.pages.page_numbers(doc):
+                if page in primary_pages or page > 25:
+                    continue
+                body = " ".join((index.pages.get(doc, page) or "").split())
+                if "tbvps" not in body.casefold() and "tangible book value" not in body.casefold():
+                    continue
+                m_cap = re.search(
+                    rf"(The Firm grew TBVPS, ending[^.]*?\${re.escape(tbv_str)}[^.]*\.)",
+                    body,
+                    re.I,
                 )
-                return extras
+                if not m_cap:
+                    m_cap = re.search(
+                        rf"([^.]*?\b(?:TBVPS|tangible book value per share)\b[^.]*?\${re.escape(tbv_str)}[^.]*\.)",
+                        body,
+                        re.I,
+                    )
+                if m_cap and body.count(m_cap[1].strip()) == 1:
+                    quote = m_cap[1].strip()
+                    extras.append(
+                        Passage(
+                            doc,
+                            page,
+                            rec.pdf_sha256,
+                            body,
+                            quote,
+                            f'Capital metrics highlights corroborate tangible book value per share of ${tbv_str}: "{quote}"',
+                            evidence_role="supporting_corroboration",
+                        )
+                    )
+                    return extras
+        return extras
     return extras
 
 
@@ -659,6 +767,8 @@ def propose_passages(plan, index, docs):
         from src.runtime.store_rollforward import compare_stores
 
         return compare_stores(plan, index, docs)
+    if plan.operation == "transaction_status":
+        return _transaction_status_passages(plan, index, docs)
     if plan.operation in {
         "growth_assessment",
         "guidance_acceleration",
@@ -697,7 +807,214 @@ def propose_passages(plan, index, docs):
                     passages.append(Passage(doc, page, rec.pdf_sha256, body, quote, statement))
             if passages and all(body.count(p.quote) == 1 for p in passages):
                 complementary = find_complementary_passages(plan, index, doc, rec, passages)
+                if plan.operation == "geographic_sales_growth" and plan.periods:
+                    complementary = complementary + _corroborate_geographic_sales_earnings(plan, index, docs, passages)
                 return passages + complementary
+    return []
+
+
+def _corroborate_geographic_sales_earnings(plan, index, docs, primary_passages):
+    """Attach compatible full-year reported-basis earnings-release corroboration when exact match exists (WP4/WP5)."""
+    if not primary_passages or not plan.periods or not re.fullmatch(r"FY\d{4}", plan.periods[-1]):
+        return []
+    year = int(plan.periods[-1][-4:])
+    m_rates = re.search(
+        r"US sales growth was ([+-]?[\d.]+)%, .*? international sales growth of ([+-]?[\d.]+)%",
+        primary_passages[0].statement,
+        re.I,
+    )
+    if not m_rates:
+        return []
+    us_exp, intl_exp = Decimal(m_rates[1]), Decimal(m_rates[2])
+
+    def _parse_pct(tok: str) -> Decimal:
+        s = tok.strip().replace("%", "")
+        if s.startswith("(") and s.endswith(")"):
+            return -Decimal(s[1:-1])
+        return Decimal(s)
+
+    for doc in docs:
+        rec = index.inventory.get(doc)
+        if not rec or rec.conflicts or not rec.pdf_sha256 or rec.filing_form != "EARNINGS" or rec.fiscal_year_label != year:
+            continue
+        for page in index.pages.page_numbers(doc):
+            body = " ".join((index.pages.get(doc, page) or "").split())
+            # Strictly require Full Year Reported header — never operational, constant-currency, or Q4 columns!
+            m_tbl = re.search(
+                rf"(Full Year\s+%\s*Change\s*\(\$ in Millions\)\s+{year}\s+{year - 1}\s+Reported\b.{{1,120}}?"
+                r"U\.S\.\s+\$?[\d,]+\s+\$?[\d,]+\s+(\(?[\d.]+%?\)|[+-]?[\d.]+%?)\b.{1,80}?"
+                r"International\s+\$?[\d,]+\s+\$?[\d,]+\s+(\(?[\d.]+%?\)|[+-]?[\d.]+%?))",
+                body,
+                re.I,
+            )
+            if not m_tbl:
+                continue
+            try:
+                us_got = _parse_pct(m_tbl[2])
+                intl_got = _parse_pct(m_tbl[3])
+            except Exception:
+                continue
+            quote = m_tbl[1].strip()
+            if us_got == us_exp and intl_got == intl_exp and body.count(quote) == 1:
+                return [
+                    Passage(
+                        doc,
+                        page,
+                        rec.pdf_sha256,
+                        body,
+                        quote,
+                        (
+                            f"The FY{year} Q4 earnings release full-year reported regional sales table corroborates "
+                            f"U.S. reported growth of {us_got}% and International reported growth of {intl_got}% "
+                            "(distinct from operational/constant-currency and quarterly columns)."
+                        ),
+                        evidence_role="supporting_corroboration",
+                    )
+                ]
+    return []
+
+
+def _transaction_status_passages(plan, index, docs):
+    """Temporal transaction-status reasoning separating completed events & post-completion costs from ongoing spin-offs (WP5)."""
+    if not plan.periods:
+        return []
+    target_period = plan.periods[-1]
+    m_yr = re.search(r"FY(\d{4})", target_period)
+    if not m_yr:
+        return []
+    target_year = int(m_yr[1])
+    target_q = int(target_period[1]) if target_period.startswith("Q") else None
+
+    _MONTH_NUM = {
+        "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
+        "july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
+    }
+
+    pending_passages: list[Passage] = []
+    completed_passages: list[tuple[str, str, Passage]] = []  # (business_name, completion_date_str, Passage)
+    cost_passages: list[Passage] = []
+
+    eligible_docs = []
+    for doc in docs:
+        rec = index.inventory.get(doc)
+        if not rec or rec.conflicts or not rec.pdf_sha256 or rec.filing_form not in {"10-Q", "10-K", "8-K"}:
+            continue
+        if rec.fiscal_year_label and rec.fiscal_year_label > target_year:
+            continue
+        if target_q is not None and rec.filing_form == "10-Q" and rec.fiscal_year_label == target_year and rec.fiscal_quarter == target_q:
+            eligible_docs.insert(0, (doc, rec))
+        elif rec.fiscal_year_label == target_year:
+            eligible_docs.append((doc, rec))
+
+    if not eligible_docs:
+        return []
+
+    for doc, rec in eligible_docs:
+        for page in index.pages.page_numbers(doc):
+            body = " ".join((index.pages.get(doc, page) or "").split())
+            low = body.casefold()
+            if "spin-off" not in low and "spin off" not in low and "separating" not in low and "divestiture" not in low:
+                continue
+
+            # 1. Check for genuinely pending / announced / ongoing spin-off
+            for m_pend in re.finditer(
+                r"([^.]*?\b(?:announced\s+plans?\s+to|entered\s+into\s+an?\s+agreement\s+to|plan(?:s|ning)?\s+to|proposed|pending|intended)\b"
+                r"[^.]*?\b(?:spin[- ]?off|separate)\b[^.]*?\.)",
+                body,
+                re.I,
+            ):
+                sent = m_pend[1].strip()
+                # Ignore historical references that were already completed in an earlier year
+                if re.search(r"\b(?:completed|was completed|consummated)\b", sent, re.I):
+                    continue
+                if body.count(sent) == 1:
+                    pending_passages.append(
+                        Passage(
+                            doc,
+                            page,
+                            rec.pdf_sha256,
+                            body,
+                            sent,
+                            f'Yes. As of {target_period}, the filing discloses an announced/pending spin-off transaction: "{sent}"',
+                            evidence_role="transaction_description",
+                        )
+                    )
+
+            # 2. Check for completed historical spin-off (completion year strictly before target period)
+            for m_comp in re.finditer(
+                r"([^.]*?\bin\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})\b"
+                r"[^.]*?\bcompleted\s+the\s+(?:transaction\s+to\s+)?spin[- ]?off\s+(?:of\s+|our\s+)?([A-Z][A-Za-z0-9 &'-]{2,45}?)[^.]*\.)",
+                body,
+                re.I,
+            ):
+                sent = m_comp[1].strip()
+                comp_yr = int(m_comp[3])
+                comp_mo = _MONTH_NUM.get(m_comp[2].casefold(), 1)
+                if comp_yr < target_year or (comp_yr == target_year and target_q is not None and comp_mo < (target_q - 1) * 3 + 1):
+                    if body.count(sent) == 1:
+                        completed_passages.append(
+                            (
+                                m_comp[4].strip(),
+                                f"{m_comp[2]} {comp_yr}",
+                                Passage(
+                                    doc,
+                                    page,
+                                    rec.pdf_sha256,
+                                    body,
+                                    sent,
+                                    (
+                                        f"Historical event context: the {m_comp[4].strip()} spin-off was already completed in "
+                                        f"{m_comp[2]} {comp_yr} (prior to {target_period}): \"{sent}\""
+                                    ),
+                                    evidence_role="historical_event",
+                                ),
+                            )
+                        )
+
+            # 3. Check for post-completion separation costs incurred through target period
+            for m_cost in re.finditer(
+                r"([^.]*?\bexpect\s+to\s+incur\s+costs\s+of\b[^.]*?\bseparat(?:ing|ion)\b[^.]*?\.)",
+                body,
+                re.I,
+            ):
+                sent = m_cost[1].strip()
+                if body.count(sent) == 1:
+                    cost_passages.append(
+                        Passage(
+                            doc,
+                            page,
+                            rec.pdf_sha256,
+                            body,
+                            sent,
+                            (
+                                f"Post-completion separation costs disclosure: continuing separation costs incurred through {target_period} "
+                                f"relate to separating a previously completed divestiture and do not establish an ongoing spin-off: \"{sent}\""
+                            ),
+                            evidence_role="limitation_or_uncertainty",
+                        )
+                    )
+
+    if pending_passages:
+        return pending_passages[:2]
+
+    if completed_passages:
+        from dataclasses import replace
+
+        biz, comp_date, comp_p = completed_passages[0]
+        issuer = plan.authorized_issuer or "The issuer"
+        lead = (
+            f"No — based on the authorized {target_period} filing, {issuer} does not report an active or ongoing spin-off of a major business segment as of {target_period}. "
+            f"The {biz} spin-off referenced in the filing was already completed in {comp_date} (prior to {target_period})."
+        )
+        if cost_passages:
+            lead += (
+                " Continuing separation expenses incurred through the reporting period reflect post-completion separation costs "
+                "rather than an active ongoing spin-off. This conclusion is bounded to the authorized filings and does not rule out undisclosed future corporate actions."
+            )
+            return [replace(comp_p, statement=lead), cost_passages[0]]
+        lead += " This conclusion is bounded to the authorized filings and does not rule out undisclosed future corporate actions."
+        return [replace(comp_p, statement=lead)]
+
     return []
 
 
@@ -957,6 +1274,21 @@ def _multi_page(plan, index, docs):
                 [r for r, _ in forecast_records],
                 requested_operational=True if asks_op else False,
             )
+            if not comp.get("matched"):
+                # Incompatible basis — withhold directional acceleration/deceleration and disclose basis difference explicitly
+                unmatched_passages = [p for _, p in forecast_records]
+                alt_notes = []
+                for idx_a, (alt_rec, _) in enumerate(forecast_records, start=2):
+                    alt_basis = "adjusted operational (constant-currency)" if alt_rec.operational else "adjusted diluted (reported-currency)"
+                    alt_notes.append(
+                        f"FY{target} {alt_basis} guidance midpoint growth is {alt_rec.growth_midpoint}% [Source {idx_a}]"
+                    )
+                stmt = (
+                    f"A like-for-like directional acceleration conclusion cannot be established for FY{target} because "
+                    f"historical FY{actual} adjusted EPS growth ({hist_record.growth_midpoint}%) is reported on a different basis from "
+                    f"the available guidance series ({'; '.join(alt_notes)}). Cross-basis comparisons are withheld."
+                )
+                return [replace(evidence["eps"], statement=stmt), *unmatched_passages]
             prim: GuidanceRecord = comp["primary_forecast"]  # type: ignore[assignment]
             prim_delta: Decimal = comp["primary_delta_pp"]  # type: ignore[assignment]
             verdict = "Yes" if comp["primary_accelerates"] else "No"
@@ -973,14 +1305,21 @@ def _multi_page(plan, index, docs):
             ]
             for alt_idx, alt_info in enumerate(comp["alternatives"], start=3):  # type: ignore[arg-type]
                 alt_rec: GuidanceRecord = alt_info["record"]
-                alt_delta: Decimal = alt_info["delta_pp"]
                 alt_basis = "adjusted operational (constant-currency)" if alt_rec.operational else "adjusted diluted (reported-currency)"
-                alt_dir = "acceleration" if alt_info["accelerates"] else "deceleration"
-                summary_parts.append(
-                    f"Basis distinction: on an {alt_basis} basis (which excludes translational currency effects), "
-                    f"FY{target} midpoint growth is {alt_rec.growth_midpoint}% ({alt_delta:+.1f} percentage points vs. FY{actual} "
-                    f"adjusted EPS growth of {hist_record.growth_midpoint}%, indicating slight {alt_dir} rather than acceleration). [Source {alt_idx}]"
-                )
+                if alt_info.get("basis_differs_from_historical"):
+                    summary_parts.append(
+                        f"Separately disclosed non-comparable basis: on an {alt_basis} basis (which excludes translational currency effects), "
+                        f"FY{target} midpoint growth is {alt_rec.growth_midpoint}%. Because historical operational EPS growth on the same constant-currency basis "
+                        f"is not matched here, this operational figure is reported separately rather than treated as a like-for-like comparison against "
+                        f"reported-currency FY{actual} adjusted EPS growth of {hist_record.growth_midpoint}%. [Source {alt_idx}]"
+                    )
+                else:
+                    alt_delta: Decimal = alt_info["delta_pp"]
+                    alt_dir = "acceleration" if alt_info["accelerates"] else "deceleration"
+                    summary_parts.append(
+                        f"Alternative compatible basis ({alt_basis}): FY{target} midpoint growth is {alt_rec.growth_midpoint}% "
+                        f"({alt_delta:+.1f} percentage points vs. FY{actual}, indicating {alt_dir}). [Source {alt_idx}]"
+                    )
             summary_parts.append("Actual results may vary within the guided range; midpoints are used rather than range endpoints.")
             guide_calcs = [
                 DisclosureCalculation(
@@ -995,6 +1334,8 @@ def _multi_page(plan, index, docs):
                 )
             ]
             for alt_idx, alt_info in enumerate(comp["alternatives"], start=2):  # type: ignore[arg-type]
+                if not alt_info.get("comparable") or alt_info.get("delta_pp") is None:
+                    continue
                 alt_rec = alt_info["record"]
                 guide_calcs.append(
                     DisclosureCalculation(

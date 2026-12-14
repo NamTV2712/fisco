@@ -220,30 +220,50 @@ class EvidenceLedger:
             if record.source_type != EvidenceSourceType.DERIVED_FACT:
                 self.add_evidence(record)
 
-        pending = {item.calculation_id: item for item in snapshot.calculations}
-        while pending:
+        pending_calcs = {item.calculation_id: item for item in snapshot.calculations}
+        pending_derived = [
+            record for record in snapshot.evidence_records if record.source_type == EvidenceSourceType.DERIVED_FACT
+        ]
+        while pending_calcs or pending_derived:
+            progressed = False
+            still_derived = []
+            for record in pending_derived:
+                calc_ok = record.calculation_id is None or record.calculation_id in self._calculations
+                deps_ok = set(record.derived_from_evidence_ids).issubset(self._evidence)
+                if calc_ok and deps_ok:
+                    self.add_evidence(record)
+                    progressed = True
+                else:
+                    still_derived.append(record)
+            pending_derived = still_derived
+
             ready = [
                 item
-                for item in pending.values()
+                for item in pending_calcs.values()
                 if set(item.input_evidence_ids).issubset(self._evidence)
+                and set(item.depends_on_calculation_ids).issubset(self._calculations)
             ]
-            if not ready:
-                missing = sorted({
+            for calculation in sorted(ready, key=lambda item: item.calculation_id):
+                self.add_calculation(calculation)
+                pending_calcs.pop(calculation.calculation_id)
+                progressed = True
+
+            if not progressed:
+                missing_ev = sorted({
                     evidence_id
-                    for item in pending.values()
+                    for item in pending_calcs.values()
                     for evidence_id in item.input_evidence_ids
                     if evidence_id not in self._evidence
                 })
+                missing_calcs = sorted({
+                    calc_id
+                    for item in pending_calcs.values()
+                    for calc_id in item.depends_on_calculation_ids
+                    if calc_id not in self._calculations
+                })
                 raise LedgerReferenceError(
-                    "calculation graph has missing or cyclic inputs: " + ", ".join(missing)
+                    "calculation graph has missing or cyclic inputs: " + ", ".join(missing_ev + missing_calcs)
                 )
-            for calculation in sorted(ready, key=lambda item: item.calculation_id):
-                self.add_calculation(calculation)
-                pending.pop(calculation.calculation_id)
-
-        for record in snapshot.evidence_records:
-            if record.source_type == EvidenceSourceType.DERIVED_FACT:
-                self.add_evidence(record)
         for fact in snapshot.financial_facts:
             self.add_fact(fact)
         for claim in snapshot.claims:

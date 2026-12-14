@@ -66,6 +66,58 @@ class CalculationNode(BaseModel):
     note: str | None = None
 
 
+QuantityKind = Literal[
+    "monetary_amount",
+    "percentage_level",
+    "percentage_point_change",
+    "relative_percentage_change",
+    "ratio",
+    "count",
+    "signed_difference",
+    "ranking",
+    "qualitative_decision",
+    "not_applicable",
+]
+
+
+class NarrativeEvidenceRecord(BaseModel):
+    """Structured narrative evidence with physical page provenance attached to an operation (WP4)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    document_id: str = Field(min_length=1)
+    pdf_sha256: str = Field(min_length=1)
+    page_0based: int = Field(ge=0)
+    page_1based: int = Field(ge=1)
+    raw_span: tuple[int, int] | None = None
+    normalized_span: tuple[int, int]
+    verbatim_quote: str = Field(min_length=1)
+    evidence_role: str = Field(default="management_explanation", min_length=1)
+    fiscal_period: str | None = None
+    entity_scope: str | None = None
+    financial_basis: str | None = None
+    statement: str | None = None
+
+
+class PrimaryConclusion(BaseModel):
+    """Typed primary answer conclusion separated from supporting figures and qualifications (WP3/WP5)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    direct_answer: str
+    requested_value: str
+    quantity_kind: QuantityKind = "monetary_amount"
+    winning_entity: str | None = None
+    unit: str | None = None
+    fiscal_period: str | None = None
+    scope: str | None = None
+    financial_definition: str | None = None
+    financial_basis: str | None = None
+    direction: str | None = None
+    alternative_interpretations: tuple[str, ...] = ()
+    limitations: tuple[str, ...] = ()
+
+
 class OperationExecutionResult(BaseModel):
     """Complete deterministic execution record for one FinancialQuestionPlan."""
 
@@ -86,6 +138,8 @@ class OperationExecutionResult(BaseModel):
     limitations: tuple[str, ...] = ()
     cells: tuple[FinancialCell, ...] = ()
     nodes: tuple[CalculationNode, ...] = ()
+    narrative_evidence: tuple[NarrativeEvidenceRecord, ...] = ()
+    primary_conclusion: PrimaryConclusion | None = None
     rendered_answer: str | None = None
 
 
@@ -170,18 +224,26 @@ def _pick_cell(
     return hits[0] if hits else None
 
 
-class PrimaryConclusion(BaseModel):
-    """Typed primary answer conclusion separated from supporting figures and qualifications (WP5)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    direct_answer: str
-    requested_value: str
-    winning_entity: str | None = None
-    unit: str | None = None
-    fiscal_period: str | None = None
-    scope: str | None = None
-    financial_definition: str | None = None
+def _infer_quantity_kind(
+    plan: FinancialQuestionPlan,
+    format_kind: str,
+    winner: str | None,
+) -> QuantityKind:
+    if plan.operation_category == "ranking" or winner is not None:
+        return "ranking"
+    if format_kind == "percentage_points":
+        return "percentage_point_change"
+    if format_kind == "percent":
+        if plan.operation.endswith("_growth") or plan.operation.endswith("_pct_change"):
+            return "relative_percentage_change"
+        return "percentage_level"
+    if format_kind == "ratio":
+        return "ratio"
+    if format_kind == "amount":
+        if plan.operation.endswith("_change"):
+            return "signed_difference"
+        return "monetary_amount"
+    return "qualitative_decision"
 
 
 _CANONICAL_DISPLAY_LABELS: dict[str, str] = {
@@ -237,8 +299,11 @@ def _build_primary_conclusion(
     formatted: str,
     nodes: Sequence[CalculationNode],
     cells: Sequence[FinancialCell],
+    format_kind: str = "amount",
     direction: str | None = None,
     winner: str | None = None,
+    alternative_interpretations: Sequence[str] = (),
+    limitations: Sequence[str] = (),
 ) -> PrimaryConclusion:
     op = plan.operation
     op_label = op.replace("_", " ")
@@ -255,8 +320,19 @@ def _build_primary_conclusion(
             and "most" not in low_q
         )
         if op in {"ranking", "cash_flow_category_ranking"} and "cash_flow_category" in plan.dimensions:
+            win_display = (
+                "Operating activities (operations)"
+                if winner.casefold().startswith("operating")
+                else winner
+            )
+            if terminal is not None and terminal.value < 0 and not wants_min:
+                cf_verb = "lost the least cash flow"
+            elif wants_min:
+                cf_verb = "brought in the least cash flow"
+            else:
+                cf_verb = "brought in the most cash flow"
             direct = (
-                f"{winner} generated the {'least' if wants_min else 'most'} cash flow "
+                f"{win_display} {cf_verb} "
                 f"for {issuer} in {period_str} at {formatted}."
             )
         elif op == "segment_revenue_growth":
@@ -273,6 +349,27 @@ def _build_primary_conclusion(
             direct = f"{winner} led {issuer}'s domestic product categories by absolute revenue in {period_str} at {formatted}."
         else:
             direct = f"{winner} ranked {'lowest' if wants_min else 'highest'} for {issuer} ({period_str}) at {formatted}."
+    elif op == "fcf_conversion" and direction in {"increase", "decrease", "flat"} and terminal is not None:
+        low_q = plan.normalized_question.casefold()
+        asks_improve = any(w in low_q for w in ("improv", "increas", "grow", "expand", "higher"))
+        yn = ("Yes. " if direction == "increase" else "No. ") if (low_q.startswith(("does ", "did ", "has ", "have ", "is ", "was ")) and asks_improve) else ""
+        verb = {"increase": "improved", "decrease": "declined", "flat": "remained flat"}[direction]
+        approx_pp = abs(terminal.value).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        direct = (
+            f"{yn}{lead_prefix} free cash flow (FCF) conversion (using net income as the denominator) "
+            f"{verb} from {plan.periods[0]} to {plan.periods[-1]} by {formatted} (approximately {approx_pp}%)."
+        )
+    elif op in {"operating_margin_change", "gross_margin_change", "net_margin_change", "quarterly_earnings_margin_change"} and direction in {"increase", "decrease", "flat"} and terminal is not None:
+        verb = {"increase": "increased", "decrease": "decreased", "flat": "remained flat"}[direction]
+        label = op_label.removesuffix(" change")
+        dp = 1 if plan.presentation.decimal_places is None else plan.presentation.decimal_places
+        q = Decimal("1").scaleb(-dp)
+        rounded_pp = terminal.value.quantize(q, rounding=ROUND_HALF_UP)
+        sign_str = "+" if rounded_pp > 0 else ""
+        direct = (
+            f"{lead_prefix} {label} {verb} ({plan.periods[0]} to {plan.periods[-1]}) "
+            f"by {sign_str}{rounded_pp:.{dp}f}% ({formatted})."
+        )
     elif direction in {"increase", "decrease", "flat"} and plan.operation_category == "comparison":
         verb = {"increase": "increased", "decrease": "decreased", "flat": "remained flat"}[direction]
         lead_yes_no = ""
@@ -289,13 +386,22 @@ def _build_primary_conclusion(
     elif op == "inventory_turnover":
         direct = f"{lead_prefix} {period_str} inventory turnover ratio is {formatted} times."
         unit = "times"
-    elif op == "gross_margin_consistency":
-        direct = f"{lead_prefix} largest observed adjacent-year gross margin movement was {formatted}."
+    elif op == "gross_margin_consistency" and terminal is not None:
+        limits = re.findall(r"(\d+(?:\.\d+)?)\s*%", plan.normalized_question)
+        limit = Decimal(limits[0]) if limits else Decimal("2")
+        verdict = "Yes" if abs(terminal.value) <= limit else "No"
+        move_word = "decline" if terminal.value < 0 else ("increase" if terminal.value > 0 else "flat movement")
+        abs_1dp = abs(terminal.value).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        direct = (
+            f"{verdict}. {lead_prefix} gross margins were historically consistent within the {limit}% adjacent-year threshold; "
+            f"the largest observed adjacent-year movement was a {move_word} of {abs_1dp}% ({formatted}) across {terminal.period}."
+        )
     elif op == "cogs_margin":
         direct = f"{lead_prefix} {period_str} cost of goods sold as a percentage of revenue is {formatted}."
     elif op == "quick_ratio" and "healthy" in plan.normalized_question.lower():
-        yn = "Yes, on this measure alone. " if terminal and terminal.value >= 1 else "No, on this measure alone. "
-        direct = f"{yn}{lead_prefix} {period_str} quick ratio is {formatted}x."
+        yn = "Yes, on this measure alone. " if terminal and terminal.value >= 1 else "No. "
+        cmp_word = "at or above 1x" if terminal and terminal.value >= 1 else "below the 1x mark"
+        direct = f"{yn}The quick ratio for {issuer} in {period_str} was {formatted}x ({cmp_word}), indicating short-term liquidity needs improvement on this metric alone."
         unit = "x"
     elif op == "common_dividends_paid":
         yn = "Yes. " if terminal and terminal.value else "No. "
@@ -304,11 +410,15 @@ def _build_primary_conclusion(
         val = terminal.value if terminal else Decimal("0")
         question = plan.normalized_question.lower()
         yes = val < 0 if re.search("decline|drop|decrease", question) else val > 0 if "increase" in question else val != 0
-        movement = "decreased" if val < 0 else "increased" if val > 0 else "were unchanged"
+        movement = "declined" if val < 0 else "increased" if val > 0 else "were unchanged"
         yn = ("Yes. " if yes else "No. ") if question.startswith(("did ", "was ", "has ")) else ""
+        pct_clause = ""
+        if cells[0].base_amount > 0:
+            pct_abs = abs((val / cells[0].base_amount) * Decimal("100")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+            pct_clause = f" (~{pct_abs}%)"
         direct = (
             f"{yn}{lead_prefix} cash and cash equivalents {movement} from {cells[0].fiscal_period} "
-            f"to {cells[-1].fiscal_period} (net change {formatted})."
+            f"to {cells[-1].fiscal_period} by {formatted}{pct_clause}."
         )
     elif op == "working_capital" and "positive" in plan.normalized_question.casefold():
         yn = "Yes. " if terminal and terminal.value > 0 else "No. "
@@ -321,11 +431,16 @@ def _build_primary_conclusion(
     return PrimaryConclusion(
         direct_answer=direct,
         requested_value=formatted,
+        quantity_kind=_infer_quantity_kind(plan, format_kind, winner),
         winning_entity=winner,
         unit=unit,
         fiscal_period=period_str or (terminal.period if terminal else None),
         scope=plan.geographical_scope or plan.comparison_universe,
         financial_definition=plan.metric_definition or op,
+        financial_basis="consolidated",
+        direction=direction,
+        alternative_interpretations=tuple(alternative_interpretations),
+        limitations=tuple(limitations),
     )
 
 
@@ -335,23 +450,27 @@ def _render_grounded_answer(
     formatted: str,
     nodes: Sequence[CalculationNode],
     cells: Sequence[FinancialCell],
+    format_kind: str = "amount",
     direction: str | None = None,
     winner: str | None = None,
     methodology: str | None = None,
     interpretation: str | None = None,
     limitations: Sequence[str] = (),
-) -> str:
-    """Render structured, plan-driven final answer centered on a typed PrimaryConclusion (WP5)."""
+    conclusion: PrimaryConclusion | None = None,
+) -> tuple[str, PrimaryConclusion]:
+    """Render structured, plan-driven final answer centered on a typed PrimaryConclusion (WP3/WP5)."""
     src_index = {c.cell_id: idx + 1 for idx, c in enumerate(cells)}
-    conclusion = _build_primary_conclusion(
+    prim = conclusion or _build_primary_conclusion(
         plan=plan,
         formatted=formatted,
         nodes=nodes,
         cells=cells,
+        format_kind=format_kind,
         direction=direction,
         winner=winner,
+        limitations=limitations,
     )
-    parts: list[str] = [conclusion.direct_answer]
+    parts: list[str] = [prim.direct_answer]
     if plan.operation == "working_capital" and "positive" in plan.normalized_question.casefold():
         parts.append(
             "This balance measures short-term coverage at the reporting date. "
@@ -379,7 +498,7 @@ def _render_grounded_answer(
         parts.append(f"Calculation: {formula} = {disp_result}.")
     if limitations:
         parts.append("Limitations: " + " ".join(limitations))
-    return "\n".join(parts)
+    return "\n".join(parts), prim
 
 
 def execute_financial_operation(
@@ -414,6 +533,8 @@ def execute_financial_operation(
         methodology: str | None = None,
         interpretation: str | None = None,
         limitations: tuple[str, ...] = (),
+        narrative_evidence: tuple[NarrativeEvidenceRecord, ...] = (),
+        alternative_interpretations: tuple[str, ...] = (),
         currency: str = "USD",
         default_scale: str | None = None,
     ) -> OperationExecutionResult:
@@ -428,16 +549,29 @@ def execute_financial_operation(
             currency=currency,
             default_scale=default_scale,
         )
-        answer = _render_grounded_answer(
+        prim = _build_primary_conclusion(
             plan=plan,
             formatted=formatted,
             nodes=nodes,
             cells=cells,
+            format_kind=format_kind,
+            direction=direction,
+            winner=winner,
+            alternative_interpretations=alternative_interpretations,
+            limitations=limitations,
+        )
+        answer, prim = _render_grounded_answer(
+            plan=plan,
+            formatted=formatted,
+            nodes=nodes,
+            cells=cells,
+            format_kind=format_kind,
             direction=direction,
             winner=winner,
             methodology=methodology,
             interpretation=interpretation,
             limitations=limitations,
+            conclusion=prim,
         )
         return OperationExecutionResult(
             operation=op,
@@ -454,6 +588,8 @@ def execute_financial_operation(
             limitations=limitations,
             cells=tuple(cells),
             nodes=tuple(nodes),
+            narrative_evidence=narrative_evidence,
+            primary_conclusion=prim,
             rendered_answer=answer,
         )
 
@@ -566,7 +702,25 @@ def execute_financial_operation(
                         failure_reasons=ranking.failure_reasons or ("ambiguous_members",),
                     )
                 if op == "domestic_category_revenue":
-                    comp_mix_cells, comp_driver = domestic_category_comp_sales(index, docs, plan)
+                    comp_mix_cells, comp_driver_ev = domestic_category_comp_sales(index, docs, plan)
+                    narr_evs: tuple[NarrativeEvidenceRecord, ...] = ()
+                    if comp_driver_ev is not None:
+                        narr_evs = (
+                            NarrativeEvidenceRecord(
+                                document_id=comp_driver_ev.document_id,
+                                pdf_sha256=comp_driver_ev.pdf_sha256,
+                                page_0based=comp_driver_ev.page_0based,
+                                page_1based=comp_driver_ev.page_1based,
+                                raw_span=comp_driver_ev.raw_span,
+                                normalized_span=comp_driver_ev.normalized_span,
+                                verbatim_quote=comp_driver_ev.verbatim_quote,
+                                evidence_role=comp_driver_ev.evidence_role,
+                                fiscal_period=comp_driver_ev.fiscal_period,
+                                entity_scope=comp_driver_ev.entity_scope,
+                                financial_basis=comp_driver_ev.financial_basis,
+                                statement=f'Management explanation for comparable-sales driver: "{comp_driver_ev.verbatim_quote}"',
+                            ),
+                        )
                     all_dim_cells = list(dim_cells)
                     comp_only_cells = [c for c in comp_mix_cells if c.canonical_metric == "comp_sales_growth"]
                     for cc in comp_mix_cells:
@@ -608,14 +762,13 @@ def execute_financial_operation(
                             )
                             nodes.append(comp_node)
                             expl = f"{comp_winners} achieved the strongest domestic comparable-sales growth at {comp_val_str}."
-                            if comp_driver:
-                                expl += f" {comp_driver}"
                             res = _finalize(
                                 comp_node,
                                 format_kind="percent",
                                 winner=comp_rank.winners[0],
                                 ties=comp_rank.winners if len(comp_rank.winners) > 1 else (),
                                 interpretation=expl,
+                                narrative_evidence=narr_evs,
                             )
                             return res
                         if plan.requested_measure == "ambiguous_top_line" and comp_rank.winners != ranking.winners:
@@ -651,8 +804,7 @@ def execute_financial_operation(
                             expl = (
                                 f"Top-line performance has two distinct filing-backed interpretations for {target_period}: "
                                 f"(1) By absolute domestic revenue, {rev_winners} ranked highest at {rev_fmt}; "
-                                f"(2) By domestic comparable-sales growth, {comp_winners} performed best at {comp_val_str}"
-                                + (f" ({comp_driver})." if comp_driver else ".")
+                                f"(2) By domestic comparable-sales growth, {comp_winners} performed best at {comp_val_str}."
                             )
                             res = _finalize(
                                 rev_node,
@@ -661,6 +813,10 @@ def execute_financial_operation(
                                 ties=ranking.winners if len(ranking.winners) > 1 else (),
                                 interpretation=expl,
                                 methodology="Evaluated both absolute product-category revenue and comparable-sales growth because 'best performing (by top line)' is ambiguous between revenue level and top-line growth.",
+                                narrative_evidence=narr_evs,
+                                alternative_interpretations=(
+                                    f"By comparable-sales growth: {comp_winners} ({comp_val_str}).",
+                                ),
                                 currency=cells[0].currency,
                                 default_scale=cells[0].scale,
                             )
@@ -775,6 +931,7 @@ def execute_financial_operation(
         value = cells[-1].base_amount
         formula = str(value)
         interp: str | None = None
+        cash_narr: tuple[NarrativeEvidenceRecord, ...] = ()
         if change:
             prior_val = cells[0].base_amount
             formula += f" - {prior_val}"
@@ -793,6 +950,58 @@ def execute_financial_operation(
                 nodes.append(pct_node)
                 pct_disp = pct_val.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 interp = f"Relative change: {pct_disp:+.2f}% from {cells[0].fiscal_period} to {cells[-1].fiscal_period}."
+            # WP4: Retrieve complementary MD&A Liquidity discussion from the same filing when matching both balances
+            src_doc = cells[-1].document_id
+            src_sha = cells[-1].pdf_sha256
+            if src_sha and hasattr(index, "pages") and index.pages is not None:
+                from src.verification.citation_resolver import canonical_fold, map_raw_span_to_normalized
+
+                v0_tok = re.sub(r"[^0-9,]", "", cells[0].printed_value)
+                v1_tok = re.sub(r"[^0-9,]", "", cells[-1].printed_value)
+                bs_pages = {c.page_0based for c in cells if c.document_id == src_doc}
+                for pg0 in index.pages.page_numbers(src_doc):
+                    if pg0 in bs_pages:
+                        continue
+                    raw_pg = index.pages.get(src_doc, pg0)
+                    if not raw_pg:
+                        continue
+                    norm_pg = canonical_fold(raw_pg)
+                    if "cash and cash equivalents" not in norm_pg.casefold():
+                        continue
+                    if not (v0_tok and v1_tok and v0_tok in norm_pg and v1_tok in norm_pg):
+                        continue
+                    m_liq = re.search(
+                        r"(The\s+(?:decrease|increase|change)\s+in\s+cash\s+and\s+cash\s+equivalents\b[^.]{10,450}?\.)",
+                        norm_pg,
+                        re.I,
+                    )
+                    if m_liq and norm_pg.count(m_liq.group(1).strip()) == 1:
+                        q_str = m_liq.group(1).strip()
+                        n_span = (m_liq.start(1), m_liq.end(1))
+                        raw_pat = re.compile(r"\s+".join(re.escape(tok) for tok in q_str.split()), re.I)
+                        m_raw = raw_pat.search(raw_pg)
+                        r_span = (m_raw.start(), m_raw.end()) if m_raw else None
+                        if r_span is not None:
+                            mapped = map_raw_span_to_normalized(raw_pg, r_span)
+                            if mapped is not None:
+                                n_span = mapped
+                        cash_narr = (
+                            NarrativeEvidenceRecord(
+                                document_id=src_doc,
+                                pdf_sha256=src_sha,
+                                page_0based=pg0,
+                                page_1based=pg0 + 1,
+                                raw_span=r_span,
+                                normalized_span=n_span,
+                                verbatim_quote=q_str,
+                                evidence_role="management_explanation",
+                                fiscal_period=f"{cells[0].fiscal_period} to {cells[-1].fiscal_period}",
+                                entity_scope="consolidated",
+                                financial_basis="liquidity_mda",
+                                statement=f'MD&A liquidity discussion: "{q_str}"',
+                            ),
+                        )
+                        break
         if payment:
             formula = f"abs({value})"
             value = abs(value)
@@ -804,6 +1013,7 @@ def execute_financial_operation(
             node,
             format_kind="amount",
             interpretation=interp,
+            narrative_evidence=cash_narr,
             currency=cells[0].currency,
             default_scale=cells[0].scale,
         )
@@ -1023,11 +1233,14 @@ def execute_financial_operation(
             )
             nodes.append(delta_node)
             direction: Literal["increase", "decrease", "flat"] = "increase" if delta > 0 else ("decrease" if delta < 0 else "flat")
+            rel_clause = ""
+            if per_nodes[0].value != 0:
+                rel_pct = ((per_nodes[-1].value - per_nodes[0].value) / abs(per_nodes[0].value)) * Decimal("100")
+                rel_clause = f" (distinct from relative percentage growth of {rel_pct.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):+.2f}%)"
             interp = (
-                f"Supporting period conversion rates: {periods[0]} "
+                f"Supporting annual conversion rates (FCF / Net Income): {periods[0]} "
                 f"{per_nodes[0].value.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)}% and "
-                f"{periods[-1]} {per_nodes[-1].value.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)}% "
-                "(percentage-point movement, distinct from relative percentage growth)."
+                f"{periods[-1]} {per_nodes[-1].value.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)}%{rel_clause}."
             )
             return _finalize(delta_node, format_kind="percentage_points", direction=direction, interpretation=interp)
         return _finalize(per_nodes[0], format_kind="percent")
@@ -1362,9 +1575,14 @@ def execute_financial_operation(
                 + ", ".join(f"{n.period} {n.value:.2f}%" for n in per_nodes)
                 + "."
             )
+            years_present = sorted(int(n.period[-4:]) for n in per_nodes)
+            missing_years = [f"FY{y}" for y in range(years_present[0], years_present[-1] + 1) if y not in years_present]
             lims = (
-                ("Missing intervening fiscal years are excluded; no adjacent-year comparison spans a gap.",)
-                if len(pairs) < len(periods) - 1
+                (
+                    f"Missing intervening fiscal year(s) ({', '.join(missing_years)}) are unavailable in the authorized filings "
+                    "and excluded; no adjacent-year comparison spans a multi-year gap.",
+                )
+                if missing_years
                 else ()
             )
             return _finalize(terminal, format_kind="percentage_points", interpretation=answer, limitations=lims)
@@ -1600,8 +1818,33 @@ def record_operation_to_ledger(
         ev_by_cell[cell.cell_id] = rec.evidence_id
         citation_ids.append(rec.evidence_id)
 
-    calc_by_node: dict[str, str] = {}
     all_ev_ids = tuple(citation_ids)
+    # WP4: Register structured narrative evidence records with independent physical page provenance
+    narr_ev_pairs: list[tuple[int, str, NarrativeEvidenceRecord]] = []
+    for ne in result.narrative_evidence:
+        ne_sha = ne.pdf_sha256 if (ne.pdf_sha256 and ne.pdf_sha256.startswith("sha256:") and len(ne.pdf_sha256) == 71) else None
+        ne_rec = EvidenceRecord.from_source(
+            request_id=request_id,
+            document_id=ne.document_id,
+            company=company,
+            fiscal_period=ne.fiscal_period,
+            page=ne.page_1based,
+            pdf_sha256=ne_sha,
+            page_text_span=ne.normalized_span,
+            raw_text_span=ne.raw_span,
+            metric=ne.evidence_role,
+            metric_id=ne.evidence_role,
+            raw_value=ne.verbatim_quote,
+            source_type=EvidenceSourceType.TEXT_EVIDENCE,
+            retrieval_method="structured_narrative_evidence",
+            discovered_by=("financial_operation_engine",),
+            evidence_status=EvidenceStatus.CURRENT,
+        )
+        ledger.add_evidence(ne_rec)
+        citation_ids.append(ne_rec.evidence_id)
+        narr_ev_pairs.append((len(citation_ids), ne_rec.evidence_id, ne))
+
+    calc_by_node: dict[str, str] = {}
     cell_by_ev = {ev_by_cell[c.cell_id]: c for c in result.cells}
     currency = next((c.currency for c in result.cells if c.currency != "%"), "USD")
     if not result.nodes or result.nodes[-1].node_id != result.terminal_node_id:
@@ -1639,9 +1882,84 @@ def record_operation_to_ledger(
 
     terminal_calc_id = calc_by_node.get(result.terminal_node_id or "")
     claims: list[ClaimAssessment] = []
+    # WP3: Structured 3-part financial presentation:
+    # (1) Direct PrimaryConclusion & interpretation FIRST
+    # (2) Structured narrative explanations & supporting financial cells
+    # (3) Calculation verification summary ending with the exact terminal result
+    all_cell_cit_nums = tuple(range(1, len(result.cells) + 1))
+    sorted_cell_ev_ids = tuple(sorted(set(all_ev_ids)))
+    body_lines = [line for line in result.rendered_answer.splitlines() if not line.startswith("Supporting figures:")]
+    calc_lines = [line for line in body_lines if line.startswith("Calculation:")]
+    lead_lines = [line for line in body_lines if not line.startswith("Calculation:")]
+    lead_stmt = "\n".join(lead_lines) if lead_lines else result.rendered_answer
+    calc_summary_stmt = "\n".join(calc_lines) if calc_lines else ""
+
+    primary_claim_id = "claim_1"
+    ledger.add_claim(
+        GeneratedClaim(
+            claim_id=primary_claim_id,
+            request_id=request_id,
+            claim_text=lead_stmt,
+            claim_type="calculation",
+            supporting_evidence_ids=sorted_cell_ev_ids,
+            cited_evidence_ids=sorted_cell_ev_ids,
+            calculation_id=terminal_calc_id,
+            verification_status=ClaimStatus.SUPPORTED,
+        )
+    )
+    calc_reasons = ("verified_operation_dag", f"calculation_id:{terminal_calc_id}") if terminal_calc_id else ("verified_operation_dag",)
+    claims.append(
+        ClaimAssessment(
+            claim_id=primary_claim_id,
+            claim_type="calculation",
+            statement=lead_stmt,
+            status=ClaimStatus.SUPPORTED,
+            citation_status=CitationStatus.VALID,
+            citations=all_cell_cit_nums,
+            supported_values=(result.formatted_result or str(result.terminal_value),),
+            evidence_ids=sorted_cell_ev_ids,
+            supporting_evidence_ids=sorted_cell_ev_ids,
+            reason_codes=calc_reasons,
+        )
+    )
+
+    # WP4: Emit each structured narrative explanation as its own independently cited claim
+    next_claim_num = 2
+    for src_num, ne_ev_id, ne in narr_ev_pairs:
+        n_claim_id = f"claim_{next_claim_num}"
+        next_claim_num += 1
+        base_stmt = ne.statement or f'"{ne.verbatim_quote}"'
+        n_stmt = f"{base_stmt} [Source {src_num}]"
+        ledger.add_claim(
+            GeneratedClaim(
+                claim_id=n_claim_id,
+                request_id=request_id,
+                claim_text=n_stmt,
+                claim_type="qualitative",
+                supporting_evidence_ids=(ne_ev_id,),
+                cited_evidence_ids=(ne_ev_id,),
+                verification_status=ClaimStatus.SUPPORTED,
+            )
+        )
+        claims.append(
+            ClaimAssessment(
+                claim_id=n_claim_id,
+                claim_type="qualitative",
+                statement=n_stmt,
+                status=ClaimStatus.SUPPORTED,
+                citation_status=CitationStatus.VALID,
+                citations=(src_num,),
+                evidence_ids=(ne_ev_id,),
+                supporting_evidence_ids=(ne_ev_id,),
+                reason_codes=(f"verified_narrative_{ne.evidence_role}",),
+            )
+        )
+
+    # Supporting financial cell claims follow the primary conclusion & narrative evidence
     for idx, cell in enumerate(result.cells, start=1):
         ev_id = ev_by_cell[cell.cell_id]
-        claim_id = f"claim_{idx}"
+        claim_id = f"claim_{next_claim_num}"
+        next_claim_num += 1
         stmt = f"{clean_display_row_label(cell.row_label, cell.canonical_metric)} ({cell.fiscal_period}): {cell.printed_value} ({cell.currency} {cell.scale}) [Source {idx}]"
         ledger.add_claim(
             GeneratedClaim(
@@ -1668,42 +1986,41 @@ def record_operation_to_ledger(
                 reason_codes=("verified_financial_cell",),
             )
         )
-    all_cit_nums = tuple(range(1, len(result.cells) + 1))
-    sorted_ev_ids = tuple(sorted(set(all_ev_ids)))
-    calc_claim_id = f"claim_{len(result.cells) + 1}"
-    calc_stmt = "\n".join(line for line in result.rendered_answer.splitlines() if not line.startswith("Supporting figures:"))
-    ledger.add_claim(
-        GeneratedClaim(
-            claim_id=calc_claim_id,
-            request_id=request_id,
-            claim_text=calc_stmt,
-            claim_type="calculation",
-            supporting_evidence_ids=sorted_ev_ids,
-            cited_evidence_ids=sorted_ev_ids,
-            calculation_id=terminal_calc_id,
-            verification_status=ClaimStatus.SUPPORTED,
+
+    # Concluding verified calculation summary (keeps exact formula and terminal value clear at close)
+    if calc_summary_stmt:
+        summary_claim_id = f"claim_{next_claim_num}"
+        ledger.add_claim(
+            GeneratedClaim(
+                claim_id=summary_claim_id,
+                request_id=request_id,
+                claim_text=calc_summary_stmt,
+                claim_type="calculation",
+                supporting_evidence_ids=sorted_cell_ev_ids,
+                cited_evidence_ids=sorted_cell_ev_ids,
+                calculation_id=terminal_calc_id,
+                verification_status=ClaimStatus.SUPPORTED,
+            )
         )
-    )
-    calc_reasons = ("verified_operation_dag", f"calculation_id:{terminal_calc_id}") if terminal_calc_id else ("verified_operation_dag",)
-    claims.append(
-        ClaimAssessment(
-            claim_id=calc_claim_id,
-            claim_type="calculation",
-            statement=calc_stmt,
-            status=ClaimStatus.SUPPORTED,
-            citation_status=CitationStatus.VALID,
-            citations=all_cit_nums,
-            supported_values=(result.formatted_result or str(result.terminal_value),),
-            evidence_ids=sorted_ev_ids,
-            supporting_evidence_ids=sorted_ev_ids,
-            reason_codes=calc_reasons,
+        claims.append(
+            ClaimAssessment(
+                claim_id=summary_claim_id,
+                claim_type="calculation",
+                statement=calc_summary_stmt,
+                status=ClaimStatus.SUPPORTED,
+                citation_status=CitationStatus.VALID,
+                citations=all_cell_cit_nums,
+                supported_values=(result.formatted_result or str(result.terminal_value),),
+                evidence_ids=sorted_cell_ev_ids,
+                supporting_evidence_ids=sorted_cell_ev_ids,
+                reason_codes=calc_reasons,
+            )
         )
-    )
     verification = VerificationResult(
         disposition=ResponseDisposition.VERIFIED,
         claims=tuple(claims),
         reason_codes=("deterministic_operation_engine_verified",),
-        valid_citation_count=len(all_ev_ids),
+        valid_citation_count=len(citation_ids),
         invalid_citation_count=0,
         supported_claim_count=len(claims),
         partial_claim_count=0,

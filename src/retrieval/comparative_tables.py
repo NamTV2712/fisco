@@ -1,12 +1,30 @@
 """Bind repeated period columns only when the entire table block is identifiable."""
 
+from dataclasses import dataclass
 from decimal import Decimal
 from hashlib import sha256
 import re
 
 from src.retrieval.financial_cell_index import FinancialCell
 from src.runtime.segment_comparison import classify_dimension_kind
-from src.verification.citation_resolver import map_raw_span_to_normalized
+from src.verification.citation_resolver import canonical_fold, map_raw_span_to_normalized
+
+
+@dataclass(frozen=True)
+class StructuredNarrativeEvidence:
+    """Structured narrative disclosure evidence with physical page provenance (WP4)."""
+
+    document_id: str
+    pdf_sha256: str
+    page_0based: int
+    page_1based: int
+    raw_span: tuple[int, int] | None
+    normalized_span: tuple[int, int]
+    verbatim_quote: str
+    evidence_role: str = "management_explanation"
+    fiscal_period: str | None = None
+    entity_scope: str | None = None
+    financial_basis: str | None = None
 
 _AMOUNT = re.compile(r"(?<!\w)(?:\(\d[\d,]*(?:\.\d+)?\)|(?<!\d)[-\u2212]\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?)(?!\w)")
 _CELL_TOKEN = re.compile(
@@ -496,20 +514,46 @@ def domestic_category_comp_sales(index, docs, plan):
                             )
                         )
                 if reconciled and len(comp_cells) >= 2:
-                    # Check adjacent page (or same page) for narrative driver of top comp category
+                    # Check same or adjacent page for structured narrative driver of top comp category (WP4)
                     best_comp = max(comp_cells, key=lambda c: c.decimal_value)
-                    driver_note = None
+                    driver_ev: StructuredNarrativeEvidence | None = None
+                    drv_pat = re.compile(
+                        rf"{re.escape(best_comp.dimension or '')}:\s*The\s+{re.escape(str(abs(best_comp.decimal_value)))}%\s+comparable sales (?:growth|decline) was driven primarily by [^.]+?\.",
+                        re.I,
+                    )
                     for adj in (page, page + 1):
-                        adj_text = " ".join((index.pages.get(doc, adj) or "").split())
-                        if not adj_text:
+                        raw_adj = index.pages.get(doc, adj)
+                        if not raw_adj:
                             continue
-                        m_drv = re.search(
-                            rf"{re.escape(best_comp.dimension or '')}:\s*The\s+{re.escape(str(abs(best_comp.decimal_value)))}%\s+comparable sales (?:growth|decline) was driven primarily by [^.]+?\.",
-                            adj_text,
-                            re.I,
+                        norm_adj = canonical_fold(raw_adj)
+                        m_drv = drv_pat.search(norm_adj)
+                        if not m_drv:
+                            continue
+                        quote = m_drv.group(0).strip()
+                        if norm_adj.count(quote) != 1:
+                            continue
+                        norm_span = (m_drv.start(), m_drv.end())
+                        # Locate exact raw span on unnormalized page when possible
+                        raw_pat = re.compile(r"\s+".join(re.escape(tok) for tok in quote.split()), re.I)
+                        m_raw = raw_pat.search(raw_adj)
+                        raw_span = (m_raw.start(), m_raw.end()) if m_raw else None
+                        if raw_span is not None:
+                            mapped = map_raw_span_to_normalized(raw_adj, raw_span)
+                            if mapped is not None:
+                                norm_span = mapped
+                        driver_ev = StructuredNarrativeEvidence(
+                            document_id=doc,
+                            pdf_sha256=rec.pdf_sha256,
+                            page_0based=adj,
+                            page_1based=adj + 1,
+                            raw_span=raw_span,
+                            normalized_span=norm_span,
+                            verbatim_quote=quote,
+                            evidence_role="management_explanation",
+                            fiscal_period=current,
+                            entity_scope="domestic",
+                            financial_basis="comparable_sales",
                         )
-                        if m_drv:
-                            driver_note = m_drv[0]
-                            break
-                    return comp_cells + mix_cells, driver_note
+                        break
+                    return comp_cells + mix_cells, driver_ev
     return [], None

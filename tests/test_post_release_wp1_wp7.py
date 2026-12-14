@@ -434,7 +434,10 @@ def test_wp3_1_best_category_discloses_both_revenue_and_comparable_sales_growth(
     assert "Electronics" in (res.rendered_answer or "")
     assert "Entertainment" in (res.rendered_answer or "")
     assert "+15.0%" in (res.rendered_answer or "")
-    assert "interactive media" in (res.rendered_answer or "")
+    # WP4: adjacent-page driver narrative is stored with explicit physical page-16 provenance, not embedded unlinked
+    assert len(res.narrative_evidence) == 1
+    assert res.narrative_evidence[0].page_1based == 16
+    assert "interactive media" in res.narrative_evidence[0].verbatim_quote
     assert len(res.nodes) == 2
 
 
@@ -491,7 +494,9 @@ def test_wp3_2_guidance_comparison_separates_adjusted_and_operational_series():
     assert comp["primary_delta_pp"] == Decimal("1.0")
     assert len(comp["alternatives"]) == 1
     assert comp["alternatives"][0]["record"] is f_op
-    assert comp["alternatives"][0]["accelerates"] is False
+    assert comp["alternatives"][0]["comparable"] is False
+    assert comp["alternatives"][0]["accelerates"] is None
+    assert comp["alternatives"][0]["delta_pp"] is None
     assert comp["alternatives"][0]["basis_differs_from_historical"] is True
 
 
@@ -730,7 +735,7 @@ def test_wp5_presentation_contracts_and_label_cleaning():
     )
     res_cf = execute_financial_operation(plan_cf, idx_m, ("D1",))
     assert res_cf.succeeded and res_cf.winner == "Operating activities"
-    assert (res_cf.rendered_answer or "").startswith("Operating activities generated the most cash flow")
+    assert (res_cf.rendered_answer or "").startswith("Operating activities (operations) lost the least cash flow")
     assert "ranking is" not in (res_cf.rendered_answer or "")
 
 

@@ -644,12 +644,22 @@ def _read_dividend_policy(
                 re.I,
             ),
             re.compile(
+                r"((?:[^.!?]|\d\.\d)*?\bdeclared\b(?:[^.!?]|\d\.\d)*?\bdividend\b(?:[^.!?]|\d\.\d)*?\."
+                r"\s*(?:[^.!?]|\d\.\d)*?\b\d+(?:st|nd|rd|th)?\s+consecutive\s+year(?:s)?\s+of\s+dividend\s+(?:increases?|payments?)\b(?:[^.!?]|\d\.\d)*?\.)",
+                re.I,
+            ),
+            re.compile(
                 r"((?:[^.!?]|\d\.\d)*?\bdividends?\b(?:[^.!?]|\d\.\d)*?(?:\b\d+(?:st|nd|rd|th)?\s+consecutive\s+year(?:s)?\b|\bwithout\s+interruption\b(?:[^.!?]|\d\.\d)*?\b\d+\s+years?\b)(?:[^.!?]|\d\.\d)*?\.)",
                 re.I,
             ),
         )
+        matched_passages: list[_PassageRef] = []
+        seen_quotes: set[str] = set()
+        seen_doc: str | None = None
         for doc, pg, rep_chunk in pages:
             if docs and doc not in docs:
+                continue
+            if seen_doc is not None and doc != seen_doc:
                 continue
             text = get_page(doc, pg)
             if not text or not _page_belongs_to_issuer(retriever, doc, pg, text, aliases, rep_chunk):
@@ -661,19 +671,50 @@ def _read_dividend_policy(
                 m_trend = pat.search(flat)
                 if m_trend:
                     quote = m_trend.group(1).strip()
+                    if quote in seen_quotes:
+                        break
                     page_chunks = get_chunks(doc, pg) if callable(get_chunks) else [rep_chunk]
                     ch = _pick_chunk_containing(page_chunks, quote[:45]) or (
                         page_chunks[0] if page_chunks and scope.contains(page_chunks[0]) else None
                     )
                     if ch is None:
                         continue
-                    return {
-                        "status": "VERIFIED",
-                        "operation": "dividend_policy_disclosure",
-                        "passages": [_PassageRef(doc, pg, ch, quote, "Dividends Paid to Shareholders")],
-                        "required_text": (quote,),
-                        "answer": f"Yes. {company_name} maintains a consistent dividend distribution track record: \"{quote}\" [Source 1]",
-                    }
+                    # Add primary passage and at most one distinct corroborating section from the same filing
+                    if not matched_passages:
+                        seen_doc = doc
+                        seen_quotes.add(quote)
+                        matched_passages.append(_PassageRef(doc, pg, ch, quote, "Dividend Policy and History"))
+                    elif len(matched_passages) == 1 and pg != matched_passages[0].page:
+                        # Include corroborating section only when it contributes distinct continuity/history detail
+                        prev_low = matched_passages[0].quoted_span.casefold()
+                        cur_low = quote.casefold()
+                        adds_detail = (
+                            ("since " in cur_low and "since " not in prev_low)
+                            or ("annual dividend" in cur_low and "annual dividend" not in prev_low)
+                            or ("second-quarter" in cur_low and "second-quarter" not in prev_low)
+                        )
+                        if adds_detail:
+                            seen_quotes.add(quote)
+                            matched_passages.append(_PassageRef(doc, pg, ch, quote, "Dividends Paid to Shareholders"))
+                    break
+            if len(matched_passages) >= 2:
+                break
+        if matched_passages:
+            if len(matched_passages) == 1:
+                ans = f"Yes. {company_name} maintains a stable, consistent dividend distribution track record: \"{matched_passages[0].quoted_span}\" [Source 1]"
+            else:
+                ans = (
+                    f"Yes. {company_name} maintains a stable, consistent dividend distribution track record: "
+                    f"\"{matched_passages[0].quoted_span}\" [Source 1]\n"
+                    f"Corroborating dividend history disclosure: \"{matched_passages[1].quoted_span}\" [Source 2]"
+                )
+            return {
+                "status": "VERIFIED",
+                "operation": "dividend_policy_disclosure",
+                "passages": matched_passages,
+                "required_text": tuple(p.quoted_span for p in matched_passages),
+                "answer": ans,
+            }
         return {"status": "ABSTAIN", "stop_category": TraceStopCategory.OPERAND_MISSING, "reason": "operand_missing:dividend_trend_not_found"}
 
     target = match.periods[0]

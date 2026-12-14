@@ -265,7 +265,21 @@ def calculation_sentence(calculation: DerivedCalculation, citations: list[int], 
             precision = requirements.requested_decimal_places
             value = format(calculation.result.quantize(Decimal(1).scaleb(-precision), rounding=ROUND_HALF_UP), "f")
         direction = ""
+        change_note = ""
         question = requirements.question if requirements else ""
+        # Preserve recognized user terminology alias alongside canonical metric name (WP5 E.3)
+        metric_display = metric
+        if question:
+            for alias_pat, alias_label in (
+                (r"\bppne\b", "PPNE / PP&E"),
+                (r"\bpp&e\b", "PP&E"),
+                (r"\bcapex\b", "CapEx"),
+                (r"\bcogs\b", "COGS"),
+                (r"\bsg&a\b", "SG&A"),
+            ):
+                if re.search(alias_pat, question, re.I) and alias_label.casefold() not in metric_display.casefold():
+                    metric_display = f"{metric_display} ({alias_label})"
+                    break
         verbs = re.findall(r"\b(grow|increase|rise|decline|decrease|fall)\b", question, re.I)
         if (re.match(r"^\s*did\b", question, re.I) and len(verbs) == 1
                 and not re.search(r"\b(?:not|more|less|above|below|than|at least|by|and did)\b|%", question, re.I)
@@ -273,7 +287,13 @@ def calculation_sentence(calculation: DerivedCalculation, citations: list[int], 
             earlier, later = map(Decimal, calculation.normalized_inputs)
             downward = verbs[0].casefold() in {"decline", "decrease", "fall"}
             direction = "Yes, " if (later < earlier if downward else later > earlier) else "No, "
-        return (f"{direction}{company} {metric} growth was {value}% "
+            if later > earlier:
+                change_note = " (positive year-over-year change)"
+            elif later < earlier:
+                change_note = " (negative year-over-year change)"
+            else:
+                change_note = " (no year-over-year change)"
+        return (f"{direction}{company} {metric_display} growth was {value}%{change_note} "
                 f"from {calculation.fiscal_period}{basis}. {markers}")
     unit = calculation.currency or calculation.unit or "units"
     if requirements and requirements.requested_scale and calculation.currency and calculation.unit != "%":

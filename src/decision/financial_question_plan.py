@@ -451,6 +451,8 @@ def _compile_operation(
         disclosure = "guidance_acceleration"
     elif "discontinued operation" in low and "which" in low and "segment" in low:
         disclosure = "discontinued_segment"
+    elif re.search(r"\b(?:is|are)\b.{1,60}\b(?:spinning\s+off|divesting)\b", low) and len(periods) == 1:
+        disclosure = "transaction_status"
     elif "separation" in low and ("cash proceeds" in low or "gain" in low):
         disclosure = "separation_cash" if "cash proceeds" in low else "separation_gain"
     elif re.search(r"\bvar\b",low) and "prior year" in low and "decrease" in low:

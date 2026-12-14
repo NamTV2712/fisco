@@ -82,12 +82,32 @@ def integrity_errors(row):
         re.I,
     ):
         errors.append("malformed_row_label")
+    # Gate 7 (WP8 H.5): Detect unlinked causal/management explanations citing only table cells (01902-style)
     for claim in claims:
         if claim.get("calculation_id") and claim["calculation_id"] not in calculations:
             errors.append("missing_calculation")
         if claim["status"] != "SUPPORTED" or not claim.get("source_ids"):
             errors.append("unsupported_claim")
+        stmt = str(claim.get("statement") or "")
+        if re.search(r"\b(?:was driven primarily by|driven primarily by|primarily due to)\b", stmt, re.I):
+            claim_srcs = [sources.get(sid, {}) for sid in claim.get("source_ids", ())]
+            has_text_source = any(
+                str(s.get("source_type") or "").lower() != "table_evidence"
+                and not s.get("table_cell_id")
+                for s in claim_srcs
+            )
+            if claim_srcs and not has_text_source:
+                errors.append("unlinked_management_explanation")
         linked.update(claim["source_ids"])
+    # Gate 8 (WP8 H.5): Reject internal debugging text or contradictory temporal claims
+    ans_low = row["answer"].casefold()
+    if any(tok in ans_low for tok in ("traceback (most recent", "candidate_id=", "debug_trace")):
+        errors.append("internal_debug_text_leaked")
+    if (
+        re.search(r"\bcompleted\b.{0,80}\b(?:19|20)\d{2}\b", ans_low)
+        and re.search(r"\bis currently spinning off\b", ans_low)
+    ):
+        errors.append("contradictory_temporal_statement")
     # Gate 1: Require BOTH physical reopening AND valid serialized normalized offsets
     coord_report = row.get("citation_coordinate_integrity") or {}
     if coord_report.get("failures"):

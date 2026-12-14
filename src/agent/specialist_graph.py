@@ -219,6 +219,8 @@ class SpecialistResearchGraph:
         enable_margin_variance_reader: bool = True,
         use_filing_sections: bool = False,
         enable_llm_fallback: bool = False,
+        enable_financial_refinement: bool = False,
+        force_financial_refinement: bool = False,
         llm_proposer: LLMCompletionFn | None = None,
         llm_budget_tracker: LLMBudgetTracker | None = None,
         enable_offline_recovery: bool = False,
@@ -228,6 +230,8 @@ class SpecialistResearchGraph:
         self.router = router or ComplexityRouter()
         self.enable_margin_variance_reader = enable_margin_variance_reader
         self.enable_llm_fallback = enable_llm_fallback
+        self.enable_financial_refinement = enable_financial_refinement
+        self.force_financial_refinement = force_financial_refinement
         self.llm_proposer = llm_proposer
         self.llm_budget_tracker = llm_budget_tracker
         self.enable_offline_recovery = enable_offline_recovery
@@ -481,7 +485,7 @@ class SpecialistResearchGraph:
                                               "bank_margin_applicability", "material_income_event", "acquisitions_list",
                                               "guidance_acceleration", "growth_assessment", "product_portfolio",
                 "revenue_drivers", "customer_concentration", "geographic_sales_growth", "store_count_change",
-                "discontinued_segment", "separation_gain", "separation_cash", "quarterly_risk"}
+                "discontinued_segment", "transaction_status", "separation_gain", "separation_cash", "quarterly_risk"}
                   and resolved_scope is not None and resolved_scope.documents
                   and getattr(self.retriever, "cell_index", None) is not None):
                 from src.runtime.filing_passages import propose_passages, record_passages
@@ -680,37 +684,82 @@ class SpecialistResearchGraph:
                 cur_status == "VERIFIED"
                 and _has_uncovered_multipart_clause(question, str(state.get("answer") or ""))
             )
-            if (
+            from src.verification.financial_risk_assessor import assess_financial_answer_risk
+
+            det_snap_for_risk = runtime.ledger.snapshot()
+            risk_assessment = assess_financial_answer_risk(
+                question=question,
+                plan=question_plan,
+                answer=str(state.get("answer") or ""),
+                verification=runtime.verification,
+                evidence_records=det_snap_for_risk.evidence_records,
+                multipart_gap=multipart_gap,
+            )
+            should_run_fallback = (
                 self.enable_llm_fallback
                 and executed_reader != "source_policy"
                 and (cur_status in {"UNSUPPORTED", "ABSTAIN", "PARTIAL"} or multipart_gap)
                 and self.retriever is not None
                 and self.router.corpus_map is not None
-            ):
+            )
+            should_run_refinement = (
+                (self.enable_financial_refinement or self.force_financial_refinement)
+                and not should_run_fallback
+                and executed_reader != "source_policy"
+                and cur_status == "VERIFIED"
+                and (self.force_financial_refinement or risk_assessment.should_refine)
+                and self.llm_proposer is not None
+                and self.retriever is not None
+                and self.router.corpus_map is not None
+            )
+            if should_run_fallback or should_run_refinement:
                 llm_scope = resolved_scope or FilingScope.resolve(
                     question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by,
                     issuer_context=issuer_context,
                 )
+                # WP6 F.7: Snapshot FULL mutable runtime AND EvidenceLedger for strict candidate isolation
+                prev_ledger_snapshot = runtime.ledger.snapshot()
+                prev_retriever = runtime.retriever
                 prev_verification = runtime.verification
                 prev_decision = runtime.decision
                 prev_generation = runtime.generation
                 prev_coverage = runtime.coverage
                 prev_margin_citations = runtime.margin_citations
                 llm_started = datetime.now(UTC)
+                # Evaluate LLM candidate on an isolated copy of EvidenceLedger so a losing candidate leaves ZERO residue!
+                runtime.ledger = EvidenceLedger.from_snapshot(prev_ledger_snapshot)
                 if llm_scope.entity and llm_scope.documents:
                     runtime.retriever = ScopedFilingRetriever(self.retriever, llm_scope)
                 catalog = self.router.extractor.catalog
                 aliases = catalog.aliases_for(llm_scope.entity) if llm_scope.entity else ()
                 company_name = aliases[0] if aliases else (llm_scope.entity or "")
-                llm_answer, llm_verification = run_evidence_gated_llm_reader(
-                    question=question,
-                    context=runtime,
-                    scope=llm_scope,
-                    llm_proposer=self.llm_proposer,
-                    company_name=company_name,
-                    budget_tracker=self.llm_budget_tracker,
-                )
-                recorder.add("evidence_gated_llm_reader", llm_started, StageStatus.COMPLETE)
+                refinement_diag: dict[str, Any] | None = None
+                if should_run_refinement:
+                    from src.runtime.evidence_gated_llm_reader import run_evidence_grounded_refinement
+
+                    llm_answer, llm_verification, refinement_diag = run_evidence_grounded_refinement(
+                        question=question,
+                        context=runtime,
+                        scope=llm_scope,
+                        plan=question_plan,
+                        candidate_answer=str(state.get("answer") or ""),
+                        candidate_verification=prev_verification,
+                        risk_signals=risk_assessment.risk_signals,
+                        llm_proposer=self.llm_proposer,
+                        company_name=company_name,
+                        budget_tracker=self.llm_budget_tracker,
+                    )
+                    recorder.add("evidence_grounded_refinement", llm_started, StageStatus.COMPLETE)
+                else:
+                    llm_answer, llm_verification = run_evidence_gated_llm_reader(
+                        question=question,
+                        context=runtime,
+                        scope=llm_scope,
+                        llm_proposer=self.llm_proposer,
+                        company_name=company_name,
+                        budget_tracker=self.llm_budget_tracker,
+                    )
+                    recorder.add("evidence_gated_llm_reader", llm_started, StageStatus.COMPLETE)
                 new_status = llm_verification.disposition.value
                 requires_calc = question_plan.operation_category == "calculation"
                 cur_ans_str = str(state.get("answer") or "")
@@ -736,6 +785,16 @@ class SpecialistResearchGraph:
                 llm_covered = 0 if new_status not in {"VERIFIED", "PARTIAL"} else (
                     max(0, req_out_total - (1 if llm_gap else 0))
                 )
+                cur_direct = "potential_primary_conclusion_mismatch" not in risk_assessment.risk_signals
+                llm_risk = assess_financial_answer_risk(
+                    question=question,
+                    plan=question_plan,
+                    answer=llm_answer,
+                    verification=llm_verification,
+                    evidence_records=runtime.ledger.snapshot().evidence_records,
+                    multipart_gap=llm_gap,
+                )
+                llm_direct = "potential_primary_conclusion_mismatch" not in llm_risk.risk_signals
                 det_assessment = CandidateAssessment(
                     candidate_id="deterministic",
                     reader_name=executed_reader,
@@ -749,11 +808,12 @@ class SpecialistResearchGraph:
                     requires_calculation=requires_calc,
                     has_terminal_calculation=cur_has_calc,
                     unsupported_claim_count=cur_unsupported,
+                    direct_primary_conclusion=cur_direct,
                     is_deterministic=True,
                 )
                 llm_assessment = CandidateAssessment(
                     candidate_id="evidence_gated_llm",
-                    reader_name="evidence_gated_llm_reader",
+                    reader_name="evidence_grounded_refinement" if should_run_refinement else "evidence_gated_llm_reader",
                     disposition=new_status,
                     source_policy_compliant=True,
                     unresolved_contradictions=llm_verification.contradicted_claim_count,
@@ -764,15 +824,21 @@ class SpecialistResearchGraph:
                     requires_calculation=requires_calc,
                     has_terminal_calculation=llm_has_calc,
                     unsupported_claim_count=llm_verification.unsupported_claim_count,
+                    direct_primary_conclusion=llm_direct,
                     is_deterministic=False,
                 )
-                winner = arbitrate_candidates((det_assessment, llm_assessment))
+                kept_by_model = bool(refinement_diag and refinement_diag.get("decision") == "KEEP")
+                winner = None if kept_by_model else arbitrate_candidates((det_assessment, llm_assessment))
                 if winner is not None and winner.candidate_id == "evidence_gated_llm" and new_status in {"VERIFIED", "PARTIAL"}:
-                    executed_reader = "evidence_gated_llm_reader"
+                    executed_reader = "evidence_grounded_refinement" if should_run_refinement else "evidence_gated_llm_reader"
                     fallback_reason = (
-                        "deterministic_multipart_gap_escalated_to_evidence_gated_llm"
-                        if multipart_gap
-                        else f"deterministic_{cur_status.lower()}_escalated_to_evidence_gated_llm"
+                        "financial_risk_refinement_adopted"
+                        if should_run_refinement
+                        else (
+                            "deterministic_multipart_gap_escalated_to_evidence_gated_llm"
+                            if multipart_gap
+                            else f"deterministic_{cur_status.lower()}_escalated_to_evidence_gated_llm"
+                        )
                     )
                     runtime.verification = llm_verification
                     state = {
@@ -783,12 +849,20 @@ class SpecialistResearchGraph:
                         "status": new_status,
                     }
                 else:
-                    # Strictly preserve deterministic state when evidence-gated LLM could not improve arbitration
+                    # WP6 F.7: Restore deterministic EvidenceLedger snapshot & ALL mutable runtime state completely!
+                    runtime.ledger = EvidenceLedger.from_snapshot(prev_ledger_snapshot)
+                    runtime.retriever = prev_retriever
                     runtime.verification = prev_verification
                     runtime.decision = prev_decision
                     runtime.generation = prev_generation
                     runtime.coverage = prev_coverage
                     runtime.margin_citations = prev_margin_citations
+                    if cur_status not in {"VERIFIED", "PARTIAL"} and llm_verification is not None:
+                        runtime.ledger.add_verification(
+                            llm_verification,
+                            verifier_id="evidence_gated_llm_rejection",
+                            verifier_version="1",
+                        )
 
             cur_status_after_llm = _execution_status(state.get("status", "ABSTAIN"), runtime.verification)
             if (
