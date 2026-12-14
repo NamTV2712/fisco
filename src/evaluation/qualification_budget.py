@@ -236,7 +236,16 @@ class SharedProviderBudget:
             if self.transport is None:
                 raise AssertionError("offline request reached transport")
             try:
-                response = self.transport(request)
+                try:
+                    response = self.transport(request)
+                except PreSubmitConnectionError:
+                    # Keep the original reservation. Only a proven failure before
+                    # sending any bytes can use this single transport retry.
+                    with self._write() as db:
+                        self._count(db, "pre_submit_retries")
+                    if self.rate_limit_backoff_seconds:
+                        time.sleep(self.rate_limit_backoff_seconds)
+                    response = self.transport(request)
             except RateLimited:
                 now = datetime.now(UTC).isoformat()
                 with self._write() as db:
@@ -320,12 +329,18 @@ class SharedProviderBudget:
             return response, False
         raise InferenceUnavailable("provider_rate_limit_retries_exhausted")
 
-    def callable(self, role: str, task: str, *, on_prompt: Callable[[str], None] | None = None) -> Any:
+    def callable(self, role: str, task: str, *, on_prompt: Callable[[str], None] | None = None, reasoning_effort: str = "low",
+                 repair_effort: str | None = None) -> Any:
+        attempts = 0
+
         def call(system: str, user: str) -> str:
             if on_prompt:
                 on_prompt(user)
             try:
-                result, cache_hit = self.complete(role, task, system, user)
+                nonlocal attempts
+                effort = repair_effort if attempts and repair_effort else reasoning_effort
+                attempts += 1
+                result, cache_hit = self.complete(role, task, system, user, reasoning_effort=effort)
             except InferenceUnavailable as error:
                 call.unavailable.append(str(error))
                 call.last_usage = None
@@ -390,8 +405,14 @@ def groq_transport(request: CompletionRequest) -> Completion:
             raise InvalidProviderRequest("provider HTTP 400") from None
         except APITimeoutError:
             raise RuntimeError("provider read timeout (indeterminate)") from None
-        except APIConnectionError:
-            raise PreSubmitConnectionError("provider connection failure before submission") from None
+        except APIConnectionError as exc:
+            import socket
+            import httpx
+
+            cause = exc.__cause__
+            if isinstance(cause, (socket.gaierror, ConnectionRefusedError, httpx.ConnectError)):
+                raise PreSubmitConnectionError("provider connection failed before submission") from exc
+            raise RuntimeError("indeterminate provider connection failure") from exc
     if response.usage is None:
         raise RuntimeError("provider response has no usage")
     choice = response.choices[0]

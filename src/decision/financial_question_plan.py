@@ -165,7 +165,7 @@ class FinancialQuestionPlan(BaseModel):
 _NORMALIZATION_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ("fy_short", re.compile(r"\bFY\s*['’]?\s*(\d{2})\b(?!\d)", re.I), r"FY20\1"),
     ("fy_spaced", re.compile(r"\bFY\s+((?:19|20)\d{2})\b", re.I), r"FY\1"),
-    ("q_compact", re.compile(r"\bQ([1-4])\s*((?:19|20)\d{2})\b", re.I), r"Q\1 FY\2"),
+    ("q_compact", re.compile(r"\bQ([1-4])\s*'?\s*((?:19|20)\d{2})\b", re.I), r"Q\1 FY\2"),
     ("q_of_fy", re.compile(r"\bQ([1-4])\s+of\s+FY\s*((?:19|20)\d{2})\b", re.I), r"Q\1 FY\2"),
     ("year_q", re.compile(r"\b((?:19|20)\d{2})\s+Q([1-4])\b", re.I), r"Q\2 FY\1"),
     ("fy_q", re.compile(r"\bFY\s*((?:19|20)\d{2})\s+Q([1-4])\b", re.I), r"Q\2 FY\1"),
@@ -376,6 +376,118 @@ def _compile_operation(
             )
             for idx, c in enumerate(conditionals)
         ]
+
+    if len(periods) == 2 and re.search(r"\b(?:operating income|operating profit)\b", low) and re.search(
+        r"\b(?:growth|year.over.year change)\b", low
+    ) and "margin" not in low and "adjusted operating" not in low.replace("unadjusted", "") and "percent" in low:
+        return _CompiledOp(
+            operation="operating_income_growth", category="calculation", metric_definition="operating_income",
+            periods=periods, inputs=tuple(_slot("operating_income", p, "income_statement") for p in periods),
+            outputs=(PlanOutputObligation(output_id="growth", kind="numeric_result", description="Growth rate"),),
+            format_kind="percent",
+        )
+    if len(periods) == 2 and re.search(r"\bcash\s+(?:and|&)\s+cash equivalents\b", low) and re.search(
+        r"\b(?:drop|decline|decrease|increase|change)\b", low
+    ) and not re.search(r"restricted|percent|%", low):
+        return _CompiledOp(
+            operation="cash_balance_change", category="comparison", metric_definition="cash_and_equivalents",
+            periods=periods, inputs=tuple(_slot("cash_and_equivalents", p, "balance_sheet") for p in periods),
+            outputs=(PlanOutputObligation(output_id="change", kind="numeric_result", description="Cash change"),
+                     PlanOutputObligation(output_id="direction", kind="direction", description="Direction")),
+            format_kind="amount",
+        )
+    if len(periods) == 1 and not re.search(r"ratio|margin|growth|percent|change|why|compare|%", low):
+        if re.search(r"\b(?:amount of|total|ending) (?:inventories|inventory)\b", low) and not re.search(
+            r"turnover|average|obsolete|days|write.down|raw material|finished goods|work in process", low
+        ):
+            return _CompiledOp(
+                operation="inventory_amount", category="calculation", metric_definition="net_inventory",
+                periods=periods, inputs=(_slot("net_inventory", periods[0], "balance_sheet"),),
+                outputs=(PlanOutputObligation(output_id="amount", kind="numeric_result", description="Inventory"),),
+                format_kind="amount",
+            )
+        payment = bool(re.search(r"\bpaid dividends to common shareholders\b", low))
+        cash = bool(re.search(r"\bhow much\b.*\bcash flow from operating activities\b", low))
+        if payment or cash:
+            metric = "dividends" if payment else "operating_cash_flow"
+            return _CompiledOp(
+                operation="common_dividends_paid" if payment else "operating_cash_flow_amount",
+                category="calculation", metric_definition=metric, periods=periods,
+                inputs=(_slot(metric, periods[0], "cash_flow_statement"),),
+                outputs=(PlanOutputObligation(output_id="amount", kind="numeric_result", description=metric),),
+                format_kind="amount",
+            )
+
+    if (re.search(r"\bgross margins?\b",low) and "consistent" in low and re.search(r"\d+(?:\.\d+)?\s*%", low)
+            and not periods):
+        return _CompiledOp(operation="gross_margin_consistency",category="assessment",
+            metric_definition="gross_margin",periods=(),format_kind="percentage_points",
+            inputs=(_slot("gross_profit",None,"income_statement"),_slot("revenue",None,"income_statement")),
+            outputs=(PlanOutputObligation(output_id="consistency",kind="assessment",description="Largest adjacent change"),
+                     *_cond_outputs()))
+    disclosure = None
+    if re.search(r"retain (?:its )?card ?members",low) and len(periods)==1:
+        disclosure = "member_retention"
+    elif "restructuring liability" in low and "purpose" in low and len(periods)==1:
+        disclosure = "restructuring_purpose"
+    elif "liquidat" in low and "shareholder" in low and len(periods)==1:
+        disclosure = "book_value_scenario"
+    elif "gross margin" in low and "consistent" in low and "relevant" in low:
+        disclosure = "bank_margin_applicability"
+    elif "net income" in low and re.search(r"non.recurring|not in .{1,90}standard business|one.time",low) and len(periods)==1:
+        disclosure = "material_income_event"
+    elif "high growth" in low and len(periods)==1:
+        disclosure = "growth_assessment"
+    elif "adjusted eps" in low and "accelerat" in low and len(periods)==1:
+        disclosure = "guidance_acceleration"
+    elif "discontinued operation" in low and "which" in low and "segment" in low:
+        disclosure = "discontinued_segment"
+    elif "separation" in low and ("cash proceeds" in low or "gain" in low):
+        disclosure = "separation_cash" if "cash proceeds" in low else "separation_gain"
+    elif re.search(r"\bvar\b",low) and "prior year" in low and "decrease" in low:
+        disclosure = "quarterly_risk"
+    elif len(periods)==1 and periods[0].startswith("FY"):
+        if re.search(r"\b(?:major|main|principal|primary)\s+products and services\b",low):
+            disclosure = "product_portfolio"
+        elif re.search(r"(?:what drove|drivers? of|why did) (?:net )?(?:revenue|sales) (?:growth|change|decline)",low):
+            disclosure = "revenue_drivers"
+        elif "sales growth" in low and "international" in low and re.search(r"\b(?:us|u\.s\.?|domestic)\b",low):
+            disclosure = "geographic_sales_growth"
+    elif (len(periods)==2 and "stores" in low and "change" in low and "number" in low
+          and not re.search(r"domestic|international|same.store|comparable|average|percent|%",low)):
+        disclosure = "store_count_change"
+    if disclosure:
+        return _CompiledOp(operation=disclosure,category="explanation",metric_definition=disclosure,
+            periods=periods,format_kind="text",inputs=(_slot(disclosure,latest_fy,"disclosure"),),
+            outputs=(PlanOutputObligation(output_id="assessment",kind="assessment",description=disclosure),))
+    ranking = None
+    if "segment" in low and len(periods) == 2 and re.search(r"sales|revenue", low) and re.search(
+        r"proportionally increase the most|highest (?:sales|revenue) growth", low
+    ):
+        ranking = "segment_revenue_growth"
+    if len(periods) == 1 and periods[0].startswith("Q"):
+        if "business segment" in low and "highest net income" in low:
+            ranking = "business_line_max_income"
+        elif "business segment" in low and "lowest net revenue" in low:
+            ranking = "business_line_min_revenue"
+        elif "product categor" in low and "domestic" in low and "best" in low and "top line" in low:
+            ranking = "domestic_category_revenue"
+    if ranking:
+        metric = "net_income" if ranking.endswith("income") else "revenue"
+        return _CompiledOp(operation=ranking, category="ranking", metric_definition=metric,
+            periods=periods, format_kind="percent" if ranking.endswith("growth") else "amount",
+            inputs=tuple(_slot(metric, p, "segment_table", "segment") for p in periods),
+            outputs=(PlanOutputObligation(output_id="winner", kind="ranking_winner", description=ranking),),
+            dimensions=("product_category","geography") if ranking.startswith("domestic") else ("segment",))
+    if (len(periods) == 2 and all(p.startswith("Q") for p in periods)
+            and re.search(r"net (?:earnings|income) as a percent(?:age)? of sales",low)
+            and "adjusted" not in low):
+        return _CompiledOp(operation="quarterly_earnings_margin_change", category="comparison",
+            metric_definition="net_margin", periods=tuple(sorted(periods,key=lambda p:(p[-4:],p[:2]))),
+            inputs=tuple(_slot(m,p,"income_statement") for p in periods for m in ("net_income","revenue")),
+            outputs=(PlanOutputObligation(output_id="movement",kind="numeric_result",description="Margin change"),
+                     PlanOutputObligation(output_id="direction",kind="direction",description="Direction")),
+            format_kind="percentage_points")
 
     # 1. Operating cash flow ratio
     if re.search(r"\boperating\s+cash\s+flow\s+ratio\b", low):
@@ -624,12 +736,14 @@ def _compile_operation(
         )
 
     # 11. Multi-year average net/operating/gross profit margin or margin change
+    low = low.replace("cost of goods sold", "cogs")
     for margin_label, num_id in (
+        ("cogs", "cost_of_revenue"),
         ("operating", "operating_income"),
         ("gross", "gross_profit"),
         ("net", "net_income"),
     ):
-        if re.search(rf"\b{margin_label}\s+(?:profit\s+|income\s+)?margin\b", low):
+        if re.search(rf"\b{margin_label}\s+(?:profit\s+|income\s+)?(?:%\s*)?margin\b", low):
             is_avg = bool(re.search(r"\b(?:average|avg|mean)\b", low))
             is_change = bool(re.search(r"\b(?:change|expand|contract|increase|decrease|by\s+how\s+much|how\s+many\s+(?:percentage\s+points?|bps))\b", low))
             is_why = bool(re.search(r"\b(?:why|what\s+drove|drivers?|reasons?|explain\s+why)\b", low))

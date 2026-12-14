@@ -56,7 +56,7 @@ def labels_for(items):
 
 def run(args, sha):
     import os
-    from scripts.qualify_product import _budget, _launch_worker, _profiles
+    from scripts.qualify_product import _budget, _launch_worker, _profiles, _git
     from scripts.score_dev60_v2 import ComplexityRouter, FrozenPdfPages, GRADER_V2_VERSION, judge_grounded_v2, linked_locations
     from src.runtime.evidence_gated_llm_reader import _SYSTEM_PROMPT
 
@@ -84,7 +84,9 @@ def run(args, sha):
                     v2_grader_sha256=FROZEN_V2_GRADER_SHA256,
                     adjudication_protocol=ADJUDICATION_PROTOCOL_VERSION,
                     issuer_context_protocol="authorized_workspace_issuer_v1",
-                    operation_engine_version="wp4_deterministic_v1",
+                    operation_engine_version="comparative_financial_v2",
+                    clean_candidate=not bool(_git("status","--porcelain","--untracked-files=all")),
+                    launch_authorization=getattr(args,"authorization_hash",None),
                     grader=GRADER_V2_VERSION, prompt=sha256_bytes(_SYSTEM_PROMPT.encode()),
                     retrieval_policy="statement + scoped page hybrid/" + os.getenv("FISCO_READER_POLICY", "R0"),
                     corpus={k: sha256_bytes((v / "run_manifest.json").read_bytes()) for k, v in packs.items()})

@@ -79,6 +79,4 @@ def arbitrate_candidates(candidates: Sequence[CandidateAssessment]) -> Candidate
     """Select the highest-priority candidate under the WP9 arbitration policy."""
     if not candidates:
         return None
-    eligible = [c for c in candidates if c.source_policy_compliant and c.unresolved_contradictions == 0]
-    pool = eligible if eligible else list(candidates)
-    return max(pool, key=lambda c: c.rank_key())
+    return max((c for c in candidates if c.is_eligible), key=lambda c: c.rank_key(), default=None)

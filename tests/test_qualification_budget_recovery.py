@@ -68,7 +68,7 @@ def test_rate_limit_retries_and_categorized_non_retryable_failures(tmp_path):
     assert rep["known_rate_limits"] == 2
     assert rep["truncated_responses"] == 1
 
-    # Non-retryable AuthFailure & InvalidProviderRequest & PreSubmitConnectionError
+    # Only proven pre-send failures are eligible for one retry.
     for exc_cls, expected_msg in (
         (AuthFailure, "provider_auth_failure"),
         (InvalidProviderRequest, "provider_invalid_request"),
@@ -87,7 +87,7 @@ def test_rate_limit_retries_and_categorized_non_retryable_failures(tmp_path):
         )
         with pytest.raises(InferenceUnavailable, match=expected_msg):
             b_err.complete("generator", "q_err", "sys", "usr")
-        assert err_calls == 1
+        assert err_calls == (2 if exc_cls is PreSubmitConnectionError else 1)
         # Reservation released (state is not 'reserved' or 'unknown')
         assert b_err.report()["pending_micros"] == 0
 

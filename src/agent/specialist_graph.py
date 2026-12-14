@@ -318,7 +318,7 @@ class SpecialistResearchGraph:
             question,
             extractor=self.router.extractor,
             issuer_context=issuer_context,
-            precomputed_requirements=requirements,
+            precomputed_requirements=None if issuer_context else requirements,
         )
         if route.selected_path == ExecutionPath.UNSUPPORTED:
             allowed_steps = route.budget.max_graph_steps
@@ -458,7 +458,11 @@ class SpecialistResearchGraph:
             "ebitda_less_capex",
             "ebitda_margin",
             "mean_annual_ebitda_margin",
-            "mean_annual_net_margin",
+            "gross_margin_consistency", "operating_margin_driver", "gross_margin_driver",
+            "business_line_max_income", "business_line_min_revenue", "domestic_category_revenue",
+            "quarterly_earnings_margin_change", "segment_revenue_growth",
+            "operating_income_growth", "cogs_margin", "mean_annual_net_margin",
+            "inventory_amount", "cash_balance_change", "operating_cash_flow_amount", "common_dividends_paid",
             "mean_annual_operating_margin",
             "mean_annual_gross_margin",
             "operating_margin_change",
@@ -473,12 +477,33 @@ class SpecialistResearchGraph:
                 answer, runtime.verification = _abstain_result(context=runtime, reason=fallback_reason)
                 state = {**initial, "answer": answer, "verification": runtime.verification}
                 op_handled = True
+            elif (question_plan.operation in {"member_retention", "restructuring_purpose", "book_value_scenario",
+                                              "bank_margin_applicability", "material_income_event", "acquisitions_list",
+                                              "guidance_acceleration", "growth_assessment", "product_portfolio",
+                "revenue_drivers", "customer_concentration", "geographic_sales_growth", "store_count_change",
+                "discontinued_segment", "separation_gain", "separation_cash", "quarterly_risk"}
+                  and resolved_scope is not None and resolved_scope.documents
+                  and getattr(self.retriever, "cell_index", None) is not None):
+                from src.runtime.filing_passages import propose_passages, record_passages
+                index = self.retriever.cell_index
+                docs = index.inventory.rank_documents(question_plan, resolved_scope.documents)
+                passages = propose_passages(question_plan, index, docs)
+                if passages:
+                    answer, verification, evidence = record_passages(question_plan, passages, runtime.ledger, request_id)
+                    runtime.verification = verification
+                    runtime.margin_citations = evidence
+                    executed_reader = "sec_disclosure_reader"
+                    state = {**initial, "answer": answer, "verification": verification,
+                             "status": verification.disposition.value, "evidence_ids": list(evidence),
+                             "trace": ["question_plan", "sec_disclosure_reader", "claim_verifier"]}
+                    allowed_steps = max(allowed_steps, 3)
+                    op_handled = True
             elif (
                 resolved_scope is not None
                 and resolved_scope.documents
                 and self.retriever is not None
                 and getattr(self.retriever, "cell_index", None) is not None
-                and not question_plan.exclusions
+                and (not question_plan.exclusions or question_plan.operation == "segment_revenue_growth")
                 and (
                     question_plan.operation in _ENGINE_OPERATIONS
                     or (
@@ -494,11 +519,32 @@ class SpecialistResearchGraph:
                     if inventory is not None and hasattr(inventory, "rank_documents")
                     else resolved_scope.documents
                 )
-                op_res = execute_financial_operation(question_plan, self.retriever.cell_index, ranked_docs)
-                if op_res.succeeded:
+                from src.runtime.financial_analysis import analyze
+                from src.runtime.filing_passages import record_passages
+                op_res, explanations = analyze(question_plan, self.retriever.cell_index, ranked_docs)
+                if op_res is None and explanations:
+                    answer, verification, evidence = record_passages(question_plan, explanations, runtime.ledger, request_id)
+                    runtime.verification = verification
+                    runtime.margin_citations = evidence
+                    executed_reader = "sec_disclosure_reader"
+                    state = {**initial, "answer": answer, "verification": verification,
+                             "status": verification.disposition.value, "evidence_ids": list(evidence),
+                             "trace": ["question_plan", "sec_disclosure_reader", "claim_verifier"]}
+                    allowed_steps = max(allowed_steps, 3)
+                    op_handled = True
+                if op_res is not None and op_res.succeeded:
                     op_answer, op_ver, op_cits = record_operation_to_ledger(
                         op_res, plan=question_plan, ledger=runtime.ledger, request_id=request_id
                     )
+                    if explanations:
+                        extra, proof, refs = record_passages(question_plan, explanations, runtime.ledger, request_id,
+                                                              citation_offset=len(op_cits))
+                        op_answer += "\n" + extra
+                        op_cits += refs
+                        op_ver = op_ver.model_copy(update={"claims": op_ver.claims + proof.claims,
+                            "valid_citation_count":len(op_cits),
+                            "supported_claim_count":len(op_ver.claims)+len(proof.claims)})
+                        runtime.ledger.add_verification(op_ver,verifier_id="combined_margin",verifier_version="1")
                     executed_reader = "financial_operation_engine"
                     runtime.verification = op_ver
                     runtime.margin_citations = op_cits
@@ -862,7 +908,8 @@ class SpecialistResearchGraph:
             coverage=runtime.coverage,
             decision=runtime.decision,
             verification=runtime.verification,
-            calculations=tuple(runtime.calculations),
+            calculations=(snapshot.calculations if executed_reader == "financial_operation_engine"
+                          else tuple(runtime.calculations)),
             recovery_passes=recovery_passes,
             ledger_snapshot=snapshot,
         )
@@ -1796,7 +1843,7 @@ def _missing_percentage_margin(question: str, answer: str) -> bool:
     q = question.partition("Filing context:")[0]
     if not re.search(r"(?:%|\bpercent(?:age)?)\s+margin\b", q, re.I):
         return False
-    return not re.search(r"\d\s*(?:%|percent\b)", answer.partition("Missing / unverified:")[0], re.I)
+    return not re.search(r"\d\s*(?:%|percent\b|percentage\s+points?\b|pp\b)", answer.partition("Missing / unverified:")[0], re.I)
 
 
 def _has_uncovered_multipart_clause(question: str, answer: str) -> bool:

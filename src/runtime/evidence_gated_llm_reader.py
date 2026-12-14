@@ -1460,6 +1460,33 @@ def _format_page_excerpt_preserving_newlines(
     return structured[:max_chars]
 
 
+def _transaction_excerpt(question: str, text: str, limit: int, fallback: str) -> str:
+    """Anchor on acquisition notes and dated completion language instead of incidental mentions."""
+    if re.search(r"\bacquired\b|\bacquisitions?\b", question, re.I):
+        anchor = re.search(r"(?:\b[A-Z]\. |Note \d+\.? )Acquisitions\b", text)
+        if not anchor:
+            anchor = re.search(r"On \w+ \d+, \d{4}, we acquired\b", text, re.I)
+    elif re.search(r"\bspin(?:ning)?[ -]?off\b", question, re.I):
+        anchor = re.search(r"(?:completed (?:the )?transaction to spin.off|spun.off on \w+ \d+, \d{4})", text, re.I)
+    else:
+        return fallback
+    if not anchor:
+        return fallback
+    start = max(0, min(len(text)-limit, anchor.start()-limit//4))
+    return text[start:start+limit]
+
+
+def _unsupported_current_transaction(question, summary, claims):
+    if not re.search(r"\bspin(?:ning)?[ -]?off\b", question, re.I):
+        return False
+    answer = " ".join([summary, *(c.statement for c in claims)])
+    ongoing = re.search(r"\b(?:ongoing|currently|is completing|is spinning off|in progress)\b",answer,re.I)
+    if not ongoing or re.search(r"\b(?:no|not|without)\b.{0,35}\b(?:ongoing|currently|in progress)\b",answer,re.I):
+        return False
+    return not any(re.search(r"\b(?:plans? to|intends? to|expects? to|in the process of|will)\b.{0,65}?"
+                             r"spin(?:ning)?[ -]?off\b",c.verbatim_quote,re.I) for c in claims)
+
+
 def _retrieve_candidate_pages(
     retriever: Any,
     scope: FilingScope,
@@ -1722,6 +1749,7 @@ def _retrieve_candidate_pages(
             continue
         body = " ".join(raw_text.split())
         excerpt = _format_page_excerpt_preserving_newlines(raw_text, str(rep_ch.get("text") or ""), max_chars_per_page)
+        excerpt = _transaction_excerpt(question, raw_text, max_chars_per_page, excerpt)
         if row_needs:
             from src.retrieval.operand_coverage import row_context
             excerpt = row_context(raw_text, row_needs, max_chars_per_page, excerpt)
@@ -1962,6 +1990,9 @@ _SYSTEM_PROMPT = (
     "A percentage margin requires a compatible numerator and revenue denominator for the same period. "
     "For rankings compare every eligible row including negative amounts. Distinguish reportable segments "
     "from corporate reconciliation rows and explain any distinction that changes the result. "
+    "For major acquisitions prioritize the acquisition note and transactions in the reporting period over historical "
+    "references in litigation. State the selection basis. Separate closing dates from later payments and costs. "
+    "Ongoing separation expense alone does not establish a pending spin-off. "
     "Never substitute a different reporting date for a requested snapshot. "
     "Each formula_steps entry must be one arithmetic expression or one assignment (name = expression). "
     "Use raw signed numbers from cited rows, never prose, units, thousands separators, chained equals, "
@@ -2166,7 +2197,9 @@ def _verify_proposed_claims(
         has_s = isinstance(c.get("formula_steps"), list) and any(str(x).strip() for x in c.get("formula_steps", ()))
         return has_f or has_s
 
-    capped = list(raw_claims[:10])
+    if len(raw_claims) > 32:
+        return [], ["proposal_too_large"], set()
+    capped = list(raw_claims)
     ordered_claims = [c for c in capped if not _is_calc_claim(c)]
     ordered_claims.extend(c for c in capped if _is_calc_claim(c))
 
@@ -2509,6 +2542,14 @@ def run_evidence_gated_llm_reader(
 
     pool_count = len(candidates)
     active_candidates, missing_operands = select_evidence(required, candidates, max_pages, cell_index=cell_index)
+    if re.search(r"\b(?:main|major|principal)\b",question,re.I) and re.search(r"\b(?:acquired|acquisitions?)\b",question,re.I):
+        # Prefer dated, first-person transaction disclosures to passing mentions in litigation.
+        # Keep the full retrieval pool available for follow-up if the note is insufficient.
+        dated = [page for page in active_candidates
+                 if re.search(r"\bOn \w+ \d+, \d{4}, we acquired\b", " ".join(page["excerpt"].split()), re.I)]
+        if dated and any(re.search(r"\b(?:Note \d+\.?|[A-Z]\.) Acquisitions\b",
+                                   " ".join(page["excerpt"].split())) for page in dated):
+            active_candidates = dated
     candidates = active_candidates
     page_lookup: dict[tuple[str, int], dict[str, Any]] = {
         (c["document_id"], c["page_1based"]): c for c in candidates
@@ -2601,13 +2642,19 @@ def run_evidence_gated_llm_reader(
                     page_lookup=page_lookup,
                     retriever=context.retriever,
                 )
+                if _unsupported_current_transaction(question, str(parsed.get("summary_answer") or ""), v_items):
+                    if round_idx + 1 < max_r:
+                        repair_feedback = ("Identify the closing date. Distinguish residual expense from "
+                                           "a pending transaction. Only assert current activity with direct evidence.")
+                        continue
+                    return _abstain_result(context=context, reason="unsupported_current_transaction", model_id=model_id)
                 missing_result = _missing_derived_output(question, v_items)
                 if missing_result:
                     d_reasons.append("missing_requested_financial_result")
                 previous = best_verified[1] if best_verified else []
                 retained = {(item.document_id, item.page_span) for item in previous if not item.formula}
                 current = {(item.document_id, item.page_span) for item in v_items}
-                if v_items and retained <= current and (
+                if v_items and (retained <= current or (not d_reasons and not missing_result)) and (
                     best_verified is None
                     or (not missing_result, -len(d_reasons), len(v_items))
                     > (not _missing_derived_output(question, previous), -len(best_verified[2]), len(previous))
@@ -3457,7 +3504,7 @@ def run_evidence_gated_llm_reader(
             if fnd.code not in " ".join(missing_notes):
                 missing_notes.append(fnd.code)
         if missing_notes:
-            rendered_lines.append("Missing / unverified: " + "; ".join(missing_notes[:3]))
+            rendered_lines.append("The available evidence supports only part of the requested answer.")
 
     reason = final_reason_codes[0] if final_reason_codes else "verified:evidence_gated_llm_reader"
     final_answer = _normalize_punct("\n".join(rendered_lines))

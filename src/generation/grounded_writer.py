@@ -6,7 +6,7 @@ import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from threading import Lock
 from typing import Any
 
@@ -261,6 +261,9 @@ def calculation_sentence(calculation: DerivedCalculation, citations: list[int], 
     metrics_map = {m.metric_id: m.display_name for m in requirements.metrics} if requirements is not None else {}
     metric = metrics_map.get(calculation.metric_id, calculation.metric_id.replace("_", " "))
     if calculation.operation == "growth":
+        if getattr(requirements, "requested_decimal_places", None) is not None:
+            precision = requirements.requested_decimal_places
+            value = format(calculation.result.quantize(Decimal(1).scaleb(-precision), rounding=ROUND_HALF_UP), "f")
         direction = ""
         question = requirements.question if requirements else ""
         verbs = re.findall(r"\b(grow|increase|rise|decline|decrease|fall)\b", question, re.I)

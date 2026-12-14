@@ -198,6 +198,9 @@ _ALIGNED_LABELS = {
     "net cash flows from operating activities": "operating_cash_flow",
     "net cash from operating activities": "operating_cash_flow",
     "cash flows provided by operating activities": "operating_cash_flow",
+    "total cash provided by operating activities": "operating_cash_flow",
+    "total cash used in investing activities": "investing_cash_flow",
+    "total cash used in financing activities": "financing_cash_flow",
     "cash provided by operating activities": "operating_cash_flow",
     "cash provided (used) by operations": "operating_cash_flow",
     "cash provided by operations": "operating_cash_flow",
@@ -209,6 +212,7 @@ _ALIGNED_LABELS = {
     "net cash flows from investing activities": "investing_cash_flow",
     "cash provided (used) by investing activities": "investing_cash_flow",
     "cash used by investing activities": "investing_cash_flow",
+    "net cash (used in) provided by financing activities": "financing_cash_flow",
     "net cash provided by financing activities": "financing_cash_flow",
     "net cash provided by (used in) financing activities": "financing_cash_flow",
     "net cash used in financing activities": "financing_cash_flow",
@@ -262,6 +266,7 @@ _BALANCE_LABELS = {
     "short term investments": "short_term_investments",
     "marketable securities": "short_term_investments",
     "short-term marketable securities": "short_term_investments",
+    "total inventories": "net_inventory",
     "inventories": "net_inventory",
     "inventory": "net_inventory",
     "merchandise inventories": "net_inventory",
@@ -874,7 +879,7 @@ def parse_statement_columns(
     title, kind, title_text = heading
     if scoped_balance_sheet and (kind != PeriodKind.INSTANT or "consolidated" not in title_text.casefold()):
         return StatementParse(False)
-    exact_balance_sheet = exact_balance_sheet and form == "10K" and kind == PeriodKind.INSTANT and not amended
+    exact_balance_sheet = exact_balance_sheet and (form == "10K" or (form == "10Q" and confirmed_period_end is not None)) and kind == PeriodKind.INSTANT and not amended
     if _GUARANTOR_SCOPE.search(" ".join(lines[:title + 1])):
         return StatementParse(True, ambiguous_rows=(AmbiguousStatementRow(None, title, "nonregistrant_scope"),))
     header_index = None

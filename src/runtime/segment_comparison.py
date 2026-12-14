@@ -240,6 +240,16 @@ def compute_segment_growth_ranking(
         and c.metric.casefold() == metric.casefold()
         and c.dimension_kind not in {"consolidated_total", "elimination_reconciliation"}
     }
+    for records, period in ((current_cells, current_period), (prior_cells, prior_period)):
+        labels = [c.label.casefold() for c in records if c.period == period
+                  and c.metric.casefold() == metric.casefold()
+                  and c.dimension_kind not in {"consolidated_total", "elimination_reconciliation"}]
+        if len(set(labels)) != len(labels):
+            return RankingResult(succeeded=False, failure_reasons=("duplicate_dimension",))
+    if cur_by_label.keys() != pri_by_label.keys():
+        return RankingResult(succeeded=False, failure_reasons=("incomplete_comparative_universe",))
+    if len({c.basis for c in (*cur_by_label.values(), *pri_by_label.values())}) != 1:
+        return RankingResult(succeeded=False, failure_reasons=("incompatible_period_basis",))
     growth_cells: list[DimensionCell] = []
     for key, cur in cur_by_label.items():
         pri = pri_by_label.get(key)
@@ -248,8 +258,10 @@ def compute_segment_growth_ranking(
         if cur.currency != pri.currency or cur.scale != pri.scale:
             return RankingResult(succeeded=False, failure_reasons=("incompatible_growth_units",))
         if measure == "pct_growth":
-            if pri.value == 0:
-                continue
+            if pri.value <= 0:
+                if _matches_exclusion(cur.label, exclude_labels):
+                    continue
+                return RankingResult(succeeded=False, failure_reasons=("nonpositive_growth_base",))
             val = ((cur.value - pri.value) / abs(pri.value)) * Decimal("100")
             unit_scale = "percent"
         else:

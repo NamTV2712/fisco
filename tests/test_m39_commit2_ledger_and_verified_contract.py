@@ -548,7 +548,9 @@ def test_paired_multipart_missing_operand_downgrades_to_partial_while_complete_p
     assert partial.status == "PARTIAL"
     assert "$1,249 million" in partial.answer
     assert "999" not in partial.answer
-    assert "Missing / unverified:" in partial.answer
+    assert "Missing / unverified:" not in partial.answer
+    assert "only part" in partial.answer
+    assert partial.verification.reason_codes
     assert complete.status == "VERIFIED"
     assert "$1,249 million" in complete.answer and "388.7" in complete.answer
 

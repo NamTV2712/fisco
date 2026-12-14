@@ -206,6 +206,10 @@ def _worker(args: argparse.Namespace) -> None:
 
     budget = _budget(args)
     prompt_sha = sha256_bytes(_SYSTEM_PROMPT.encode("utf-8"))
+    manifest = out / "candidate-manifest.json"
+    campaign_sha = sha256_bytes(manifest.read_bytes()) if manifest.is_file() else None
+    if args.mode == "full" and not campaign_sha:
+        raise ValueError("Missing frozen candidate manifest")
     gen_model_id = budget.profiles["generator"].model
     active_suite = None
     graph, pages = None, None
@@ -213,7 +217,7 @@ def _worker(args: argparse.Namespace) -> None:
     for item in roster:
         expected_ckpt_fp = sha256_bytes(
             json.dumps(
-                [args.questions_sha256, item.suite, item.id, item.question, item.issuer, prompt_sha, gen_model_id],
+                [args.questions_sha256, item.suite, item.id, item.question, item.issuer, prompt_sha, gen_model_id, campaign_sha, args.mode],
                 sort_keys=True,
             ).encode("utf-8")
         )
@@ -222,7 +226,7 @@ def _worker(args: argparse.Namespace) -> None:
             row = json.loads(checkpoint.read_bytes())
             if (row["suite"], row["id"], row["question"]) != (item.suite, item.id, item.question):
                 raise ValueError("resume checkpoint belongs to another question")
-            if row.get("checkpoint_fingerprint") and row["checkpoint_fingerprint"] != expected_ckpt_fp:
+            if row.get("checkpoint_fingerprint") != expected_ckpt_fp:
                 raise ValueError(f"stale or mixed-candidate checkpoint detected for {item.id}")
             rows.append(row)
             continue
@@ -248,7 +252,9 @@ def _worker(args: argparse.Namespace) -> None:
         assert active_graph is not None
         active_graph.enable_offline_recovery = True
         active_graph.enable_llm_fallback = True
-        call = budget.callable("generator", f"{item.suite}/{item.id}")
+        call = budget.callable("generator", f"{getattr(args, 'task_prefix', '')}{item.suite}/{item.id}",
+                               reasoning_effort=getattr(args, "effort", "low"),
+                               repair_effort="medium" if getattr(args, "suite", None) and not hasattr(args, "effort") else None)
         frames = []
         prepared = []
 
@@ -281,7 +287,11 @@ def _worker(args: argparse.Namespace) -> None:
             rec.evidence_id: rec
             for rec in execution.ledger_snapshot.evidence_records
         }
-        for evidence_id in execution.citation_evidence_ids:
+        linked = {sid for claim in (row.get("verification") or {}).get("claims", ())
+                  if claim["status"] == "SUPPORTED" for sid in claim.get("source_ids", ())}
+        linked.update(term["source_id"] for calc in row.get("calculations", ())
+                      for term in calc.get("inputs", ()) if term.get("source_id"))
+        for evidence_id in sorted(linked):
             source = sources.get(evidence_id)
             if not source or pages is None:
                 continue
@@ -296,6 +306,8 @@ def _worker(args: argparse.Namespace) -> None:
                 resolver_payload.setdefault("calculation_id", rec.calculation_id)
             resolution = CitationResolver.resolve(resolver_payload, pages)
             source["span_reopened"] = resolution.reopened
+            source["resolved_raw_span"] = resolution.resolved_span
+            source["resolved_pdf_sha256"] = resolution.pdf_sha256
             source["span_match_method"] = resolution.match_method
         missing_inference = call.unavailable and row["status"] != "VERIFIED"
         row.update(
@@ -372,6 +384,8 @@ def _launch_worker(args, questions_sha: str) -> None:
     if getattr(args, "budget_db", None):
         command.extend(["--budget-db", str(args.budget_db)])
     if args.mode == "full":
+        if getattr(args, "authorization_hash", None):
+            command.extend(["--authorization-hash", args.authorization_hash])
         command.extend(["--approved-sha", args.approved_sha, "--approved-cap-usd", str(args.approved_cap_usd),
                         "--approved-rates", str(args.approved_rates)])
     subprocess.run(command, cwd=REPO, check=True)
@@ -552,6 +566,8 @@ def main() -> None:
     parser.add_argument("--approved-cap-usd", type=Decimal)
     parser.add_argument("--approved-rates", type=Path)
     parser.add_argument("--budget-db", type=Path, help="Optional shared cumulative SQLite budget ledger path")
+    parser.add_argument("--readiness-manifest", type=Path)
+    parser.add_argument("--authorization-hash", help=argparse.SUPPRESS)
     parser.add_argument("--predict-worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--questions-sha256", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -565,6 +581,30 @@ def main() -> None:
                 or args.approved_cap_usd is None or args.approved_cap_usd <= 0 or args.approved_rates is None
                 or (args.ragas_python is None and not args.suite)):
             parser.error("full requires the approved exact clean SHA, explicit total cap, rates file and RAGAS Python")
+        if args.suite:
+            from src.evaluation.qualification_receipts import sha256_bytes, write_once
+            if not args.budget_db or not args.budget_db.is_file() or args.approved_cap_usd > Decimal(5):
+                parser.error("A shared campaign ledger and cap up to USD 5 are required")
+            if _git("status","--porcelain","--untracked-files=all"):
+                parser.error("Untracked or changed files in candidate")
+            launch = args.budget_db.with_suffix(".launch.json")
+            if args.predict_worker:
+                lock = json.loads(launch.read_bytes())
+                receipt = json.loads((args.out/"candidate-manifest.json").read_bytes())
+                if (not args.authorization_hash or lock["authorization"] != args.authorization_hash
+                        or lock["output"] != str(args.out) or lock["candidate"] != sha
+                        or lock["rates"] != sha256_bytes(args.approved_rates.read_bytes())
+                        or receipt["launch_authorization"] != args.authorization_hash
+                        or receipt["questions_sha256"] != args.questions_sha256
+                        or receipt["git_sha"] != sha or receipt["mode"] != "full"):
+                    parser.error("Missing or mismatched hosted launch receipt")
+            else:
+                from scripts.verify_financial_readiness import authorize
+                authorize(args,sha)
+                args.authorization_hash = sha256_bytes(args.readiness_manifest.read_bytes())
+                lock = dict(output=str(args.out),candidate=sha,authorization=args.authorization_hash,
+                            rates=sha256_bytes(args.approved_rates.read_bytes()))
+                write_once(launch,json.dumps(lock,sort_keys=True).encode())
         if not args.predict_worker and not os.getenv("GROQ_API_KEY"):
             from configs.settings import settings
 

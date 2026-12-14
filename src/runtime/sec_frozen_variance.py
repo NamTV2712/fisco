@@ -176,7 +176,10 @@ def try_answer_frozen_sec_margin_variance(
                 company_lbl = (groups[doc, page][0].get("company") or scope.entity or "this company").strip()
                 answer = (
                     f"For {company_lbl} in FY{spec.target_year}, {metric.lower()} is not reported on this financial "
-                    f"institution's income statement. It reports {refs}."
+                    f"institution's income statement. It reports {refs}. "
+                f"A conventional {metric.lower()} is not a useful measure here. Interest is part of "
+                "the core business and the statement does not separate the conventional industrial "
+                "profit subtotal needed for this comparison."
                 )
                 return dict(base, status="VERIFIED", first_stop_stage="verified", conditional_metric_applicable=False,
                             answer=answer, sources=srcs, parts={

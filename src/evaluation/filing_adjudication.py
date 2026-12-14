@@ -475,6 +475,10 @@ def reconcile_adjudications(
     )
 
     dispute_ids = set(select_dispute_cases(primary_map.values()))
+    if set(secondary_map) - dispute_ids:
+        raise ValueError("Unexpected secondary review outside dispute set")
+    if any(review.reviewer_id == primary_map[key].reviewer_id for key, review in secondary_map.items()):
+        raise ValueError("Secondary reviewer must be independent")
     discrepancy_map = {d.review_id: d.model_dump() for d in discrepancies}
     for rev_id, disc in discrepancy_map.items():
         if rev_id not in items_by_id or disc["prediction_sha256"] != prediction_sha256:

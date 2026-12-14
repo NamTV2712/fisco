@@ -10,6 +10,7 @@ PresentationContract.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Sequence
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
@@ -138,9 +139,9 @@ def format_decimal_output(
         return f"{rounded:.{dp}f}"
     if format_kind == "amount":
         target_scale = (presentation.scale or default_scale or "millions").casefold()
-        factor = _SCALE_FACTORS.get(target_scale, Decimal("1000000"))
+        factor = _SCALE_FACTORS[target_scale]
         scaled = value / factor
-        dp = 2 if dec_places is None else dec_places
+        dp = max(2, -scaled.normalize().as_tuple().exponent) if dec_places is None else dec_places
         q = Decimal("1").scaleb(-dp)
         rounded = scaled.quantize(q, rounding=ROUND_HALF_UP)
         sym = "$" if currency == "USD" else f"{currency} "
@@ -197,12 +198,33 @@ def _render_grounded_answer(
                 lead_yes_no = "Yes. " if direction == "increase" else "No. "
             elif asks_decline:
                 lead_yes_no = "Yes. " if direction == "decrease" else "No. "
-        parts.append(f"{lead_yes_no}{lead_prefix} {op_label} {verb} by {formatted} ({period_str}).")
+        label = op_label.removesuffix(" change")
+        parts.append(f"{lead_yes_no}{lead_prefix} {label} {verb} ({period_str}). Net change {formatted}.")
     elif period_str:
         parts.append(f"{lead_prefix} {period_str} {op_label} is {formatted}.")
     else:
         parts.append(f"{lead_prefix} {op_label} is {formatted}.")
 
+    if plan.operation == "gross_margin_consistency":
+        parts[0] = f"{lead_prefix} largest observed adjacent-year gross margin movement was {formatted}."
+    if plan.operation == "cogs_margin":
+        parts[0] = parts[0].replace("cogs margin", "cost of goods sold as a percentage of revenue")
+    if plan.operation == "quick_ratio" and "healthy" in plan.normalized_question.lower():
+        parts[0] = ("Yes, on this measure alone. " if nodes[-1].value >= 1 else "No, on this measure alone. ") + parts[0]
+    if plan.operation == "common_dividends_paid":
+        parts[0] = ("Yes. " if nodes[-1].value else "No. ") + f"Dividends paid to common shareholders in {period_str} totaled {formatted}."
+    if plan.operation == "cash_balance_change":
+        value = nodes[-1].value
+        question = plan.normalized_question.lower()
+        yes = value < 0 if re.search("decline|drop|decrease", question) else value > 0 if "increase" in question else value != 0
+        movement = "decreased" if value < 0 else "increased" if value > 0 else "were unchanged"
+        parts[0] = (("Yes. " if yes else "No. ") if question.startswith(("did ", "was ", "has ")) else "") + (
+            f"{lead_prefix} cash and cash equivalents {movement} from {cells[0].fiscal_period} "
+            f"to {cells[-1].fiscal_period} (net change {formatted}).")
+    if plan.operation == "working_capital" and "positive" in plan.normalized_question.casefold():
+        parts[0] = ("Yes. " if nodes[-1].value > 0 else "No. ") + parts[0]
+        parts.append("This balance measures short-term coverage at the reporting date. "
+                     "It excludes future operating cash flows and available financing.")
     if interpretation:
         parts.append(interpretation)
     if methodology:
@@ -217,7 +239,11 @@ def _render_grounded_answer(
         parts.append("Supporting figures: " + "; ".join(cell_lines) + ".")
     if nodes:
         terminal = nodes[-1]
-        parts.append(f"Calculation: {terminal.formula} = {formatted}.")
+        formula = re.sub(r"\d+(?:\.\d+)?[Ee][+-]?\d+", lambda m: format(Decimal(m[0]), "f"), terminal.formula)
+        formula = re.sub(r"\d+\.\d{7,}", lambda m: format(Decimal(m[0]), ".6f"), formula)
+        if terminal.unit in {"USD", "EUR", "GBP"}:
+            formula += f" {terminal.unit} in base units"
+        parts.append(f"Calculation: {formula} = {formatted}.")
     if limitations:
         parts.append("Limitations: " + " ".join(limitations))
     return "\n".join(parts)
@@ -262,7 +288,8 @@ def execute_financial_operation(
         formatted = format_decimal_output(
             terminal.value,
             format_kind=format_kind,
-            presentation=plan.presentation,
+            presentation=(plan.presentation.model_copy(update={"decimal_places": 2})
+                          if op == "cogs_margin" and plan.presentation.decimal_places is None else plan.presentation),
             currency=currency,
             default_scale=default_scale,
         )
@@ -294,6 +321,102 @@ def execute_financial_operation(
 
     missing: list[str] = []
     target_period = plan.periods[-1] if plan.periods else None
+
+    if op in {"segment_revenue_growth", "domestic_category_revenue", "business_line_max_income",
+              "business_line_min_revenue", "quarterly_earnings_margin_change"}:
+        from src.retrieval.comparative_tables import comparative_cells
+        from src.runtime.segment_comparison import DimensionCell, compute_segment_growth_ranking
+
+        block = comparative_cells(index, docs, plan)
+        if not block:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("missing_comparative_block",))
+        if op != "quarterly_earnings_margin_change":
+            cells.extend(block)
+            if op == "segment_revenue_growth":
+                prior_period, current_period = sorted(plan.periods)
+                dimensions = [DimensionCell(label=c.dimension, dimension_kind="business_line",
+                              value=c.base_amount, period=c.fiscal_period, metric=c.canonical_metric,
+                              scale="units", document_id=c.document_id, page_1based=c.page_1based)
+                              for c in cells]
+                ranking = compute_segment_growth_ranking(dimensions, dimensions, current_period=current_period,
+                    prior_period=prior_period, metric="revenue", exclude_labels=plan.exclusions)
+                if not ranking.succeeded or len(ranking.excluded_candidates) != len(plan.exclusions):
+                    return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("incomplete_universe",))
+                value = ranking.winning_value
+                explanation = "Highest proportional sales growth: " + ", ".join(ranking.winners) + ". "
+                if ranking.excluded_candidates:
+                    explanation += "Excluded " + ", ".join(ranking.excluded_candidates) + ". "
+                explanation += "Comparable growth rates: " + ", ".join(
+                    f"{name} {rate:.2f}%" for name,rate,_ in ranking.ordered_candidates) + "."
+                formula = "maximum of (current sales - prior sales) / prior sales * 100 across eligible segments"
+                unit = "%"
+            else:
+                minimum = op == "business_line_min_revenue"
+                if len({c.dimension for c in cells}) != len(cells) or len(cells) < 2:
+                    return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("ambiguous_members",))
+                value = (min if minimum else max)(c.base_amount for c in cells)
+                winners = ", ".join(c.dimension for c in cells if c.base_amount == value)
+                scope = ("domestic product categories by absolute revenue" if op.startswith("domestic")
+                         else "reportable business lines, excluding separate corporate and reconciliation entries")
+                explanation = f"{winners} ranked {'lowest' if minimum else 'highest'} among {scope}."
+                formula = ("min" if minimum else "max") + "(" + ", ".join(str(c.base_amount) for c in cells) + ")"
+                unit = "USD"
+            node = CalculationNode(node_id=_node_id(op,target_period,1),operation=op,
+                formula=formula,depends_on_cells=tuple(c.cell_id for c in cells),value=value,unit=unit,
+                period=" to ".join(plan.periods))
+            nodes.append(node)
+            return _finalize(node, format_kind=plan.presentation.format_kind,
+                             interpretation=explanation, default_scale="millions")
+
+    if op == "operating_income_growth":
+        if len(plan.periods) != 2 or not all(re.fullmatch(r"FY\d{4}", p) for p in plan.periods):
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("annual_pair_required",))
+        for period in sorted(plan.periods):
+            hit = _pick_cell(index, "operating_income", period, docs, family="income_statement")
+            if hit is None:
+                return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("missing_operating_income",))
+            cells.append(hit)
+        prior, current = (c.base_amount for c in cells)
+        if prior <= 0:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("nonpositive_growth_base",))
+        node = CalculationNode(node_id=_node_id(op, cells[-1].fiscal_period, 1), operation=op,
+            formula=f"({current} - {prior}) / {prior} * 100",
+            depends_on_cells=tuple(c.cell_id for c in cells), value=(current - prior) / prior * 100,
+            unit="%", period=" to ".join(c.fiscal_period for c in cells))
+        nodes.append(node)
+        return _finalize(node, format_kind="percent")
+
+    if op in {"inventory_amount", "common_dividends_paid", "operating_cash_flow_amount", "cash_balance_change"}:
+        change = op == "cash_balance_change"
+        payment = op == "common_dividends_paid"
+        metric = "cash_and_equivalents" if change else "dividends" if payment else "operating_cash_flow"
+        if op == "inventory_amount":
+            metric = "net_inventory"
+        family = "balance_sheet" if change or op == "inventory_amount" else "cash_flow_statement"
+        for period in plan.periods:
+            hit = _pick_cell(index, metric, period, docs, family=family)
+            if hit is None or (payment and not re.search(r"common (?:share|stock)holders", hit.raw_row_text, re.I)):
+                return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("missing_exact_row",))
+            cells.append(hit)
+        if len(cells) != (2 if change else 1):
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("invalid_period_count",))
+        if change:
+            if not all(c.period_end for c in cells) or cells[0].period_end == cells[1].period_end:
+                return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("unknown_balance_dates",))
+            cells.sort(key=lambda c: c.period_end)
+        value = cells[-1].base_amount
+        formula = str(value)
+        if change:
+            formula += f" - {cells[0].base_amount}"
+            value -= cells[0].base_amount
+        if payment:
+            formula = f"abs({value})"
+            value = abs(value)
+        node = CalculationNode(node_id=_node_id(op, target_period, 1), operation=op, formula=formula,
+            depends_on_cells=tuple(c.cell_id for c in cells), value=value, unit=cells[0].currency,
+            period=" to ".join(c.fiscal_period for c in cells))
+        nodes.append(node)
+        return _finalize(node, format_kind="amount", currency=cells[0].currency, default_scale=cells[0].scale)
 
     # 1. Operating cash flow ratio = OCF / Current Liabilities
     if op == "operating_cash_flow_ratio":
@@ -755,6 +878,8 @@ def execute_financial_operation(
 
     # 12. Operating / Gross / Net Margin, Mean Annual Margin, and Margin Change (pp)
     margin_specs = {
+        "quarterly_earnings_margin_change": ("net_income", False, "change"),
+        "cogs_margin": ("cost_of_revenue", False, "single"),
         "operating_margin": ("operating_income", False, "single"),
         "gross_margin": ("gross_profit", False, "single"),
         "net_profit_margin": ("net_income", True, "single"),
@@ -766,15 +891,26 @@ def execute_financial_operation(
         "gross_margin_change": ("gross_profit", False, "change"),
         "net_margin_change": ("net_income", True, "change"),
     }
+    if op == "gross_margin_consistency":
+        margin_specs[op] = ("gross_profit", False, "consistency")
     if op in margin_specs:
         num_metric, prefer_attr, mode = margin_specs[op]
         periods = plan.periods or ((target_period,) if target_period else ())
+        if mode == "consistency":
+            periods = tuple(sorted({cell.fiscal_period for doc in docs for cell in index.cells_for_document(doc)
+                                    if cell.canonical_metric=="gross_profit" and cell.statement_family=="income_statement"
+                                    and re.fullmatch(r"FY\d{4}",cell.fiscal_period)}))
         if not periods:
             return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("missing_period",))
         per_nodes = []
         for idx_p, p in enumerate(periods):
-            num = _add_cell(_pick_cell(index, num_metric, p, docs, family="income_statement", prefer_attributable=prefer_attr), f"missing_{num_metric}_{p}", missing)
-            rev = _add_cell(_pick_cell(index, "revenue", p, docs, family="income_statement"), f"missing_revenue_{p}", missing)
+            if op == "quarterly_earnings_margin_change":
+                by_metric = {c.canonical_metric: c for c in block if c.fiscal_period == p}
+                num, rev = by_metric[num_metric], by_metric["revenue"]
+                cells.extend((num,rev))
+            else:
+                num = _add_cell(_pick_cell(index, num_metric, p, docs, family="income_statement", prefer_attributable=prefer_attr), f"missing_{num_metric}_{p}", missing)
+                rev = _add_cell(_pick_cell(index, "revenue", p, docs, family="income_statement"), f"missing_revenue_{p}", missing)
             if num is None or rev is None:
                 continue
             if rev.base_amount == 0:
@@ -793,6 +929,24 @@ def execute_financial_operation(
             per_nodes.append(m_node)
         if missing or len(per_nodes) != len(periods):
             return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=tuple(missing))
+        if mode == "consistency":
+            limits = re.findall(r"(\d+(?:\.\d+)?)\s*%",plan.normalized_question)
+            pairs = [(a,b) for a,b in zip(per_nodes,per_nodes[1:]) if int(b.period[-4:])-int(a.period[-4:])==1]
+            if len(limits)!=1 or len(pairs)<2:
+                return OperationExecutionResult(operation=op,succeeded=False,failure_reasons=("insufficient_history",))
+            limit = Decimal(limits[0])
+            change = max(abs(b.value-a.value) for a,b in pairs)
+            terminal = CalculationNode(node_id=_node_id(op,periods[-1],99),operation=op,
+                formula="max(" + ", ".join(f"abs({b.value} - {a.value})" for a,b in pairs) + ")",
+                depends_on_nodes=tuple(n.node_id for n in per_nodes),value=change,unit="pp",
+                period=f"{periods[0]} to {periods[-1]}")
+            nodes.append(terminal)
+            answer = ("Yes" if change<=limit else "No") + f", using a {limit} percentage point threshold for adjacent fiscal years. "
+            answer += "Gross profit divided by revenue measures the share retained after cost of sales. "
+            answer += ", ".join(f"{n.period} {n.value:.2f}%" for n in per_nodes) + "."
+            if len(pairs)<len(periods)-1:
+                answer += " Missing years are excluded and no comparison spans a gap."
+            return _finalize(terminal,format_kind="percentage_points",interpretation=answer)
         if mode == "mean":
             mean_val = sum((n.value for n in per_nodes), Decimal("0")) / Decimal(len(per_nodes))
             mean_node = CalculationNode(
@@ -821,7 +975,8 @@ def execute_financial_operation(
             )
             nodes.append(diff_node)
             direction = "increase" if diff > 0 else ("decrease" if diff < 0 else "flat")
-            return _finalize(diff_node, format_kind="percentage_points", direction=direction)
+            return _finalize(diff_node, format_kind="percentage_points", direction=direction,
+                             interpretation="Margins: " + ", ".join(f"{n.period} {n.value:.2f}%" for n in per_nodes) + ".")
         return _finalize(per_nodes[-1], format_kind="percent")
 
     # 13. Signed cash-flow category ranking
@@ -1004,8 +1159,17 @@ def record_operation_to_ledger(
     all_ev_ids = tuple(citation_ids)
     cell_by_ev = {ev_by_cell[c.cell_id]: c for c in result.cells}
     currency = next((c.currency for c in result.cells if c.currency != "%"), "USD")
+    if not result.nodes or result.nodes[-1].node_id != result.terminal_node_id:
+        raise ValueError("Missing terminal calculation")
+    leaves = {}
     for node in result.nodes:
-        dep_ev = tuple(ev_by_cell[cid] for cid in node.depends_on_cells if cid in ev_by_cell) or all_ev_ids
+        if node.node_id in leaves or any(n not in leaves for n in node.depends_on_nodes):
+            raise ValueError("Invalid calculation dependency order")
+        dep_ev = tuple(dict.fromkeys([ev_by_cell[cid] for cid in node.depends_on_cells] +
+                                      [e for n in node.depends_on_nodes for e in leaves[n]]))
+        if not dep_ev or not node.value.is_finite():
+            raise ValueError("Invalid calculation or missing inputs")
+        leaves[node.node_id] = dep_ev
         norm_in = tuple(str(cell_by_ev[eid].base_amount) for eid in dep_ev)
         dep_calcs = tuple(sorted({calc_by_node[nid] for nid in node.depends_on_nodes if nid in calc_by_node}))
         calc = DerivedCalculation.create(
@@ -1033,7 +1197,7 @@ def record_operation_to_ledger(
     for idx, cell in enumerate(result.cells, start=1):
         ev_id = ev_by_cell[cell.cell_id]
         claim_id = f"claim_{idx}"
-        stmt = f"{cell.row_label} ({cell.fiscal_period}) = {cell.printed_value} ({cell.currency} {cell.scale})"
+        stmt = f"{cell.row_label} ({cell.fiscal_period}): {cell.printed_value} ({cell.currency} {cell.scale}) [Source {idx}]"
         ledger.add_claim(
             GeneratedClaim(
                 claim_id=claim_id,
@@ -1062,7 +1226,7 @@ def record_operation_to_ledger(
     all_cit_nums = tuple(range(1, len(result.cells) + 1))
     sorted_ev_ids = tuple(sorted(set(all_ev_ids)))
     calc_claim_id = f"claim_{len(result.cells) + 1}"
-    calc_stmt = f"{result.operation} = {result.formatted_result}"
+    calc_stmt = "\n".join(line for line in result.rendered_answer.splitlines() if not line.startswith("Supporting figures:"))
     ledger.add_claim(
         GeneratedClaim(
             claim_id=calc_claim_id,
@@ -1103,4 +1267,4 @@ def record_operation_to_ledger(
         unverifiable_claim_count=0,
     )
     ledger.add_verification(verification, verifier_id="financial_operation_engine", verifier_version=OPERATION_ENGINE_VERSION)
-    return result.rendered_answer, verification, tuple(citation_ids)
+    return "\n".join(c.statement for c in claims), verification, tuple(citation_ids)

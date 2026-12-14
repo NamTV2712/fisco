@@ -7,6 +7,7 @@ reopening contract so worker provenance flags match physical filings.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -29,6 +30,35 @@ class CitationResolution(BaseModel):
 
 def _fold(text: str) -> str:
     return " ".join((text or "").split())
+
+
+def _aligned_column(physical, matches, column):
+    """Use repeated right-aligned column stops, allowing blank intermediate cells."""
+    if type(column) is not int or column < 0 or len(matches) < 2:
+        return matches
+    start = physical.rfind("\n", 0, matches[0].start()) + 1
+    if "\n" in physical[start:matches[-1].end()]:
+        return matches
+    number = re.compile(r"(?<!\S)(?:\(?\d[\d,]*(?:\.\d+)?\)?|[-\u2013\u2014])(?=\s|$)")
+    positions = {m.end()-start for m in matches}
+    widths = []
+    for line in physical.splitlines():
+        row = [t.end() for t in number.finditer(line)]
+        if len(row)<=max(column, 2):
+            continue
+        spacing = [b-a for a,b in zip(row,row[1:])]
+        if min(spacing)<12 or max(spacing)-min(spacing)>9:
+            continue
+        if all(any(abs(p-stop)<=4 for stop in row) for p in positions):
+            widths.append(row)
+    if not widths:
+        return matches
+    full = max(map(len,widths))
+    targets = [row[column] for row in widths if len(row)==full]
+    if len(targets)<2 or max(targets)-min(targets)>4:
+        return matches
+    return [m for m in matches if all(abs(m.end()-start-t)<=4 for t in targets)]
+
 
 
 class CitationResolver:
@@ -56,6 +86,10 @@ class CitationResolver:
         physical = pages.get(doc, page_0)
         extraction_method = "cached_page"
         pdf_sha = getattr(pages, "pdf_sha256", {}).get(doc)
+
+        if source.get("pdf_sha256") and source["pdf_sha256"] != pdf_sha:
+            return CitationResolution(source_id=source_id, document=doc, page_1based=page,
+                                      reopened=False, match_method="pdf_hash_mismatch", pdf_sha256=pdf_sha)
 
         # Native PDFium / OCR cover recovery when declared or when cached page is empty
         if source.get("pdf_extraction") and hasattr(pages, "cover_recovery"):
@@ -89,73 +123,60 @@ class CitationResolver:
             or ""
         )
         folded_val = _fold(raw_val)
-        folded_body = _fold(physical)
         span = source.get("page_text_span")
 
-        # 1. Exact raw text span
-        if isinstance(span, (list, tuple)) and len(span) == 2:
-            left, right = int(span[0]), int(span[1])
+        if not folded_val:
+            return CitationResolution(source_id=source_id, document=doc, page_1based=page,
+                                      reopened=False, match_method="missing_evidence_text", pdf_sha256=pdf_sha)
+        # Resolve normalized matches back to offsets in the physical source.
+        literal = r"\s+".join(re.escape(word) for word in folded_val.split())
+        if re.search(r"\d", folded_val):
+            literal = r"(?<!\d)(?<!\d[.,])(?<!-)" + literal + r"(?!\d|[.,]\d)"
+        matches = list(re.finditer(literal, physical))
+        if (isinstance(span, (list, tuple)) and len(span) == 2
+                and all(type(offset) is int for offset in span)):
+            left, right = span
+            # Legacy extractors export offsets into whitespace-folded page text.
+            # Convert both endpoints to raw PDF text before checking the cell.
+            tokens = list(re.finditer(r"\S+", physical))
+            folded = _fold(physical)
+            if 0 <= left < right <= len(folded) and folded_val in folded[left:right]:
+                pos = 0
+                for token in tokens:
+                    stop = pos + len(token[0])
+                    if pos <= left < stop:
+                        raw_left = token.start() + left - pos
+                        break
+                    pos = stop + 1
+                else:
+                    raw_left = -1
+                pos = 0
+                for token in tokens:
+                    stop = pos + len(token[0])
+                    if pos < right <= stop:
+                        if raw_left >= 0:
+                            left, right = raw_left, token.start() + right - pos
+                        break
+                    pos = stop + 1
             if 0 <= left < right <= len(physical):
-                raw_slice = physical[left:right]
-                if (raw_val and (raw_slice == raw_val or (table_cell_id and folded_val in _fold(raw_slice)))) or (
-                    not raw_val and raw_slice.strip()
-                ):
-                    return CitationResolution(
-                        source_id=source_id,
-                        document=doc,
-                        page_1based=page,
-                        reopened=True,
-                        match_method=f"{extraction_method}:exact_raw_span",
-                        pdf_sha256=pdf_sha,
-                        resolved_span=(left, right),
-                        table_cell_id=table_cell_id,
-                        calculation_id=calc_id,
-                    )
-            # 2. Whitespace-normalized span (including table-cell values inside verified row spans)
-            if 0 <= left < right <= len(folded_body):
-                norm_slice = folded_body[left:right]
-                if (folded_val and (norm_slice == folded_val or (table_cell_id and folded_val in norm_slice))) or (
-                    not folded_val and norm_slice.strip()
-                ):
-                    return CitationResolution(
-                        source_id=source_id,
-                        document=doc,
-                        page_1based=page,
-                        reopened=True,
-                        match_method=f"{extraction_method}:normalized_span",
-                        pdf_sha256=pdf_sha,
-                        resolved_span=(left, right),
-                        table_cell_id=table_cell_id,
-                        calculation_id=calc_id,
-                    )
-
-        # 3. Direct substring match on whitespace-normalized page (for table cells or values without offsets)
-        if folded_val:
-            pos = folded_body.find(folded_val)
-            if pos >= 0:
-                return CitationResolution(
-                    source_id=source_id,
-                    document=doc,
-                    page_1based=page,
-                    reopened=True,
-                    match_method=f"{extraction_method}:normalized_value_match",
-                    pdf_sha256=pdf_sha,
-                    resolved_span=(pos, pos + len(folded_val)),
-                    table_cell_id=table_cell_id,
-                    calculation_id=calc_id,
-                )
-
-        # 4. Chunk-backed evidence pointer with verified non-empty physical page
-        if not folded_val and str(source.get("type") or "") in {"TEXT_EVIDENCE", "TABLE_EVIDENCE"} and folded_body:
+                scoped = [m for m in matches if m.span() == (left, right)
+                          or (table_cell_id and left <= m.start() and m.end() <= right)]
+                if scoped:
+                    matches = _aligned_column(physical, scoped, source.get("table_column"))
+        if len(matches) > 1 and source.get("row_label"):
+            label = _fold(str(source["row_label"]))
+            rows = [m for m in matches if label in _fold(
+                physical[physical.rfind("\n",0,m.start())+1:physical.find("\n",m.end()) if "\n" in physical[m.end():] else None])]
+            if len(rows) == 1:
+                matches = rows
+        if len(matches) == 1:
+            match = matches[0]
+            method = ("exact_raw_span" if isinstance(span, (tuple, list)) and tuple(span) == match.span() and match[0] == raw_val
+                      else "normalized_value_match")
             return CitationResolution(
-                source_id=source_id,
-                document=doc,
-                page_1based=page,
-                reopened=True,
-                match_method=f"{extraction_method}:chunk_page_verified",
-                pdf_sha256=pdf_sha,
-                table_cell_id=table_cell_id,
-                calculation_id=calc_id,
+                source_id=source_id, document=doc, page_1based=page, reopened=True,
+                match_method=f"{extraction_method}:{method}", pdf_sha256=pdf_sha,
+                resolved_span=match.span(), table_cell_id=table_cell_id, calculation_id=calc_id,
             )
 
         return CitationResolution(
