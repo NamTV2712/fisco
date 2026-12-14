@@ -382,7 +382,8 @@ def _execute_interest_coverage(
                 if adjusted_ebit < 0:
                     conclusion = (
                         f"{company_name}'s {target_period} Adjusted EBIT interest coverage ratio is {raw_ratio}x "
-                        f"(negative coverage: Adjusted EBIT is negative, indicating operating earnings do not cover interest expense). {src_refs}"
+                        f"(negative coverage: Adjusted EBIT is negative, indicating operating earnings do not cover interest expense; "
+                        f"under a nonnegative/zero-floor effective-coverage convention, positive coverage is 0x). {src_refs}"
                     )
                 else:
                     conclusion = (

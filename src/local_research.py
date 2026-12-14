@@ -67,6 +67,8 @@ def _source(record: EvidenceRecord, citation: int | None) -> dict[str, Any]:
         result["table_column_header"] = record.table_column_header
     if record.page_text_span is not None:
         result["page_text_span"] = record.page_text_span
+    if record.raw_text_span is not None:
+        result["raw_text_span"] = record.raw_text_span
     if record.pdf_bbox is not None:
         result["pdf_bbox"] = record.pdf_bbox
     if record.pdf_extraction is not None:

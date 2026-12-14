@@ -291,14 +291,20 @@ def _worker(args: argparse.Namespace) -> None:
                   if claim["status"] == "SUPPORTED" for sid in claim.get("source_ids", ())}
         linked.update(term["source_id"] for calc in row.get("calculations", ())
                       for term in calc.get("inputs", ()) if term.get("source_id"))
+        span_failures: list[dict[str, Any]] = []
+        span_checked = 0
+        span_reopened_count = 0
+        span_norm_valid_count = 0
         for evidence_id in sorted(linked):
             source = sources.get(evidence_id)
             if not source or pages is None:
                 continue
+            span_checked += 1
             rec = ledger_records.get(evidence_id)
             resolver_payload = dict(source)
             if rec is not None:
                 resolver_payload.setdefault("page_text_span", rec.page_text_span)
+                resolver_payload.setdefault("raw_text_span", rec.raw_text_span)
                 resolver_payload.setdefault("raw_value", rec.raw_value)
                 resolver_payload.setdefault("pdf_extraction", rec.pdf_extraction)
                 resolver_payload.setdefault("pdf_sha256", rec.pdf_sha256)
@@ -307,8 +313,28 @@ def _worker(args: argparse.Namespace) -> None:
             resolution = CitationResolver.resolve(resolver_payload, pages)
             source["span_reopened"] = resolution.reopened
             source["resolved_raw_span"] = resolution.resolved_span
+            source["resolved_normalized_span"] = resolution.resolved_normalized_span
+            source["normalized_span_valid"] = resolution.normalized_span_valid
             source["resolved_pdf_sha256"] = resolution.pdf_sha256
             source["span_match_method"] = resolution.match_method
+            if resolution.reopened:
+                span_reopened_count += 1
+            if resolution.normalized_span_valid is True:
+                span_norm_valid_count += 1
+            if not resolution.reopened or resolution.normalized_span_valid is False:
+                span_failures.append({
+                    "source_id": evidence_id,
+                    "document": source.get("document"),
+                    "page": source.get("page"),
+                    "match_method": resolution.match_method,
+                    "normalized_span_valid": resolution.normalized_span_valid,
+                })
+        row["citation_coordinate_integrity"] = {
+            "checked": span_checked,
+            "reopened": span_reopened_count,
+            "normalized_valid": span_norm_valid_count,
+            "failures": span_failures,
+        }
         missing_inference = call.unavailable and row["status"] != "VERIFIED"
         row.update(
             id=item.id, suite=item.suite, question=item.question, issuer=item.issuer,

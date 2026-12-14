@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 from decimal import Decimal
 from pathlib import Path
@@ -53,9 +54,20 @@ def integrity_errors(row):
         if calc["id"] in calculations:
             errors.append("invalid_dag")
         calculations[calc["id"]] = set(calc.get("depends_on_calculation_ids", []))
-        linked.update(
-            t["source_id"] for t in calc.get("inputs", []) if t.get("source_id")
-        )
+        calc_inputs = [t["source_id"] for t in calc.get("inputs", []) if t.get("source_id")]
+        linked.update(calc_inputs)
+        # Gate 6: Derived-claim provenance requires formula, unit, and input evidence/dependencies
+        if (
+            ("formula" in calc and not (calc.get("formula") or "").strip())
+            or ("unit" in calc and not (calc.get("unit") or "").strip())
+            or (not calc_inputs and not calc.get("depends_on_calculation_ids"))
+        ):
+            errors.append("incomplete_calculation_provenance")
+        # Gate 2: Segment/category/cash-flow rankings must compare at least 2 distinct candidates
+        op_name = str(calc.get("operation") or "")
+        if any(tag in op_name for tag in ("ranking", "business_line_", "domestic_category_")):
+            if len(set(calc_inputs)) < 2 and "reconcil" not in op_name:
+                errors.append("incomplete_ranking_universe")
     from graphlib import TopologicalSorter, CycleError
 
     try:
@@ -63,12 +75,23 @@ def integrity_errors(row):
             errors.append("missing_dag_input")
     except CycleError:
         errors.append("cyclic_dag")
+    # Gate 5: Presentation integrity — reject truncated unbalanced note fragments in rendered answers
+    if re.search(r"\((?:see\s+)?notes?\s+\(", row["answer"], re.I) or re.search(
+        r"\b(?:inventories|liabilities|assets|revenue|income)\s+\((?:see\s+)?notes?\s*(?:\(|$)",
+        row["answer"],
+        re.I,
+    ):
+        errors.append("malformed_row_label")
     for claim in claims:
         if claim.get("calculation_id") and claim["calculation_id"] not in calculations:
             errors.append("missing_calculation")
         if claim["status"] != "SUPPORTED" or not claim.get("source_ids"):
             errors.append("unsupported_claim")
         linked.update(claim["source_ids"])
+    # Gate 1: Require BOTH physical reopening AND valid serialized normalized offsets
+    coord_report = row.get("citation_coordinate_integrity") or {}
+    if coord_report.get("failures"):
+        errors.append("normalized_span_invalid")
     for sid in linked:
         s = sources.get(sid, {})
         if (
@@ -79,6 +102,8 @@ def integrity_errors(row):
             and s["pdf_sha256"] != s["resolved_pdf_sha256"]
         ):
             errors.append("citation_not_reopened")
+        if s.get("page_text_span") is not None and s.get("normalized_span_valid") is False:
+            errors.append("normalized_span_invalid")
     return sorted(set(errors))
 
 

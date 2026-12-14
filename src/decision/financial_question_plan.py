@@ -154,6 +154,15 @@ class FinancialQuestionPlan(BaseModel):
     presentation: PresentationContract = Field(default_factory=PresentationContract)
     conditional_requirements: tuple[ConditionalRequirement, ...] = ()
     ambiguity: tuple[str, ...] = ()
+    requested_measure: str | None = None
+    comparison_basis: str | None = None
+    comparison_universe: str | None = None
+    geographical_scope: str | None = None
+    period_basis: str | None = None
+    currency_basis: str | None = None
+    adjustment_basis: str | None = None
+    alternative_interpretations: tuple[str, ...] = ()
+    assumptions: tuple[str, ...] = ()
     supported: bool = True
     unsupported_reasons: tuple[str, ...] = ()
     requirements: QuestionRequirements | None = None
@@ -1096,6 +1105,77 @@ def compile_financial_question_plan(
     else:
         supported = True
 
+    low_norm = normalized.casefold()
+    requested_measure: str | None = compiled.metric_definition
+    comparison_basis: str | None = None
+    comparison_universe: str | None = None
+    geographical_scope: str | None = None
+    period_basis: str | None = (
+        "quarterly_standalone"
+        if any(p.startswith("Q") for p in compiled.periods)
+        else ("annual" if compiled.periods else None)
+    )
+    currency_basis: str | None = None
+    adjustment_basis: str | None = (
+        "non_gaap_adjusted_operational"
+        if re.search(r"\badjusted\s+operational\b", low_norm)
+        else ("non_gaap_adjusted" if re.search(r"\badjusted\b", low_norm) and "unadjusted" not in low_norm else "gaap_reported")
+    )
+    alt_interps: list[str] = []
+    assumptions: list[str] = []
+    ambiguity_list: list[str] = list(compiled.ambiguity)
+
+    if compiled.operation == "domestic_category_revenue":
+        geographical_scope = "domestic"
+        comparison_universe = "domestic_product_categories"
+        if re.search(r"\b(?:comparable\s+sales|comp\s+sales|same[\s-]store)\b", low_norm):
+            requested_measure = "comp_sales_growth"
+        elif re.search(r"\b(?:highest|largest|most)\s+(?:dollar\s+)?(?:revenue|sales)\b", low_norm):
+            requested_measure = "absolute_revenue"
+        else:
+            requested_measure = "ambiguous_top_line"
+            ambiguity_list.append("top_line_performance_level_vs_growth")
+            alt_interps.extend(["absolute_revenue", "comp_sales_growth"])
+    elif compiled.operation in {"business_line_min_revenue", "business_line_max_income"}:
+        if re.search(r"\breconcil(?:ing|iation)\b", low_norm):
+            comparison_universe = "reconciling_items_only"
+        elif re.search(
+            r"\b(?:operating\s+segments?\s+only|reportable\s+business\s+lines?\s+only|major\s+operating|excluding\s+corporate)\b",
+            low_norm,
+        ):
+            comparison_universe = "operating_segments_only"
+        else:
+            comparison_universe = "all_identified_segments"
+            alt_interps.append("operating_segments_only")
+    elif compiled.operation == "guidance_acceleration":
+        requested_measure = "adjusted_eps_growth_midpoint"
+        comparison_basis = "historical_vs_forecast_midpoint"
+        if "operational" not in low_norm:
+            currency_basis = "ambiguous_reported_vs_operational"
+            ambiguity_list.append("adjusted_vs_adjusted_operational_guidance")
+            alt_interps.extend(["adjusted_eps_reported_currency", "adjusted_operational_eps_constant_currency"])
+        else:
+            currency_basis = "operational_constant_currency"
+    elif compiled.operation == "book_value_scenario":
+        requested_measure = "liquidation_value_per_share"
+        ambiguity_list.append("hypothetical_liquidation_valuation_basis")
+        alt_interps.extend(["tangible_book_value_per_share", "book_value_per_share"])
+        assumptions.append("Actual liquidation proceeds cannot be established from carrying values alone.")
+    elif compiled.operation == "store_count_change":
+        geographical_scope = "consolidated_with_geographic_breakdown"
+        if len(compiled.periods) == 2 and any(p.startswith("Q") for p in compiled.periods) and any(p.startswith("FY") for p in compiled.periods):
+            comparison_basis = "ambiguous_fy_end_vs_yoy_quarter"
+            ambiguity_list.append("fy_end_vs_prior_year_quarter_store_comparison")
+            alt_interps.extend(["fy_year_end_comparison", "yoy_quarter_comparison"])
+    elif compiled.operation == "geographic_sales_growth":
+        geographical_scope = "us_vs_international"
+    elif "domestic" in low_norm:
+        geographical_scope = "domestic"
+    elif "international" in low_norm:
+        geographical_scope = "international"
+    else:
+        geographical_scope = "consolidated"
+
     return FinancialQuestionPlan(
         original_question=original,
         normalized_question=normalized,
@@ -1119,7 +1199,16 @@ def compile_financial_question_plan(
         exclusions=exclusions,
         presentation=presentation,
         conditional_requirements=conditionals,
-        ambiguity=compiled.ambiguity,
+        ambiguity=tuple(dict.fromkeys(ambiguity_list)),
+        requested_measure=requested_measure,
+        comparison_basis=comparison_basis,
+        comparison_universe=comparison_universe,
+        geographical_scope=geographical_scope,
+        period_basis=period_basis,
+        currency_basis=currency_basis,
+        adjustment_basis=adjustment_basis,
+        alternative_interpretations=tuple(dict.fromkeys(alt_interps)),
+        assumptions=tuple(dict.fromkeys(assumptions)),
         supported=supported,
         unsupported_reasons=tuple(dict.fromkeys(unsupported)),
         requirements=requirements,

@@ -1,9 +1,10 @@
 """Date-bound current reports and comparative quarterly risk disclosures."""
 
-import re
 from datetime import datetime
+from decimal import Decimal
+import re
 
-from src.runtime.filing_passages import Passage
+from src.runtime.filing_passages import DisclosureCalculation, Passage
 
 
 def _separation(question, body, year):
@@ -29,7 +30,10 @@ def _separation(question, body, year):
         re.search(rf"\b{re.escape(name)}\b", question, re.I) for name in result.groups()[:2]
     ):
         return []
-    if "gain" in question.lower():
+    q_low = question.lower()
+    wants_gain = "gain" in q_low
+    wants_cash = "cash proceeds" in q_low
+    if wants_gain:
         lead = (
             f"As announced on {date[0]}, the separation of {result[2]} ({result[1]}) "
             f"includes a disclosed gain of approximately {result[3]} in the {result[4]}."
@@ -39,58 +43,97 @@ def _separation(question, body, year):
     summary = (
         result[0],
         f'{lead} "{result[0]}"',
+        (),
     )
-    if "cash proceeds" not in question.lower():
+    if not wants_cash:
         return [summary]
     cash = re.search(
-        rf"Company (?:secured|generated) \$[\d,.]+ (?:billion|million) in cash proceeds from the "
+        rf"Company (?:secured|generated) (\$[\d,.]+ (?:billion|million)) in cash proceeds from the "
         rf"{re.escape(result[1])} debt offering and initial public offering",
         body,
         re.I,
     )
     if not cash:
         return []
-    return [
+    cash_item = (
+        cash[0],
         (
-            cash[0],
-            f'The disclosed proceeds were from the financing and IPO. "{cash[0]}"',
+            f'As of {date[0]}, the issuer realized {cash[1]} in cash proceeds from the {result[1]} '
+            f'({result[2]}) debt offering and initial public offering. "{cash[0]}"'
         ),
-        summary,
-    ]
+        (),
+    )
+    # WP5A: Keep cash proceeds as the sole primary monetary result unless gain/reconciliation is also requested.
+    if wants_gain or "reconcil" in q_low:
+        return [cash_item, summary]
+    return [cash_item]
 
 
 def _risk(question, body, record):
     date = record.reporting_end_date
     q = record.fiscal_quarter
-    if not date or not q or date.month != q * 3:
+    year = date.year if date else record.fiscal_year_label
+    if not q or not year or q not in {1, 2, 3, 4}:
+        return []
+    if date and date.month != q * 3:
         return []
     ordinal = ("first", "second", "third", "fourth")[q - 1]
     if not re.search(
-        rf"\b(?:{ordinal} (?:fiscal )?quarter (?:of )?|Q{q} (?:FY)?){date.year}\b",
+        rf"\b(?:{ordinal} (?:fiscal )?quarter (?:of )?|Q{q} (?:FY)?){year}\b",
         question,
         re.I,
     ):
         return []
-    month = date.strftime("%B")
+    if date:
+        month = date.strftime("%B")
+        day_pat = str(date.day)
+    else:
+        month = ("March", "June", "September", "December")[q - 1]
+        day_pat = r"\d{1,2}"
     table = re.search(
-        rf"Total VaR Three months ended {month} {date.day}, {date.year} \w+ \d+, \d{{4}} "
-        rf"{month} {date.day}, {date.year - 1} \(in millions\) (?:Avg\. Min Max ){{3}}"
-        r".{1,1700}?Total VaR ((?:\$ [\d,]+ ){8}\$ [\d,]+)(?![\d,])",
+        rf"Total VaR Three months ended ({month}) ({day_pat}), {year} \w+ \d+, \d{{4}} "
+        rf"\1 \2, {year - 1} \(in millions\) (?:Avg\. Min Max ){{3}}"
+        r".{0,1700}?Total VaR ((?:\$ [\d,]+ ){8}\$ [\d,]+)(?![\d,])",
         body,
         re.I,
     )
     if not table:
         return []
-    nums = [int(n.replace(",", "")) for n in re.findall(r"\d[\d,]*", table[1])]
+    nums = [int(n.replace(",", "")) for n in re.findall(r"\d[\d,]*", table[3])]
     if any(not nums[i + 1] <= nums[i] <= nums[i + 2] for i in (0, 3, 6)):
         return []
-    verdict = "Yes" if nums[0] < nums[6] else "No"
+    cur_avg, prior_avg = Decimal(nums[0]), Decimal(nums[6])
+    delta = cur_avg - prior_avg
+    q_low = question.lower()
+    asks_decrease = any(w in q_low for w in ("decrease", "decline", "lower", "drop", "fell", "fall"))
+    if asks_decrease:
+        verdict = "Yes" if cur_avg < prior_avg else "No"
+    else:
+        verdict = "Yes" if cur_avg > prior_avg else "No"
+    verb = "decreased" if delta < 0 else ("increased" if delta > 0 else "was unchanged")
+    calc = DisclosureCalculation(
+        operation="var_yoy_change",
+        formula=f"{cur_avg} - {prior_avg}",
+        result=delta,
+        unit="USD",
+        period=f"Q{q} FY{year - 1} to Q{q} FY{year}",
+        normalized_inputs=(str(cur_avg), str(prior_avg)),
+        source_indices=(0,),
+        rounding_policy="ROUND_HALF_UP:0",
+    )
+    change_desc = (
+        f"a decline of ${abs(int(delta))} million ({int(delta):+d} million USD)"
+        if delta < 0
+        else f"a change of {int(delta):+d} million USD"
+    )
     return [
         (
             table[0],
-            f"{verdict}. Average total VaR for Q{q} {date.year} was "
-            f"USD {nums[0]} million versus USD {nums[6]} million in the prior-year quarter "
-            f"(change of {nums[0] - nums[6]:+d} million USD).",
+            (
+                f"{verdict}. Average total VaR {verb} from ${int(prior_avg)} million in Q{q} FY{year - 1} "
+                f"to ${int(cur_avg)} million in Q{q} FY{year}, {change_desc}."
+            ),
+            (calc,),
         )
     ]
 
@@ -114,13 +157,16 @@ def event_passages(plan, index, docs):
             continue
         for page in index.pages.page_numbers(doc):
             body = " ".join((index.pages.get(doc, page) or "").split())
-            pairs = (
+            items = (
                 _risk(plan.normalized_question, body, rec)
                 if risk
                 else _separation(plan.normalized_question, body, year)
             )
-            if pairs and all(body.count(q) == 1 for q, _ in pairs):
+            if items and all(body.count(item[0]) == 1 for item in items):
                 matches.append(
-                    [Passage(doc, page, rec.pdf_sha256, body, q, s) for q, s in pairs]
+                    [
+                        Passage(doc, page, rec.pdf_sha256, body, q, s, calcs)
+                        for q, s, calcs in items
+                    ]
                 )
     return matches[0] if len(matches) == 1 else []

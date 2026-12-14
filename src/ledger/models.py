@@ -155,6 +155,7 @@ class EvidenceRecord(BaseModel):
     page: int | None = Field(default=None, ge=0)
     pdf_sha256: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
     page_text_span: tuple[int, int] | None = None
+    raw_text_span: tuple[int, int] | None = None
     pdf_bbox: tuple[float, float, float, float] | None = None
     pdf_extraction: str | None = None
     table_id: str | None = None
@@ -280,6 +281,10 @@ class EvidenceRecord(BaseModel):
             self.page is None or not 0 <= self.page_text_span[0] < self.page_text_span[1]
         ):
             raise ValueError("a text span requires a physical page and ordered offsets")
+        if self.raw_text_span is not None and (
+            self.page is None or not 0 <= self.raw_text_span[0] < self.raw_text_span[1]
+        ):
+            raise ValueError("a raw text span requires a physical page and ordered offsets")
         if self.pdf_bbox is not None:
             left, top, right, bottom = self.pdf_bbox
             if self.pdf_sha256 is None or self.page is None or not (0 <= left < right and 0 <= top < bottom):

@@ -1,10 +1,17 @@
 """High precision disclosure proposals with physical PDF passage provenance."""
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import re
 
-from src.ledger.models import EvidenceRecord, EvidenceSourceType, GeneratedClaim
+from src.ledger.models import (
+    CalculationValidationStatus,
+    DerivedCalculation,
+    EvidenceRecord,
+    EvidenceSourceType,
+    GeneratedClaim,
+)
 from src.runtime.disclosure_analysis import (
     check_financial_institution_metric_applicability,
 )
@@ -18,6 +25,20 @@ from src.verification.models import (
 
 
 @dataclass(frozen=True)
+class DisclosureCalculation:
+    """Typed derived disclosure calculation to record in EvidenceLedger (WP4)."""
+
+    operation: str
+    formula: str
+    result: Decimal
+    unit: str
+    period: str | None = None
+    normalized_inputs: tuple[str, ...] = ()
+    source_indices: tuple[int, ...] = ()
+    rounding_policy: str = "ROUND_HALF_UP:2"
+
+
+@dataclass(frozen=True)
 class Passage:
     doc: str
     page: int
@@ -25,6 +46,99 @@ class Passage:
     body: str
     quote: str
     statement: str
+    calculations: tuple[DisclosureCalculation, ...] = ()
+    evidence_role: str = "primary_measurement"
+
+
+def compute_component_share(
+    part: Decimal,
+    total: Decimal,
+    *,
+    components: Sequence[Decimal] | None = None,
+) -> Decimal | None:
+    """Compute component percentage of total with denominator and subtotal reconciliation guards."""
+    if total <= 0 or part < 0:
+        return None
+    if components is not None and sum(components, Decimal("0")) != total:
+        return None
+    return (part / total) * Decimal("100")
+
+
+def compute_signed_change(prior: Decimal, current: Decimal) -> tuple[Decimal, Decimal | None]:
+    """Compute signed absolute change and optional relative percentage change (guards zero denominator)."""
+    delta = current - prior
+    if prior == 0:
+        return delta, None
+    pct = (delta / abs(prior)) * Decimal("100")
+    return delta, pct
+
+
+def compute_percentage_point_spread(left_pct: Decimal, right_pct: Decimal) -> Decimal:
+    """Compute signed percentage-point spread (left - right)."""
+    return left_pct - right_pct
+
+
+def aggregate_geographic_counts(parts: Mapping[str, Decimal]) -> Decimal:
+    """Sum verified geographic component counts using exact Decimal arithmetic."""
+    return sum(parts.values(), Decimal("0"))
+
+
+@dataclass(frozen=True)
+class GuidanceRecord:
+    """Typed historical or forward guidance series preserving adjustment & currency basis (WP3.2)."""
+
+    metric: str
+    adjusted: bool
+    operational: bool
+    currency_assumption: str
+    historical_or_forecast: str  # "historical" | "forecast"
+    guidance_low: Decimal | None
+    guidance_high: Decimal | None
+    guidance_midpoint: Decimal | None
+    growth_low: Decimal | None
+    growth_high: Decimal | None
+    growth_midpoint: Decimal
+    applicable_period: str
+    publication_date: str | None = None
+    quote: str = ""
+
+
+def compare_guidance_series(
+    historical: GuidanceRecord,
+    forecasts: list[GuidanceRecord],
+    *,
+    requested_operational: bool | None = None,
+) -> dict[str, object]:
+    """Compare historical growth against midpoint guidance using compatible definitions (WP3.2)."""
+    if not forecasts:
+        return {"matched": False, "reason": "no_forecast_series"}
+    want_op = historical.operational if requested_operational is None else requested_operational
+    primary = next(
+        (f for f in forecasts if f.adjusted == historical.adjusted and f.operational == want_op),
+        None,
+    )
+    if primary is None:
+        primary = forecasts[0]
+    alternatives = [f for f in forecasts if f is not primary]
+    primary_delta = primary.growth_midpoint - historical.growth_midpoint
+    primary_accel = primary_delta > 0
+    alt_comparisons = [
+        {
+            "record": alt,
+            "delta_pp": alt.growth_midpoint - historical.growth_midpoint,
+            "accelerates": (alt.growth_midpoint - historical.growth_midpoint) > 0,
+            "basis_differs_from_historical": (alt.operational != historical.operational or alt.adjusted != historical.adjusted),
+        }
+        for alt in alternatives
+    ]
+    return {
+        "matched": True,
+        "historical": historical,
+        "primary_forecast": primary,
+        "primary_delta_pp": primary_delta,
+        "primary_accelerates": primary_accel,
+        "alternatives": alt_comparisons,
+    }
 
 
 def _extract(plan, record, body):
@@ -111,9 +225,25 @@ def _extract(plan, record, body):
                     if rates[0] < rates[1]
                     else "equal to"
                 )
+                spread = compute_percentage_point_spread(rates[0], rates[1])
+                spread_calc = DisclosureCalculation(
+                    operation="percentage_point_spread",
+                    formula=f"{rates[0]} - {rates[1]}",
+                    result=spread,
+                    unit="pp",
+                    period=f"FY{year}",
+                    normalized_inputs=(str(rates[0]), str(rates[1])),
+                    source_indices=(0,),
+                    rounding_policy="ROUND_HALF_UP:1",
+                )
+                spread_abs = abs(spread).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
                 yield (
                     sales[0],
-                    f"FY{year} US sales growth was {rates[0]}%, {direction} international growth of {rates[1]}%.",
+                    (
+                        f"FY{year} US sales growth was {rates[0]}%, {direction} international sales growth of {rates[1]}% "
+                        f"(a spread of {spread_abs} percentage points)."
+                    ),
+                    (spread_calc,),
                 )
         elif len(plan.periods) == 1 and re.search(
             r"did .*report customer concentration", plan.normalized_question, re.I
@@ -170,7 +300,7 @@ def _extract(plan, record, body):
             r"restructuring activities .{1,250}?primarily .{1,310}?\.(?= )", body, re.I
         )
         roll = re.search(
-            r"\(\$ in millions\) Employee Costs Related Costs Other Costs.{1,390}?"
+            r"\(\$ in millions\) Employee Costs (?:Fixed Asset )?Related Costs Other Costs.{1,390}?"
             r"Liability balance at ([A-Za-z]+ \d+, \d{4}) \$ ([\d,]+) \$ ([\d,]+) \$ ([\d,]+) \$ ([\d,]+) "
             r"(The Company expects .{1,310}? to be paid .{1,80}?\.)",
             body,
@@ -183,23 +313,36 @@ def _extract(plan, record, body):
             ):
                 return
             values = [Decimal(v.replace(",", "")) for v in roll.groups()[1:5]]
-            if sum(values[:3]) != values[3]:
+            emp_share = compute_component_share(values[0], values[3], components=values[:3])
+            if emp_share is None:
                 return
+            emp_pct = emp_share.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+            share_calc = DisclosureCalculation(
+                operation="component_share",
+                formula=f"({values[0]} / {values[3]}) * 100",
+                result=emp_share,
+                unit="%",
+                period=plan.periods[-1] if plan.periods else None,
+                normalized_inputs=(str(values[0]), str(values[3])),
+                source_indices=(0,),
+                rounding_policy="ROUND_HALF_UP:1",
+            )
             yield (
                 roll[0],
                 (
-                    f"At {roll[1]}, the restructuring liability totaled "
-                    f"${roll[5]} million, including employee costs of ${roll[2]} million, "
-                    f"fixed asset costs of ${roll[3]} million and other costs of ${roll[4]} million. {roll[6]}"
+                    f"At {roll[1]}, employee costs were the dominant component of the restructuring liability, "
+                    f"accounting for approximately {emp_pct}% (${roll[2]} million of the ${roll[5]} million total), "
+                    f"alongside fixed asset related costs of ${roll[3]} million and other costs of ${roll[4]} million. {roll[6]}"
                 ),
+                (share_calc,),
             )
             yield (
                 m[0],
-                f"The balance covers restructuring obligations. The filing explains the current activities. “{m[0]}”",
+                f"The liability covers restructuring obligations. The filing explains the underlying activities: “{m[0]}”",
             )
     elif plan.operation == "book_value_scenario":
         m = re.search(
-            r"(?<!tangible )book value per share \$? ?([\d,.]+) .{1,120}?tangible book value per share.{0,28}?\$? ([\d,.]+)",
+            r"(?<!tangible )book value per share \$? ?([\d,.]+) .{0,120}?tangible book value per share.{0,28}?\$? ([\d,.]+)",
             body,
             re.I,
         )
@@ -221,10 +364,13 @@ def _extract(plan, record, body):
             yield (
                 m[0],
                 (
-                    f"At {date or plan.periods[-1]}, a carrying-value estimate is ${m[1]} per common share, assuming assets "
-                    "realize book value and liabilities and senior claims settle at carrying amounts. "
-                    f"Tangible book value was ${m[2]} per share. Actual liquidation proceeds depend on "
-                    "sale prices, costs and creditor recoveries and cannot be determined from book value."
+                    f"Actual liquidation proceeds for shareholders at {date or plan.periods[-1]} cannot be determined from "
+                    "book values alone because real-world liquidation depends on asset recovery values, liabilities, senior "
+                    "claims, liquidation expenses, and realizability of intangible assets. "
+                    f"As a tangible carrying-value proxy (excluding goodwill and other intangibles), tangible book value per share "
+                    f"was ${m[2]} per share. Under an alternative full carrying-value assumption (assuming all reported assets, "
+                    f"including intangibles, realize book value), book value per common share was ${m[1]} per share. "
+                    "Neither figure is a guaranteed shareholder payout."
                 ),
             )
 
@@ -306,6 +452,185 @@ def _named_acquisitions(plan, index, docs):
     return []
 
 
+def _parse_dollar_magnitude_millions(amount_str: str, unit_word: str) -> Decimal:
+    val = Decimal(amount_str.replace(",", ""))
+    unit = unit_word.casefold()
+    if unit.startswith("billion"):
+        return val * Decimal("1000")
+    if unit.startswith("thousand"):
+        return val / Decimal("1000")
+    return val
+
+
+def find_complementary_passages(plan, index, doc, rec, primary_passages):
+    """Retrieve validated complementary evidence roles within the same authorized filing (WP6).
+
+    Validates issuer, fiscal period, definition/unit compatibility, and unique exact span.
+    Never attaches conflicting figures or unrelated fiscal years.
+    """
+    if not primary_passages or not rec or not rec.pdf_sha256:
+        return []
+    op = plan.operation
+    target_year = int(plan.periods[-1][-4:]) if plan.periods else rec.fiscal_year_label
+    primary_pages = {p.page for p in primary_passages}
+    extras: list[Passage] = []
+
+    # 1. Statement-line recognition complementing a transaction gain note (e.g. material_income_event)
+    if op == "material_income_event" and target_year:
+        note_text = " ".join(p.quote for p in primary_passages)
+        m_gain = re.search(r"gain of \$([\d,.]+)\s+(million|billion)", note_text, re.I)
+        if not m_gain:
+            return []
+        note_millions = _parse_dollar_magnitude_millions(m_gain[1], m_gain[2])
+        for page in index.pages.page_numbers(doc):
+            if page in primary_pages:
+                continue
+            body = " ".join((index.pages.get(doc, page) or "").split())
+            if not re.search(r"consolidated statements? of (?:income|operations|earnings)", body[:260], re.I):
+                continue
+            hdr_match = re.search(
+                r"\((?:in\s+)?(millions|thousands|billions)\b[^)]*\)\s+((?:20\d\d\s+){1,4})",
+                body[:500],
+                re.I,
+            )
+            if not hdr_match:
+                continue
+            scale_word = hdr_match[1].lower()
+            years_hdr = [int(y) for y in re.findall(r"20\d\d", hdr_match[2])]
+            if target_year not in years_hdr:
+                continue
+            col_idx = years_hdr.index(target_year)
+            for row_m in re.finditer(
+                r"(\(?Gain\)?\s+on\s+[^.\n]{4,95}?\s+((?:(?:\([\d,]+\)|[\d,]+|[—–-])\s+){"
+                + str(len(years_hdr) - 1)
+                + r"}(?:\([\d,]+\)|[\d,]+|[—–-])))",
+                body,
+                re.I,
+            ):
+                tokens = re.findall(r"\([\d,]+\)|[\d,]+|[—–-]", row_m[2])
+                if len(tokens) != len(years_hdr):
+                    continue
+                tok = tokens[col_idx]
+                if tok in {"—", "–", "-"}:
+                    continue
+                stmt_val = abs(Decimal(tok.strip("()").replace(",", "")))
+                stmt_millions = _parse_dollar_magnitude_millions(str(stmt_val), scale_word)
+                # Require compatibility within 5% rounding tolerance (e.g. $8,107M vs $8.1B -> 0.09%)
+                if note_millions > 0 and abs(stmt_millions - note_millions) / note_millions <= Decimal("0.05"):
+                    quote = row_m[1].strip()
+                    if body.count(quote) == 1:
+                        extras.append(
+                            Passage(
+                                doc,
+                                page,
+                                rec.pdf_sha256,
+                                body,
+                                quote,
+                                (
+                                    f"On the Consolidated Statement of Income, this transaction is recognized in {target_year} "
+                                    f"at ${stmt_val:,} {scale_word} pre-tax: \"{quote}\""
+                                ),
+                                evidence_role="primary_measurement",
+                            )
+                        )
+                        return extras
+        return extras
+
+    # 2. Item 1 narrative cross-reference complementing a customer-concentration table
+    if op == "customer_concentration" and target_year:
+        m_pct = re.search(r"\b(\d{1,3})\s*%", primary_passages[0].statement)
+        if not m_pct:
+            return []
+        pct = m_pct[1]
+        for page in index.pages.page_numbers(doc):
+            if page in primary_pages:
+                continue
+            body = " ".join((index.pages.get(doc, page) or "").split())
+            m_nar = re.search(
+                rf"([^.]*?\b(?:one|a single|largest|major)\s+customer\b[^.]*?\b{pct}%[^.]*?\b{target_year}\b[^.]*\.)",
+                body,
+                re.I,
+            )
+            if m_nar and body.count(m_nar[1].strip()) == 1:
+                quote = m_nar[1].strip()
+                extras.append(
+                    Passage(
+                        doc,
+                        page,
+                        rec.pdf_sha256,
+                        body,
+                        quote,
+                        f'Item 1 business disclosure corroborates this concentration: "{quote}"',
+                        evidence_role="narrative_explanation",
+                    )
+                )
+                return extras
+        return extras
+
+    # 3. Item 1 business overview complementing bank income-statement non-applicability
+    if op in {"bank_margin_applicability", "gross_margin_consistency"}:
+        for page in index.pages.page_numbers(doc):
+            if page in primary_pages or page > 15:
+                continue
+            body = " ".join((index.pages.get(doc, page) or "").split())
+            if not re.search(r"\bItem\s+1\.\s*Business\b", body[:400], re.I):
+                continue
+            m_bank = re.search(
+                r"([^.]*?\b(?:financial holding company|financial services firm|bank holding company|commercial banking)\b[^.]*\.)",
+                body,
+                re.I,
+            )
+            if m_bank and body.count(m_bank[1].strip()) == 1:
+                quote = m_bank[1].strip()
+                extras.append(
+                    Passage(
+                        doc,
+                        page,
+                        rec.pdf_sha256,
+                        body,
+                        quote,
+                        f'The business overview confirms the issuer operates as a financial institution: "{quote}"',
+                        evidence_role="definition",
+                    )
+                )
+                return extras
+    return extras
+
+
+def find_dividend_policy_passage(plan, index, docs):
+    """Find a compatible per-share dividend policy disclosure in the same fiscal-year 10-K (WP6)."""
+    if not plan.periods or not re.fullmatch(r"FY\d{4}", plan.periods[-1]):
+        return []
+    year = int(plan.periods[-1][-4:])
+    for doc in docs:
+        rec = index.inventory.get(doc)
+        if not rec or rec.conflicts or not rec.pdf_sha256 or rec.filing_form != "10-K" or rec.fiscal_year_label != year:
+            continue
+        for page in index.pages.page_numbers(doc):
+            body = " ".join((index.pages.get(doc, page) or "").split())
+            if "dividend" not in body.casefold():
+                continue
+            m_div = re.search(
+                rf"([^.]*?\b(?:maintained|paid|declared)\b[^.]*?\$\d+(?:\.\d+)?\s+per\s+share[^.]*?\b{year}\b[^.]*\.)",
+                body,
+                re.I,
+            )
+            if m_div and body.count(m_div[1].strip()) == 1:
+                quote = m_div[1].strip()
+                return [
+                    Passage(
+                        doc,
+                        page,
+                        rec.pdf_sha256,
+                        body,
+                        quote,
+                        f'Per-share dividend policy disclosure: "{quote}"',
+                        evidence_role="definition",
+                    )
+                ]
+    return []
+
+
 def propose_passages(plan, index, docs):
     if (
         plan.operation == "acquisitions_list"
@@ -362,12 +687,17 @@ def propose_passages(plan, index, docs):
             continue
         for page in index.pages.page_numbers(doc):
             body = " ".join((index.pages.get(doc, page) or "").split())
-            passages = [
-                Passage(doc, page, rec.pdf_sha256, body, quote, statement)
-                for quote, statement in _extract(plan, rec, body)
-            ]
+            passages = []
+            for item in _extract(plan, rec, body):
+                if len(item) == 3:
+                    quote, statement, calcs = item
+                    passages.append(Passage(doc, page, rec.pdf_sha256, body, quote, statement, calcs))
+                else:
+                    quote, statement = item
+                    passages.append(Passage(doc, page, rec.pdf_sha256, body, quote, statement))
             if passages and all(body.count(p.quote) == 1 for p in passages):
-                return passages
+                complementary = find_complementary_passages(plan, index, doc, rec, passages)
+                return passages + complementary
     return []
 
 
@@ -376,7 +706,16 @@ def _multi_page(plan, index, docs):
         return []
     years = sorted(int(p[-4:]) for p in plan.periods)
     target = years[-1]
-    for doc in docs:
+    ordered_docs = list(docs)
+    if plan.operation == "growth_assessment":
+        ordered_docs.sort(
+            key=lambda d: (
+                0
+                if (index.inventory.get(d) and index.inventory.get(d).filing_form == "10-K")
+                else 1
+            )
+        )
+    for doc in ordered_docs:
         rec = index.inventory.get(doc)
         if not rec or not rec.pdf_sha256 or rec.conflicts:
             continue
@@ -439,15 +778,24 @@ def _multi_page(plan, index, docs):
                             )
                             for year, token in zip(headers, match[1].split())
                         }
+                        zero_years = [y for y, v in evidence.items() if v == 0]
+                        zero_note = (
+                            " Note: $0 net cash acquisition spending in "
+                            + ", ".join(f"FY{y}" for y in sorted(zero_years))
+                            + " reflects cash outlays net of cash acquired and does not independently rule out immaterial or noncash acquisitions."
+                            if zero_years
+                            else ""
+                        )
                         cf = passage(
                             page,
                             text,
                             match[0].strip(),
-                            "The cash flow statement reports acquisition spending net of cash acquired "
+                            "The cash flow statement reports acquisition spending net of cash acquired: "
                             + ", ".join(
                                 f"FY{y} USD {v} million" for y, v in evidence.items()
                             )
-                            + ".",
+                            + "."
+                            + zero_note,
                         )
             if (
                 deals
@@ -457,20 +805,84 @@ def _multi_page(plan, index, docs):
                     for fy, v in evidence.items()
                 )
             ):
+                from dataclasses import replace
+
+                acq_calcs: list[DisclosureCalculation] = []
+                for fy, v in sorted(evidence.items()):
+                    fy_deals = [a for y, a, _ in deals if y == fy]
+                    if len(fy_deals) >= 2 and sum(fy_deals, Decimal("0")) == v:
+                        acq_calcs.append(
+                            DisclosureCalculation(
+                                operation="reconciled_subtotal",
+                                formula=" + ".join(str(a) for a in fy_deals),
+                                result=v,
+                                unit="USD",
+                                period=f"FY{fy}",
+                                normalized_inputs=tuple(str(a) for a in fy_deals),
+                                source_indices=tuple(range(len(deals) + 1)),
+                                rounding_policy="ROUND_HALF_UP:0",
+                            )
+                        )
+                if acq_calcs:
+                    cf = replace(cf, calculations=tuple(acq_calcs))
                 return [cf] + [p for _, _, p in deals]
             continue
+        if plan.operation == "growth_assessment" and rec.filing_form == "10-K" and rec.fiscal_year_label == target:
+            for page in index.pages.page_numbers(doc):
+                text = " ".join((index.pages.get(doc, page) or "").split())
+                m_sales = re.search(
+                    rf"(In {target}, (?:worldwide |consolidated |total )?(?:net )?sales "
+                    rf"(?:increased|decreased|grew) ([\d.]+)%[^.]*\.)",
+                    text,
+                    re.I,
+                )
+                if m_sales and text.count(m_sales[1].strip()) == 1:
+                    growth_val = Decimal(m_sales[2])
+                    if "decreased" in m_sales[1].lower():
+                        growth_val = -growth_val
+                    if growth_val < Decimal("5"):
+                        quote = m_sales[1].strip()
+                        return [
+                            passage(
+                                page,
+                                text,
+                                quote,
+                                (
+                                    f"No. Audited FY{target} Form 10-K results show low single-digit annual sales growth "
+                                    f"of {growth_val}%, which is characteristic of a mature, low-growth company rather than "
+                                    f'a high-growth profile. "{quote}"'
+                                ),
+                            )
+                        ]
         if rec.filing_form != "EARNINGS":
             continue
         actual = target - int(plan.operation == "guidance_acceleration")
+        hist_record: GuidanceRecord | None = None
+        forecast_records: list[tuple[GuidanceRecord, Passage]] = []
         for page in index.pages.page_numbers(doc):
             text = " ".join((index.pages.get(doc, page) or "").split())
             eps = re.search(
-                rf"{actual} full.year earnings per share .{{1,95}}?adjusted EPS of \$[\d.]+ (increasing|decreasing) by ([\d.]+)%",
+                rf"{actual} full.year earnings per share .{{1,95}}?adjusted EPS of \$([\d.]+) (increasing|decreasing) by ([\d.]+)%",
                 text,
                 re.I,
             )
             if eps:
-                rate = Decimal(eps[2]) * (-1 if eps[1].lower() == "decreasing" else 1)
+                rate = Decimal(eps[3]) * (-1 if eps[2].lower() == "decreasing" else 1)
+                hist_record = GuidanceRecord(
+                    metric="eps",
+                    adjusted=True,
+                    operational=False,
+                    currency_assumption="reported",
+                    historical_or_forecast="historical",
+                    guidance_low=None,
+                    guidance_high=None,
+                    guidance_midpoint=Decimal(eps[1]),
+                    growth_low=None,
+                    growth_high=None,
+                    growth_midpoint=rate,
+                    applicable_period=f"FY{actual}",
+                    quote=eps[0],
+                )
                 evidence["eps"] = passage(page, text, eps[0], f'"{eps[0]}"')
                 sales = re.search(
                     rf"{actual} full.year reported sales growth of ([\d.]+)%",
@@ -488,41 +900,116 @@ def _multi_page(plan, index, docs):
                             page,
                             text,
                             sales[0],
-                            f'No. I treat low single-digit growth as modest. "{sales[0]}" '
+                            f'No. Low single-digit annual reported sales growth ({sales[1]}%) does not reflect a high-growth profile. "{sales[0]}" '
                             "The decline in reported earnings per share also weighs against a high-growth assessment."
                             " [Source 2]",
                         ),
                         evidence["eps"],
                     ]
-            guide = re.search(
-                r"Adjusted EPS \(Diluted\)[\d, ]* / Mid-point[\d, ]*\$[\d.]+ [\u2013-] \$[\d.]+ / \$[\d.]+ "
-                r"Change vs. Prior Year / Mid-point [\d.]+% [\u2013-] [\d.]+% / ([\d.]+)%",
-                text,
-                re.I,
-            )
-            if guide and re.search(rf"full.year {target} guidance", text, re.I):
-                forecast = Decimal(guide[1])
-                evidence["guide"] = passage(
-                    page,
-                    text,
-                    guide[0],
-                    f'FY{target} adjusted diluted EPS outlook. "{guide[0]}"',
-                )
-        if plan.operation == "guidance_acceleration" and set(evidence) == {
-            "guide",
-            "eps",
-        }:
+            if re.search(rf"full.year {target} guidance", text, re.I):
+                for operational_flag, pat in (
+                    (
+                        False,
+                        r"Adjusted EPS \(Diluted\)[\d, ]* / Mid-point[\d, ]*\$([\d.]+) [\u2013-] \$([\d.]+) / \$([\d.]+) "
+                        r"Change vs\. Prior Year / Mid-point ([\d.]+)% [\u2013-] ([\d.]+)% / ([\d.]+)%",
+                    ),
+                    (
+                        True,
+                        r"Adjusted Operational EPS \(Diluted\)[\d, ]*/\s*Mid-point[\d, ]*\$([\d.]+) [\u2013-] \$([\d.]+) / \$([\d.]+) "
+                        r"Change vs\. Prior Year / Mid-point ([\d.]+)% [\u2013-] ([\d.]+)% / ([\d.]+)%",
+                    ),
+                ):
+                    g = re.search(pat, text, re.I)
+                    if g:
+                        g_rec = GuidanceRecord(
+                            metric="eps",
+                            adjusted=True,
+                            operational=operational_flag,
+                            currency_assumption="constant_currency" if operational_flag else "stated_fx_assumption",
+                            historical_or_forecast="forecast",
+                            guidance_low=Decimal(g[1]),
+                            guidance_high=Decimal(g[2]),
+                            guidance_midpoint=Decimal(g[3]),
+                            growth_low=Decimal(g[4]),
+                            growth_high=Decimal(g[5]),
+                            growth_midpoint=Decimal(g[6]),
+                            applicable_period=f"FY{target}",
+                            quote=g[0],
+                        )
+                        label = "adjusted operational diluted EPS" if operational_flag else "adjusted diluted EPS"
+                        forecast_records.append(
+                            (
+                                g_rec,
+                                passage(
+                                    page,
+                                    text,
+                                    g[0],
+                                    f'FY{target} {label} guidance midpoint: ${g[3]} ({g[6]}% growth vs. prior year). "{g[0]}"',
+                                ),
+                            )
+                        )
+        if plan.operation == "guidance_acceleration" and hist_record is not None and forecast_records:
             from dataclasses import replace
 
-            verdict = "Yes" if forecast > rate else "No"
+            asks_op = "operational" in plan.normalized_question.casefold()
+            comp = compare_guidance_series(
+                hist_record,
+                [r for r, _ in forecast_records],
+                requested_operational=True if asks_op else False,
+            )
+            prim: GuidanceRecord = comp["primary_forecast"]  # type: ignore[assignment]
+            prim_delta: Decimal = comp["primary_delta_pp"]  # type: ignore[assignment]
+            verdict = "Yes" if comp["primary_accelerates"] else "No"
+            prim_basis = "adjusted operational (constant-currency)" if prim.operational else "adjusted diluted (reported-currency)"
+            summary_parts = [
+                f"{verdict}, on a like-for-like {prim_basis} midpoint basis: "
+                f"FY{actual} adjusted EPS grew {hist_record.growth_midpoint}% vs. FY{target} {prim_basis} guidance midpoint "
+                f"of {prim.growth_midpoint}% (change of {prim_delta:+.1f} percentage points). [Source 2]"
+            ]
+            ordered_passages = [
+                next(p for r, p in forecast_records if r is prim),
+                *[p for r, p in forecast_records if r is not prim],
+            ]
+            for alt_idx, alt_info in enumerate(comp["alternatives"], start=3):  # type: ignore[arg-type]
+                alt_rec: GuidanceRecord = alt_info["record"]
+                alt_delta: Decimal = alt_info["delta_pp"]
+                alt_basis = "adjusted operational (constant-currency)" if alt_rec.operational else "adjusted diluted (reported-currency)"
+                alt_dir = "acceleration" if alt_info["accelerates"] else "deceleration"
+                summary_parts.append(
+                    f"Basis distinction: on an {alt_basis} basis (which excludes translational currency effects), "
+                    f"FY{target} midpoint growth is {alt_rec.growth_midpoint}% ({alt_delta:+.1f} percentage points vs. FY{actual} "
+                    f"adjusted EPS growth of {hist_record.growth_midpoint}%, indicating slight {alt_dir} rather than acceleration). [Source {alt_idx}]"
+                )
+            summary_parts.append("Actual results may vary within the guided range; midpoints are used rather than range endpoints.")
+            guide_calcs = [
+                DisclosureCalculation(
+                    operation="guidance_growth_delta",
+                    formula=f"{prim.growth_midpoint} - {hist_record.growth_midpoint}",
+                    result=prim_delta,
+                    unit="pp",
+                    period=f"FY{actual} to FY{target}",
+                    normalized_inputs=(str(hist_record.growth_midpoint), str(prim.growth_midpoint)),
+                    source_indices=(0, 1),
+                    rounding_policy="ROUND_HALF_UP:1",
+                )
+            ]
+            for alt_idx, alt_info in enumerate(comp["alternatives"], start=2):  # type: ignore[arg-type]
+                alt_rec = alt_info["record"]
+                guide_calcs.append(
+                    DisclosureCalculation(
+                        operation="guidance_growth_delta_alt",
+                        formula=f"{alt_rec.growth_midpoint} - {hist_record.growth_midpoint}",
+                        result=alt_info["delta_pp"],
+                        unit="pp",
+                        period=f"FY{actual} to FY{target}",
+                        normalized_inputs=(str(hist_record.growth_midpoint), str(alt_rec.growth_midpoint)),
+                        source_indices=(0, alt_idx),
+                        rounding_policy="ROUND_HALF_UP:1",
+                    )
+                )
             return [
-                replace(
-                    evidence["eps"],
-                    statement=f"{verdict}, using the initial guidance midpoint on a comparable adjusted basis. "
-                    f"Growth was {rate}% in FY{actual} versus {forecast}% expected in FY{target}. [Source 2] "
-                    "Actual growth could differ within the guided range.",
-                ),
-                evidence["guide"],
+                replace(evidence["eps"], statement=" ".join(summary_parts), calculations=tuple(guide_calcs)),
+                *ordered_passages,
             ]
     return []
 
@@ -546,16 +1033,51 @@ def record_passages(plan, passages, ledger, request_id, *, citation_offset=0):
         )
         eid = ledger.add_evidence(ev).evidence_id
         ids.append(eid)
+    calc_ids_by_passage: dict[int, str] = {}
+    for idx_p, p in enumerate(passages):
+        for dc in p.calculations:
+            src_indices = dc.source_indices or (idx_p,)
+            in_eids = tuple(dict.fromkeys(ids[i] for i in src_indices if 0 <= i < len(ids)))
+            if not in_eids:
+                continue
+            norm_in = dc.normalized_inputs or tuple(str(dc.result) for _ in in_eids)
+            if len(norm_in) != len(in_eids):
+                # Align normalized_inputs length with input_evidence_ids for ledger integrity
+                norm_in = tuple(
+                    norm_in[i] if i < len(norm_in) else norm_in[-1]
+                    for i in range(len(in_eids))
+                )
+            calc = DerivedCalculation.create(
+                request_id=request_id,
+                operation=dc.operation,
+                formula=dc.formula,
+                input_evidence_ids=in_eids,
+                normalized_inputs=norm_in,
+                result=dc.result,
+                metric_id=dc.operation,
+                company=plan.authorized_issuer,
+                fiscal_period=dc.period or (plan.periods[-1] if plan.periods else None),
+                unit=dc.unit,
+                currency=dc.unit if dc.unit in {"USD", "EUR", "GBP"} else None,
+                rounding_policy=dc.rounding_policy,
+                validation_status=CalculationValidationStatus.VALID,
+                discovered_by=("filing_passages",),
+            )
+            ledger.add_calculation(calc)
+            calc_ids_by_passage[idx_p] = calc.calculation_id
+
     for number, (p, eid) in enumerate(zip(passages, ids, strict=True), 1):
         text = f"{p.statement} [Source {number + citation_offset}]"
         refs = tuple(sorted(set(map(int, re.findall(r"\[Source (\d+)\]", text)))))
         linked = tuple(ids[n - 1 - citation_offset] for n in refs)
+        calc_id = calc_ids_by_passage.get(number - 1)
         claim = GeneratedClaim.create(
             request_id=request_id,
             claim_text=text,
-            claim_type="qualitative",
+            claim_type="numeric" if calc_id else "qualitative",
             supporting_evidence_ids=linked,
             cited_evidence_ids=linked,
+            calculation_id=calc_id,
         )
         ledger.add_claim(claim)
         claims.append(

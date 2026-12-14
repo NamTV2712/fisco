@@ -118,6 +118,16 @@ def _doc_fiscal_year(document: str) -> int:
     return int(match[1]) if match else 0
 
 
+def _doc_recency_key(document: str) -> tuple[int, int]:
+    """Order filings by (fiscal_year, quarter_or_4) so current 10-Qs precede older 10-Ks."""
+    match = re.search(r"(?:^|[_ ])(?:FY)?((?:19|20)\d{2})(?:[_-]?Q([1-4]))?(?=[_ .-]|$)", document, re.I)
+    if not match:
+        return (0, 0)
+    year = int(match[1])
+    quarter = int(match[2]) if match[2] else 4
+    return (year, quarter)
+
+
 def _scan_doc_pages_for_keywords(
     retriever: Any,
     scope: FilingScope,
@@ -616,9 +626,8 @@ def _read_dividend_policy(
     if match.direction_query == "trend" or not match.periods:
         docs = tuple(
             sorted(
-                _select_docs_for_period(scope, fiscal_year=match.fiscal_year, quarter=None, prefer_forms=("10K",))
-                or _select_docs_for_period(scope, fiscal_year=None, quarter=None, prefer_forms=("10K", "10Q")),
-                key=_doc_fiscal_year,
+                _select_docs_for_period(scope, fiscal_year=match.fiscal_year, quarter=None, prefer_forms=("10Q", "10K")),
+                key=_doc_recency_key,
                 reverse=True,
             )
         )
@@ -626,6 +635,8 @@ def _read_dividend_policy(
         pages = _disclosure_candidates(retriever, scope, docs, query)
         seen = {(d, p) for d, p, _ in pages}
         pages = pages + _scan_doc_pages_for_keywords(retriever, scope, docs, ("dividend", "consecutive"), seen=seen)
+        doc_rank = {d: idx for idx, d in enumerate(docs)}
+        pages.sort(key=lambda item: (doc_rank.get(item[0], 999), item[1]))
         trend_patterns = (
             re.compile(
                 r"((?:[^.!?]|\d\.\d)*?\bpaid\s+dividends?\s+since\s+(?:18|19|20)\d{2}\b(?:[^.!?]|\d\.\d)*?\."

@@ -24,12 +24,120 @@ class CitationResolution(BaseModel):
     match_method: str
     pdf_sha256: str | None = None
     resolved_span: tuple[int, int] | None = None
+    resolved_normalized_span: tuple[int, int] | None = None
+    normalized_span_valid: bool | None = None
     table_cell_id: str | None = None
     calculation_id: str | None = None
 
 
-def _fold(text: str) -> str:
+def canonical_fold(text: str) -> str:
+    """Canonical whitespace-normalized page text matching the frozen evaluator contract."""
     return " ".join((text or "").split())
+
+
+def _fold(text: str) -> str:
+    return canonical_fold(text)
+
+
+def map_raw_span_to_normalized(
+    raw_text: str,
+    raw_span: tuple[int, int],
+) -> tuple[int, int] | None:
+    """Map exact character offsets in raw physical text to canonical whitespace-normalized text.
+
+    Preserves exact token boundaries across multiple spaces, tabs, CRLF/LF line endings,
+    nonbreaking spaces, leading/trailing whitespace, and repeated financial values.
+    """
+    if not raw_text or len(raw_span) != 2:
+        return None
+    r_start, r_end = raw_span
+    if type(r_start) is not int or type(r_end) is not int:
+        return None
+    if not (0 <= r_start < r_end <= len(raw_text)):
+        return None
+    norm_pos = 0
+    norm_left: int | None = None
+    norm_right: int | None = None
+    for token in re.finditer(r"\S+", raw_text):
+        t_start, t_end = token.start(), token.end()
+        t_len = t_end - t_start
+        n_start = norm_pos
+        n_end = n_start + t_len
+        if t_end > r_start and t_start < r_end:
+            if norm_left is None:
+                norm_left = n_start + max(0, r_start - t_start)
+            norm_right = n_start + min(t_len, r_end - t_start)
+        elif t_start >= r_end and norm_left is not None:
+            break
+        norm_pos = n_end + 1
+    if norm_left is None or norm_right is None or not (0 <= norm_left < norm_right):
+        return None
+    folded_raw = canonical_fold(raw_text[r_start:r_end])
+    folded_full = canonical_fold(raw_text)
+    if norm_right > len(folded_full) or folded_full[norm_left:norm_right] != folded_raw:
+        return None
+    return (norm_left, norm_right)
+
+
+def map_normalized_span_to_raw(
+    raw_text: str,
+    norm_span: tuple[int, int],
+) -> tuple[int, int] | None:
+    """Map canonical whitespace-normalized character offsets back to exact raw physical offsets."""
+    if not raw_text or len(norm_span) != 2:
+        return None
+    n_left, n_right = norm_span
+    if type(n_left) is not int or type(n_right) is not int:
+        return None
+    folded = canonical_fold(raw_text)
+    if not (0 <= n_left < n_right <= len(folded)):
+        return None
+    while n_left < n_right and folded[n_left] == " ":
+        n_left += 1
+    while n_right > n_left and folded[n_right - 1] == " ":
+        n_right -= 1
+    if n_left >= n_right:
+        return None
+    norm_pos = 0
+    raw_left: int | None = None
+    raw_right: int | None = None
+    for token in re.finditer(r"\S+", raw_text):
+        t_start, t_end = token.start(), token.end()
+        t_len = t_end - t_start
+        n_start = norm_pos
+        n_end = n_start + t_len
+        if raw_left is None and n_start <= n_left < n_end:
+            raw_left = t_start + (n_left - n_start)
+        if n_start < n_right <= n_end:
+            raw_right = t_start + (n_right - n_start)
+            break
+        norm_pos = n_end + 1
+    if raw_left is None or raw_right is None or not (0 <= raw_left < raw_right <= len(raw_text)):
+        return None
+    if canonical_fold(raw_text[raw_left:raw_right]) != folded[n_left:n_right]:
+        return None
+    return (raw_left, raw_right)
+
+
+def validate_normalized_span(
+    raw_text: str,
+    norm_span: tuple[int, int] | list[int],
+    expected_value: str,
+    *,
+    allow_substring: bool = False,
+) -> bool:
+    """Validate that a serialized page_text_span points to expected_value in normalized text."""
+    if not raw_text or not isinstance(norm_span, (tuple, list)) or len(norm_span) != 2:
+        return False
+    left, right = norm_span
+    if type(left) is not int or type(right) is not int:
+        return False
+    folded = canonical_fold(raw_text)
+    folded_val = canonical_fold(expected_value)
+    if not folded_val or not (0 <= left < right <= len(folded)):
+        return False
+    captured = folded[left:right]
+    return (folded_val in captured) if allow_substring else (captured == folded_val)
 
 
 def _aligned_column(physical, matches, column):
@@ -133,36 +241,120 @@ class CitationResolver:
         if re.search(r"\d", folded_val):
             literal = r"(?<!\d)(?<!\d[.,])(?<!-)" + literal + r"(?!\d|[.,]\d)"
         matches = list(re.finditer(literal, physical))
-        if (isinstance(span, (list, tuple)) and len(span) == 2
-                and all(type(offset) is int for offset in span)):
-            left, right = span
-            # Legacy extractors export offsets into whitespace-folded page text.
-            # Convert both endpoints to raw PDF text before checking the cell.
-            tokens = list(re.finditer(r"\S+", physical))
-            folded = _fold(physical)
-            if 0 <= left < right <= len(folded) and folded_val in folded[left:right]:
-                pos = 0
-                for token in tokens:
-                    stop = pos + len(token[0])
-                    if pos <= left < stop:
-                        raw_left = token.start() + left - pos
-                        break
-                    pos = stop + 1
-                else:
-                    raw_left = -1
-                pos = 0
-                for token in tokens:
-                    stop = pos + len(token[0])
-                    if pos < right <= stop:
-                        if raw_left >= 0:
-                            left, right = raw_left, token.start() + right - pos
-                        break
-                    pos = stop + 1
-            if 0 <= left < right <= len(physical):
-                scoped = [m for m in matches if m.span() == (left, right)
-                          or (table_cell_id and left <= m.start() and m.end() <= right)]
-                if scoped:
-                    matches = _aligned_column(physical, scoped, source.get("table_column"))
+        raw_hint = source.get("raw_text_span")
+        explicit_span = (
+            isinstance(span, (list, tuple))
+            and len(span) == 2
+            and all(type(offset) is int for offset in span)
+        )
+        if explicit_span:
+            left, right = int(span[0]), int(span[1])
+            norm_ok = validate_normalized_span(
+                physical,
+                (left, right),
+                raw_val,
+                allow_substring=bool(table_cell_id),
+            )
+            if not norm_ok:
+                return CitationResolution(
+                    source_id=source_id,
+                    document=doc,
+                    page_1based=page,
+                    reopened=False,
+                    match_method=f"{extraction_method}:normalized_span_mismatch",
+                    pdf_sha256=pdf_sha,
+                    normalized_span_valid=False,
+                    table_cell_id=table_cell_id,
+                    calculation_id=calc_id,
+                )
+            raw_bounds = map_normalized_span_to_raw(physical, (left, right))
+            if raw_bounds is None:
+                return CitationResolution(
+                    source_id=source_id,
+                    document=doc,
+                    page_1based=page,
+                    reopened=False,
+                    match_method=f"{extraction_method}:normalized_to_raw_failed",
+                    pdf_sha256=pdf_sha,
+                    normalized_span_valid=False,
+                    table_cell_id=table_cell_id,
+                    calculation_id=calc_id,
+                )
+            raw_left, raw_right = raw_bounds
+            folded_full = canonical_fold(physical)
+            if folded_full[left:right] == folded_val:
+                if (
+                    isinstance(raw_hint, (list, tuple))
+                    and len(raw_hint) == 2
+                    and all(type(o) is int for o in raw_hint)
+                    and tuple(raw_hint) != raw_bounds
+                ):
+                    return CitationResolution(
+                        source_id=source_id,
+                        document=doc,
+                        page_1based=page,
+                        reopened=False,
+                        match_method=f"{extraction_method}:raw_span_mismatch",
+                        pdf_sha256=pdf_sha,
+                        normalized_span_valid=False,
+                        table_cell_id=table_cell_id,
+                        calculation_id=calc_id,
+                    )
+                method = "exact_normalized_span"
+                return CitationResolution(
+                    source_id=source_id,
+                    document=doc,
+                    page_1based=page,
+                    reopened=True,
+                    match_method=f"{extraction_method}:{method}",
+                    pdf_sha256=pdf_sha,
+                    resolved_span=raw_bounds,
+                    resolved_normalized_span=(left, right),
+                    normalized_span_valid=True,
+                    table_cell_id=table_cell_id,
+                    calculation_id=calc_id,
+                )
+            scoped = [
+                m
+                for m in matches
+                if raw_left <= m.start() and m.end() <= raw_right
+            ]
+            if (
+                isinstance(raw_hint, (list, tuple))
+                and len(raw_hint) == 2
+                and all(type(o) is int for o in raw_hint)
+            ):
+                hint_left, hint_right = int(raw_hint[0]), int(raw_hint[1])
+                hint_scoped = [
+                    m for m in scoped if hint_left <= m.start() and m.end() <= hint_right
+                ]
+                if not hint_scoped:
+                    return CitationResolution(
+                        source_id=source_id,
+                        document=doc,
+                        page_1based=page,
+                        reopened=False,
+                        match_method=f"{extraction_method}:raw_span_mismatch",
+                        pdf_sha256=pdf_sha,
+                        normalized_span_valid=False,
+                        table_cell_id=table_cell_id,
+                        calculation_id=calc_id,
+                    )
+                scoped = hint_scoped
+            if scoped:
+                matches = _aligned_column(physical, scoped, source.get("table_column"))
+            else:
+                return CitationResolution(
+                    source_id=source_id,
+                    document=doc,
+                    page_1based=page,
+                    reopened=False,
+                    match_method=f"{extraction_method}:value_not_in_normalized_span",
+                    pdf_sha256=pdf_sha,
+                    normalized_span_valid=False,
+                    table_cell_id=table_cell_id,
+                    calculation_id=calc_id,
+                )
         if len(matches) > 1 and source.get("row_label"):
             label = _fold(str(source["row_label"]))
             rows = [m for m in matches if label in _fold(
@@ -171,12 +363,19 @@ class CitationResolver:
                 matches = rows
         if len(matches) == 1:
             match = matches[0]
-            method = ("exact_raw_span" if isinstance(span, (tuple, list)) and tuple(span) == match.span() and match[0] == raw_val
-                      else "normalized_value_match")
+            resolved_norm = map_raw_span_to_normalized(physical, match.span())
+            method = (
+                "normalized_row_span_match"
+                if explicit_span
+                else "normalized_value_match"
+            )
             return CitationResolution(
                 source_id=source_id, document=doc, page_1based=page, reopened=True,
                 match_method=f"{extraction_method}:{method}", pdf_sha256=pdf_sha,
-                resolved_span=match.span(), table_cell_id=table_cell_id, calculation_id=calc_id,
+                resolved_span=match.span(),
+                resolved_normalized_span=resolved_norm,
+                normalized_span_valid=resolved_norm is not None,
+                table_cell_id=table_cell_id, calculation_id=calc_id,
             )
 
         return CitationResolution(
@@ -186,6 +385,7 @@ class CitationResolver:
             reopened=False,
             match_method=f"{extraction_method}:span_not_found",
             pdf_sha256=pdf_sha,
+            normalized_span_valid=False if explicit_span else None,
             table_cell_id=table_cell_id,
             calculation_id=calc_id,
         )

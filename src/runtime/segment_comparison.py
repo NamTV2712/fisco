@@ -73,7 +73,10 @@ class RankingResult(BaseModel):
     alternative_interpretation_note: str | None = None
 
 
-_TOTAL_RE = re.compile(r"^(?:total(?:\s+(?:consolidated|company|segments?|revenue|net\s+revenue|net\s+income))?|consolidated(?:\s+total)?)$", re.I)
+_TOTAL_RE = re.compile(
+    r"^(?:sub\s*-?total|total(?:\s+(?:consolidated|company|segments?|revenue|net\s+revenue|net\s+income|domestic\s+revenue|international\s+revenue))?|consolidated(?:\s+total)?)$",
+    re.I,
+)
 _ELIM_RE = re.compile(r"\b(?:eliminations?|intersegment|reconcil(?:ing|iation)|unallocated\s+eliminations?)\b", re.I)
 _CORP_RE = re.compile(r"^(?:corporate(?:\s*(?:&|and)\s*(?:other|central|unallocated|treasury))?|corporate\s*/\s*other|all\s+other)$", re.I)
 
@@ -113,6 +116,7 @@ def rank_dimension_candidates(
     """Deterministically rank a complete, unit/period-consistent set of signed dimension cells."""
     # 1. Filter to exact requested period, metric, measure, and basis (prior-year cells can NEVER leak in!)
     scoped: list[DimensionCell] = []
+    seen_labels: set[str] = set()
     for cell in candidates:
         if cell.period != target_period:
             continue
@@ -122,11 +126,22 @@ def rank_dimension_candidates(
             continue
         if target_basis is not None and cell.basis != target_basis:
             continue
-        # Never let consolidated totals or eliminations win a segment/category ranking
-        if cell.dimension_kind in {"consolidated_total", "elimination_reconciliation"}:
+        # Never let consolidated totals win; eliminations only allowed if explicitly in allowed_kinds
+        if cell.dimension_kind == "consolidated_total":
             continue
         if cell.dimension_kind not in allowed_kinds:
             continue
+        key = " ".join(cell.label.casefold().split())
+        if key in seen_labels:
+            return RankingResult(
+                succeeded=False,
+                failure_reasons=(f"duplicate_dimension:{cell.label}",),
+                direction=direction,
+                target_period=target_period,
+                target_metric=target_metric,
+                target_measure=target_measure,
+            )
+        seen_labels.add(key)
         scoped.append(cell)
 
     if not scoped:
@@ -172,7 +187,8 @@ def rank_dimension_candidates(
         else:
             eligible.append(cell)
 
-    if len(eligible) < 2:
+    min_required = 1 if allowed_kinds == frozenset({"elimination_reconciliation"}) else 2
+    if len(eligible) < min_required:
         return RankingResult(
             succeeded=False,
             failure_reasons=("insufficient_eligible_candidates_after_exclusions",),

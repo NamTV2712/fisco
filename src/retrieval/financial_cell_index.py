@@ -81,6 +81,7 @@ class FinancialCell(BaseModel):
     period_end: str | None = None
     period_kind: str = "duration"
     dimension: str | None = None
+    dimension_kind: str | None = None
     consolidation_basis: str = "consolidated"
     header_evidence: str = Field(min_length=1)
     row_index: int = Field(ge=0)
@@ -113,31 +114,44 @@ def _classify_statement_family(title: str | None, kind: PeriodKind | None) -> St
     return "income_statement"
 
 
+from src.verification.citation_resolver import (
+    canonical_fold,
+    map_normalized_span_to_raw,
+    map_raw_span_to_normalized,
+)
+
+
 def locate_row_spans(
     raw_page_text: str,
     row_text: str,
     printed_value: str,
 ) -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
-    """Locate exact raw and whitespace-normalized spans for a parsed statement row/cell."""
-    norm_page = " ".join(raw_page_text.split())
-    norm_row = " ".join(row_text.split())
-    norm_val = " ".join(printed_value.split())
+    """Locate mutually consistent raw and canonical whitespace-normalized spans for a parsed row/cell."""
+    norm_page = canonical_fold(raw_page_text)
+    norm_row = canonical_fold(row_text)
+    norm_val = canonical_fold(printed_value)
 
     raw_span: tuple[int, int] | None = None
+    norm_span: tuple[int, int] | None = None
     if row_text and row_text in raw_page_text:
         idx = raw_page_text.find(row_text)
         raw_span = (idx, idx + len(row_text))
-    elif printed_value and printed_value in raw_page_text:
-        idx = raw_page_text.find(printed_value)
-        raw_span = (idx, idx + len(printed_value))
-
-    norm_span: tuple[int, int] | None = None
-    if norm_row and norm_row in norm_page:
+        norm_span = map_raw_span_to_normalized(raw_page_text, raw_span)
+    if norm_span is None and norm_row and norm_row in norm_page:
         idx = norm_page.find(norm_row)
         norm_span = (idx, idx + len(norm_row))
-    elif norm_val and norm_val in norm_page:
+        mapped_raw = map_normalized_span_to_raw(raw_page_text, norm_span)
+        if mapped_raw is not None:
+            raw_span = mapped_raw
+    if raw_span is None and printed_value and printed_value in raw_page_text:
+        idx = raw_page_text.find(printed_value)
+        raw_span = (idx, idx + len(printed_value))
+        norm_span = map_raw_span_to_normalized(raw_page_text, raw_span)
+    if norm_span is None and norm_val and norm_val in norm_page:
         idx = norm_page.find(norm_val)
         norm_span = (idx, idx + len(norm_val))
+        if raw_span is None:
+            raw_span = map_normalized_span_to_raw(raw_page_text, norm_span)
     return raw_span, norm_span
 
 

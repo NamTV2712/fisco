@@ -3,7 +3,11 @@
 import re
 from decimal import Decimal
 
-from src.runtime.filing_passages import Passage, propose_passages
+from src.runtime.filing_passages import (
+    Passage,
+    find_dividend_policy_passage,
+    propose_passages,
+)
 from src.runtime.financial_operation_engine import execute_financial_operation
 
 
@@ -118,7 +122,11 @@ def analyze(plan, index, docs):
         if passages:
             return None, passages
     if plan.operation not in {"operating_margin_driver", "gross_margin_driver"}:
-        return execute_financial_operation(plan, index, docs), []
+        res = execute_financial_operation(plan, index, docs)
+        if res.succeeded and plan.operation == "common_dividends_paid":
+            extras = find_dividend_policy_passage(plan, index, docs)
+            return res, extras
+        return res, []
     if (
         len(plan.periods) != 1
         or not re.fullmatch(r"FY\d{4}", plan.periods[0])

@@ -5,19 +5,57 @@ from hashlib import sha256
 import re
 
 from src.retrieval.financial_cell_index import FinancialCell
+from src.runtime.segment_comparison import classify_dimension_kind
+from src.verification.citation_resolver import map_raw_span_to_normalized
 
-_AMOUNT = re.compile(r"(?<!\w)(?:\(\d[\d,]*\)|\d[\d,]*(?:\.\d+)?)(?!\w)")
+_AMOUNT = re.compile(r"(?<!\w)(?:\(\d[\d,]*(?:\.\d+)?\)|(?<!\d)[-\u2212]\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?)(?!\w)")
+_CELL_TOKEN = re.compile(
+    r"(?<!\w)(?:\(\d[\d,]*(?:\.\d+)?\)|(?<!\d)[-\u2212]\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?|[—–]|NA|NM)(?!\w)"
+)
+_FOOTNOTE_SUFFIX = re.compile(r"(?:\s*\([a-z0-9]\))+$", re.I)
+_PERIOD_PREFIX = re.compile(
+    r"^(?:as of or for|three months|six months|nine months|ended\b|for the\b|segment results|\(in )",
+    re.I,
+)
+_SCALE_FACTORS = {
+    "units": Decimal("1"),
+    "thousands": Decimal("1000"),
+    "millions": Decimal("1000000"),
+    "billions": Decimal("1000000000"),
+}
 
 
-def _cell(
-    doc, rec, page, lines, row, col, label, metric, period, header, dimension=None
+def _cell_from_token(
+    doc,
+    rec,
+    page,
+    lines,
+    row,
+    col,
+    token,
+    label,
+    metric,
+    period,
+    header,
+    dimension=None,
+    dimension_kind=None,
+    scale="millions",
+    full_text=None,
 ):
     text = lines[row]
-    token = list(_AMOUNT.finditer(text))[col]
     raw = token[0]
-    amount = Decimal(raw.replace(",", "").replace("(", "-").replace(")", ""))
+    cleaned = raw.replace(",", "").replace("\u2212", "-").replace("(", "-").replace(")", "")
+    amount = Decimal(cleaned)
     offset = sum(map(len, lines[:row]))
-    key = f"{rec.pdf_sha256}|{page}|{row}|{col}|{period}|{metric}"
+    raw_span = (offset + token.start(), offset + token.end())
+    page_text = full_text if full_text is not None else "".join(lines)
+    norm_span = map_raw_span_to_normalized(page_text, raw_span)
+    if norm_span is None:
+        raise ValueError(
+            f"Unable to map comparative cell raw_span {raw_span} to normalized coordinates on {doc} p.{page + 1}"
+        )
+    factor = _SCALE_FACTORS.get(scale, Decimal("1000000"))
+    key = f"{rec.pdf_sha256}|{page}|{row}|{col}|{period}|{metric}|{dimension or ''}"
     return FinancialCell(
         cell_id="cell-" + sha256(key.encode()).hexdigest()[:20],
         document_id=doc,
@@ -31,24 +69,56 @@ def _cell(
         printed_value=raw,
         decimal_value=amount,
         currency="USD",
-        scale="millions",
-        base_amount=amount * 1_000_000,
+        scale=scale,
+        base_amount=amount * factor,
         fiscal_period=period,
         dimension=dimension,
+        dimension_kind=dimension_kind,
         consolidation_basis="segment" if dimension else "consolidated",
         header_evidence=header,
         row_index=row,
         column_index=col,
-        raw_span=(offset + token.start(), offset + token.end()),
+        raw_span=raw_span,
+        normalized_span=norm_span,
         raw_row_text=text.strip(),
         extraction_method="comparative_table_v1",
     )
 
 
-def _horizontal(lines, plain, doc, rec, page, metric, years):
+def _cell(
+    doc, rec, page, lines, row, col, label, metric, period, header, dimension=None, full_text=None
+):
+    token = list(_AMOUNT.finditer(lines[row]))[col]
+    return _cell_from_token(
+        doc,
+        rec,
+        page,
+        lines,
+        row,
+        col,
+        token,
+        label,
+        metric,
+        period,
+        header,
+        dimension=dimension,
+        dimension_kind=classify_dimension_kind(dimension) if dimension else None,
+        full_text=full_text,
+    )
+
+
+def _horizontal(lines, plain, doc, rec, page, metric, years, full_text=None):
+    """Collect all compatible horizontal segment blocks on a page and verify completeness."""
+    page_text = full_text if full_text is not None else "".join(lines)
+    blocks: list[tuple[str, list[FinancialCell], list[FinancialCell]]] = []
+    seen_scales: set[str] = set()
+    seen_dims: set[str] = set()
+
     for n, line in enumerate(plain):
-        if n < 2 or not re.match(r"^\(in millions", line, re.I):
+        scale_match = re.match(r"^\(in\s+(millions|thousands|billions)\b", line, re.I)
+        if n < 1 or not scale_match:
             continue
+        scale = scale_match.group(1).lower()
         columns = list(re.finditer(r"\b20\d\d\b", lines[n]))
         if (
             len(columns) < 4
@@ -56,56 +126,106 @@ def _horizontal(lines, plain, doc, rec, page, metric, years):
             or [int(c[0]) for c in columns] != years * (len(columns) // 2)
         ):
             continue
-        header = " ".join(plain[n - 2 : n + 1])
-        if (
-            "three months" not in header.lower()
-            or "segment" not in " ".join(plain[:n]).lower()
-        ):
+        header_start = max(0, n - 2)
+        header = " ".join(plain[header_start : n + 1])
+        low_header = header.lower()
+        if "three months" not in low_header:
             continue
+        if "six months" in low_header or "nine months" in low_header or "year ended" in low_header:
+            continue
+        if "segment" not in " ".join(plain[:n]).lower() and not blocks:
+            continue
+
+        group_count = len(columns) // 2
+        change_cols = len(re.findall(r"\bchange\b", lines[n], re.I))
+        stride = 3 if change_cols == group_count else 2
+
         centers = [m.start() for m in columns[::2]]
-        labels = [[] for _ in centers]
-        for raw in lines[n - 2 : n]:
+        min_gap = min(b - a for a, b in zip(centers, centers[1:])) if len(centers) >= 2 else 40
+        labels: list[list[str]] = [[] for _ in centers]
+        for raw in lines[header_start:n]:
             for m in re.finditer(r"\S+(?: \S+)*", raw):
-                nearest = min(
-                    range(len(centers)), key=lambda x: abs(centers[x] - m.start())
-                )
-                if (
-                    abs(centers[nearest] - m.start())
-                    < min(b - a for a, b in zip(centers, centers[1:])) * 0.4
-                ):
-                    labels[nearest].append(m[0])
-        names = [" ".join(parts) for parts in labels]
-        if (
-            not all(names)
-            or len(set(names)) != len(names)
-            or any(
-                re.search(r"\b(?:total|reconciling|eliminations)\b", s, re.I)
-                for s in names
-            )
-        ):
+                frag = m[0].strip()
+                if not frag or _PERIOD_PREFIX.match(frag) or re.fullmatch(r"\([a-z0-9]\)", frag, re.I):
+                    continue
+                nearest = min(range(len(centers)), key=lambda x: abs(centers[x] - m.start()))
+                if abs(centers[nearest] - m.start()) < min_gap * 0.48:
+                    labels[nearest].append(frag)
+        names = [_FOOTNOTE_SUFFIX.sub("", " ".join(parts)).strip() for parts in labels]
+        if not all(names):
             continue
-        row = "net income" if metric == "net_income" else "total net revenue"
-        for k in range(n + 1, min(n + 16, len(lines))):
-            if plain[k].lower().startswith(row):
-                if len(_AMOUNT.findall(lines[k])) != len(columns) or "-" in lines[k]:
+        if len({nm.casefold() for nm in names}) != len(names):
+            return []
+
+        row_prefix = "net income" if metric == "net_income" else "total net revenue"
+        matched_row: tuple[list[FinancialCell], list[FinancialCell]] | None = None
+        for k in range(n + 1, min(n + 18, len(lines))):
+            if plain[k].lower().startswith(row_prefix):
+                tokens = list(_CELL_TOKEN.finditer(lines[k]))
+                if len(tokens) != group_count * stride:
                     break
-                return [
-                    _cell(
+                comp_cells: list[FinancialCell] = []
+                tot_cells: list[FinancialCell] = []
+                valid_row = True
+                for i, name in enumerate(names):
+                    tok = tokens[stride * i]
+                    kind = classify_dimension_kind(name)
+                    if not _AMOUNT.fullmatch(tok[0]):
+                        # Em-dash / blank allowed for reconciling items (treated as 0)
+                        if kind == "elimination_reconciliation" and tok[0] in {"—", "–"}:
+                            continue
+                        valid_row = False
+                        break
+                    cell = _cell_from_token(
                         doc,
                         rec,
                         page,
                         lines,
                         k,
-                        2 * i,
-                        name + " " + row,
+                        stride * i,
+                        tok,
+                        name + " " + row_prefix,
                         metric,
                         f"Q{rec.fiscal_quarter} FY{years[0]}",
                         header,
-                        name,
+                        dimension=name,
+                        dimension_kind=kind,
+                        scale=scale,
+                        full_text=page_text,
                     )
-                    for i, name in enumerate(names)
-                ]
-    return []
+                    if kind == "consolidated_total":
+                        tot_cells.append(cell)
+                    else:
+                        comp_cells.append(cell)
+                if valid_row and (comp_cells or tot_cells):
+                    matched_row = (comp_cells, tot_cells)
+                break
+        if matched_row is None:
+            continue
+        comp_cells, tot_cells = matched_row
+        # Reject mixed scales or duplicate dimensions across continuation blocks
+        seen_scales.add(scale)
+        if len(seen_scales) > 1:
+            return []
+        for c in comp_cells:
+            dim_key = (c.dimension or "").casefold()
+            if dim_key in seen_dims:
+                return []
+            seen_dims.add(dim_key)
+        blocks.append((scale, comp_cells, tot_cells))
+
+    if not blocks:
+        return []
+
+    all_components = [c for _, comps, _ in blocks for c in comps]
+    all_totals = [t for _, _, tots in blocks for t in tots]
+    if all_totals:
+        total_cell = all_totals[-1]
+        comp_sum = sum((c.base_amount for c in all_components), Decimal("0"))
+        unit_tol = _SCALE_FACTORS.get(total_cell.scale, Decimal("1000000")) * Decimal(max(1, len(all_components)))
+        if abs(comp_sum - total_cell.base_amount) > unit_tol:
+            return []
+    return all_components
 
 
 def _vertical(lines, plain, doc, rec, page, years, product):
@@ -174,7 +294,7 @@ def comparative_cells(index, docs, plan):
             continue
         for page in index.pages.page_numbers(doc):
             text = index.pages.get(doc, page) or ""
-            if "million" not in text.lower() or "$" not in text:
+            if not re.search(r"\b(?:millions?|thousands?|billions?)\b", text, re.I) or "$" not in text:
                 continue
             lines = text.splitlines(keepends=True)
             plain = [" ".join(line.split()) for line in lines]
@@ -214,6 +334,7 @@ def comparative_cells(index, docs, plan):
                                 metric,
                                 f"Q{rec.fiscal_quarter} FY{year}",
                                 header,
+                                full_text=text,
                             )
                         )
                     if len({c.canonical_metric for c in result}) == 2:
@@ -235,6 +356,7 @@ def comparative_cells(index, docs, plan):
                     page,
                     "net_income" if plan.operation.endswith("income") else "revenue",
                     years,
+                    full_text=text,
                 )
             else:
                 result = _vertical(
@@ -249,3 +371,137 @@ def comparative_cells(index, docs, plan):
             if result and set(plan.periods) == {c.fiscal_period for c in result}:
                 return result
     return []
+
+
+_PCT_TOKEN = re.compile(
+    r"(?<!\w)(?:\(\d+(?:\.\d+)?\)|(?<!\d)[-\u2212+]?\d+(?:\.\d+)?)(?:\s*%)?(?!\w)"
+)
+
+
+def domestic_category_comp_sales(index, docs, plan):
+    """Extract domestic product-category comparable-sales growth and revenue-mix cells (WP3.1)."""
+    if not plan.periods:
+        return [], None
+    target_period = plan.periods[-1]
+    for doc in docs:
+        rec = index.inventory.get(doc)
+        if not rec or rec.conflicts or not rec.pdf_sha256 or not rec.fiscal_year_label or not rec.fiscal_quarter:
+            continue
+        current = f"Q{rec.fiscal_quarter} FY{rec.fiscal_year_label}"
+        if current != target_period:
+            continue
+        end_date_str = (
+            rec.reporting_end_date.strftime("%B %d, %Y").replace(" 0", " ")
+            if rec.reporting_end_date
+            else None
+        )
+        for page in index.pages.page_numbers(doc):
+            text = index.pages.get(doc, page) or ""
+            low_text = text.lower()
+            if "comparable sales" not in low_text or "revenue mix" not in low_text:
+                continue
+            lines = text.splitlines(keepends=True)
+            plain = [" ".join(line.split()) for line in lines]
+            for n, line in enumerate(plain):
+                if "domestic" not in line.lower() or "revenue mix" not in line.lower() or "comparable sales" not in line.lower():
+                    continue
+                header = " ".join(plain[n : min(n + 5, len(plain))])
+                if "three months ended" not in header.lower():
+                    continue
+                if end_date_str and end_date_str not in header:
+                    continue
+                # Find the date/column header row right below the heading
+                start_k = n + 1
+                while start_k < min(n + 6, len(plain)) and (
+                    "revenue mix" in plain[start_k].lower()
+                    or "three months" in plain[start_k].lower()
+                    or re.search(r"\b20\d\d\b", plain[start_k])
+                ):
+                    start_k += 1
+                comp_cells: list[FinancialCell] = []
+                mix_cells: list[FinancialCell] = []
+                reconciled = False
+                for k in range(start_k, min(start_k + 20, len(lines))):
+                    if not plain[k]:
+                        continue
+                    tokens = list(_PCT_TOKEN.finditer(lines[k]))
+                    if len(tokens) != 4:
+                        break
+                    label = lines[k][: tokens[0].start()].strip(" \t")
+                    if not label:
+                        break
+                    if label.casefold() == "total":
+                        mix_sum = sum((c.decimal_value for c in mix_cells), Decimal("0"))
+                        tot_mix_raw = tokens[0][0].replace("%", "").strip()
+                        if abs(mix_sum - Decimal(tot_mix_raw)) <= Decimal("1"):
+                            reconciled = True
+                        break
+                    # Col 0: current Revenue Mix %, Col 2: current Comparable Sales %
+                    for col_idx, metric_name, bucket in (
+                        (0, "revenue_share", mix_cells),
+                        (2, "comp_sales_growth", comp_cells),
+                    ):
+                        tok = tokens[col_idx]
+                        raw_str = tok[0].strip()
+                        cleaned = (
+                            raw_str.replace("%", "")
+                            .replace(",", "")
+                            .replace("\u2212", "-")
+                            .replace("(", "-")
+                            .replace(")", "")
+                            .strip()
+                        )
+                        amount = Decimal(cleaned)
+                        offset = sum(map(len, lines[:k]))
+                        raw_span = (offset + tok.start(), offset + tok.end())
+                        norm_span = map_raw_span_to_normalized(text, raw_span)
+                        if norm_span is None:
+                            continue
+                        key = f"{rec.pdf_sha256}|{page}|{k}|{col_idx}|{current}|{metric_name}|{label}"
+                        bucket.append(
+                            FinancialCell(
+                                cell_id="cell-" + sha256(key.encode()).hexdigest()[:20],
+                                document_id=doc,
+                                pdf_sha256=rec.pdf_sha256,
+                                page_0based=page,
+                                page_1based=page + 1,
+                                table_title=header,
+                                statement_family="segment_table",
+                                row_label=f"{label} ({metric_name.replace('_', ' ')})",
+                                canonical_metric=metric_name,
+                                printed_value=raw_str,
+                                decimal_value=amount,
+                                currency="%",
+                                scale="percent",
+                                base_amount=amount,
+                                fiscal_period=current,
+                                dimension=label,
+                                dimension_kind="product_category",
+                                consolidation_basis="segment",
+                                header_evidence=header,
+                                row_index=k,
+                                column_index=col_idx,
+                                raw_span=raw_span,
+                                normalized_span=norm_span,
+                                raw_row_text=lines[k].strip(),
+                                extraction_method="comparative_table_v1",
+                            )
+                        )
+                if reconciled and len(comp_cells) >= 2:
+                    # Check adjacent page (or same page) for narrative driver of top comp category
+                    best_comp = max(comp_cells, key=lambda c: c.decimal_value)
+                    driver_note = None
+                    for adj in (page, page + 1):
+                        adj_text = " ".join((index.pages.get(doc, adj) or "").split())
+                        if not adj_text:
+                            continue
+                        m_drv = re.search(
+                            rf"{re.escape(best_comp.dimension or '')}:\s*The\s+{re.escape(str(abs(best_comp.decimal_value)))}%\s+comparable sales (?:growth|decline) was driven primarily by [^.]+?\.",
+                            adj_text,
+                            re.I,
+                        )
+                        if m_drv:
+                            driver_note = m_drv[0]
+                            break
+                    return comp_cells + mix_cells, driver_note
+    return [], None
