@@ -613,7 +613,7 @@ def main() -> None:
                 parser.error("A shared campaign ledger and cap up to USD 5 are required")
             if _git("status","--porcelain","--untracked-files=all"):
                 parser.error("Untracked or changed files in candidate")
-            launch = args.budget_db.with_suffix(".launch.json")
+            launch = args.budget_db.with_name(f"{args.budget_db.stem}.{sha[:12]}.launch.json")
             if args.predict_worker:
                 lock = json.loads(launch.read_bytes())
                 receipt = json.loads((args.out/"candidate-manifest.json").read_bytes())
