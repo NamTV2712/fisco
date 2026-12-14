@@ -89,11 +89,22 @@ def _drivers(index, doc, year, gross):
             add("gain", gain, "The company identified the source of the offset.")
             for m in re.finditer(
                 rf"(?:Cost of sales|SG&A), measured as a percent of sales, increased in {year} "
-                r".{1,85}?\.(?: Increases? (?:were|was) .{1,700}?\.(?= [A-Z]))",
+                r".{1,85}?\.(?: (?:Increases? (?:were|was)|(?:SG&A|Cost of sales) was impacted by) .{1,850}?\.(?= [A-Z]))",
                 body,
                 re.I,
             ):
                 add(m[0].split(",")[0], m, "Management explained the cost increase.")
+            impairment = re.search(
+                r"Goodwill Impairment Expense:\s*(.{1,400}?\.(?= [A-Z]|$))",
+                body,
+                re.I,
+            )
+            if impairment:
+                add(
+                    "goodwill_impairment",
+                    impairment,
+                    "Management also disclosed a goodwill impairment charge.",
+                )
     if gross:
         return list(drivers.values())
     if "bridge" in drivers and len(drivers) > 2 or "income" in drivers:

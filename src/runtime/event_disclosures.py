@@ -19,19 +19,26 @@ def _separation(question, body, year):
     result = re.search(
         r"completed an exchange offer to finalize the separation of ([\w-]+).{1,180}? "
         r"will now present its (.{2,70}?) business financial results as discontinued operations, "
-        rf"including a gain of approximately \$[\d,.]+ (?:billion|million) in the \w+ quarter of {year}\.",
+        rf"including a gain of approximately (\$[\d,.]+ (?:billion|million)) in the (\w+ quarter of {year})\.",
         body,
         re.I,
     )
     if not result:
         return []
     if "separation" in question.lower() and not any(
-        re.search(rf"\b{re.escape(name)}\b", question, re.I) for name in result.groups()
+        re.search(rf"\b{re.escape(name)}\b", question, re.I) for name in result.groups()[:2]
     ):
         return []
+    if "gain" in question.lower():
+        lead = (
+            f"As announced on {date[0]}, the separation of {result[2]} ({result[1]}) "
+            f"includes a disclosed gain of approximately {result[3]} in the {result[4]}."
+        )
+    else:
+        lead = f"As announced on {date[0]}, the issuer identified {result[2]} as discontinued."
     summary = (
         result[0],
-        f'As announced on {date[0]}, the issuer identified {result[2]} as discontinued. "{result[0]}"',
+        f'{lead} "{result[0]}"',
     )
     if "cash proceeds" not in question.lower():
         return [summary]

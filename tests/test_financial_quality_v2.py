@@ -103,10 +103,43 @@ def test_event_requires_date_and_subject():
         "including a gain of approximately $3 billion in the second quarter of 2020."
     )
     question = "What gain resulted from the Grocery separation on May 8, 2020?"
-    assert _separation(question, body, 2020)
+    gain_pairs = _separation(question, body, 2020)
+    assert gain_pairs
+    assert "gain of approximately $3 billion" in gain_pairs[0][1]
+    disc_pairs = _separation(
+        "Which business will be treated as discontinued from May 8, 2020?", body, 2020
+    )
+    assert disc_pairs and "identified Grocery as discontinued" in disc_pairs[0][1]
     assert not _separation(question.replace("Grocery", "Petroleum"), body, 2020)
     assert not _separation(question.replace("8,", "9,"), body, 2020)
     assert not _separation(question + " cash proceeds", body, 2020)
+
+
+def test_operating_margin_bridge_captures_sga_impact_and_goodwill_impairment():
+    from src.runtime.financial_analysis import _drivers
+
+    body = (
+        "Operating Expenses: (Percent of net sales) 2021 2020 Change "
+        "Cost of sales 54.0 % 52.0 % 2.0 % SG&A 25.0 20.0 5.0 "
+        "Gain on business divestitures (6.0) — (6.0) Goodwill impairment expense 0.5 — 0.5 "
+        "Operating income margin 18.5 % 20.0 % (1.5)% "
+        "Cost of Sales: Cost of sales, measured as a percent of sales, increased in 2021 vs prior year. "
+        "Increases were primarily due to higher freight costs. "
+        "Selling, General and Administrative Expenses: SG&A, measured as a percent of sales, increased in 2021 vs prior year. "
+        "SG&A was impacted by a $500 million litigation charge and restructuring expenses. "
+        "Gain on Business Divestitures: In the second quarter of 2021, Example recorded a pre-tax gain of $1.5 billion on its divestiture. "
+        "Goodwill Impairment Expense: Example recorded a goodwill impairment charge on exiting legacy manufacturing. Next section."
+    )
+    rec = NS(conflicts=(), fiscal_year_label=2021, filing_form="10-K", pdf_sha256="sha256:" + "a" * 64)
+    index = NS(
+        inventory={"d": rec},
+        pages=NS(page_numbers=lambda doc: (0,), get=lambda doc, p: body),
+    )
+    passages = _drivers(index, "d", 2021, gross=False)
+    rendered = "\n".join(p.statement for p in passages)
+    assert "$500 million litigation charge" in rendered
+    assert "goodwill impairment charge" in rendered
+    assert "higher freight costs" in rendered
 
 
 def test_named_deals_require_closed_note_and_exact_count():
