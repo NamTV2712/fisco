@@ -800,6 +800,8 @@ def test_wp6_complementary_statement_note_pair_excludes_wrong_year_and_conflicts
     assert len(g_passages) == 1
     assert g_passages[0].doc == "CO_2022_10K"
     assert "1.3%" in g_passages[0].statement
+    assert "$94.9 billion" in g_passages[0].quote
+    assert "$94." not in g_passages[0].quote.replace("$94.9", "")
 
 
 # ---------------------------------------------------------------------------

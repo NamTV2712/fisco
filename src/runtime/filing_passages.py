@@ -832,7 +832,7 @@ def _multi_page(plan, index, docs):
                 text = " ".join((index.pages.get(doc, page) or "").split())
                 m_sales = re.search(
                     rf"(In {target}, (?:worldwide |consolidated |total )?(?:net )?sales "
-                    rf"(?:increased|decreased|grew) ([\d.]+)%[^.]*\.)",
+                    rf"(?:increased|decreased|grew) ([\d.]+)%(?:[^.]|\.(?=\d))*\.)",
                     text,
                     re.I,
                 )
@@ -961,8 +961,9 @@ def _multi_page(plan, index, docs):
             prim_delta: Decimal = comp["primary_delta_pp"]  # type: ignore[assignment]
             verdict = "Yes" if comp["primary_accelerates"] else "No"
             prim_basis = "adjusted operational (constant-currency)" if prim.operational else "adjusted diluted (reported-currency)"
+            vintage_note = f" (initial FY{target} guidance issued with the FY{actual} Q4 earnings release)"
             summary_parts = [
-                f"{verdict}, on a like-for-like {prim_basis} midpoint basis: "
+                f"{verdict}, on a like-for-like {prim_basis} midpoint basis{vintage_note}: "
                 f"FY{actual} adjusted EPS grew {hist_record.growth_midpoint}% vs. FY{target} {prim_basis} guidance midpoint "
                 f"of {prim.growth_midpoint}% (change of {prim_delta:+.1f} percentage points). [Source 2]"
             ]

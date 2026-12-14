@@ -1106,8 +1106,11 @@ def execute_financial_operation(
             period=target_period,
         )
         nodes.append(roa_node)
+        pct_equiv = (roa_val * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         basis_note = (
-            f"Used {ni.row_label} ({ni.canonical_metric}) divided by average total assets ({open_p} and {target_period})."
+            f"Used {clean_display_row_label(ni.row_label, ni.canonical_metric)} ({ni.canonical_metric}) "
+            f"divided by average total assets ({open_p} and {target_period}); "
+            f"unrounded ROA equals {pct_equiv}%."
         )
         return _finalize(roa_node, format_kind="percent" if wants_pct else "ratio", methodology=basis_note, currency=ni.currency)
 
