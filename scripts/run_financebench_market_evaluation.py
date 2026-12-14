@@ -21,6 +21,7 @@ import sys
 import time
 from collections import Counter
 from dataclasses import asdict
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -69,6 +70,30 @@ def _load_env_key() -> None:
                 continue
             k, v = ln.split("=", 1)
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+@dataclass(frozen=True)
+class HoldoutQuestion:
+    """Strictly sanitized runtime question for Holdout45 (no labels/gold pages/pinned docs)."""
+
+    id: str
+    suite: str
+    question: str
+    issuer: str
+    document: str | None = None
+
+    @property
+    def pinned_document(self) -> str | None:
+        return self.document
+
+    def model_dump(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "suite": self.suite,
+            "question": self.question,
+            "issuer": self.issuer,
+            "document": self.document,
+        }
 
 
 def _git(*args: str) -> str:
@@ -652,33 +677,38 @@ def _run_holdout45(args: argparse.Namespace) -> None:
         raise ValueError(f"FinanceBench source hash mismatch: {source_hash} != {expected_src_hash}")
 
     # Step 1: AUTHORIZED -> OPENED with write-once exposure receipt BEFORE reading test questions!
-    _transition_holdout_state(state_path, {"SEALED"}, "AUTHORIZED", {"candidate_sha": sha, "policy": args.provider_policy})
-    exposure_receipt = {
-        "schema": "fisco-holdout45-exposure-receipt-v1",
-        "opened_at_utc": datetime.now(UTC).isoformat(),
-        "candidate_sha": sha,
-        "approved_scope": "financebench_holdout45_one_time_first_exposure",
-        "split_seed": SPLIT_SEED,
-        "split_targets": SPLIT_TARGETS,
-        "source_hash": source_hash,
-        "provider_policy": args.provider_policy,
-        "runtime_config_sha256": sha256_bytes(
-            json.dumps({"sha": sha, "policy": args.provider_policy, "reasoning_effort": "medium"}, sort_keys=True).encode("utf-8")
-        ),
-        "prompt_sha256": sha256_bytes((_SYSTEM_PROMPT + "|" + refinement_prompt_sha256()).encode("utf-8")),
-        "v2_grader_sha256": FROZEN_V2_GRADER_SHA256,
-        "m6_grader_sha256": pack.M6_GRADER,
-        "budget_ledger_path": str(Path(args.budget_db).resolve()),
-        "available_budget_usd": str(Decimal(str(args.approved_cap_usd)) - Decimal(str(pre_budget["hosted_spend_usd"]))),
-        "output_directory": str(out.resolve()),
-        "exposure_status": "OPENED_FIRST_EXPOSURE",
-        "license_notice": FINANCEBENCH_LICENSE,
-    }
     receipt_path = out / "exposure-receipt.json"
-    if receipt_path.exists():
-        raise RuntimeError("exposure-receipt.json already exists; refusing second opening!")
-    receipt_path.write_text(json.dumps(exposure_receipt, ensure_ascii=False, indent=2), encoding="utf-8")
-    _transition_holdout_state(state_path, {"AUTHORIZED"}, "OPENED", {"exposure_receipt_sha256": _sha256_file(receipt_path)})
+    cur_state = json.loads(state_path.read_text(encoding="utf-8")).get("state") if state_path.is_file() else "SEALED"
+    if cur_state == "OPENED" and receipt_path.is_file() and not (out / "predictions.sha256").is_file():
+        # Cleanly resume before any prediction was produced, preserving the immutable first-opening receipt
+        pass
+    else:
+        _transition_holdout_state(state_path, {"SEALED"}, "AUTHORIZED", {"candidate_sha": sha, "policy": args.provider_policy})
+        exposure_receipt = {
+            "schema": "fisco-holdout45-exposure-receipt-v1",
+            "opened_at_utc": datetime.now(UTC).isoformat(),
+            "candidate_sha": sha,
+            "approved_scope": "financebench_holdout45_one_time_first_exposure",
+            "split_seed": SPLIT_SEED,
+            "split_targets": SPLIT_TARGETS,
+            "source_hash": source_hash,
+            "provider_policy": args.provider_policy,
+            "runtime_config_sha256": sha256_bytes(
+                json.dumps({"sha": sha, "policy": args.provider_policy, "reasoning_effort": "medium"}, sort_keys=True).encode("utf-8")
+            ),
+            "prompt_sha256": sha256_bytes((_SYSTEM_PROMPT + "|" + refinement_prompt_sha256()).encode("utf-8")),
+            "v2_grader_sha256": FROZEN_V2_GRADER_SHA256,
+            "m6_grader_sha256": pack.M6_GRADER,
+            "budget_ledger_path": str(Path(args.budget_db).resolve()),
+            "available_budget_usd": str(Decimal(str(args.approved_cap_usd)) - Decimal(str(pre_budget["hosted_spend_usd"]))),
+            "output_directory": str(out.resolve()),
+            "exposure_status": "OPENED_FIRST_EXPOSURE",
+            "license_notice": FINANCEBENCH_LICENSE,
+        }
+        if receipt_path.exists():
+            raise RuntimeError("exposure-receipt.json already exists; refusing second opening!")
+        receipt_path.write_text(json.dumps(exposure_receipt, ensure_ascii=False, indent=2), encoding="utf-8")
+        _transition_holdout_state(state_path, {"AUTHORIZED"}, "OPENED", {"exposure_receipt_sha256": _sha256_file(receipt_path)})
 
     # Step 2: Reconstruct exact 60/45/45 split and validate disjoint issuers
     raw_records = [json.loads(ln) for ln in source.read_text(encoding="utf-8").splitlines() if ln.strip()]
@@ -702,7 +732,7 @@ def _run_holdout45(args: argparse.Namespace) -> None:
 
     # Export strictly sanitized 45 runtime inputs (NO gold answers/evidence/pinned docs!)
     hold_items = tuple(
-        QualificationQuestion(
+        HoldoutQuestion(
             id=r["financebench_id"],
             suite="financebench_holdout45",
             question=r["question"],
