@@ -623,10 +623,20 @@ def _build_holdout45_corpus(holdout_companies: set[str], corpus_dir: Path) -> di
             raise ValueError(f"Holdout45 PDF hash mismatch for {dn}: {actual_sha} != {p1_pdf_hashes[dn]}")
         pdf_sha_map[dn] = actual_sha
 
-    for fn in ("embedding_manifest.json", "index_manifest.json"):
-        src_m = P1_RUN / fn
-        if src_m.is_file() and not (corpus_dir / fn).is_file():
-            shutil.copy2(src_m, corpus_dir / fn)
+    from src.retrieval.canonical_json import canonical_sha256
+
+    em_src = json.loads((P1_RUN / "embedding_manifest.json").read_text(encoding="utf-8"))
+    im_src = json.loads((P1_RUN / "index_manifest.json").read_text(encoding="utf-8"))
+    em_sub = dict(em_src)
+    em_sub["embedded_file_sha256"] = "sha256:" + _sha256_file(emb_out)
+    em_sub["chunk_count"] = chunk_count
+    em_sub["parent_embedded_file_sha256"] = em_src.get("embedded_file_sha256")
+    im_sub = dict(im_src)
+    im_sub["embedding_manifest_sha256"] = canonical_sha256(em_sub)
+    im_sub["point_count"] = chunk_count
+    im_sub["parent_point_count"] = im_src.get("point_count")
+    (corpus_dir / "embedding_manifest.json").write_text(json.dumps(em_sub, ensure_ascii=False, indent=2), encoding="utf-8")
+    (corpus_dir / "index_manifest.json").write_text(json.dumps(im_sub, ensure_ascii=False, indent=2), encoding="utf-8")
 
     pages_sha = "sha256:" + _sha256_file(pages_out)
     run_manifest = {
@@ -679,8 +689,8 @@ def _run_holdout45(args: argparse.Namespace) -> None:
     # Step 1: AUTHORIZED -> OPENED with write-once exposure receipt BEFORE reading test questions!
     receipt_path = out / "exposure-receipt.json"
     cur_state = json.loads(state_path.read_text(encoding="utf-8")).get("state") if state_path.is_file() else "SEALED"
-    if cur_state == "OPENED" and receipt_path.is_file() and not (out / "predictions.sha256").is_file():
-        # Cleanly resume before any prediction was produced, preserving the immutable first-opening receipt
+    if cur_state in {"OPENED", "PREDICTING"} and receipt_path.is_file() and not (out / "predictions.sha256").is_file():
+        # Cleanly resume before predictions were frozen, preserving the immutable first-opening receipt
         pass
     else:
         _transition_holdout_state(state_path, {"SEALED"}, "AUTHORIZED", {"candidate_sha": sha, "policy": args.provider_policy})
@@ -763,7 +773,8 @@ def _run_holdout45(args: argparse.Namespace) -> None:
     (out / "candidate-manifest.json").write_text(json.dumps(cand_manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # Step 3: PREDICTING -> PREDICTIONS_FROZEN
-    _transition_holdout_state(state_path, {"OPENED"}, "PREDICTING", {"candidate_sha": sha})
+    if cur_state != "PREDICTING":
+        _transition_holdout_state(state_path, {"OPENED"}, "PREDICTING", {"candidate_sha": sha})
     suite_packs = {"financebench_holdout45": corpus_dir}
     rows, pred_sha = _execute_roster(
         items=hold_items,
