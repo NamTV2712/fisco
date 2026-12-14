@@ -948,6 +948,7 @@ def _run_diagnostics(args: argparse.Namespace) -> None:
             requirements=g.router.extractor.extract(orig["question"]),
             budget_tracker=SimpleNamespace(llm_calls=0, input_tokens=0, output_tokens=0, retrieval_calls=0),
             margin_citations=None,
+            calculations=[],
             generation=None,
             verification=None,
             coverage=None,
