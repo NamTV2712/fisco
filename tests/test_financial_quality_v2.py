@@ -12,7 +12,7 @@ from src.runtime.evidence_gated_llm_reader import (
     _transaction_excerpt,
     _unsupported_current_transaction,
 )
-from src.runtime.filing_passages import _extract
+from src.runtime.filing_passages import _extract, _named_acquisitions
 from src.runtime.store_rollforward import closing_counts
 from src.verification.citation_resolver import CitationResolver
 
@@ -107,6 +107,29 @@ def test_event_requires_date_and_subject():
     assert not _separation(question.replace("Grocery", "Petroleum"), body, 2020)
     assert not _separation(question.replace("8,", "9,"), body, 2020)
     assert not _separation(question + " cash proceeds", body, 2020)
+
+
+def test_named_deals_require_closed_note_and_exact_count():
+    plan = NS(
+        periods=(),
+        filing_form_constraints=("10-K",),
+        normalized_question="Which two major companies acquired were disclosed in the 10-K?",
+    )
+    pages = {
+        0: "A. Acquisitions Northern Foods On June 1, 2018, we acquired Northern Foods, a retailer.",
+        1: "South On December 1, 2019, we acquired all the remaining shares of South, a brewery. B. Sales",
+    }
+    rec = NS(filing_form="10-K", pdf_sha256="digest", conflicts=())
+    index = NS(
+        inventory={"d": rec},
+        pages=NS(page_numbers=lambda doc: pages.keys(), get=lambda doc, p: pages[p]),
+    )
+    assert [p.page for p in _named_acquisitions(plan, index, ("d",))] == [0, 1]
+    assert not _named_acquisitions(plan, index, ("d", "d"))
+    pages[1] = pages[1].replace("of South", "of East")
+    assert not _named_acquisitions(plan, index, ("d",))
+    pages.pop(1)
+    assert not _named_acquisitions(plan, index, ("d",))
 
 
 def test_business_overview_cannot_cross_fiscal_year():

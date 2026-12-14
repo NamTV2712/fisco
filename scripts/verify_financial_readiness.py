@@ -39,6 +39,8 @@ def integrity_errors(row):
     if row["measurement"] != "EXECUTED":
         return ["unmeasured"]
     errors = []
+    if row.get("status") == "PARTIAL" and (row["verification"] or {}).get("reason_codes"):
+        errors.append("incomplete_answer")
     if not row["answer"].strip() or "missing / unverified:" in row["answer"].lower():
         errors.append("empty_or_diagnostic")
     sources = {s["id"]: s for s in row["sources"]}

@@ -229,7 +229,92 @@ def _extract(plan, record, body):
             )
 
 
+def _named_acquisitions(plan, index, docs):
+    """Use only complete, bounded acquisition-note sections with corroborated headings."""
+    if plan.periods or plan.filing_form_constraints != ("10-K",):
+        return []
+    count = re.search(
+        r"\b(two|three|four|five|\d+) (?:main |major |principal )?companies acquired\b",
+        plan.normalized_question,
+        re.I,
+    )
+    if not count or not re.search(
+        r"\b(?:mentioned|listed|disclosed|reported)\b", plan.normalized_question, re.I
+    ):
+        return []
+    token = count[1].lower()
+    expected = (
+        int(token)
+        if token.isdecimal()
+        else {"two": 2, "three": 3, "four": 4, "five": 5}[token]
+    )
+    eligible = [(doc, index.inventory.get(doc)) for doc in docs]
+    annual = [(doc, r) for doc, r in eligible if r and r.filing_form == "10-K"]
+    if len(annual) != 1:
+        return []
+    doc, rec = annual[0]
+    if rec.conflicts or not rec.pdf_sha256:
+        return []
+    section = False
+    found = {}
+    previous = None
+    for page in sorted(index.pages.page_numbers(doc)):
+        body = " ".join((index.pages.get(doc, page) or "").split())
+        start = re.search(r"\bA\. Acquisitions\b", body)
+        if start and not section:
+            section = True
+        if not section:
+            continue
+        if not body or previous is not None and page != previous + 1:
+            return []
+        previous = page
+        block = body[start.end() :] if start else body
+        end = re.search(r"\bB\. [A-Z]", block)
+        if end:
+            block = block[: end.start()]
+        for event in re.finditer(
+            r"\bOn ([A-Z][a-z]+ \d{1,2}, \d{4}), we acquired\b", block
+        ):
+            before = block[: event.start()].strip()
+            after = block[event.end() : event.end() + 180]
+            # The name must appear both as a standalone heading and as the target
+            # of the first-person transaction verb or share acquisition.
+            target = re.match(
+                r" (?:all [^,.;]{1,120}? of )?([A-Z][\w&'-]*(?: [A-Z][\w&'-]*){0,5})(?=[,.])",
+                after,
+            )
+            if not target or not re.search(
+                rf"(?:^|[.!?] ){re.escape(target[1])}$", before
+            ):
+                return []
+            name = target[1]
+            quote = block[event.start() : event.end() + target.end()]
+            if name in found or body.count(quote) != 1:
+                return []
+            found[name] = Passage(
+                doc,
+                page,
+                rec.pdf_sha256,
+                body,
+                quote,
+                f"The acquisitions note identifies {name}, acquired on {event[1]}.",
+            )
+        if end:
+            return (
+                list(found.values()) if len(found) == expected and expected > 0 else []
+            )
+    return []
+
+
 def propose_passages(plan, index, docs):
+    if (
+        plan.operation == "acquisitions_list"
+        and plan.authorized_issuer
+        and not plan.exclusions
+        and not plan.source_constraints
+        and plan.filing_form_constraints == ("10-K",)
+    ):
+        return _named_acquisitions(plan, index, docs)
     if plan.source_constraints or plan.filing_form_constraints or plan.exclusions:
         return []
     if not plan.authorized_issuer or any(

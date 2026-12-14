@@ -2660,12 +2660,12 @@ def run_evidence_gated_llm_reader(
                     > (not _missing_derived_output(question, previous), -len(best_verified[2]), len(previous))
                 ):
                     best_verified = (parsed, v_items, d_reasons, v_nums)
-                # Accept immediately in 1 call if clean OR no critical calculation/complete-rejection failure
+                # Request bounded repair when evidence was dropped, even if other claims survived.
                 calc_drop = any(
                     r in {"ungrounded_operand", "ungrounded_formula_literal", "arithmetic_mismatch_with_decimal_eval", "invalid_or_unsafe_formula"}
                     for r in d_reasons
                 )
-                if v_items and not calc_drop and not missing_result:
+                if v_items and not calc_drop and not missing_result and not d_reasons:
                     break
                 if missing_result and round_idx + 1 < max_r:
                     repair_feedback = (
