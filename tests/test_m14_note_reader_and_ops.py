@@ -251,6 +251,8 @@ def test_explicit_disclosure_or_absence_and_forecast_and_continuation_guards() -
     res_pay = execute_m14_operation(cap_pay.match, question=q_pay, retriever=ret_pay, scope=scope_pay, aliases=("Gamma Pharma", "Gamma"), company_name="Gamma Pharma")
     assert res_pay["status"] == "VERIFIED"
     assert res_pay["result_value"] == Decimal("100.00")
+    assert "future cash payments cannot be inferred" in res_pay["answer"]
+    assert "future payment disclosed" not in res_pay["answer"]
 
     # System-generated forecast MUST remain UNSUPPORTED
     q_fc = "Forecast Gamma Pharma's FY2028 revenue and net income."
@@ -272,6 +274,7 @@ def test_explicit_disclosure_or_absence_and_forecast_and_continuation_guards() -
     assert res_abs["result_value"] == Decimal("350")
     assert "0 directly outlined" in res_abs["answer"]
     assert "350" in res_abs["answer"]
+    assert "embedded within operating expense" not in res_abs["answer"]
 
     # Regression guard: statement continuing onto a missing page MUST abstain, NEVER declare absence!
     ret_cont = _StubRetriever(

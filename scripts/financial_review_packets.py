@@ -32,6 +32,19 @@ def _documents(output):
         pages = defaultdict(dict)
         for page in _lines(pack / "pages.jsonl"):
             pages[page["doc_name"]][page["page_number"] + 1] = page["text"]
+        from src.retrieval.pdf_page_cache import FrozenPdfPages
+
+        empty_covers = frozenset(
+            d for d, text in pages.items() if not text.get(1, "").strip()
+        )
+        if empty_covers:
+            frozen = FrozenPdfPages.from_run(
+                pack / "pages.jsonl", pack, documents=empty_covers
+            )
+            for doc in empty_covers:
+                recovered = frozen.cover_recovery(doc, 0)
+                if recovered and recovered.pdf_sha256 == hashes[doc]:
+                    pages[doc][1] = recovered.text
         for doc, text in pages.items():
             if Path(doc).name != doc or doc not in hashes:
                 raise ValueError("Unexpected filing")

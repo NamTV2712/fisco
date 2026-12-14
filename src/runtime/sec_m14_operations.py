@@ -859,8 +859,9 @@ def _execute_management_expected_payment(
         answer = (
             f"{company_name} management explicitly disclosed expected total separation costs of USD {total:g} {unit_word} ({passages_out[0].text}), "
             f"of which approximately {incurred_pct:g}% had already been incurred. {refs_str}\n"
-            f"For {company_name}, the remaining expected future payment disclosed by management is USD {rem_disp} {unit_word} "
-            f"({total:g} × (1 - {incurred_pct:g}%)). {refs_str}"
+            f"The estimated remaining cost is approximately USD {rem_disp} {unit_word} "
+            f"({total:g} × (1 - {incurred_pct:g}%)). This is a cost estimate. The amount and timing "
+            f"of future cash payments cannot be inferred from the percentage incurred alone. {refs_str}"
         )
         return {
             "status": "VERIFIED",
@@ -1041,7 +1042,7 @@ def _execute_statement_line_absence(
         sw = _SCALE_DISPLAY.get(note_cell.scale, note_cell.scale)
         answer = "\n".join([
             f"Restructuring costs are not directly outlined as a standalone line on {company_name}'s complete {target_period} Consolidated Statement of Income (0 directly outlined on the face of the income statement). [Source 2]",
-            f"However, restructuring costs are not economically zero: in the Restructuring note, {company_name} disclosed {target_period} {note_cell.row_label.lower()} of {note_cell.unit} {note_cell.amount:,.0f} {sw} embedded within operating expense lines. [Source 1]",
+            f"The separate restructuring note reports {target_period} {note_cell.row_label.lower()} of {note_cell.unit} {note_cell.amount:,.0f} {sw}. [Source 1]",
         ])
         return {
             "status": "VERIFIED",
