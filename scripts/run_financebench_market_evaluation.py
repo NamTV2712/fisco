@@ -241,6 +241,7 @@ def _execute_roster(
         g.force_financial_refinement = False
 
         call = None
+        call_stats = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
         if use_groq:
             call = budget.callable(
                 "generator",
@@ -250,7 +251,11 @@ def _execute_roster(
 
             def _propose(system: str, user: str) -> str:
                 resp = call(system, user)
-                _propose.last_usage = call.last_usage
+                usage = call.last_usage or {}
+                call_stats["calls"] += 1
+                call_stats["prompt_tokens"] += int(usage.get("prompt_tokens") or 0)
+                call_stats["completion_tokens"] += int(usage.get("completion_tokens") or 0)
+                _propose.last_usage = usage
                 return resp
 
             _propose.model_id = call.model_id
@@ -282,9 +287,9 @@ def _execute_roster(
             recovery_passes=execution.recovery_passes,
             measurement="UNMEASURED" if missing_inf else "EXECUTED",
             inference_unavailable=unavail,
-            llm_calls=execution.budget_summary.llm_calls,
-            input_tokens=execution.budget_summary.input_tokens,
-            output_tokens=execution.budget_summary.output_tokens,
+            llm_calls=call_stats["calls"],
+            input_tokens=call_stats["prompt_tokens"],
+            output_tokens=call_stats["completion_tokens"],
             checkpoint_fingerprint=ckpt_fp,
             elapsed_ms=elapsed_ms,
         )
