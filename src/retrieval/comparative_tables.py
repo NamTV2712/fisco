@@ -144,9 +144,17 @@ def _horizontal(lines, plain, doc, rec, page, metric, years, full_text=None):
         min_gap = min(b - a for a, b in zip(centers, centers[1:])) if len(centers) >= 2 else 40
         labels: list[list[str]] = [[] for _ in centers]
         for raw in lines[header_start:n]:
+            # Never pull numeric/percentage data rows (e.g., ROE % from a preceding block) into column headers
+            if re.search(r"(?:\b\d+\s*%|\$\s*[\d(]|\b(?:roe|overhead ratio)\b)", raw, re.I):
+                continue
             for m in re.finditer(r"\S+(?: \S+)*", raw):
                 frag = m[0].strip()
-                if not frag or _PERIOD_PREFIX.match(frag) or re.fullmatch(r"\([a-z0-9]\)", frag, re.I):
+                if (
+                    not frag
+                    or _PERIOD_PREFIX.match(frag)
+                    or re.fullmatch(r"\([a-z0-9]\)", frag, re.I)
+                    or re.search(r"^\d|\b\d+\s*%", frag)
+                ):
                     continue
                 nearest = min(range(len(centers)), key=lambda x: abs(centers[x] - m.start()))
                 if abs(centers[nearest] - m.start()) < min_gap * 0.48:

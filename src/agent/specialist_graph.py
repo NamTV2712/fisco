@@ -908,8 +908,11 @@ class SpecialistResearchGraph:
             coverage=runtime.coverage,
             decision=runtime.decision,
             verification=runtime.verification,
-            calculations=(snapshot.calculations if executed_reader == "financial_operation_engine"
-                          else tuple(runtime.calculations)),
+            calculations=(
+                snapshot.calculations
+                if executed_reader in {"financial_operation_engine", "sec_disclosure_reader"}
+                else tuple(runtime.calculations)
+            ),
             recovery_passes=recovery_passes,
             ledger_snapshot=snapshot,
         )

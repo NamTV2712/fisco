@@ -254,7 +254,7 @@ def _make_two_block_bank_page(*, block2_scale: str = "millions", omit_corporate:
         "(in millions, except ratios)              2021      2020        2021      2020        2021      2020\n"
         "Total net revenue                    $    420   $   400     $    170   $   160     $   310   $   260\n"
         "Net income/(loss)                    $    110   $    95     $     45   $    40     $    70   $    40\n"
-        "\n"
+        "ROE                                       24 %      44 %          14 %      23 %          15 %      23 %\n"
         + b2_cols
         + "\n"
         # Six-months YTD block on same page must NEVER contaminate three-months Q1 ranking
