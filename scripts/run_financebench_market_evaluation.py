@@ -333,7 +333,6 @@ def _score_frozen_predictions(
             case,
             requested_scale=scale,
             reopenable_locations=linked_locations(case, pages_by_suite[suite]),
-            llm_judge=None,
         )
         m6 = (
             pack.judge_dev_answer(lbl, row, requested_scale=scale, source_chunks=sources_by_suite[suite])
@@ -364,7 +363,7 @@ def _score_frozen_predictions(
             "m6_strict_passed": sum(
                 1
                 for j in sub
-                if j["strict"] in {"exact_match", "rounding_equivalent", "grounded_exact", "grounded_rounding_or_format_equivalent"}
+                if j["strict"] in {"grounded_correct", "exact_match", "rounding_equivalent", "grounded_exact", "grounded_rounding_or_format_equivalent"}
             ),
             "internal_verified": sum(1 for j in sub if j["status"] == "VERIFIED"),
             "deterministic_count": sum(1 for j in sub if j.get("llm_calls", 0) == 0),
@@ -970,9 +969,10 @@ def _run_diagnostics(args: argparse.Namespace) -> None:
         case = {**row_d, "claims": claims, "verification": {"claims": claims}}
         scale = extractor.extract(row_d["question"]).requested_scale
         v2 = judge_grounded_v2(
-            lbl, case, requested_scale=scale,
+            lbl,
+            case,
+            requested_scale=scale,
             reopenable_locations=linked_locations(case, pages_map[suite]),
-            llm_judge=None,
         )
         m6 = pack.judge_dev_answer(lbl, row_d, requested_scale=scale, source_chunks=sources_map[suite])
         diag_judgments.append(
