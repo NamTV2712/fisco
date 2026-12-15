@@ -83,6 +83,48 @@ def _fiscal_year_aliases(plan: FinancialQuestionPlan, rec: Any, requested_year: 
     return tuple(dict.fromkeys(aliases))
 
 
+def _fiscal_calendar_alignment_note(
+    index: FinancialCellIndex,
+    doc: str,
+    rec: Any,
+    requested_year: int | None,
+    passage_text: str,
+) -> str:
+    """Explain Jan/Feb retail fiscal-year naming when FY<Y> maps to issuer's 'fiscal <Y-1>'."""
+    if requested_year is None or rec is None:
+        return ""
+    aliases = _fiscal_year_aliases(None, rec, requested_year)  # type: ignore[arg-type]
+    prior = requested_year - 1
+    if prior not in aliases:
+        return ""
+    low_t = (passage_text or "").casefold()
+    if f"fiscal {prior}" not in low_t and f"fiscal {prior - 1}" not in low_t:
+        return ""
+    end_str: str | None = None
+    if getattr(rec, "reporting_end_date", None) is not None and rec.reporting_end_date.year == requested_year:
+        end_str = rec.reporting_end_date.strftime("%B %d, %Y").replace(" 0", " ")
+    if not end_str:
+        for pg in index.pages.page_numbers(doc)[:2]:
+            p0 = _flat(index.pages.get(doc, pg) or "")
+            m_dt = re.search(
+                rf"(?:fifty-two-week|52-week|53-week|fiscal\s+year|twelve\s+months)[^.]{{0,70}}?ended\s+((?:January|February)\s+\d{{1,2}},\s+{requested_year})",
+                p0,
+                re.I,
+            )
+            if m_dt:
+                end_str = m_dt.group(1)
+                break
+    if end_str:
+        return (
+            f" Note: FY{requested_year} refers to the 12 months ended {end_str} "
+            f"(although the company refers to this period as its fiscal {prior})."
+        )
+    return (
+        f" Note: FY{requested_year} refers to the 12-month fiscal period ending in early {requested_year} "
+        f"(although the company refers to this period as its fiscal {prior})."
+    )
+
+
 def _doc_matches_year(rec: Any, target_year: int | None, *, allow_prior_retail: bool = True) -> bool:
     if rec is None or not rec.pdf_sha256:
         return False
@@ -395,19 +437,36 @@ def _revenue_concentration(plan: FinancialQuestionPlan, index: FinancialCellInde
         )
         total_rev = rev_cell.decimal_value if rev_cell else None
         scale = rev_cell.scale if rev_cell else "millions"
-        # Scan Segment / Disaggregated Revenue note pages and income statement for category revenue breakdowns
-        seg_table: tuple[int, str, list[tuple[str, Decimal]], str] | None = None
+        # Scan Segment / Disaggregated Revenue note pages and income statement for category revenue breakdowns.
+        # Prefer audited Notes to Consolidated Financial Statements over MD&A summary tables.
+        seg_table: tuple[bool, int, str, list[tuple[str, Decimal]], str] | None = None
         is_table: tuple[int, str, list[tuple[str, Decimal]], str] | None = None
+        _DATE_OR_HEADER_ROW_RE = re.compile(
+            r"\b(?:years?\s+ended|months?\s+ended|fiscal\s+years?|dollars?\s+in|in\s+millions|in\s+thousands|"
+            r"in\s+billions|january|february|march|april|may|june|july|august|september|october|november|december|"
+            r"table\s+of\s+contents|summary\s+of\s+business)\b",
+            re.I,
+        )
         for pg in index.pages.page_numbers(doc):
             raw = index.pages.get(doc, pg) or ""
             low = raw.casefold()
             has_ps = "sales of products" in low and "sales of services" in low
             has_seg = bool(
-                re.search(r"\b(?:segment\s+(?:reporting|information|results|revenues)|revenues\s+by\s+segment|results\s+of\s+operations)\b", low)
+                re.search(
+                    r"\b(?:segment\s+(?:reporting|information|results|revenues|data)|summary\s+of\s+business\s+segment|"
+                    r"revenues\s+by\s+segment|results\s+of\s+operations)\b",
+                    low,
+                )
                 and "revenues" in low
             )
             if not (has_ps or has_seg):
                 continue
+            is_audited_note = bool(
+                re.search(
+                    r"\bnotes?\s+to\s+(?:the\s+)?consolidated\s+financial\s+statements\b|\bnote\s+\d+\s*[-–—.]?\s*segment",
+                    low,
+                )
+            )
             layout_txt = index.get_layout_page_text(doc, pg) or raw
             lines = [ln.strip() for ln in layout_txt.splitlines() if ln.strip()]
             col_idx = 0
@@ -435,6 +494,8 @@ def _revenue_concentration(plan: FinancialQuestionPlan, index: FinancialCellInde
                 if not m:
                     continue
                 lbl = m.group(1).strip(" .:")
+                if _DATE_OR_HEADER_ROW_RE.search(lbl):
+                    continue
                 nums = [_parse_dec(x) for x in re.findall(r"\(\s*\d[\d,]*(?:\.\d+)?\s*\)|\d[\d,]*(?:\.\d+)?", m.group(2))]
                 nums = [n for n in nums if n is not None]
                 if col_idx >= len(nums):
@@ -457,12 +518,18 @@ def _revenue_concentration(plan: FinancialQuestionPlan, index: FinancialCellInde
                 if len(seg_cats) >= 2:
                     seg_sum = sum((v for _, v in seg_cats), Decimal("0"))
                     if Decimal("0.85") * page_total <= seg_sum <= Decimal("1.15") * page_total:
-                        if seg_table is None or len(seg_cats) > len(seg_table[2]):
-                            seg_table = (pg, raw, seg_cats, "segment_table")
+                        cand_key = (1 if is_audited_note else 0, len(seg_cats))
+                        prev_key = ((1 if seg_table[0] else 0), len(seg_table[3])) if seg_table is not None else (-1, -1)
+                        if cand_key > prev_key:
+                            seg_table = (is_audited_note, pg, raw, seg_cats, "segment_table")
                 if len(ps_cats) >= 2 and is_table is None:
                     is_table = (pg, raw, ps_cats, "income_statement")
         scale_sg = scale.rstrip("s")
-        chosen_tables = [t for t in (seg_table, is_table) if t is not None]
+        chosen_tables: list[tuple[int, str, list[tuple[str, Decimal]], str]] = []
+        if seg_table is not None:
+            chosen_tables.append((seg_table[1], seg_table[2], seg_table[3], seg_table[4]))
+        if is_table is not None:
+            chosen_tables.append(is_table)
         if chosen_tables and total_rev and total_rev > 0:
             passages_out: list[Passage] = []
             issuer = plan.authorized_issuer or "The issuer"
@@ -661,11 +728,19 @@ def _expense_driver_explanation(plan: FinancialQuestionPlan, index: FinancialCel
 
     if best is not None:
         _, doc, pg, sha, cached_flat, sent = best
+        rec_best = index.inventory.get(doc)
         quote = _safe_quote_on_cached_page(cached_flat, [sent], fallback_anchor=sent[:40])
         if quote:
             issuer = plan.authorized_issuer or "The issuer"
             yr_lbl = f"FY{req_yr}" if req_yr else "the reporting period"
-            stmt = f"Management's explanation for {issuer} in {yr_lbl}: {sent}"
+            cal_note = _fiscal_calendar_alignment_note(index, doc, rec_best, req_yr, sent)
+            if wants_sga:
+                lead = f"The change in {issuer}'s SG&A expense as a percent of net sales in {yr_lbl} was driven by management's disclosed factors:"
+            elif wants_inv:
+                lead = f"The increase in {issuer}'s merchandise inventories balance at the end of {yr_lbl} was driven by management's disclosed factors:"
+            else:
+                lead = f"Management's explanation for {issuer} in {yr_lbl}:"
+            stmt = f"{lead} {sent}{cal_note}"
             return [Passage(doc, pg, sha, cached_flat, quote, stmt, evidence_role="management_explanation")]
     return []
 
@@ -722,14 +797,16 @@ def _expense_component_direction(plan: FinancialQuestionPlan, index: FinancialCe
 
     if best is not None:
         _, doc, pg, sha, cached_flat, sent, direction = best
+        rec_best = index.inventory.get(doc)
         quote = _safe_quote_on_cached_page(cached_flat, [sent], fallback_anchor=sent[:40])
         if quote:
             issuer = plan.authorized_issuer or "The issuer"
             yr_lbl = f"FY{req_yr}" if req_yr else "the reporting period"
+            cal_note = _fiscal_calendar_alignment_note(index, doc, rec_best, req_yr, sent)
             stmt = (
-                f"Wages and store payroll expense as a percent of net sales {direction} for {issuer} in {yr_lbl}. "
+                f"Wages expense (store payroll and benefits) as a percent of net sales {direction} for {issuer} in {yr_lbl}. "
                 f"Even where aggregate SG&A as a percentage of net sales decreased, management explicitly disclosed "
-                f"upward pressure on store payroll/wages: \"{sent}\""
+                f"upward pressure on store payroll and wages: \"{sent}\"{cal_note}"
             )
             return [Passage(doc, pg, sha, cached_flat, quote, stmt, evidence_role="management_explanation")]
     return []
@@ -897,20 +974,25 @@ def _customer_concentration_enhanced(plan: FinancialQuestionPlan, index: Financi
             raw = index.pages.get(doc, pg) or ""
             flat = _flat(raw)
             low = flat.casefold()
-            if "customer" not in low and "u.s. government" not in low:
+            if not re.search(r"\b(?:customers?|u\.s\.\s+government|revenues?|commercial\s+airlines?)\b", low):
                 continue
             for sent in _split_sentences(flat):
                 sl = sent.casefold()
                 if len(sent) < 40 or len(sent) > 650:
                     continue
-                if re.search(r"\b(?:u\.s\.\s+government|commercial\s+airlines?|primary\s+customers?|major\s+customers?|10%\s+of|%\s+of\s+(?:our\s+)?(?:total\s+)?revenues?)\b", sl):
+                if re.search(
+                    r"\b(?:u\.s\.\s+government|commercial\s+airlines?|primary\s+customers?|major\s+customers?|"
+                    r"single\s+customer|10%\s+of|%\s+of\s+(?:our\s+)?(?:total\s+)?revenues?|"
+                    r"(?:substantial|significant)\s+portion\s+of\s+(?:our\s+)?revenues?)\b",
+                    sl,
+                ):
                     score = 5
                     if re.search(r"\b\d{1,2}%\b", sl) and ("u.s. government" in sl or "revenue" in sl):
                         score += 12
                     if "commercial airlines" in sl or "u.s. government" in sl:
                         score += 6
-                    if "limited number" in sl or "depend" in sl or "concentration" in sl or "revenues were earned" in sl:
-                        score += 5
+                    if re.search(r"\b(?:limited\s+number|substantial\s+portion|significant\s+portion|depend|concentration|revenues\s+were\s+earned)\b", sl):
+                        score += 6
                     if score >= 11:
                         hits.append((score, doc, pg, rec.pdf_sha256, " ".join(raw.split()), sent))
     if not hits:
@@ -919,13 +1001,22 @@ def _customer_concentration_enhanced(plan: FinancialQuestionPlan, index: Financi
     selected: list[Passage] = []
     seen_pages: set[tuple[str, int]] = set()
     for _, doc, pg, sha, cached_flat, sent in hits:
-        if (doc, pg) in seen_pages or len(selected) >= 2:
+        if (doc, pg) in seen_pages or len(selected) >= 3:
             continue
         seen_pages.add((doc, pg))
-        quote = _safe_quote_on_cached_page(cached_flat, [sent], fallback_anchor=sent[:40])
+        cleaned_stmt = re.sub(r"^Risks\s+Related\s+to\s+Our\s+Business(?:\s+and\s+Operations)?\s+", "", sent, flags=re.I).strip()
+        quote = _safe_quote_on_cached_page(cached_flat, [cleaned_stmt, sent], fallback_anchor=cleaned_stmt[:40])
         if quote:
-            selected.append(Passage(doc, pg, sha, cached_flat, quote, sent, evidence_role="disclosure_passage"))
-    return selected
+            selected.append(Passage(doc, pg, sha, cached_flat, quote, cleaned_stmt, evidence_role="disclosure_passage"))
+    if selected:
+        issuer = plan.authorized_issuer or "The issuer"
+        yr_lbl = f"FY{req_yr}" if req_yr else "the reporting period"
+        lead = f"{issuer}'s primary customer concentration disclosures as of {yr_lbl}: {selected[0].statement}"
+        return [
+            Passage(selected[0].doc, selected[0].page, selected[0].digest, selected[0].body, selected[0].quote, lead, evidence_role="disclosure_passage"),
+            *selected[1:],
+        ]
+    return []
 
 
 def _business_cyclicality(plan: FinancialQuestionPlan, index: FinancialCellIndex, docs: Sequence[str]) -> list[Passage]:
@@ -957,39 +1048,74 @@ def _business_cyclicality(plan: FinancialQuestionPlan, index: FinancialCellIndex
 
 
 def _legal_proceedings_enhanced(plan: FinancialQuestionPlan, index: FinancialCellIndex, docs: Sequence[str]) -> list[Passage]:
+    """Extract distinct material legal proceedings prioritizing dedicated Commitments & Contingencies / Legal Proceedings footnotes."""
     ordered = _ordered_docs(plan, index, docs, prefer_forms=("10-K",))
-    hits: list[tuple[int, str, int, str, str, str]] = []
+    # (score, topic_key, doc, pg, sha, cached_flat, sent)
+    hits: list[tuple[int, str, str, int, str, str, str]] = []
     for doc, rec in ordered:
         for pg in index.pages.page_numbers(doc):
             raw = index.pages.get(doc, pg) or ""
             flat = _flat(raw)
             low = flat.casefold()
-            if not re.search(r"\blegal\s+proceedings\b|\bcontrolled\s+substances\b|\bopioid\b|\bsettlement\b|\blitigation\b", low):
+            if not re.search(r"\blegal\s+proceedings\b|\bcontrolled\s+substances\b|\blitigation\b|\blawsuits?\b|\bsettlement\b", low):
                 continue
-            for sent in re.split(r"(?<=[.!?])\s+", flat):
+            # Strongly prioritize dedicated Legal Proceedings / Commitments & Contingencies footnotes over MD&A income commentary
+            is_legal_note_page = bool(
+                re.search(
+                    r"\b(?:named\s+as\s+a\s+defendant|class\s+actions?|attorneys?\s+general|multidistrict\s+litigation|"
+                    r"qui\s+tam|loss\s+contingenc|putative\s+class|legal\s+matters|plaintiffs?\s+executive|judicial\s+panel)\b",
+                    low,
+                )
+            )
+            is_mda_income_commentary = bool(
+                re.search(r"\b(?:decrease\s+in\s+operating\s+income|increase\s+in\s+operating\s+income|adjusted\s+operating\s+income)\b", low)
+                and not is_legal_note_page
+            )
+            for sent in _split_sentences(flat):
                 sl = sent.casefold()
-                if len(sent) < 45 or len(sent) > 650:
+                if len(sent) < 45 or len(sent) > 700:
                     continue
-                if re.search(r"\b(?:opioid|controlled\s+substances|pbm|usual\s+and\s+customary|antitrust|settlement|lawsuits?|litigation|subpoena)\b", sl):
+                if re.search(
+                    r"\b(?:litigation|lawsuits?|class\s+actions?|settlement\s+agreement|attorneys?\s+general|"
+                    r"subpoenas?|antitrust|controlled\s+substances|opioid|usual\s+and\s+customary|rebate\s+arrangements?|"
+                    r"drug\s+pricing|named\s+as\s+a\s+defendant)\b",
+                    sl,
+                ):
                     score = 8
+                    if is_legal_note_page:
+                        score += 15
+                    if is_mda_income_commentary:
+                        score -= 10
+                    if re.search(r"\b(?:named\s+as\s+a\s+defendant|facing\s+multiple\s+lawsuits|formal\s+settlement\s+agreement|consolidated\s+numerous\s+cases)\b", sl):
+                        score += 8
                     if re.search(r"\$\s*\d[\d,]*(?:\.\d+)?\s*(?:million|billion)", sl):
-                        score += 6
-                    if re.search(r"\b(?:opioid|controlled\s+substances)\b", sl):
                         score += 5
-                    if re.search(r"\b(?:pbm|pricing|usual\s+and\s+customary|rebate)\b", sl):
-                        score += 5
-                    if "2022" in sl or "2021" in sl or "2020" in sl:
-                        score += 3
-                    hits.append((score, doc, pg, rec.pdf_sha256, " ".join(raw.split()), sent))
+                    if re.search(r"\b(?:usual\s+and\s+customary|overcharged)\b", sl):
+                        topic = "pricing_overcharge_litigation"
+                        score += 7
+                    elif re.search(r"\b(?:rebate|pbm|drug\s+pricing|antitrust)\b", sl):
+                        topic = "rebate_antitrust_litigation"
+                        score += 7
+                    elif re.search(r"\b(?:controlled\s+substances|opioid|opiate)\b", sl):
+                        topic = "controlled_substances_litigation"
+                        score += 7
+                    elif re.search(r"\b(?:securities|shareholder|derivative|fiduciary)\b", sl):
+                        topic = "securities_litigation"
+                        score += 4
+                    else:
+                        topic = f"general_litigation_p{pg}"
+                    if re.search(r"\b(?:2022|2021|2020|2023|2024)\b", sl):
+                        score += 2
+                    hits.append((score, topic, doc, pg, rec.pdf_sha256, " ".join(raw.split()), sent))
     if not hits:
         return []
     hits.sort(key=lambda x: x[0], reverse=True)
     selected: list[Passage] = []
-    seen_pages: set[tuple[str, int]] = set()
-    for _, doc, pg, sha, cached_flat, sent in hits:
-        if (doc, pg) in seen_pages or len(selected) >= 3:
+    seen_topics: set[str] = set()
+    for _, topic, doc, pg, sha, cached_flat, sent in hits:
+        if topic in seen_topics or len(selected) >= 4:
             continue
-        seen_pages.add((doc, pg))
+        seen_topics.add(topic)
         quote = _safe_quote_on_cached_page(cached_flat, [sent], fallback_anchor=sent[:40])
         if quote:
             selected.append(Passage(doc, pg, sha, cached_flat, quote, sent, evidence_role="disclosure_passage"))

@@ -909,3 +909,155 @@ def test_failure_only_roster_rejects_violations(
 ) -> None:
     with pytest.raises(ValueError, match=match_err):
         validate_failure_only_roster(bad_roster, protected)
+
+
+# ---------------------------------------------------------------------------
+# Family 11: Post-Audit Generalizable Runtime Bug Regressions (Synthetic Issuers)
+# ---------------------------------------------------------------------------
+
+def test_revenue_concentration_rejects_date_headers_and_prefers_audited_note() -> None:
+    from src.runtime.financial_note_readers import _revenue_concentration
+
+    doc = "NORTHSTAR_2024_10K"
+    mda_page = (
+        "Item 7. Results of Operations\n"
+        "Summary of Business Segment Data (Dollars in millions)\n"
+        "Years ended December 31,   2024   2023   2022\n"
+        "Revenues:\n"
+        "Years ended December 31,   31     31     31\n"
+        "Aviation Systems           25,000 20,000 18,000\n"
+        "Defense Systems            20,000 19,000 17,000\n"
+        "Global Support             15,000 14,000 13,000\n"
+        "Total revenues             60,000 53,000 48,000\n"
+    )
+    audited_note_page = (
+        "Notes to the Consolidated Financial Statements\n"
+        "Summary of Business Segment Data (Dollars in millions)\n"
+        "Years ended December 31,   2024   2023   2022\n"
+        "Revenues:\n"
+        "Aviation Systems           25,000 20,000 18,000\n"
+        "Defense Systems            20,000 19,000 17,000\n"
+        "Global Support             15,000 14,000 13,000\n"
+        "Total revenues             60,000 53,000 48,000\n"
+    )
+    rev_cell = _synthetic_cell(cell_id="r1", doc=doc, metric="revenue", row_label="Total revenues", val="60000", period="FY2024")
+    idx = _synthetic_index(
+        doc_id=doc,
+        issuer="Northstar Aero",
+        fy=2024,
+        cells=[rev_cell],
+        pages_text={20: mda_page, 65: audited_note_page},
+    )
+    idx.get_layout_page_text = lambda d, p: idx.pages.get(d, p)  # type: ignore[method-assign]
+    plan = compile_financial_question_plan(
+        "Are there any product categories / service categories that represent more than 20% of Northstar Aero's revenue for FY2024?",
+        issuer_context="Northstar Aero",
+    )
+    passages = _revenue_concentration(plan, idx, [doc])
+    assert passages
+    assert passages[0].page == 65, "Must prefer audited Financial Statement Note over MD&A summary"
+    assert "Years ended December" not in passages[0].statement, "Date header must never be parsed as a segment row"
+    assert "Aviation Systems" in passages[0].statement
+    assert "Defense Systems" in passages[0].statement
+    assert "Global Support" in passages[0].statement
+
+
+def test_legal_proceedings_prioritizes_footnote_and_extracts_distinct_topics() -> None:
+    from src.runtime.financial_note_readers import _legal_proceedings_enhanced
+
+    doc = "MERIDIAN_HEALTH_2024_10K"
+    mda_pg = (
+        "Item 7. MD&A. The decrease in operating income was primarily driven by $4.2 billion of opioid litigation charges in 2024."
+    )
+    note_pg1 = (
+        "Note 16. Commitments and Contingencies — Legal Proceedings. "
+        "Usual and Customary Pricing Litigation: The Company is named as a defendant in a number of lawsuits alleging retail pharmacies overcharged for prescription drugs during 2022, 2023 and 2024. "
+        "PBM Litigation and Investigations: The Company is facing multiple lawsuits brought by state Attorneys General and putative class actions alleging rebate arrangements inflated drug pricing."
+    )
+    note_pg2 = (
+        "Controlled Substances Litigation, Audits and Subpoenas: In December 2024, the Company agreed to a formal settlement agreement with state Attorneys General to resolve substantially all opioid claims for $4.2 billion."
+    )
+    idx = _synthetic_index(
+        doc_id=doc,
+        issuer="Meridian Health",
+        fy=2024,
+        cells=[],
+        pages_text={40: mda_pg, 140: note_pg1, 141: note_pg2},
+    )
+    plan = compile_financial_question_plan(
+        "Has Meridian Health reported any materially important ongoing legal battles from 2024, 2023 and 2022?",
+        issuer_context="Meridian Health",
+    )
+    passages = _legal_proceedings_enhanced(plan, idx, [doc])
+    assert len(passages) == 3
+    cited_pages = {p.page for p in passages}
+    assert {140, 141}.issubset(cited_pages), "Must prioritize dedicated Legal Proceedings footnote pages"
+    assert 40 not in cited_pages, "MD&A operating-income commentary must not displace footnote legal matters"
+    combined = " ".join(p.statement for p in passages)
+    assert "Usual and Customary" in combined
+    assert "rebate arrangements" in combined
+    assert "formal settlement agreement" in combined
+
+
+def test_customer_concentration_captures_three_pages_and_cleans_heading() -> None:
+    from src.runtime.financial_note_readers import _customer_concentration_enhanced
+
+    doc = "NORTHSTAR_2024_10K"
+    p1 = "Risks Related to Our Business and Operations We depend heavily on commercial airlines, subjecting us to unique risks."
+    p2 = "We derive a substantial portion of our revenue from the U.S. government under defense contracts."
+    p3 = "In 2024, 38% of our revenues were earned pursuant to U.S. government contracts."
+    idx = _synthetic_index(
+        doc_id=doc,
+        issuer="Northstar Aero",
+        fy=2024,
+        cells=[],
+        pages_text={6: p1, 9: p2, 12: p3},
+    )
+    plan = compile_financial_question_plan(
+        "Who are the primary customers of Northstar Aero as of FY2024?",
+        issuer_context="Northstar Aero",
+    )
+    passages = _customer_concentration_enhanced(plan, idx, [doc])
+    assert {p.page for p in passages} == {6, 9, 12}
+    assert "Risks Related to Our Business" not in " ".join(p.statement for p in passages)
+
+
+def test_retail_fiscal_calendar_alignment_note_in_driver_and_component_readers() -> None:
+    from src.runtime.financial_note_readers import (
+        _expense_component_direction,
+        _expense_driver_explanation,
+    )
+
+    doc = "ATLAS_RETAIL_2024Q4_EARNINGS"
+    p0 = 'Atlas Retail announced results for the fifty-two-week period ("fiscal year") ended January 27, 2024 compared to the prior year.'
+    p1 = (
+        "For the Full Year of Fiscal 2023, as a percentage of net sales, SG&A expenses decreased to 22.4% compared to 23.1% in fiscal 2022, "
+        "primarily due to lower marketing expenses and leverage of incentive compensation due to higher sales, partially offset by "
+        "deleverage of store payroll and benefits due to wage investments."
+    )
+    p2 = (
+        "Balance Sheet: Merchandise inventories, net at the end of the fourth quarter of fiscal 2023 totaled $1.8 billion compared to $1.6 billion. "
+        "The $200 million increase was primarily due to the opening of 35 new stores and new brand launches."
+    )
+    idx = _synthetic_index(
+        doc_id=doc,
+        issuer="Atlas Retail",
+        fy=2024,
+        cells=[],
+        pages_text={0: p0, 1: p1, 2: p2},
+    )
+    idx.inventory.records[doc].filing_form = "EARNINGS"
+    idx.inventory.records[doc].reporting_end_date = date(2024, 1, 27)
+
+    p_sga = compile_financial_question_plan("What drove the reduction in SG&A expense as a percent of net sales in FY2024?", issuer_context="Atlas Retail")
+    res_sga = _expense_driver_explanation(p_sga, idx, [doc])
+    assert res_sga and "12 months ended January 27, 2024" in res_sga[0].statement and "fiscal 2023" in res_sga[0].statement
+
+    p_inv = compile_financial_question_plan("What drove the increase in Atlas Retail's merchandise inventories balance at end of FY2024?", issuer_context="Atlas Retail")
+    res_inv = _expense_driver_explanation(p_inv, idx, [doc])
+    assert res_inv and "opening of 35 new stores" in res_inv[0].statement and "12 months ended January 27, 2024" in res_inv[0].statement
+
+    p_wages = compile_financial_question_plan("Did Atlas Retail's wages expense as a percent of net sales increase or decrease in FY2024?", issuer_context="Atlas Retail")
+    res_wages = _expense_component_direction(p_wages, idx, [doc])
+    assert res_wages and "increased" in res_wages[0].statement.lower() and "12 months ended January 27, 2024" in res_wages[0].statement
+

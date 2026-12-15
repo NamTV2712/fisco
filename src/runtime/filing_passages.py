@@ -1164,6 +1164,27 @@ def _multi_page(plan, index, docs):
                         )
                 if acq_calcs:
                     cf = replace(cf, calculations=tuple(acq_calcs))
+                # Synthesize a direct answer sentence naming acquired companies, count, and completion fiscal year(s)
+                acq_names: list[tuple[int, str]] = []
+                for fy_d, _amt_d, p_d in deals:
+                    m_nm = re.search(
+                        r"we\s+acquired\s+(?:all\s+of\s+the\s+outstanding\s+shares\s+of\s+)?([^,]+?(?:,\s*(?:LLC|Inc\.?|Ltd\.?|Corp\.?)(?:\s+d/b/a\s+[^,(]+)?)?)(?:\s*\(|,\s*a\s+)",
+                        p_d.quote,
+                        re.I,
+                    )
+                    if m_nm:
+                        acq_names.append((fy_d, m_nm.group(1).strip().rstrip(",")))
+                if acq_names:
+                    issuer_lbl = plan.authorized_issuer or "The issuer"
+                    fy_set = sorted({fy_d for fy_d, _ in acq_names})
+                    fy_desc = ", ".join(f"FY{y}" for y in fy_set)
+                    numbered = "; ".join(f"({i}) {nm}" for i, (_, nm) in enumerate(acq_names, 1))
+                    word_cnt = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}.get(len(acq_names), str(len(acq_names)))
+                    lead_acq = (
+                        f"{issuer_lbl} closed {word_cnt} major acquisition{'s' if len(acq_names) != 1 else ''} "
+                        f"during {fy_desc}, acquiring all outstanding shares of: {numbered}. "
+                    )
+                    cf = replace(cf, statement=lead_acq + cf.statement)
                 return [cf] + [p for _, _, p in deals]
             continue
         if plan.operation == "growth_assessment" and rec.filing_form == "10-K" and rec.fiscal_year_label == target:
