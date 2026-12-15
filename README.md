@@ -8,18 +8,24 @@
 
 <p>Evidence-grounded agentic RAG platform for verifiable financial research across U.S. SEC filings and Vietnamese VAS financial reports.</p>
 
-<p>
-  <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-334155?style=flat-square&logo=python&logoColor=white">
-  <img alt="LangGraph 1.2" src="https://img.shields.io/badge/LangGraph-1.2-334155?style=flat-square">
-  <img alt="Pydantic v2" src="https://img.shields.io/badge/Pydantic-v2-334155?style=flat-square">
-  <img alt="PostgreSQL 17" src="https://img.shields.io/badge/PostgreSQL-17-334155?style=flat-square&logo=postgresql&logoColor=white">
-  <img alt="pgvector HNSW" src="https://img.shields.io/badge/pgvector-HNSW_%2B_GIN-475569?style=flat-square">
-  <img alt="PyTorch CPU" src="https://img.shields.io/badge/PyTorch-CPU-475569?style=flat-square&logo=pytorch&logoColor=white">
-  <img alt="Nomic Embed v1.5" src="https://img.shields.io/badge/Nomic_Embed-v1.5_(768d)-475569?style=flat-square">
-  <img alt="Groq Conditional" src="https://img.shields.io/badge/Groq-Conditional_Fallback-475569?style=flat-square">
-  <img alt="MCP stdio" src="https://img.shields.io/badge/MCP-stdio_Server-475569?style=flat-square">
-  <img alt="PaddleOCR and iXBRL" src="https://img.shields.io/badge/Parsing-iXBRL_%2B_PaddleOCR-475569?style=flat-square">
-  <a href=".github/workflows/backend.yml"><img alt="GitHub Actions CI" src="https://img.shields.io/badge/CI-GitHub_Actions-1E293B?style=flat-square&logo=githubactions&logoColor=white"></a>
+<p align="center">
+  <img alt="Python" src="https://img.shields.io/badge/Python-3.12-334155?style=flat-square&logo=python&logoColor=white">
+  <img alt="Agentic RAG" src="https://img.shields.io/badge/Architecture-Agentic_RAG-334155?style=flat-square">
+  <img alt="LangGraph" src="https://img.shields.io/badge/LangGraph-1.2-334155?style=flat-square">
+  <img alt="Pydantic" src="https://img.shields.io/badge/Pydantic-v2-334155?style=flat-square">
+  <img alt="Starlette" src="https://img.shields.io/badge/Backend-Starlette-334155?style=flat-square">
+  <br>
+  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-17-475569?style=flat-square&logo=postgresql&logoColor=white">
+  <img alt="pgvector" src="https://img.shields.io/badge/pgvector-HNSW-475569?style=flat-square">
+  <img alt="Hybrid Search" src="https://img.shields.io/badge/Retrieval-Hybrid_Search-475569?style=flat-square">
+  <img alt="Cross-Encoder" src="https://img.shields.io/badge/Reranking-Cross_Encoder-475569?style=flat-square">
+  <img alt="Hugging Face" src="https://img.shields.io/badge/Hugging_Face-Models-475569?style=flat-square&logo=huggingface&logoColor=white">
+  <br>
+  <img alt="Groq" src="https://img.shields.io/badge/Groq-LLM_Fallback-1E293B?style=flat-square">
+  <img alt="Document Parsing" src="https://img.shields.io/badge/Parsing-iXBRL_%2B_PaddleOCR-1E293B?style=flat-square">
+  <img alt="MCP" src="https://img.shields.io/badge/MCP-stdio_Server-1E293B?style=flat-square">
+  <img alt="Docker" src="https://img.shields.io/badge/Docker-Compose-1E293B?style=flat-square&logo=docker&logoColor=white">
+  <a href=".github/workflows/backend.yml"><img alt="GitHub Actions" src="https://img.shields.io/badge/CI-GitHub_Actions-1E293B?style=flat-square&logo=githubactions&logoColor=white"></a>
 </p>
 
 <p>
