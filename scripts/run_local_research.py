@@ -60,6 +60,8 @@ class LocalResearchServer(ThreadingHTTPServer):
         research_lab: bool = False,
         live_sec_service: LiveSecService | None = None,
         vn_provider: Any | None = None,
+        metadata_store: Any | None = None,
+        postgres_retriever: Any | None = None,
     ):
         super().__init__(("127.0.0.1", port), ResearchHandler)
         self.graph = graph
@@ -72,6 +74,8 @@ class LocalResearchServer(ThreadingHTTPServer):
         self.research_lab = research_lab
         self.live_sec_service = live_sec_service
         self.vn_provider = vn_provider
+        self.metadata_store = metadata_store
+        self.postgres_retriever = postgres_retriever
         from src.runtime.comparison_service import InMemoryComparisonStore
 
         self.comparison_store = InMemoryComparisonStore()
@@ -146,6 +150,12 @@ class ResearchHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/filings/"):
             self._filing_pdf()
             return
+        if self.path.startswith("/api/metadata/filings"):
+            self._handle_metadata_filings()
+            return
+        if self.path.startswith("/api/metadata/citation"):
+            self._handle_metadata_citation()
+            return
         if self.path == "/api/vn/sources":
             self._handle_vn_sources()
             return
@@ -200,9 +210,15 @@ class ResearchHandler(BaseHTTPRequestHandler):
             "research_lab": self.server.research_lab,
             "live_sec_enabled": self.server.live_sec_service is not None,
             "vn_enabled": self.server.vn_provider is not None,
+            "metadata_backend": getattr(self.server.metadata_store, "backend_name", "local"),
+            "retrieval_backend": "postgres" if self.server.postgres_retriever is not None else "local",
             "available_policies": available_policies,
             "unavailable_policies": unavailable_policies,
         }
+        if self.server.metadata_store is not None:
+            result["metadata_counts"] = self.server.metadata_store.counts()
+            if hasattr(self.server.metadata_store, "has_pgvector"):
+                result["postgres_pgvector"] = self.server.metadata_store.has_pgvector()
         if runtime is not None:
             documents = runtime.router.corpus_map.documents
             names = sorted({name for document in documents for name in document.company_names})
@@ -459,6 +475,9 @@ class ResearchHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/shock-radar/analyze":
             self._handle_shock_radar()
+            return
+        if self.path == "/api/metadata/search":
+            self._handle_metadata_search()
             return
         if self.path == "/api/vn/upload":
             self._handle_vn_upload()
@@ -1420,6 +1439,79 @@ class ResearchHandler(BaseHTTPRequestHandler):
         self._headers(HTTPStatus.OK, "image/png", len(png_bytes))
         self.wfile.write(png_bytes)
 
+    def _handle_metadata_filings(self) -> None:
+        from urllib.parse import parse_qs
+
+        store = self.server.metadata_store
+        if store is None:
+            self._send_json({"backend": "local", "filings": []})
+            return
+        qs = parse_qs(urlsplit(self.path).query)
+        filings = store.list_filings(
+            market=(qs.get("market") or [None])[0] or None,
+            issuer_id=(qs.get("issuer_id") or [None])[0] or None,
+            fiscal_period=(qs.get("fiscal_period") or [None])[0] or None,
+            reporting_scope=(qs.get("reporting_scope") or [None])[0] or None,
+            published_by=(qs.get("published_by") or [None])[0] or None,
+        )
+        self._send_json({
+            "backend": store.backend_name,
+            "count": len(filings),
+            "filings": [f.model_dump(mode="json") for f in filings],
+        })
+
+    def _handle_metadata_citation(self) -> None:
+        from urllib.parse import parse_qs
+
+        store = self.server.metadata_store
+        if store is None:
+            self._error(HTTPStatus.NOT_FOUND, "Metadata store is not configured.")
+            return
+        qs = parse_qs(urlsplit(self.path).query)
+        chunk_id = ((qs.get("chunk_id") or [""])[0]).strip()
+        if not chunk_id:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide ?chunk_id=... query parameter.")
+            return
+        prov = store.get_citation_provenance(chunk_id)
+        if prov is None:
+            self._error(HTTPStatus.NOT_FOUND, f"Citation provenance not found: {chunk_id}")
+            return
+        self._send_json({"backend": store.backend_name, "provenance": prov.model_dump(mode="json")})
+
+    def _handle_metadata_search(self) -> None:
+        retriever = self.server.postgres_retriever
+        if retriever is None:
+            self._error(HTTPStatus.BAD_REQUEST, "PostgreSQL hybrid retriever is not enabled on this server.")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        query = str(data.get("query") or "").strip()
+        if not query:
+            self._error(HTTPStatus.BAD_REQUEST, "Provide a non-empty 'query' string.")
+            return
+        top_k = min(20, max(1, int(data.get("top_k") or 5)))
+        mode = str(data.get("mode") or "hybrid").strip().lower()
+        if mode not in {"hybrid", "dense", "fts"}:
+            self._error(HTTPStatus.BAD_REQUEST, "mode must be 'hybrid', 'dense', or 'fts'.")
+            return
+        hits = retriever.retrieve(
+            query,
+            top_k=top_k,
+            document_ids=data.get("document_ids") or None,
+            market=data.get("market") or None,
+            published_by=data.get("published_by") or None,
+            reporting_scope=data.get("reporting_scope") or None,
+            mode=mode,
+        )
+        self._send_json({
+            "backend": "postgres",
+            "mode": mode,
+            "pgvector_enabled": retriever.pgvector_enabled,
+            "count": len(hits),
+            "hits": hits,
+        })
+
     def _handle_vn_upload(self) -> None:
         import base64
 
@@ -1449,6 +1541,35 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 document_kind=doc_kind,
                 published_on_vn=str(published_on_vn).strip() if published_on_vn else None,
             )
+            if self.server.metadata_store is not None and hasattr(self.server.metadata_store, "upsert_filings"):
+                from src.storage.metadata_store import FilingMetadataRecord, _derive_vn_period
+
+                self.server.metadata_store.upsert_filings([
+                    FilingMetadataRecord(
+                        filing_id=ver.source_id,
+                        market="VN_VAS",
+                        provider=ev.source_type,
+                        issuer_id=ev.entity_id,
+                        issuer_name=ver.issuer,
+                        ticker=ver.issuer.upper(),
+                        form_type=ev.document_kind,
+                        fiscal_period=_derive_vn_period(ev.to_dict()),
+                        period_start=ev.period_start,
+                        period_end=ev.period_end,
+                        reporting_scope=ev.scope,
+                        filing_version_id=ver.version_id,
+                        content_sha256=ver.content_sha256,
+                        published_on=ev.published_on_vn,
+                        published_at_precision=ev.published_at_precision,
+                        accounting_regime=ver.accounting_regime,
+                        assurance_status=ver.assurance_status,
+                        currency="VND",
+                        pdf_pages=ver.pdf_pages,
+                        local_pdf_path=ver.local_path,
+                        source_url=ver.pdf_url,
+                        metadata={"event_id": ev.event_id, "filename": ev.filename},
+                    )
+                ])
         except Exception as exc:
             self._error(HTTPStatus.BAD_REQUEST, f"Invalid Vietnam PDF upload: {exc}")
             return
@@ -1647,6 +1768,23 @@ def main() -> None:
     parser.add_argument("--max-correction-passes", type=int, choices=(0, 1), default=1)
     parser.add_argument("--no-llm-nlu", action="store_true", help="Disable Groq structured NLU fallback for Live SEC")
     parser.add_argument("--stage-traces", action="store_true", help="Log typed research-stage metadata to stderr")
+    parser.add_argument(
+        "--metadata-backend",
+        choices=("local", "postgres"),
+        default=None,
+        help="Filing/chunk metadata backend (defaults to METADATA_BACKEND env var, 'local')",
+    )
+    parser.add_argument(
+        "--retrieval-backend",
+        choices=("local", "postgres"),
+        default=None,
+        help="Chunk retrieval backend (defaults to RETRIEVAL_BACKEND env var, 'local')",
+    )
+    parser.add_argument(
+        "--postgres-dsn",
+        default=None,
+        help="PostgreSQL DSN when using --metadata-backend postgres or --retrieval-backend postgres",
+    )
     args = parser.parse_args()
     if not 1 <= args.threads <= 16 or not 0 <= args.port <= 65535:
         parser.error("use 1–16 threads and a valid loopback port")
@@ -1811,6 +1949,14 @@ def main() -> None:
             intent_fallback_llm=intent_llm,
             vn_provider=vn_provider,
         )
+    metadata_store, postgres_retriever = _init_postgres_backends(
+        metadata_backend=args.metadata_backend,
+        retrieval_backend=args.retrieval_backend,
+        dsn=args.postgres_dsn,
+        graph=graph,
+    )
+    if postgres_retriever is not None:
+        graph.retriever = postgres_retriever
     with LocalResearchServer(
         args.port,
         graph,
@@ -1822,12 +1968,54 @@ def main() -> None:
         research_lab=args.research_lab,
         live_sec_service=live_sec_service,
         vn_provider=vn_provider,
+        metadata_store=metadata_store,
+        postgres_retriever=postgres_retriever,
     ) as server:
         print(f"FiSco is ready at {server.url}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+
+
+def _init_postgres_backends(
+    *,
+    metadata_backend: str | None,
+    retrieval_backend: str | None,
+    dsn: str | None,
+    graph: Any,
+) -> tuple[Any | None, Any | None]:
+    """Initialize opt-in PostgreSQL metadata & hybrid retrieval backends when configured."""
+    from configs.settings import settings
+
+    eff_meta = metadata_backend or settings.metadata_backend
+    eff_ret = retrieval_backend or settings.retrieval_backend
+    if eff_meta != "postgres" and eff_ret != "postgres":
+        return None, None
+    resolved_dsn = (dsn or settings.metadata_postgres_dsn or settings.pilot_database_url or "").strip()
+    if not resolved_dsn:
+        raise ValueError(
+            "PostgreSQL backend requested (METADATA_BACKEND/RETRIEVAL_BACKEND=postgres) "
+            "but neither --postgres-dsn, METADATA_POSTGRES_DSN, nor PILOT_DATABASE_URL is configured."
+        )
+    from src.storage.metadata_store import PostgresMetadataStore
+
+    store = PostgresMetadataStore(resolved_dsn)
+    store.migrate()
+    pg_retriever = None
+    if eff_ret == "postgres":
+        from src.retrieval.postgres_retriever import PostgresHybridRetriever
+
+        base_ret = getattr(graph, "retriever", None)
+        pg_retriever = PostgresHybridRetriever(
+            store=store,
+            embedder=getattr(base_ret, "embedder", None),
+            reranker=getattr(base_ret, "reranker", None),
+            pdf_pages=getattr(base_ret, "pdf_pages", None),
+            filing_inventory=getattr(base_ret, "filing_inventory", None),
+            trusted_statement_documents=getattr(base_ret, "trusted_statement_documents", frozenset()),
+        )
+    return store, pg_retriever
 
 
 def _resolve_demo_bundle_arg(bundle: Path | None, active_pointer: Path | None) -> Path | None:

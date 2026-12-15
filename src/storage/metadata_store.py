@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -22,10 +22,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.enterprise.postgres import PilotStore
 from src.retrieval.canonical_json import canonical_json_bytes
 
+Jsonb: Any
 try:
-    from psycopg.types.json import Jsonb
+    from psycopg.types.json import Jsonb as _PsycopgJsonb
+
+    Jsonb = _PsycopgJsonb
 except ModuleNotFoundError:  # Optional enterprise dependency
-    Jsonb = None  # type: ignore[assignment]
+    Jsonb = None
 
 
 class FilingMetadataRecord(BaseModel):
@@ -191,6 +194,64 @@ def _parse_bbox(raw: Any) -> tuple[float, float, float, float] | None:
         except (TypeError, ValueError):
             return None
     return None
+
+
+def _vector_literal(vec: Sequence[float]) -> str:
+    return "[" + ",".join(f"{float(v):.8g}" for v in vec) + "]"
+
+
+def load_sec_texts_and_embeddings(
+    sec_chunks_path: Path,
+    *,
+    embedded_chunks_path: Path | None = None,
+) -> tuple[dict[str, str], dict[str, list[float]], str | None]:
+    """Load chunk texts and optional 768-d embeddings from local SEC index artifacts (read-only)."""
+    texts: dict[str, str] = {}
+    if sec_chunks_path.is_file():
+        with sec_chunks_path.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                cid = str(row.get("chunk_id") or "").strip()
+                if cid:
+                    texts[cid] = str(row.get("text") or "")
+
+    emb_path = embedded_chunks_path
+    if emb_path is None:
+        sibling = sec_chunks_path.parent / "embedded_chunks.jsonl"
+        if sibling.is_file():
+            emb_path = sibling
+
+    embeddings: dict[str, list[float]] = {}
+    model_rev: str | None = None
+    manifest_path = sec_chunks_path.parent / "embedding_manifest.json"
+    if manifest_path.is_file():
+        try:
+            mf = json.loads(manifest_path.read_text(encoding="utf-8"))
+            model_rev = (
+                str(
+                    mf.get("model_revision")
+                    or mf.get("embedding_model_revision")
+                    or mf.get("embedding_revision")
+                    or ""
+                ).strip()
+                or None
+            )
+        except Exception:
+            model_rev = None
+
+    if emb_path is not None and emb_path.is_file():
+        with emb_path.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                cid = str(row.get("chunk_id") or "").strip()
+                vec = row.get("embedding")
+                if cid and isinstance(vec, list) and vec:
+                    embeddings[cid] = [float(x) for x in vec]
+    return texts, embeddings, model_rev
 
 
 def _load_sec_metadata_from_jsonl(
@@ -625,6 +686,185 @@ class PostgresMetadataStore:
     def migrate(self) -> None:
         self._pilot.migrate(self.workspace)
 
+    def _conn(self) -> Any:
+        return self._pilot.connection()
+
+    def has_pgvector(self) -> bool:
+        with self._conn() as db:
+            row = db.execute(
+                "SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname = 'vector') AS ok"
+            ).fetchone()
+        return bool(row and row["ok"])
+
+    def upsert_chunks_with_text_and_embeddings(
+        self,
+        chunks: Iterable[ChunkMetadataRecord],
+        *,
+        texts_by_chunk_id: Mapping[str, str] | None = None,
+        embeddings_by_chunk_id: Mapping[str, Sequence[float]] | None = None,
+        embedding_model_revision: str | None = None,
+        batch_size: int = 250,
+    ) -> dict[str, int]:
+        """Idempotently upsert chunk metadata + chunk_text (FTS GIN) + pgvector embeddings."""
+        if Jsonb is None:
+            raise ModuleNotFoundError("psycopg is required for PostgresMetadataStore.")
+        text_map = texts_by_chunk_id or {}
+        emb_map = embeddings_by_chunk_id or {}
+        pgvec_enabled = self.has_pgvector()
+
+        sql_with_vec = """
+            INSERT INTO chunk_metadata (
+                chunk_id, filing_id, market, issuer_id, fiscal_period, reporting_scope,
+                content_sha256, source_kind, section, section_path,
+                page_0based, page_1based, span_start, span_end, bbox_json,
+                table_id, line_code, row_label, unit_label,
+                citation_locator_json, metadata_json,
+                chunk_text, embedding_model_revision, embedding_dim, embedding_json, embedding,
+                updated_at
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s,
+                %s, %s, %s, %s, %s,
+                %s, %s, %s, %s,
+                %s, %s,
+                %s, %s, %s, %s, %s::vector,
+                NOW()
+            )
+            ON CONFLICT (chunk_id) DO UPDATE SET
+                filing_id = EXCLUDED.filing_id,
+                market = EXCLUDED.market,
+                issuer_id = EXCLUDED.issuer_id,
+                fiscal_period = EXCLUDED.fiscal_period,
+                reporting_scope = EXCLUDED.reporting_scope,
+                content_sha256 = EXCLUDED.content_sha256,
+                source_kind = EXCLUDED.source_kind,
+                section = EXCLUDED.section,
+                section_path = EXCLUDED.section_path,
+                page_0based = EXCLUDED.page_0based,
+                page_1based = EXCLUDED.page_1based,
+                span_start = EXCLUDED.span_start,
+                span_end = EXCLUDED.span_end,
+                bbox_json = EXCLUDED.bbox_json,
+                table_id = EXCLUDED.table_id,
+                line_code = EXCLUDED.line_code,
+                row_label = EXCLUDED.row_label,
+                unit_label = EXCLUDED.unit_label,
+                citation_locator_json = EXCLUDED.citation_locator_json,
+                metadata_json = EXCLUDED.metadata_json,
+                chunk_text = EXCLUDED.chunk_text,
+                embedding_model_revision = EXCLUDED.embedding_model_revision,
+                embedding_dim = EXCLUDED.embedding_dim,
+                embedding_json = EXCLUDED.embedding_json,
+                embedding = EXCLUDED.embedding,
+                updated_at = NOW()
+        """
+        sql_no_vec = """
+            INSERT INTO chunk_metadata (
+                chunk_id, filing_id, market, issuer_id, fiscal_period, reporting_scope,
+                content_sha256, source_kind, section, section_path,
+                page_0based, page_1based, span_start, span_end, bbox_json,
+                table_id, line_code, row_label, unit_label,
+                citation_locator_json, metadata_json,
+                chunk_text, embedding_model_revision, embedding_dim, embedding_json,
+                updated_at
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s,
+                %s, %s, %s, %s, %s,
+                %s, %s, %s, %s,
+                %s, %s,
+                %s, %s, %s, %s,
+                NOW()
+            )
+            ON CONFLICT (chunk_id) DO UPDATE SET
+                filing_id = EXCLUDED.filing_id,
+                market = EXCLUDED.market,
+                issuer_id = EXCLUDED.issuer_id,
+                fiscal_period = EXCLUDED.fiscal_period,
+                reporting_scope = EXCLUDED.reporting_scope,
+                content_sha256 = EXCLUDED.content_sha256,
+                source_kind = EXCLUDED.source_kind,
+                section = EXCLUDED.section,
+                section_path = EXCLUDED.section_path,
+                page_0based = EXCLUDED.page_0based,
+                page_1based = EXCLUDED.page_1based,
+                span_start = EXCLUDED.span_start,
+                span_end = EXCLUDED.span_end,
+                bbox_json = EXCLUDED.bbox_json,
+                table_id = EXCLUDED.table_id,
+                line_code = EXCLUDED.line_code,
+                row_label = EXCLUDED.row_label,
+                unit_label = EXCLUDED.unit_label,
+                citation_locator_json = EXCLUDED.citation_locator_json,
+                metadata_json = EXCLUDED.metadata_json,
+                chunk_text = EXCLUDED.chunk_text,
+                embedding_model_revision = EXCLUDED.embedding_model_revision,
+                embedding_dim = EXCLUDED.embedding_dim,
+                embedding_json = EXCLUDED.embedding_json,
+                updated_at = NOW()
+        """
+
+        total = 0
+        embedded_count = 0
+        pgvector_rows = 0
+        batch: list[tuple[Any, ...]] = []
+        with self._pilot.connection() as db:
+            with db.cursor() as cur:
+                for c in chunks:
+                    fallback_txt = " ".join(
+                        str(x) for x in (c.row_label, c.metadata.get("raw_text"), c.unit_label) if x
+                    )
+                    txt = text_map.get(c.chunk_id, fallback_txt)
+                    vec = emb_map.get(c.chunk_id)
+                    vec_list = [float(x) for x in vec] if vec is not None and len(vec) > 0 else None
+                    dim = len(vec_list) if vec_list is not None else None
+                    if vec_list is not None:
+                        embedded_count += 1
+                    vec_lit = _vector_literal(vec_list) if (pgvec_enabled and vec_list is not None and dim == 768) else None
+                    if vec_lit is not None:
+                        pgvector_rows += 1
+                    base_tuple = (
+                        c.chunk_id,
+                        c.filing_id,
+                        c.market,
+                        c.issuer_id,
+                        c.fiscal_period,
+                        c.reporting_scope,
+                        c.content_sha256,
+                        c.source_kind,
+                        c.section,
+                        c.section_path,
+                        c.page_0based,
+                        c.page_1based,
+                        c.span_start,
+                        c.span_end,
+                        Jsonb(list(c.bbox)) if c.bbox is not None else None,
+                        c.table_id,
+                        c.line_code,
+                        c.row_label,
+                        c.unit_label,
+                        Jsonb(c.citation_locator),
+                        Jsonb(c.metadata),
+                        txt,
+                        embedding_model_revision if vec_list is not None else None,
+                        dim,
+                        Jsonb(vec_list) if vec_list is not None else None,
+                    )
+                    batch.append((*base_tuple, vec_lit) if pgvec_enabled else base_tuple)
+                    if len(batch) >= batch_size:
+                        cur.executemany(sql_with_vec if pgvec_enabled else sql_no_vec, batch)
+                        total += len(batch)
+                        batch.clear()
+                if batch:
+                    cur.executemany(sql_with_vec if pgvec_enabled else sql_no_vec, batch)
+                    total += len(batch)
+        return {
+            "chunks_upserted": total,
+            "chunks_with_embeddings": embedded_count,
+            "pgvector_indexed_rows": pgvector_rows,
+            "pgvector_enabled": int(pgvec_enabled),
+        }
+
     def upsert_filings(self, filings: Iterable[FilingMetadataRecord]) -> int:
         if Jsonb is None:
             raise ModuleNotFoundError("psycopg is required for PostgresMetadataStore.")
@@ -865,7 +1105,7 @@ class PostgresMetadataStore:
             clauses.append("published_on IS NOT NULL AND published_on <= %s")
             params.append(cutoff)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        with self._pilot.connection() as db:
+        with self._conn() as db:
             rows = db.execute(
                 f"SELECT * FROM filing_metadata {where} ORDER BY filing_id ASC",
                 tuple(params),
@@ -873,7 +1113,7 @@ class PostgresMetadataStore:
         return [self._row_to_filing(r) for r in rows]
 
     def get_filing(self, filing_id: str) -> FilingMetadataRecord | None:
-        with self._pilot.connection() as db:
+        with self._conn() as db:
             row = db.execute("SELECT * FROM filing_metadata WHERE filing_id = %s", (filing_id,)).fetchone()
         return self._row_to_filing(row) if row else None
 
@@ -896,7 +1136,7 @@ class PostgresMetadataStore:
             clauses.append("page_1based = %s")
             params.append(page_1based)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        with self._pilot.connection() as db:
+        with self._conn() as db:
             rows = db.execute(
                 f"SELECT * FROM chunk_metadata {where} ORDER BY chunk_id ASC",
                 tuple(params),
@@ -904,12 +1144,12 @@ class PostgresMetadataStore:
         return [self._row_to_chunk(r) for r in rows]
 
     def get_chunk(self, chunk_id: str) -> ChunkMetadataRecord | None:
-        with self._pilot.connection() as db:
+        with self._conn() as db:
             row = db.execute("SELECT * FROM chunk_metadata WHERE chunk_id = %s", (chunk_id,)).fetchone()
         return self._row_to_chunk(row) if row else None
 
     def get_citation_provenance(self, chunk_id: str) -> CitationProvenanceRecord | None:
-        with self._pilot.connection() as db:
+        with self._conn() as db:
             row = db.execute(
                 """SELECT c.chunk_id, c.filing_id, f.market, f.issuer_id, f.issuer_name,
                           COALESCE(c.fiscal_period, f.fiscal_period) AS fiscal_period,
@@ -946,7 +1186,7 @@ class PostgresMetadataStore:
         )
 
     def counts(self) -> dict[str, Any]:
-        with self._pilot.connection() as db:
+        with self._conn() as db:
             f_rows = db.execute(
                 "SELECT market, COUNT(*) AS cnt FROM filing_metadata GROUP BY market ORDER BY market"
             ).fetchall()
@@ -992,7 +1232,7 @@ def build_metadata_store(
     workspace: str = "metadata",
 ) -> LocalMetadataStore | PostgresMetadataStore:
     """Reversible opt-in metadata backend selector (defaults to `local`)."""
-    selected = (backend or os.getenv("METADATA_BACKEND", "local")).strip().lower()
+    selected = (backend or os.getenv("METADATA_BACKEND") or "local").strip().lower()
     if selected == "postgres":
         resolved_dsn = resolve_metadata_postgres_dsn(dsn)
         if not resolved_dsn:

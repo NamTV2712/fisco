@@ -1,0 +1,420 @@
+"""Level 2 verification tests: PostgreSQL 17 + pgvector HNSW + GIN FTS hybrid retrieval & API."""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from configs.settings import Settings
+from src.retrieval.postgres_retriever import (
+    PostgresHybridRetriever,
+    _cosine_sim,
+    verify_postgres_retrieval_parity,
+)
+from src.storage.metadata_store import (
+    ChunkMetadataRecord,
+    FilingMetadataRecord,
+    LocalMetadataStore,
+    PostgresMetadataStore,
+    _vector_literal,
+    load_sec_texts_and_embeddings,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SAMPLE_SEC_CHUNKS = REPO_ROOT / "data" / "acceptance-2026-v2" / "index" / "corpus_chunks.jsonl"
+SAMPLE_SEC_EMBEDDINGS = REPO_ROOT / "data" / "acceptance-2026-v2" / "index" / "embedded_chunks.jsonl"
+VN_PILOT_DIR = REPO_ROOT / ".local" / "vn-pilot"
+
+
+def _test_dsn() -> str | None:
+    return os.environ.get("FILINGSCOPE_TEST_DATABASE_URL") or os.environ.get("TEST_DATABASE_URL")
+
+
+# ---------------------------------------------------------------------------
+# Offline unit tests (always execute without PostgreSQL)
+# ---------------------------------------------------------------------------
+
+
+def test_default_settings_stay_local() -> None:
+    s = Settings(_env_file=None)
+    assert s.metadata_backend == "local"
+    assert s.retrieval_backend == "local"
+
+
+def test_vector_literal_and_cosine_helpers() -> None:
+    assert _vector_literal([1.0, -0.5, 0.25]) == "[1,-0.5,0.25]"
+    assert _cosine_sim([1.0, 0.0], [1.0, 0.0]) == pytest.approx(1.0)
+    assert _cosine_sim([1.0, 0.0], [0.0, 1.0]) == pytest.approx(0.0)
+    assert _cosine_sim([], []) == 0.0
+
+
+def test_load_sec_texts_and_embeddings_synthetic(tmp_path: Path) -> None:
+    chunks_path = tmp_path / "corpus_chunks.jsonl"
+    emb_path = tmp_path / "embedded_chunks.jsonl"
+    manifest_path = tmp_path / "embedding_manifest.json"
+
+    chunks_path.write_text(
+        json.dumps({"chunk_id": "c1", "text": "Total revenue was $84 billion in FY2026."}) + "\n",
+        encoding="utf-8",
+    )
+    emb_path.write_text(
+        json.dumps({"chunk_id": "c1", "embedding": [0.1, 0.2, 0.3]}) + "\n",
+        encoding="utf-8",
+    )
+    manifest_path.write_text(json.dumps({"embedding_revision": "rev-test"}), encoding="utf-8")
+
+    texts, vectors, rev = load_sec_texts_and_embeddings(chunks_path)
+    assert texts == {"c1": "Total revenue was $84 billion in FY2026."}
+    assert vectors == {"c1": [0.1, 0.2, 0.3]}
+    assert rev == "rev-test"
+
+
+def test_init_postgres_backends_noop_when_local() -> None:
+    from scripts.run_local_research import _init_postgres_backends
+
+    store, ret = _init_postgres_backends(
+        metadata_backend="local",
+        retrieval_backend="local",
+        dsn=None,
+        graph=object(),
+    )
+    assert store is None
+    assert ret is None
+
+
+# ---------------------------------------------------------------------------
+# Live PostgreSQL 17 + pgvector HNSW + GIN FTS integration tests
+# ---------------------------------------------------------------------------
+
+
+class _LookupEmbedder:
+    """Deterministic test embedder mapping query strings to real 768-dim vectors."""
+
+    def __init__(self, vectors_by_query: dict[str, list[float]]) -> None:
+        self._map = vectors_by_query
+
+    def embed_query(self, query: str) -> list[float]:
+        return self._map[query]
+
+
+class _MinimalGraph:
+    def __init__(self, retriever: Any) -> None:
+        self.retriever = retriever
+        self.router = type("R", (), {"corpus_map": type("CM", (), {"documents": []})()})()
+        self.sec_client = None
+
+
+@pytest.fixture()
+def pg_store() -> Any:
+    dsn = _test_dsn()
+    if not dsn:
+        pytest.skip("Set FILINGSCOPE_TEST_DATABASE_URL to run live PostgreSQL pgvector tests")
+    store = PostgresMetadataStore(dsn)
+    store.migrate()
+    with store._conn() as db:
+        db.execute("TRUNCATE TABLE chunk_metadata, filing_metadata RESTART IDENTITY CASCADE")
+        db.commit()
+    try:
+        yield store
+    finally:
+        with store._conn() as db:
+            db.execute("TRUNCATE TABLE chunk_metadata, filing_metadata RESTART IDENTITY CASCADE")
+            db.commit()
+
+
+def test_pgvector_migration_indexes_and_fts(pg_store: PostgresMetadataStore) -> None:
+    assert pg_store.has_pgvector() is True
+    with pg_store._pilot.connection() as db:
+        indexes = {
+            row["indexname"]
+            for row in db.execute(
+                "SELECT indexname FROM pg_indexes WHERE tablename = 'chunk_metadata'"
+            ).fetchall()
+        }
+    assert "idx_chunk_metadata_fts_gin" in indexes
+    assert "idx_chunk_metadata_embedding_hnsw" in indexes
+
+
+def test_pgvector_hybrid_retrieval_filters_and_cutoff(pg_store: PostgresMetadataStore) -> None:
+    f_old = FilingMetadataRecord(
+        filing_id="ACME_FY2023_10K",
+        market="US_SEC",
+        provider="sec_edgar",
+        issuer_id="0000123456",
+        issuer_name="Acme Corp",
+        ticker="ACME",
+        cik="0000123456",
+        form_type="10-K",
+        fiscal_period="FY2023",
+        reporting_scope="consolidated",
+        filing_version_id="ACME_FY2023_10K:v1",
+        content_sha256="a" * 64,
+        published_on="2024-02-20",
+        pdf_pages=10,
+    )
+    f_new = FilingMetadataRecord(
+        filing_id="ACME_FY2024_10K",
+        market="US_SEC",
+        provider="sec_edgar",
+        issuer_id="0000123456",
+        issuer_name="Acme Corp",
+        ticker="ACME",
+        cik="0000123456",
+        form_type="10-K",
+        fiscal_period="FY2024",
+        reporting_scope="consolidated",
+        filing_version_id="ACME_FY2024_10K:v1",
+        content_sha256="b" * 64,
+        published_on="2025-02-25",
+        pdf_pages=12,
+    )
+    f_vn = FilingMetadataRecord(
+        filing_id="FPT_FY2024_AUDITED",
+        market="VN_VAS",
+        provider="vn_vas_pilot",
+        issuer_id="FPT",
+        issuer_name="FPT Corporation",
+        ticker="FPT",
+        form_type="BCTC_AUDITED",
+        fiscal_period="FY2024",
+        reporting_scope="parent",
+        filing_version_id="FPT_FY2024_AUDITED:v1",
+        content_sha256="c" * 64,
+        published_on="2025-03-15",
+        pdf_pages=40,
+    )
+    pg_store.upsert_filings([f_old, f_new, f_vn])
+
+    v_old = [1.0] + [0.0] * 767
+    v_new = [0.0, 1.0] + [0.0] * 766
+    v_vn = [0.0, 0.0, 1.0] + [0.0] * 765
+
+    c_old = ChunkMetadataRecord(
+        chunk_id="ACME_FY2023_10K#p01",
+        filing_id="ACME_FY2023_10K",
+        market="US_SEC",
+        issuer_id="0000123456",
+        content_sha256="a" * 64,
+        page_0based=1,
+        page_1based=2,
+        span_start=0,
+        span_end=45,
+        section="item_8",
+        fiscal_period="FY2023",
+        reporting_scope="consolidated",
+    )
+    c_new = ChunkMetadataRecord(
+        chunk_id="ACME_FY2024_10K#p01",
+        filing_id="ACME_FY2024_10K",
+        market="US_SEC",
+        issuer_id="0000123456",
+        content_sha256="b" * 64,
+        page_0based=1,
+        page_1based=2,
+        span_start=0,
+        span_end=49,
+        section="item_8",
+        fiscal_period="FY2024",
+        reporting_scope="consolidated",
+    )
+    c_vn = ChunkMetadataRecord(
+        chunk_id="FPT_FY2024_AUDITED#p05",
+        filing_id="FPT_FY2024_AUDITED",
+        market="VN_VAS",
+        issuer_id="FPT",
+        content_sha256="c" * 64,
+        page_0based=4,
+        page_1based=5,
+        section="income_statement",
+        fiscal_period="FY2024",
+        reporting_scope="parent",
+    )
+    upsert_stats = pg_store.upsert_chunks_with_text_and_embeddings(
+        [c_old, c_new, c_vn],
+        texts_by_chunk_id={
+            "ACME_FY2023_10K#p01": "Acme FY2023 free cash flow was $500 million.",
+            "ACME_FY2024_10K#p01": "Acme FY2024 free cash flow increased to $720 million.",
+            "FPT_FY2024_AUDITED#p05": "FPT parent revenue in FY2024 reached VND 62,849 billion.",
+        },
+        embeddings_by_chunk_id={
+            "ACME_FY2023_10K#p01": v_old,
+            "ACME_FY2024_10K#p01": v_new,
+            "FPT_FY2024_AUDITED#p05": v_vn,
+        },
+        embedding_model_revision="synthetic-768d",
+    )
+    assert upsert_stats["chunks_upserted"] == 3
+    assert upsert_stats["pgvector_indexed_rows"] == 3
+
+    embedder = _LookupEmbedder({
+        "Acme free cash flow": [0.1, 0.99, 0.0] + [0.0] * 765,
+        "FPT parent revenue": v_vn,
+    })
+    retriever = PostgresHybridRetriever(pg_store, embedder=embedder)
+
+    # 1) Dense pgvector finds FY2024 first when no cutoff
+    dense_hits = retriever.retrieve("Acme free cash flow", top_k=3, mode="dense")
+    assert dense_hits[0]["chunk_id"] == "ACME_FY2024_10K#p01"
+    assert dense_hits[0]["retrieval_method"] == "postgres_pgvector"
+    assert dense_hits[0]["filing_date"] == "2025-02-25"
+
+    # 2) Point-in-time cutoff excludes FY2024 (published 2025-02-25) when cutoff is 2024-12-31
+    pit_hits = retriever.retrieve(
+        "Acme free cash flow", top_k=3, mode="hybrid", published_by="2024-12-31"
+    )
+    assert [h["chunk_id"] for h in pit_hits] == ["ACME_FY2023_10K#p01"]
+
+    # 3) FTS GIN search + market & scope filter
+    fts_hits = retriever.retrieve(
+        "parent revenue", top_k=3, mode="fts", market="VN_VAS", reporting_scope="parent"
+    )
+    assert [h["chunk_id"] for h in fts_hits] == ["FPT_FY2024_AUDITED#p05"]
+    assert fts_hits[0]["retrieval_method"] == "postgres_fts_gin"
+
+    # 4) Page & metadata lookups
+    assert "free cash flow" in (retriever.get_source_page("ACME_FY2024_10K", 1) or "")
+    assert retriever.get_document_sha256("ACME_FY2024_10K") == "b" * 64
+    meta = retriever.get_document_metadata("FPT_FY2024_AUDITED")
+    assert meta is not None and meta["market"] == "VN_VAS" and meta["reporting_scope"] == "parent"
+
+
+def test_real_sec_pgvector_parity_and_http_api(pg_store: PostgresMetadataStore) -> None:
+    if not SAMPLE_SEC_CHUNKS.is_file() or not SAMPLE_SEC_EMBEDDINGS.is_file():
+        pytest.skip("Acceptance SEC bundle chunks/embeddings not present")
+
+    vn_dir = VN_PILOT_DIR if (VN_PILOT_DIR.is_dir() and (VN_PILOT_DIR / "registry.json").is_file()) else None
+    local_store = LocalMetadataStore.from_local_paths(
+        sec_chunks_paths=[SAMPLE_SEC_CHUNKS],
+        vn_cache_dir=vn_dir,
+    )
+    sec_texts, sec_vecs, emb_rev = load_sec_texts_and_embeddings(SAMPLE_SEC_CHUNKS)
+
+    filings = local_store.list_filings()
+    chunks = local_store.list_chunks()
+    pg_store.upsert_filings(filings)
+    stats1 = pg_store.upsert_chunks_with_text_and_embeddings(
+        chunks,
+        texts_by_chunk_id=sec_texts,
+        embeddings_by_chunk_id=sec_vecs,
+        embedding_model_revision=emb_rev,
+    )
+    counts_first = pg_store.counts()
+
+    # Idempotency check: re-upsert identical records
+    pg_store.upsert_filings(filings)
+    pg_store.upsert_chunks_with_text_and_embeddings(
+        chunks,
+        texts_by_chunk_id=sec_texts,
+        embeddings_by_chunk_id=sec_vecs,
+        embedding_model_revision=emb_rev,
+    )
+    assert pg_store.counts() == counts_first
+    assert counts_first["filings_total"] == len(filings)
+    assert counts_first["chunks_total"] == len(chunks)
+    assert stats1["pgvector_indexed_rows"] == len(sec_vecs)
+
+    # Exact parity check between local NumPy cosine and PostgreSQL pgvector HNSW using real 768-dim Nomic vectors
+    chunk_ids = sorted(sec_vecs.keys())
+    matrix = np.asarray([sec_vecs[cid] for cid in chunk_ids], dtype=np.float32)
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    norms = np.where(norms == 0.0, 1.0, norms)
+    normed = matrix / norms
+
+    sample_indices = [0, 50, 150, 300, 450, len(chunk_ids) - 1]
+    query_vectors: dict[str, list[float]] = {}
+    queries: list[str] = []
+    for idx in sample_indices:
+        cid = chunk_ids[idx]
+        q_label = f"real_sec_query_{idx}"
+        queries.append(q_label)
+        query_vectors[q_label] = sec_vecs[cid]
+
+    def local_dense_fn(q: str, *, top_k: int = 5, document_ids=None) -> list[dict[str, Any]]:
+        qv = np.asarray(query_vectors[q], dtype=np.float32)
+        qn = float(np.linalg.norm(qv)) or 1.0
+        scores = normed @ (qv / qn)
+        order = np.argsort(-scores)[:top_k]
+        return [{"chunk_id": chunk_ids[int(i)], "score": float(scores[int(i)])} for i in order]
+
+    pg_retriever = PostgresHybridRetriever(pg_store, embedder=_LookupEmbedder(query_vectors))
+    parity = verify_postgres_retrieval_parity(
+        local_dense_fn=local_dense_fn,
+        pg_retriever=pg_retriever,
+        queries=queries,
+        top_k=5,
+    )
+    assert parity["pgvector_enabled"] is True
+    assert parity["passed"] is True
+    assert parity["mean_dense_top_k_overlap"] >= 0.95
+
+    # Live LocalResearchServer HTTP endpoints with Postgres backend + rollback to local
+    from scripts.run_local_research import LocalResearchServer
+
+    sec_only_filings = [f for f in filings if f.market == "US_SEC"]
+    sec_only_chunks = [c for c in chunks if c.market == "US_SEC"]
+
+    with LocalResearchServer(
+        0,
+        _MinimalGraph(pg_retriever),
+        metadata_store=pg_store,
+        postgres_retriever=pg_retriever,
+    ) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with urllib.request.urlopen(f"{server.url}/api/workspace", timeout=5) as resp:
+                ws = json.loads(resp.read().decode("utf-8"))
+            assert ws["metadata_backend"] == "postgres"
+            assert ws["retrieval_backend"] == "postgres"
+            assert ws["postgres_pgvector"] is True
+            assert ws["metadata_counts"]["filings_total"] == len(filings)
+
+            with urllib.request.urlopen(f"{server.url}/api/metadata/filings?market=US_SEC", timeout=5) as resp:
+                filings_resp = json.loads(resp.read().decode("utf-8"))
+            assert filings_resp["backend"] == "postgres"
+            assert filings_resp["count"] == len(sec_only_filings)
+
+            first_cid = sec_only_chunks[0].chunk_id
+            q_url = f"{server.url}/api/metadata/citation?chunk_id={urllib.parse.quote(first_cid)}"
+            with urllib.request.urlopen(q_url, timeout=5) as resp:
+                cit_resp = json.loads(resp.read().decode("utf-8"))
+            assert cit_resp["backend"] == "postgres"
+            assert cit_resp["provenance"]["chunk_id"] == first_cid
+            assert cit_resp["provenance"]["page_1based"] == sec_only_chunks[0].page_1based
+
+            req = urllib.request.Request(
+                f"{server.url}/api/metadata/search",
+                data=json.dumps({"query": "revenue", "top_k": 5, "mode": "fts", "market": "US_SEC"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                search_resp = json.loads(resp.read().decode("utf-8"))
+            assert search_resp["backend"] == "postgres"
+            assert search_resp["pgvector_enabled"] is True
+            assert search_resp["count"] >= 1
+            assert search_resp["hits"][0]["retrieval_method"] == "postgres_fts_gin"
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+    # Verify clean rollback to local (no metadata_store / postgres_retriever)
+    with LocalResearchServer(0, _MinimalGraph(None)) as local_server:
+        thread = threading.Thread(target=local_server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with urllib.request.urlopen(f"{local_server.url}/api/workspace", timeout=5) as resp:
+                ws_local = json.loads(resp.read().decode("utf-8"))
+            assert ws_local["metadata_backend"] == "local"
+            assert ws_local["retrieval_backend"] == "local"
+        finally:
+            local_server.shutdown()
+            thread.join(timeout=5)
