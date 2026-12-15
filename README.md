@@ -8,11 +8,18 @@
 
 <br/>
 
-![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
-![License: MIT](https://img.shields.io/badge/license-MIT-10B981?style=flat-square)
 ![FinanceBench Grounded V2](https://img.shields.io/badge/FinanceBench_V2-92.7%25_(139%2F150)-06B6D4?style=flat-square)
 ![Vietnam VN80](https://img.shields.io/badge/VN80_Rubric-97.5%25_(78%2F80)-10B981?style=flat-square)
 ![PDF Reopening](https://img.shields.io/badge/PDF_Span_Reopening-100%25-34D399?style=flat-square)
+![License: MIT](https://img.shields.io/badge/license-MIT-475569?style=flat-square)
+
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
+![Agentic RAG](https://img.shields.io/badge/Agentic_RAG-Hybrid_%2B_Decimal-0EA5E9?style=flat-square)
+![LangGraph](https://img.shields.io/badge/LangGraph-Orchestration-1C3C3C?style=flat-square&logo=langchain&logoColor=white)
+![Qdrant + FTS5](https://img.shields.io/badge/Qdrant_%2B_SQLite_FTS5-Hybrid_Search-DC244C?style=flat-square)
+![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17_Pilot-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-stdio_Server-6366F1?style=flat-square)
+![Groq](https://img.shields.io/badge/Groq-GPT--OSS_120B_Fallback-F55036?style=flat-square)
 
 <br/>
 
