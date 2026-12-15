@@ -12,20 +12,30 @@
 ![Vietnam VN80](https://img.shields.io/badge/VN80_Rubric-97.5%25_(78%2F80)-10B981?style=flat-square)
 ![PDF Reopening](https://img.shields.io/badge/PDF_Span_Reopening-100%25-34D399?style=flat-square)
 ![Local Resolution](https://img.shields.io/badge/Local_Deterministic-87.3%25_(0_LLM)-0EA5E9?style=flat-square)
+[![GitHub Actions CI](https://img.shields.io/badge/CI-GitHub_Actions_(Active)-2088FF?style=flat-square&logo=githubactions&logoColor=white)](.github/workflows/backend.yml)
+![CD Planned](https://img.shields.io/badge/CD-Cloud_Deploy_(Planned)-64748B?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/License-MIT-475569?style=flat-square)
 
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Agentic RAG](https://img.shields.io/badge/Agentic_RAG-Hybrid_%2B_Decimal-0284C7?style=flat-square)
 ![LangGraph](https://img.shields.io/badge/LangGraph-Orchestration-1C3C3C?style=flat-square&logo=langchain&logoColor=white)
+![Pydantic v2](https://img.shields.io/badge/Pydantic-v2_Contracts-E92063?style=flat-square&logo=pydantic&logoColor=white)
 ![Qdrant](https://img.shields.io/badge/Qdrant-Vector_Search-DC244C?style=flat-square)
 ![SQLite FTS5](https://img.shields.io/badge/SQLite_FTS5-BM25_Pushdown-003B57?style=flat-square&logo=sqlite&logoColor=white)
-![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17_Pilot-4169E1?style=flat-square&logo=postgresql&logoColor=white)
 ![PyTorch](https://img.shields.io/badge/PyTorch-CPU_Inference-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)
 ![HuggingFace](https://img.shields.io/badge/HuggingFace-Nomic_%2B_MiniLM-FFD21E?style=flat-square&logo=huggingface&logoColor=black)
-![Pydantic v2](https://img.shields.io/badge/Pydantic-v2_Contracts-E92063?style=flat-square&logo=pydantic&logoColor=white)
-![MCP](https://img.shields.io/badge/MCP-stdio_Server-6366F1?style=flat-square)
 ![Groq](https://img.shields.io/badge/Groq-GPT--OSS_120B-F55036?style=flat-square)
+
+![SEC iXBRL](https://img.shields.io/badge/SEC_iXBRL-Arelle-0F766E?style=flat-square)
+![PaddleOCR](https://img.shields.io/badge/PaddleOCR-VN_VAS_PDFs-2563EB?style=flat-square)
+![openpyxl](https://img.shields.io/badge/openpyxl-Live_Excel-15803D?style=flat-square)
+![MCP](https://img.shields.io/badge/MCP-stdio_Server-6366F1?style=flat-square)
+![Starlette](https://img.shields.io/badge/Starlette_%2B_Uvicorn-ASGI_API-0F172A?style=flat-square)
+![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17_Pilot-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![OIDC RBAC](https://img.shields.io/badge/Authlib-OIDC_%2F_RBAC-7C3AED?style=flat-square)
 ![Docker](https://img.shields.io/badge/Docker-Compose_Pilot-2496ED?style=flat-square&logo=docker&logoColor=white)
+![pytest](https://img.shields.io/badge/pytest-192_Suites-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
+![Ruff](https://img.shields.io/badge/Ruff_%2B_Mypy-Lint_%26_Types-D7FF64?style=flat-square&logo=ruff&logoColor=black)
 
 <br/>
 
@@ -39,7 +49,7 @@ Deterministic `Decimal` math · Physical PDF citation verification · Point-in-t
   <a href="#real-examples-c97344e">Examples</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#interfaces--integrations">Interfaces</a> ·
-  <a href="#tech-stack">Tech Stack</a> ·
+  <a href="#repository-structure">Repo Map</a> ·
   <a href="#quickstart-windows-powershell">Quickstart</a>
 </p>
 
@@ -149,19 +159,6 @@ Recorded in the repo-contained PG & Cisco FY2026 replay ([`docs/DEMO_COMPARISON_
 | **Official `stdio` MCP Server** | Exposes `sec_find_filings`, `sec_search_evidence`, and `sec_read_evidence` tools to external AI agents (Claude Desktop, Cursor, custom MCP clients) | [`src/mcp/`](src/mcp/) · [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md) |
 | **Live-Formula Excel Workbooks** | Exports auditable `.xlsx` credit-review memos and OCF grids with live Excel formulas (`openpyxl`) linked to verified filing cells | [PepsiCo OCF Grid](docs/examples/pepsico_q2_fy2024_ocf_grid.xlsx) · [US Memo](docs/examples/us_sec_credit_review_memo.xlsx) · [VN Memo](docs/examples/vn_msn_credit_review_memo.xlsx) |
 | **Self-Hosted Enterprise Pilot** | Multi-user Starlette + Uvicorn API with PostgreSQL 17 (`psycopg`), OIDC/RBAC (`authlib`), and Docker Compose deployment scaffold | [`src/enterprise/`](src/enterprise/) · [`deploy/docker-compose.yml`](deploy/docker-compose.yml) |
-
----
-
-## Tech Stack
-
-| Layer | Technologies |
-|---|---|
-| **Core & Orchestration** | ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white) ![LangGraph](https://img.shields.io/badge/LangGraph-1.2-1C3C3C?style=flat-square&logo=langchain&logoColor=white) ![Pydantic v2](https://img.shields.io/badge/Pydantic-v2-E92063?style=flat-square&logo=pydantic&logoColor=white) ![uv](https://img.shields.io/badge/uv-Package_Manager-DE5FE9?style=flat-square&logo=uv&logoColor=white) ![Decimal](https://img.shields.io/badge/Decimal-Exact_Math-0EA5E9?style=flat-square) |
-| **Retrieval & Embeddings** | ![Qdrant](https://img.shields.io/badge/Qdrant-Vector_DB-DC244C?style=flat-square) ![SQLite FTS5](https://img.shields.io/badge/SQLite_FTS5-BM25-003B57?style=flat-square&logo=sqlite&logoColor=white) ![PyTorch](https://img.shields.io/badge/PyTorch-CPU-EE4C2C?style=flat-square&logo=pytorch&logoColor=white) ![Transformers](https://img.shields.io/badge/HuggingFace-Transformers-FFD21E?style=flat-square&logo=huggingface&logoColor=black) ![Nomic](https://img.shields.io/badge/Nomic_Embed-v1.5_(768d)-06B6D4?style=flat-square) ![MiniLM](https://img.shields.io/badge/MiniLM-Cross--Encoder-0284C7?style=flat-square) |
-| **LLM & Agent Protocols** | ![Groq](https://img.shields.io/badge/Groq-GPT--OSS_120B-F55036?style=flat-square) ![MCP](https://img.shields.io/badge/MCP-Official_SDK_(stdio)-6366F1?style=flat-square) ![tiktoken](https://img.shields.io/badge/tiktoken-Token_Budgets-475569?style=flat-square) |
-| **Financial Document Parsing** | ![SEC EDGAR](https://img.shields.io/badge/SEC_EDGAR-10--K%2F10--Q%2F8--K-1E3A8A?style=flat-square) ![Arelle iXBRL](https://img.shields.io/badge/Arelle-Inline_XBRL-0F766E?style=flat-square) ![PyPDF](https://img.shields.io/badge/PyPDF_%2B_PyPDFium2-Layout_Tables-DC2626?style=flat-square) ![PaddleOCR](https://img.shields.io/badge/PaddleOCR-VN_Scanned_PDFs-2563EB?style=flat-square) ![openpyxl](https://img.shields.io/badge/openpyxl-Live_Excel-15803D?style=flat-square) |
-| **API, Pilot Infra & Auth** | ![Starlette](https://img.shields.io/badge/Starlette_%2B_Uvicorn-ASGI_API-0F172A?style=flat-square) ![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17_Pilot-4169E1?style=flat-square&logo=postgresql&logoColor=white) ![Authlib](https://img.shields.io/badge/Authlib-OIDC_%2F_RBAC-7C3AED?style=flat-square) ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white) |
-| **Verification & Quality** | ![pytest](https://img.shields.io/badge/pytest-192_Test_Suites-0A9EDC?style=flat-square&logo=pytest&logoColor=white) ![Ruff](https://img.shields.io/badge/Ruff-Linter-D7FF64?style=flat-square&logo=ruff&logoColor=black) ![Mypy](https://img.shields.io/badge/Mypy-Static_Typing-2A6DB2?style=flat-square) ![SHA-256](https://img.shields.io/badge/SHA--256-Frozen_Graders-10B981?style=flat-square) |
 
 ---
 
