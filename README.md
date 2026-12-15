@@ -101,25 +101,11 @@ Recorded from the repo-contained PG & Cisco FY2026 replay ([`docs/DEMO_COMPARISO
 
 ## System Architecture
 
-<div align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/fisco-architecture-overview-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/fisco-architecture-overview-light.svg">
-  <img alt="FiSco High-Level System Architecture" src="docs/assets/fisco-architecture-overview-light.svg" width="840">
-</picture>
-</div>
-
-<details>
-<summary><strong>Expand detailed 7-subsystem architecture blueprint</strong></summary>
-<br/>
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/fisco-system-architecture-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/fisco-system-architecture-light.svg">
-  <img alt="FiSco Detailed End-to-End System Architecture" src="docs/assets/fisco-system-architecture-light.svg" width="100%">
+  <img alt="FiSco End-to-End System Architecture" src="docs/assets/fisco-system-architecture-light.svg" width="100%">
 </picture>
-
-</details>
 
 FiSco is organized into seven bounded subsystems across two logical planes:
 

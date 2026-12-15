@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1096" viewBox="0 0 1400 1096" role="img" aria-label="FiSco — System Architecture">
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="1040" viewBox="0 0 1360 1040" role="img" aria-label="FiSco — System Architecture">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#C9D1D9"/>
@@ -13,230 +13,213 @@
       <path d="M 9 1.5 L 1 5 L 9 8.5 z" fill="#8B949E"/>
     </marker>
   </defs>
-  <rect x="0" y="0" width="1400" height="1096" fill="#0D1117" rx="6"/>
+  <rect x="0" y="0" width="1360" height="1040" fill="#0D1117" rx="6"/>
   <text x="28" y="34" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#F0F6FC" letter-spacing="-0.2">FiSco — System Architecture</text>
-  <text x="28" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#8B949E">Dual-market (U.S. SEC &amp; Vietnam VAS) agentic financial research, deterministic computation, verification, and hybrid PostgreSQL/local storage</text>
-  <line x1="28" y1="68" x2="1372" y2="68" stroke="#21262D" stroke-width="1"/>
-  <rect x="28" y="84" width="1344" height="102" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1"/>
-  <text x="40" y="102" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.55" fill="#C9D1D9">1. INTERFACES, APIS &amp; EXTERNAL INTEGRATIONS</text>
-  <rect x="1203" y="90" width="159" height="17" rx="3" fill="#21262D" stroke="#484F58" stroke-width="0.8"/>
-  <text x="1282.5" y="101.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.8" font-weight="500" fill="#C9D1D9">HTTP · NDJSON · stdio MCP</text>
-  <rect x="44" y="114" width="310" height="60" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
-  <text x="54" y="133" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Local Research UI &amp; Lab</text>
-  <text x="54" y="148" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">src/research_ui/ · scripts/run_local_research.py</text>
-  <text x="54" y="161.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Loopback :8765 · NDJSON stream · PDF drawer · VN upload</text>
-  <rect x="374" y="114" width="318" height="60" rx="3.5" fill="#0D1117" stroke="#6E7681" stroke-width="1.05" stroke-dasharray="5,3"/>
-  <text x="384" y="133" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Enterprise Pilot API &amp; Worker</text>
-  <rect x="638.0" y="121" width="46.0" height="15" rx="2.5" fill="#21262D" stroke="#484F58" stroke-width="0.75"/>
-  <text x="661.0" y="131.3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.3" fill="#C9D1D9">OPT-IN</text>
-  <text x="384" y="148" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">src/enterprise/pilot_api.py · pilot_worker.py</text>
-  <text x="384" y="161.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Starlette + Uvicorn · OIDC/RBAC · async EDGAR jobs</text>
-  <rect x="712" y="114" width="310" height="60" rx="3.5" fill="#0D1117" stroke="#6E7681" stroke-width="1.05" stroke-dasharray="2,2.5"/>
-  <text x="722" y="133" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">MCP stdio Server</text>
-  <rect x="958.0" y="121" width="56.0" height="15" rx="2.5" fill="#21262D" stroke="#484F58" stroke-width="0.75"/>
-  <text x="986.0" y="131.3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.3" fill="#C9D1D9">OPTIONAL</text>
-  <text x="722" y="148" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">src/mcp/sec_server.py (10 tools)</text>
-  <text x="722" y="161.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">SEC/VN search, read evidence, peer grid, variance</text>
-  <rect x="1042" y="114" width="314" height="60" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
-  <text x="1052" y="133" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Excel Exports &amp; Batch Runners</text>
-  <text x="1052" y="148" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">openpyxl .xlsx · scripts/qualify_product.py</text>
-  <text x="1052" y="161.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Credit memos, OCF grids, scenario &amp; forecast tables</text>
-  <rect x="28" y="220" width="1344" height="168" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1"/>
-  <text x="40" y="238" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.55" fill="#C9D1D9">2. AGENT ORCHESTRATION, PLANNING &amp; CONDITIONAL ROUTING</text>
-  <rect x="1128" y="226" width="234" height="17" rx="3" fill="#21262D" stroke="#484F58" stroke-width="0.8"/>
-  <text x="1245.0" y="237.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.8" font-weight="500" fill="#C9D1D9">LangGraph · src/agent/ · src/decision/</text>
-  <rect x="44" y="252" width="270" height="120" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
-  <text x="54" y="271" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Application Entry &amp; Scope</text>
-  <text x="54" y="286" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">src/runtime/application.py</text>
-  <text x="54" y="299.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">answer_question() shared request entry</text>
-  <text x="54" y="313.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Temporal cutoff (knowledge_as_of)</text>
-  <text x="54" y="326.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">EN/VI date normalization</text>
-  <text x="54" y="340.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">FilingScope issuer authorization</text>
-  <rect x="346" y="252" width="290" height="120" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
-  <text x="356" y="271" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Question Plan &amp; Requirements</text>
-  <text x="356" y="286" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">src/decision/financial_question_plan.py</text>
-  <text x="356" y="299.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">RequirementExtractor &amp; FormulaCompiler</text>
-  <text x="356" y="313.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Typed metrics, periods, reporting scope</text>
-  <text x="356" y="326.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">CorpusMap inventory (AVAILABLE / MISSING)</text>
-  <text x="356" y="340.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Capability &amp; disclosure routing specs</text>
-  <rect x="668" y="252" width="300" height="120" rx="3.5" fill="#1C2128" stroke="#8B949E" stroke-width="1.3"/>
-  <text x="678" y="271" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">ComplexityRouter &amp; RouteBudget</text>
-  <text x="678" y="286" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">src/agent/complexity_router.py</text>
-  <text x="678" y="299.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Deterministic: FAST | RESEARCH | UNSUPPORTED</text>
-  <text x="678" y="313.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Caps: graph steps, retrieval calls, candidate</text>
-  <text x="678" y="326.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">chunks, context tokens, LLM calls, wall time</text>
-  <text x="678" y="340.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Zero-budget fast-fail on unsupported queries</text>
-  <rect x="1000" y="252" width="356" height="120" rx="3.5" fill="#1C2128" stroke="#8B949E" stroke-width="1.3"/>
-  <text x="1010" y="271" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">SpecialistResearchGraph (LangGraph)</text>
-  <text x="1010" y="286" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">src/agent/specialist_graph.py · specialists.py</text>
-  <text x="1010" y="299.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">StateGraph + Send bounded parallel fan-out</text>
-  <text x="1010" y="313.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Workers: FilingResearch, StructuredFinancialData,</text>
-  <text x="1010" y="326.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">TableEvidence, EvidenceAnalyst, FinancialReasoner</text>
-  <text x="1010" y="340.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Request-scoped retrieval_cache &amp; stage traces</text>
-  <polyline points="199,174 199,252" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
-  <rect x="134.1" y="193.5" width="47.8" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
-  <text x="158" y="204" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">request</text>
-  <polyline points="533,174 533,202 199,202" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3"/>
-  <polyline points="867,174 867,202 533,202" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3"/>
-  <polyline points="1199,174 1199,202 867,202" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3"/>
-  <polyline points="314,312 346,312" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
-  <polyline points="636,312 668,312" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
-  <polyline points="968,312 1000,312" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
-  <rect x="28" y="424" width="664" height="276" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1"/>
-  <text x="40" y="442" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.55" fill="#C9D1D9">3. RETRIEVAL, COVERAGE &amp; DETERMINISTIC COMPUTATION</text>
-  <rect x="500" y="430" width="182" height="17" rx="3" fill="#21262D" stroke="#484F58" stroke-width="0.8"/>
-  <text x="591.0" y="441.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.8" font-weight="500" fill="#C9D1D9">src/retrieval/ · src/runtime/</text>
-  <rect x="44" y="456" width="292" height="100" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
-  <text x="54" y="475" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Direct Structured Lookup Path</text>
-  <text x="54" y="490" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">FinancialCellIndex · statement_columns.py</text>
-  <text x="54" y="503.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">SEC XBRL (CompanyFactsReplay / LiveSecService)</text>
-  <text x="54" y="517.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">VietnamVasProvider (TT200 / TT49 / TT210)</text>
-  <text x="54" y="530.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">sec_disclosure_reader &amp; financial_note_readers</text>
-  <rect x="384" y="456" width="292" height="100" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
-  <text x="394" y="475" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Hybrid Retrieval &amp; Reranking Path</text>
-  <text x="394" y="490" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">PostgresHybridRetriever (pgvector + GIN + RRF)</text>
-  <text x="394" y="503.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">FrozenDenseRetriever (.npz) + SparseFts5Index</text>
-  <text x="394" y="517.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Conditional MiniLM Cross-Encoder reranking</text>
-  <text x="394" y="530.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">SQL/local scope, market &amp; published_by filters</text>
-  <rect x="44" y="584" width="292" height="100" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
-  <text x="54" y="603" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Evidence Coverage &amp; Bounded Loop</text>
-  <text x="54" y="618" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">src/decision/policy.py · adaptive_retrieval.py</text>
-  <text x="54" y="631.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">EvidenceDecisionLayer: ANSWER | RETRIEVE | ABSTAIN</text>
-  <text x="54" y="645.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">CandidateEvidenceGate (unit/period/conflicts)</text>
-  <text x="54" y="658.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Query fingerprint dedup &amp; no-progress stop</text>
-  <rect x="384" y="584" width="292" height="100" rx="3.5" fill="#1C2128" stroke="#8B949E" stroke-width="1.3"/>
-  <text x="394" y="603" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Deterministic Financial Engine</text>
-  <text x="394" y="618" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">src/runtime/financial_operation_engine.py</text>
-  <text x="394" y="631.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Exact Python Decimal arithmetic &amp; formula DAG</text>
-  <text x="394" y="645.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Ratios, YoY/CAGR, CCC, FCF, peer &amp; margin bridges</text>
-  <text x="394" y="658.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Typed operand provenance (DERIVED_FACT records)</text>
-  <rect x="712" y="424" width="660" height="276" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1"/>
-  <text x="724" y="442" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.55" fill="#C9D1D9">4. PROVENANCE, CONDITIONAL LLM &amp; VERIFICATION GATE</text>
-  <rect x="1169" y="430" width="193" height="17" rx="3" fill="#21262D" stroke="#484F58" stroke-width="0.8"/>
-  <text x="1265.5" y="441.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.8" font-weight="500" fill="#C9D1D9">src/ledger/ · src/verification/</text>
-  <rect x="728" y="456" width="298" height="100" rx="3.5" fill="#1C2128" stroke="#8B949E" stroke-width="1.3"/>
-  <text x="738" y="475" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Request-Scoped EvidenceLedger</text>
-  <text x="738" y="490" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">src/ledger/evidence_ledger.py · models.py</text>
-  <text x="738" y="503.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Immutable evidence, facts, calculations, claims</text>
-  <text x="738" y="517.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Physical PDF page, char span &amp; bbox coordinates</text>
-  <text x="738" y="530.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">SHA-256 content hashes &amp; ordered input lineage</text>
-  <rect x="1058" y="456" width="298" height="100" rx="3.5" fill="#0D1117" stroke="#6E7681" stroke-width="1.05" stroke-dasharray="2,2.5"/>
-  <text x="1068" y="475" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Conditional LLM Fallback &amp; Budget</text>
-  <rect x="1275.0" y="463" width="73.0" height="15" rx="2.5" fill="#21262D" stroke="#484F58" stroke-width="0.75"/>
-  <text x="1311.5" y="473.3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.3" fill="#C9D1D9">CONDITIONAL</text>
-  <text x="1068" y="490" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">evidence_gated_llm_reader.py · OptionalProviderWriter</text>
-  <text x="1068" y="503.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Groq openai/gpt-oss-120b (unresolved / narrative)</text>
-  <text x="1068" y="517.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">LLMBudgetTracker (call, token &amp; USD hard caps)</text>
-  <text x="1068" y="530.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Content-hashed llm_disk_cache · DeterministicWriter</text>
-  <rect x="728" y="584" width="298" height="100" rx="3.5" fill="#1C2128" stroke="#8B949E" stroke-width="1.3"/>
-  <text x="738" y="603" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Claim &amp; Citation Verification</text>
-  <text x="738" y="618" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">AtomicClaimVerifier · ClaimLevelVerifier</text>
-  <text x="738" y="631.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Re-checks [Source N] spans on cited pages only</text>
-  <text x="738" y="645.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Recomputes numeric claims &amp; polarity in Decimal</text>
-  <text x="738" y="658.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">candidate_arbitration &amp; financial_risk_assessor</text>
-  <rect x="1058" y="584" width="298" height="100" rx="3.5" fill="#1C2128" stroke="#8B949E" stroke-width="1.3"/>
-  <text x="1068" y="603" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Fail-Closed Release Policy</text>
-  <text x="1068" y="618" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">src/verification/response_policy.py</text>
-  <text x="1068" y="631.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">verify_and_release(): max 1 bounded correction</text>
-  <text x="1068" y="645.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Dispositions: VERIFIED | PARTIAL | ABSTAIN | REJECTED</text>
-  <text x="1068" y="658.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Withholds unsupported claims &amp; flags missing slots</text>
-  <polyline points="1100,372 1100,400 190,400 190,456" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
-  <rect x="295.3" y="391.5" width="69.4" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
-  <text x="330" y="402" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">direct path</text>
-  <polyline points="1170,372 1170,412 455,412 455,456" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
-  <rect x="579.1" y="403.5" width="101.8" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
-  <text x="630" y="414" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">research / hybrid</text>
-  <polyline points="190,556 190,584" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
-  <polyline points="530,556 530,570 240,570 240,584" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
-  <polyline points="336,634 384,634" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
-  <rect x="338.8" y="611.5" width="42.4" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
-  <text x="360" y="622" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">ANSWER</text>
-  <polyline points="295,584 295,566 430,566 430,556" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
-  <rect x="321.9" y="557.5" width="80.2" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
-  <text x="362" y="568" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">RETRIEVE_MORE</text>
-  <polyline points="676,634 702,634 702,506 728,506" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
-  <rect x="680.8" y="561.5" width="42.4" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
-  <text x="702" y="572" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">ledger</text>
-  <polyline points="1026,506 1058,506" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
-  <polyline points="877,556 877,584" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
-  <polyline points="1207,556 1207,570 940,570 940,584" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
-  <polyline points="1026,634 1058,634" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
-  <rect x="28" y="734" width="540" height="194" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1"/>
-  <text x="40" y="752" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.55" fill="#C9D1D9">5. DOCUMENT INGESTION, PARSING &amp; INDEXING</text>
-  <rect x="463" y="740" width="95" height="17" rx="3" fill="#21262D" stroke="#484F58" stroke-width="0.8"/>
-  <text x="510.5" y="751.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.8" font-weight="500" fill="#C9D1D9">src/ingestion/</text>
-  <rect x="44" y="766" width="248" height="70" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
-  <text x="54" y="785" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">U.S. SEC EDGAR &amp; iXBRL</text>
-  <text x="54" y="800" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">sec_client.py · sec_html_live.py</text>
-  <text x="54" y="813.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">inline_xbrl.py (Arelle optional)</text>
-  <text x="54" y="827.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">pdf_layout_tables.py (pypdf / pypdfium2)</text>
-  <rect x="304" y="766" width="248" height="70" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
-  <text x="314" y="785" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Vietnam VAS Filings &amp; OCR</text>
-  <text x="314" y="800" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">vn_hose_client.py · vn_pdf_parser.py</text>
-  <text x="314" y="813.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">vn_ocr_paddle.py (PaddleOCR optional)</text>
-  <text x="314" y="827.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">vn_table_extractor.py (TT200 / 49 / 210)</text>
-  <rect x="44" y="848" width="508" height="66" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
-  <text x="54" y="867" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Structure-Aware Chunking, Table Reconstruction &amp; Embedding</text>
-  <text x="54" y="882" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">chunker.py · financial_note_tables.py · segment_note_tables.py · period_identity.py</text>
-  <text x="54" y="895.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Embedder: nomic-embed-text-v1.5 (768-d CPU, rev e9b67630) · backfill_postgres_metadata.py</text>
-  <polyline points="168,836 168,848" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
-  <polyline points="428,836 428,848" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
-  <rect x="604" y="734" width="768" height="194" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1" stroke-dasharray="6,4"/>
-  <text x="616" y="752" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.55" fill="#C9D1D9">6. STORAGE, INDEXING &amp; METADATA (ACTIVE POSTGRESQL 17 MIGRATION)</text>
-  <rect x="1186" y="740" width="176" height="17" rx="3" fill="#21262D" stroke="#484F58" stroke-width="0.8"/>
-  <text x="1274.0" y="751.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.8" font-weight="500" fill="#C9D1D9">METADATA / RETRIEVAL BACKEND</text>
-  <rect x="620" y="766" width="368" height="148" rx="3.5" fill="#1C2128" stroke="#6E7681" stroke-width="1.3" stroke-dasharray="5,3"/>
-  <text x="630" y="785" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">PostgreSQL 17 + pgvector (001–007)</text>
-  <rect x="934.0" y="773" width="46.0" height="15" rx="2.5" fill="#21262D" stroke="#484F58" stroke-width="0.75"/>
-  <text x="957.0" y="783.3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.3" fill="#C9D1D9">OPT-IN</text>
-  <text x="630" y="800" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">deploy/postgres/001–005: Pilot workspaces, watchlists,</text>
-  <text x="630" y="813.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">  jobs, evidence_ledgers, filing_chunks, grants, audit</text>
-  <text x="630" y="827.0" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">006: filing_metadata &amp; chunk_metadata (scope, cutoff, bbox)</text>
-  <text x="630" y="840.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">007: chunk_text + search_tsv (GIN) + vector(768) (HNSW)</text>
-  <text x="630" y="854.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">  + JSON fallback · src/storage/metadata_store.py</text>
-  <text x="630" y="867.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Idempotent backfill &amp; parity verified on pgvector:pg17</text>
-  <rect x="1004" y="766" width="352" height="86" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
-  <text x="1014" y="785" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Local Filesystem &amp; Default Indexes</text>
-  <rect x="1297.0" y="773" width="51.0" height="15" rx="2.5" fill="#21262D" stroke="#484F58" stroke-width="0.75"/>
-  <text x="1322.5" y="783.3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.3" fill="#C9D1D9">DEFAULT</text>
-  <text x="1014" y="800" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Raw PDFs &amp; FrozenPdfPages (SHA-256, never DB BLOBs)</text>
-  <text x="1014" y="813.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">.npz dense arrays + SQLite FTS5 (SparseFts5Index)</text>
-  <text x="1014" y="827.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">.local/vn-pilot VAS registry, cell cache &amp; narrative FTS</text>
-  <rect x="1004" y="862" width="352" height="52" rx="3.5" fill="#0D1117" stroke="#6E7681" stroke-width="1.05" stroke-dasharray="2,2.5"/>
-  <text x="1014" y="881" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Qdrant Vector Store</text>
-  <rect x="1302.0" y="869" width="46.0" height="15" rx="2.5" fill="#21262D" stroke="#484F58" stroke-width="0.75"/>
-  <text x="1325.0" y="879.3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.3" fill="#C9D1D9">LEGACY</text>
-  <text x="1014" y="896" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">src/retrieval/vector_store.py (legacy standalone store)</text>
-  <polyline points="552,880 620,880" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
-  <rect x="559.4" y="859.5" width="53.2" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
-  <text x="586" y="870" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">backfill</text>
-  <polyline points="804,766 804,717 530,717 530,700" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
-  <rect x="618.8" y="708.5" width="96.4" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
-  <text x="667" y="719" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">SQL / local read</text>
-  <polyline points="1180,766 1180,717 804,717" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3"/>
-  <rect x="28" y="948" width="1344" height="90" rx="4" fill="#1C2128" stroke="#30363D" stroke-width="1"/>
-  <text x="40" y="966" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.55" fill="#C9D1D9">7. EVALUATION, REGRESSION TESTING, SECURITY &amp; DEPLOYMENT BOUNDARIES</text>
-  <rect x="44" y="974" width="424" height="54" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
-  <text x="54" y="993" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Frozen Evaluation Harness (src/evaluation/)</text>
-  <text x="54" y="1008" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">Grounded V2 · M6 Strict · VN80 Rubric · SharedProviderLedger</text>
-  <text x="54" y="1021.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Isolated from inference; gold labels &amp; Sealed VN Test30 excluded</text>
-  <rect x="488" y="974" width="428" height="54" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
-  <text x="498" y="993" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">GitHub Actions CI (.github/workflows/backend.yml)</text>
-  <text x="498" y="1008" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">Secret scan · Ruff · Mypy · 195 pytest suites · MCP · iXBRL</text>
-  <text x="498" y="1021.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">LibreOffice .xlsx recalc · PG17 staging (alpine) · VN OCR</text>
-  <rect x="936" y="974" width="420" height="54" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
-  <text x="946" y="993" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Self-Hosted Deployment (deploy/docker-compose.yml)</text>
-  <text x="946" y="1008" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="9.1" fill="#8B949E">pgvector/pgvector:pg17 + api (OIDC/RBAC) + edgar-worker</text>
-  <text x="946" y="1021.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Read-only sec_volume mount on API · loopback default locally</text>
-  <line x1="28" y1="1056" x2="1372" y2="1056" stroke="#21262D" stroke-width="1"/>
-  <rect x="28" y="1066" width="18" height="11" rx="2" fill="#0D1117" stroke="#8B949E" stroke-width="1.1"/>
-  <text x="56" y="1075" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" fill="#8B949E">Implemented (default / active)</text>
-  <rect x="253" y="1066" width="18" height="11" rx="2" fill="#0D1117" stroke="#6E7681" stroke-width="1.1" stroke-dasharray="4,2"/>
-  <text x="281" y="1075" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" fill="#8B949E">Opt-in / Active PostgreSQL migration</text>
-  <rect x="512" y="1066" width="18" height="11" rx="2" fill="#0D1117" stroke="#6E7681" stroke-width="1.1" stroke-dasharray="1.8,2"/>
-  <text x="540" y="1075" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" fill="#8B949E">Conditional / Optional / Legacy</text>
-  <line x1="743" y1="1072" x2="765" y2="1072" stroke="#C9D1D9" stroke-width="1.2" marker-end="url(#arrow)"/>
-  <text x="771" y="1075" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" fill="#8B949E">Runtime control &amp; data flow</text>
-  <line x1="951" y1="1072" x2="973" y2="1072" stroke="#8B949E" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
-  <text x="979" y="1075" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" fill="#8B949E">Conditional fallback / DB write / backfill</text>
+  <text x="28" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#8B949E">End-to-end agentic RAG architecture for evidence-grounded financial research across U.S. SEC and Vietnam VAS filings</text>
+  <line x1="28" y1="68" x2="1332" y2="68" stroke="#21262D" stroke-width="1"/>
+  <rect x="28" y="84" width="1304" height="96" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+  <text x="40" y="102" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.55" fill="#C9D1D9">1. CLIENTS &amp; INTEGRATION LAYER</text>
+  <rect x="1158" y="90" width="164" height="17" rx="3" fill="#21262D" stroke="#484F58" stroke-width="0.8"/>
+  <text x="1240.0" y="101.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.8" font-weight="500" fill="#C9D1D9">HTTP · NDJSON · MCP · XLSX</text>
+  <rect x="44" y="112" width="304" height="56" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="54" y="131" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Web Research Workspace</text>
+  <text x="54" y="146" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Interactive Q&amp;A, streaming stages,</text>
+  <text x="54" y="159.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">PDF citation viewer &amp; filing upload</text>
+  <rect x="366" y="112" width="304" height="56" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="376" y="131" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">REST / ASGI API &amp; Worker</text>
+  <text x="376" y="146" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Starlette + Uvicorn, OIDC / RBAC,</text>
+  <text x="376" y="159.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">watchlists, briefs &amp; async filing jobs</text>
+  <rect x="688" y="112" width="304" height="56" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="698" y="131" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">MCP Server (stdio)</text>
+  <text x="698" y="146" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">10 structured SEC &amp; VN tools for</text>
+  <text x="698" y="159.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">external AI agents and IDE clients</text>
+  <rect x="1010" y="112" width="306" height="56" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="1020" y="131" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Reporting &amp; Excel Exports</text>
+  <text x="1020" y="146" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Live-formula .xlsx credit memos,</text>
+  <text x="1020" y="159.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">peer grids, scenarios &amp; forecasts</text>
+  <rect x="28" y="212" width="1304" height="142" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+  <text x="40" y="230" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.55" fill="#C9D1D9">2. QUERY PLANNING &amp; AGENT ORCHESTRATION</text>
+  <rect x="1117" y="218" width="205" height="17" rx="3" fill="#21262D" stroke="#484F58" stroke-width="0.8"/>
+  <text x="1219.5" y="229.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.8" font-weight="500" fill="#C9D1D9">LangGraph · Deterministic Routing</text>
+  <rect x="44" y="242" width="276" height="98" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="54" y="261" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Request Entry &amp; Temporal Scope</text>
+  <text x="54" y="276" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Bilingual (EN / VI) normalization</text>
+  <text x="54" y="289.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Issuer &amp; filing scope authorization</text>
+  <text x="54" y="303.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Point-in-time cutoff (knowledge_as_of)</text>
+  <text x="54" y="316.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Prevents future-filing data leakage</text>
+  <rect x="350" y="242" width="294" height="98" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="360" y="261" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Financial Question Planner</text>
+  <text x="360" y="276" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Extracts entities, metrics &amp; periods</text>
+  <text x="360" y="289.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Identifies reporting scope &amp; formulas</text>
+  <text x="360" y="303.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Checks corpus inventory availability</text>
+  <text x="360" y="316.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Compiles typed operand requirements</text>
+  <rect x="674" y="242" width="290" height="98" rx="3.5" fill="#1C2128" stroke="#8B949E" stroke-width="1.3"/>
+  <text x="684" y="261" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Complexity Router &amp; Budget</text>
+  <text x="684" y="276" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Deterministic route selection:</text>
+  <text x="684" y="289.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">FAST | RESEARCH | UNSUPPORTED</text>
+  <text x="684" y="303.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Enforces step, retrieval, token &amp; USD caps</text>
+  <text x="684" y="316.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Fast-fails unsupported queries (0 LLM)</text>
+  <rect x="994" y="242" width="322" height="98" rx="3.5" fill="#1C2128" stroke="#8B949E" stroke-width="1.3"/>
+  <text x="1004" y="261" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Specialist Research Graph</text>
+  <text x="1004" y="276" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">LangGraph StateGraph + parallel fan-out</text>
+  <text x="1004" y="289.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Specialist workers: Filing, Structured XBRL,</text>
+  <text x="1004" y="303.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Table Evidence, Analyst &amp; Reasoner</text>
+  <text x="1004" y="316.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Request-scoped retrieval deduplication</text>
+  <polyline points="196,168 196,242" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
+  <rect x="143.5" y="187.5" width="37.0" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
+  <text x="162" y="198" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">query</text>
+  <polyline points="518,168 518,196 196,196" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter"/>
+  <polyline points="840,168 840,196 518,196" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter"/>
+  <polyline points="1163,168 1163,196 840,196" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter"/>
+  <polyline points="320,291 350,291" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
+  <polyline points="644,291 674,291" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
+  <polyline points="964,291 994,291" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
+  <rect x="28" y="390" width="644" height="276" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+  <text x="40" y="408" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.55" fill="#C9D1D9">3. EVIDENCE ACQUISITION &amp; FINANCIAL COMPUTATION</text>
+  <rect x="463" y="396" width="199" height="17" rx="3" fill="#21262D" stroke="#484F58" stroke-width="0.8"/>
+  <text x="562.5" y="407.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.8" font-weight="500" fill="#C9D1D9">Dual-Path Retrieval + Exact Math</text>
+  <rect x="44" y="422" width="286" height="98" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="54" y="441" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Direct Structured Lookup</text>
+  <text x="54" y="456" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Financial statement cell &amp; column index</text>
+  <text x="54" y="469.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">SEC XBRL / Company Facts resolution</text>
+  <text x="54" y="483.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Vietnam VAS statements (TT200 / 49 / 210)</text>
+  <text x="54" y="496.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Note, segment &amp; disclosure readers</text>
+  <rect x="372" y="422" width="284" height="98" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="382" y="441" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Hybrid Document Retrieval</text>
+  <text x="382" y="456" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Dense vector search (pgvector HNSW, 768-d)</text>
+  <text x="382" y="469.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Full-text lexical search (PostgreSQL GIN)</text>
+  <text x="382" y="483.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Reciprocal Rank Fusion (RRF) + SQL filters</text>
+  <text x="382" y="496.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Conditional Cross-Encoder reranking (MiniLM)</text>
+  <rect x="44" y="552" width="286" height="98" rx="3.5" fill="#1C2128" stroke="#8B949E" stroke-width="1.3"/>
+  <text x="54" y="571" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Evidence Coverage &amp; Follow-Up</text>
+  <text x="54" y="586" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Validates operand, unit &amp; period alignment</text>
+  <text x="54" y="599.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Decisions: ANSWER | RETRIEVE_MORE | ABSTAIN</text>
+  <text x="54" y="613.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Bounded gap-targeted follow-up queries</text>
+  <text x="54" y="626.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Query dedup &amp; no-progress termination</text>
+  <rect x="372" y="552" width="284" height="98" rx="3.5" fill="#1C2128" stroke="#8B949E" stroke-width="1.3"/>
+  <text x="382" y="571" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Deterministic Financial Engine</text>
+  <text x="382" y="586" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Exact Python Decimal calculation DAG</text>
+  <text x="382" y="599.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Ratios, YoY / CAGR, CCC, FCF, peer spreads</text>
+  <text x="382" y="613.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Margin bridges &amp; variance decomposition</text>
+  <text x="382" y="626.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Records ordered operand provenance</text>
+  <rect x="692" y="390" width="640" height="276" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+  <text x="704" y="408" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.55" fill="#C9D1D9">4. PROVENANCE, CONDITIONAL LLM &amp; VERIFICATION GATE</text>
+  <rect x="1198" y="396" width="124" height="17" rx="3" fill="#21262D" stroke="#484F58" stroke-width="0.8"/>
+  <text x="1260.0" y="407.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.8" font-weight="500" fill="#C9D1D9">Fail-Closed Release</text>
+  <rect x="708" y="422" width="292" height="98" rx="3.5" fill="#1C2128" stroke="#8B949E" stroke-width="1.3"/>
+  <text x="718" y="441" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Request Evidence Ledger</text>
+  <text x="718" y="456" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Immutable evidence, facts &amp; calculations</text>
+  <text x="718" y="469.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Binds claims to physical PDF page, span &amp;</text>
+  <text x="718" y="483.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">bounding-box coordinates + SHA-256 hash</text>
+  <text x="718" y="496.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Keeps raw text out of public graph state</text>
+  <rect x="1028" y="422" width="288" height="98" rx="3.5" fill="#0D1117" stroke="#6E7681" stroke-width="1.05" stroke-dasharray="2,2.5"/>
+  <text x="1038" y="441" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Conditional LLM Fallback</text>
+  <rect x="1235.0" y="429" width="73.0" height="15" rx="2.5" fill="#21262D" stroke="#484F58" stroke-width="0.75"/>
+  <text x="1271.5" y="439.3" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.3" fill="#C9D1D9">CONDITIONAL</text>
+  <text x="1038" y="456" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Groq (openai/gpt-oss-120b) invoked only</text>
+  <text x="1038" y="469.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">on unresolved narrative or note synthesis</text>
+  <text x="1038" y="483.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Hard call, token &amp; USD budget tracker</text>
+  <text x="1038" y="496.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Content-hashed response cache</text>
+  <rect x="708" y="552" width="292" height="98" rx="3.5" fill="#1C2128" stroke="#8B949E" stroke-width="1.3"/>
+  <text x="718" y="571" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Claim &amp; Citation Verifier</text>
+  <text x="718" y="586" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Audits every [Source N] against cited</text>
+  <text x="718" y="599.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">pages only (no ungrounded extrapolation)</text>
+  <text x="718" y="613.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Recomputes numeric claims in Decimal</text>
+  <text x="718" y="626.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Arbitrates deterministic vs LLM drafts</text>
+  <rect x="1028" y="552" width="288" height="98" rx="3.5" fill="#1C2128" stroke="#8B949E" stroke-width="1.3"/>
+  <text x="1038" y="571" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Fail-Closed Release Gate</text>
+  <text x="1038" y="586" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">At most 1 bounded arithmetic correction</text>
+  <text x="1038" y="599.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">pass followed by full re-verification</text>
+  <text x="1038" y="613.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Outputs: VERIFIED | PARTIAL | ABSTAIN</text>
+  <text x="1038" y="626.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Withholds unsupported or cutoff-violating claims</text>
+  <polyline points="1090,340 1090,366 187,366 187,422" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
+  <rect x="295.3" y="357.5" width="69.4" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
+  <text x="330" y="368" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">direct path</text>
+  <polyline points="1165,340 1165,378 446,378 446,422" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
+  <rect x="569.1" y="369.5" width="101.8" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
+  <text x="620" y="380" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">research / hybrid</text>
+  <polyline points="187,520 187,552" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
+  <polyline points="514,520 514,536 235,536 235,552" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
+  <polyline points="330,601 372,601" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
+  <rect x="329.8" y="579.5" width="42.4" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
+  <text x="351" y="590" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">ANSWER</text>
+  <polyline points="292,552 292,532 420,532 420,520" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
+  <rect x="315.9" y="523.5" width="80.2" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
+  <text x="356" y="534" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">RETRIEVE_MORE</text>
+  <polyline points="656,601 682,601 682,471 708,471" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
+  <rect x="660.8" y="527.5" width="42.4" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
+  <text x="682" y="538" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">ledger</text>
+  <polyline points="1000,471 1028,471" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
+  <polyline points="854,520 854,552" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
+  <polyline points="1172,520 1172,536 920,536 920,552" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
+  <polyline points="1000,601 1028,601" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
+  <rect x="28" y="702" width="592" height="186" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+  <text x="40" y="720" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.55" fill="#C9D1D9">5. DATA INGESTION &amp; DOCUMENT INTELLIGENCE</text>
+  <rect x="451" y="708" width="159" height="17" rx="3" fill="#21262D" stroke="#484F58" stroke-width="0.8"/>
+  <text x="530.5" y="719.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.8" font-weight="500" fill="#C9D1D9">Offline &amp; Async Pipelines</text>
+  <rect x="44" y="734" width="272" height="66" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="54" y="753" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">U.S. SEC EDGAR &amp; Inline XBRL</text>
+  <text x="54" y="768" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">10-K / 10-Q / 8-K acquisition, Inline XBRL</text>
+  <text x="54" y="781.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">(Arelle) &amp; layout-aware PDF table parsing</text>
+  <rect x="332" y="734" width="272" height="66" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="342" y="753" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Vietnam Filings &amp; Scanned OCR</text>
+  <text x="342" y="768" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">HOSE / VAS filings (TT200, TT49, TT210),</text>
+  <text x="342" y="781.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">PaddleOCR table &amp; bbox coordinate extraction</text>
+  <rect x="44" y="812" width="560" height="62" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="54" y="831" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Structure-Aware Chunking, Table Reconstruction &amp; Embeddings</text>
+  <text x="54" y="846" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Section &amp; note-table chunking with physical page, span &amp; fiscal-period metadata</text>
+  <text x="54" y="859.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Dense vector generation via pinned Nomic Embed v1.5 (768-dim, CPU)</text>
+  <polyline points="180,800 180,812" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
+  <polyline points="468,800 468,812" fill="none" stroke="#C9D1D9" stroke-width="1.15" stroke-linejoin="miter" marker-end="url(#arrow)"/>
+  <rect x="656" y="702" width="676" height="186" rx="4" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+  <text x="668" y="720" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.55" fill="#C9D1D9">6. STORAGE &amp; DATA LAYER</text>
+  <rect x="1134" y="708" width="188" height="17" rx="3" fill="#21262D" stroke="#484F58" stroke-width="0.8"/>
+  <text x="1228.0" y="719.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.8" font-weight="500" fill="#C9D1D9">PostgreSQL 17 + Document Store</text>
+  <rect x="672" y="734" width="348" height="140" rx="3.5" fill="#1C2128" stroke="#8B949E" stroke-width="1.3"/>
+  <text x="682" y="753" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">PostgreSQL 17 + pgvector</text>
+  <text x="682" y="768" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Filing &amp; chunk metadata (issuer, period, scope,</text>
+  <text x="682" y="781.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">publication cutoff, page/span/bbox locators)</text>
+  <text x="682" y="795.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">pgvector HNSW (768-d) + tsvector GIN FTS</text>
+  <text x="682" y="808.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Pilot workspaces, watchlists, job queues,</text>
+  <text x="682" y="822.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">evidence ledgers &amp; workspace access grants</text>
+  <text x="682" y="835.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">(Offline/CI local file mode supported as fallback)</text>
+  <rect x="1038" y="734" width="278" height="140" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="1048" y="753" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Immutable Document Store</text>
+  <text x="1048" y="768" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Raw SEC &amp; Vietnam PDF binaries stored</text>
+  <text x="1048" y="781.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">on filesystem / read-only container volume</text>
+  <text x="1048" y="795.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Pinned by SHA-256 content hashes</text>
+  <text x="1048" y="808.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Never stored as multi-MB DB BLOBs</text>
+  <text x="1048" y="822.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Enables direct PDF page &amp; table-cell</text>
+  <text x="1048" y="835.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">citation reopening in the UI &amp; verifier</text>
+  <polyline points="604,842 672,842" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
+  <rect x="619.5" y="821.5" width="37.0" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
+  <text x="638" y="832" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">index</text>
+  <polyline points="846,734 846,684 514,684 514,666" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
+  <rect x="612.9" y="675.5" width="134.2" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
+  <text x="680" y="686" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">SQL / vector / FTS read</text>
+  <polyline points="1177,734 1177,684 846,684" fill="none" stroke="#8B949E" stroke-width="1.15" stroke-linejoin="miter" stroke-dasharray="4,3"/>
+  <rect x="983.4" y="675.5" width="53.2" height="14.5" rx="2" fill="#0D1117" stroke="#21262D" stroke-width="0.65"/>
+  <text x="1010" y="686" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="8.5" fill="#C9D1D9">PDF open</text>
+  <rect x="28" y="908" width="1304" height="86" rx="4" fill="#1C2128" stroke="#30363D" stroke-width="1"/>
+  <text x="40" y="926" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" letter-spacing="0.55" fill="#C9D1D9">7. EVALUATION, AUTOMATED TESTING &amp; DEPLOYMENT</text>
+  <rect x="44" y="934" width="412" height="48" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="54" y="953" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Isolated Evaluation Harness</text>
+  <text x="54" y="968" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Frozen FinanceBench V2, M6 &amp; VN80 graders; gold labels excluded from inference</text>
+  <rect x="474" y="934" width="412" height="48" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="484" y="953" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Continuous Integration (GitHub Actions)</text>
+  <text x="484" y="968" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">Secret scan, Ruff, Mypy, 195 pytest suites, MCP, iXBRL, XLSX recalc, PG17, OCR</text>
+  <rect x="904" y="934" width="412" height="48" rx="3.5" fill="#0D1117" stroke="#8B949E" stroke-width="1.05"/>
+  <text x="914" y="953" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.3" font-weight="650" fill="#F0F6FC">Containerized Deployment (Docker Compose)</text>
+  <text x="914" y="968" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.8" fill="#C9D1D9">PostgreSQL 17 (pgvector) + ASGI API (OIDC/RBAC) + async EDGAR worker</text>
+  <line x1="28" y1="1008" x2="1332" y2="1008" stroke="#21262D" stroke-width="1"/>
+  <rect x="28" y="1018" width="18" height="11" rx="2" fill="#0D1117" stroke="#8B949E" stroke-width="1.1"/>
+  <text x="56" y="1027" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" fill="#8B949E">Implemented (default / active)</text>
+  <rect x="253" y="1018" width="18" height="11" rx="2" fill="#0D1117" stroke="#6E7681" stroke-width="1.1" stroke-dasharray="4,2"/>
+  <text x="281" y="1027" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" fill="#8B949E">Opt-in / Active PostgreSQL migration</text>
+  <rect x="512" y="1018" width="18" height="11" rx="2" fill="#0D1117" stroke="#6E7681" stroke-width="1.1" stroke-dasharray="1.8,2"/>
+  <text x="540" y="1027" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" fill="#8B949E">Conditional / Optional / Legacy</text>
+  <line x1="743" y1="1024" x2="765" y2="1024" stroke="#C9D1D9" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <text x="771" y="1027" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" fill="#8B949E">Runtime control &amp; data flow</text>
+  <line x1="951" y1="1024" x2="973" y2="1024" stroke="#8B949E" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
+  <text x="979" y="1027" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" fill="#8B949E">Conditional fallback / DB write / backfill</text>
 </svg>
