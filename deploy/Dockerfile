@@ -18,7 +18,7 @@ COPY scripts ./scripts
 COPY docs/examples/vn_pilot_sources.csv docs/examples/vn_companion_disclosures.json docs/examples/vn_top50_catalog.json ./docs/examples/
 COPY deploy/postgres ./deploy/postgres
 
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 METADATA_BACKEND=postgres RETRIEVAL_BACKEND=postgres
 USER filingscope
 EXPOSE 8765
 

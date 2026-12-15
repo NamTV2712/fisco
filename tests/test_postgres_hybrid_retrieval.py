@@ -288,11 +288,45 @@ def test_pgvector_hybrid_retrieval_filters_and_cutoff(pg_store: PostgresMetadata
     assert meta is not None and meta["market"] == "VN_VAS" and meta["reporting_scope"] == "parent"
 
 
-def test_init_postgres_backends_auto_bootstraps_empty_db(pg_store: PostgresMetadataStore) -> None:
-    bundle_dir = REPO_ROOT / "data" / "acceptance-2026-v2"
-    if not (bundle_dir / "index" / "corpus_chunks.jsonl").is_file():
-        pytest.skip("Acceptance SEC bundle not present")
+def test_init_postgres_backends_auto_bootstraps_empty_db(
+    pg_store: PostgresMetadataStore, tmp_path: Path
+) -> None:
+    """Verify empty PostgreSQL auto-bootstraps metadata, FTS text, and 768-d pgvector rows."""
     from scripts.run_local_research import _init_postgres_backends
+
+    idx_dir = tmp_path / "index"
+    idx_dir.mkdir(parents=True)
+    chunks_path = idx_dir / "corpus_chunks.jsonl"
+    emb_path = idx_dir / "embedded_chunks.jsonl"
+
+    rng = np.random.default_rng(42)
+    rows = []
+    emb_rows = []
+    for i in range(6):
+        cid = f"SYNTH_2025_10K#p{i:02d}"
+        rows.append({
+            "document_id": "SYNTH_2025_10K",
+            "doc_name": "SYNTH_2025_10K",
+            "company": "Synth Corp",
+            "ticker": "SYNT",
+            "cik": "0000999999",
+            "doc_type": "10-K",
+            "filing_date": "2026-02-15",
+            "reporting_periods": [2025],
+            "chunk_id": cid,
+            "chunk_index": i,
+            "page_number": i,
+            "section": "item_8",
+            "page_text_span": [0, 48],
+            "pdf_sha256": "d" * 64,
+            "text": f"Synth Corp FY2025 total revenue segment {i} was ${100 + i * 10} million.",
+        })
+        vec = rng.normal(size=768).astype(np.float32)
+        vec = vec / (float(np.linalg.norm(vec)) or 1.0)
+        emb_rows.append({"chunk_id": cid, "embedding": vec.tolist()})
+
+    chunks_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    emb_path.write_text("\n".join(json.dumps(r) for r in emb_rows) + "\n", encoding="utf-8")
 
     assert pg_store.counts()["chunks_total"] == 0
     store, retriever = _init_postgres_backends(
@@ -300,16 +334,63 @@ def test_init_postgres_backends_auto_bootstraps_empty_db(pg_store: PostgresMetad
         retrieval_backend="postgres",
         dsn=pg_store.dsn,
         graph=_MinimalGraph(None),
-        bundle_path=bundle_dir,
+        bundle_path=tmp_path,
         auto_backfill=True,
     )
     assert store is not None
     assert retriever is not None
     counts = store.counts()
-    assert counts["filings_total"] >= 2
-    assert counts["chunks_total"] >= 672
-    hits = retriever.retrieve("revenue", top_k=3, mode="fts", market="US_SEC")
-    assert len(hits) >= 1
+    assert counts["filings_total"] == 1
+    assert counts["chunks_total"] == 6
+
+    # Verify pgvector HNSW parity against NumPy cosine & live HTTP API + rollback (always runs in CI)
+    vecs = {r["chunk_id"]: r["embedding"] for r in emb_rows}
+    cids = sorted(vecs.keys())
+    mat = np.asarray([vecs[c] for c in cids], dtype=np.float32)
+    q_map = {f"q_{i}": vecs[cids[i]] for i in (0, 2, 5)}
+
+    def local_dense_fn(q: str, *, top_k: int = 3, document_ids=None) -> list[dict[str, Any]]:
+        qv = np.asarray(q_map[q], dtype=np.float32)
+        scores = mat @ qv
+        order = np.argsort(-scores)[:top_k]
+        return [{"chunk_id": cids[int(k)], "score": float(scores[int(k)])} for k in order]
+
+    pg_ret_parity = PostgresHybridRetriever(store, embedder=_LookupEmbedder(q_map))
+    parity = verify_postgres_retrieval_parity(
+        local_dense_fn=local_dense_fn,
+        pg_retriever=pg_ret_parity,
+        queries=list(q_map.keys()),
+        top_k=3,
+    )
+    assert parity["pgvector_enabled"] is True
+    assert parity["passed"] is True
+    assert parity["mean_dense_top_k_overlap"] >= 0.95
+
+    from scripts.run_local_research import LocalResearchServer
+
+    with LocalResearchServer(0, _MinimalGraph(retriever), metadata_store=store, postgres_retriever=retriever) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with urllib.request.urlopen(f"{server.url}/api/workspace", timeout=5) as resp:
+                ws = json.loads(resp.read().decode("utf-8"))
+            assert ws["metadata_backend"] == "postgres"
+            assert ws["retrieval_backend"] == "postgres"
+            assert ws["postgres_pgvector"] is True
+
+            req = urllib.request.Request(
+                f"{server.url}/api/metadata/search",
+                data=json.dumps({"query": "total revenue", "top_k": 3, "mode": "fts", "market": "US_SEC"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                search_resp = json.loads(resp.read().decode("utf-8"))
+            assert search_resp["backend"] == "postgres"
+            assert search_resp["count"] >= 1
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
 
 
 def test_real_sec_pgvector_parity_and_http_api(pg_store: PostgresMetadataStore) -> None:

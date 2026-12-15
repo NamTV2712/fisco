@@ -86,7 +86,10 @@ files = [
     "src/policy/decision_backend.py",
     "src/policy/evidence_features.py",
     "src/policy/jev_observer.py",
+    "src/retrieval/postgres_retriever.py",
+    "src/storage/metadata_store.py",
     "src/verification/models.py",
+    "scripts/backfill_postgres_metadata.py",
 ]
 follow_imports = "silent"
 check_untyped_defs = true
