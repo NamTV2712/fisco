@@ -321,201 +321,152 @@ class SvgCanvas:
 
 
 # ---------------------------------------------------------------------------
-# Diagram 1: Main Overall System Architecture (System-level, clean & complete)
+# Diagram 1: Main Overall System Architecture (Flow-first, 5 clean layers)
 # ---------------------------------------------------------------------------
 
 
 def build_system_architecture(theme: Theme) -> str:
     c = SvgCanvas(
-        1360,
-        1040,
+        1260,
+        990,
         theme,
         "FiSco — System Architecture",
-        "End-to-end agentic RAG architecture for evidence-grounded financial research across U.S. SEC and Vietnam VAS filings",
+        "End-to-end request, agentic RAG orchestration, ingestion, verification, and PostgreSQL 17 + pgvector data flow",
     )
     c.header()
 
-    # 1. CLIENT & INTEGRATION LAYER (y=84..180)
-    c.zone(28, 84, 1304, 96, "1. Clients & Integration Layer", tag="HTTP · NDJSON · MCP · XLSX")
-    c.node(44, 112, 304, 56, "Web Research Workspace", [
-        "Interactive Q&A, streaming stages,",
-        "PDF citation viewer & filing upload",
-    ])
-    c.node(366, 112, 304, 56, "REST / ASGI API & Worker", [
-        "Starlette + Uvicorn, OIDC / RBAC,",
-        "watchlists, briefs & async filing jobs",
-    ])
-    c.node(688, 112, 304, 56, "MCP Server (stdio)", [
-        "10 structured SEC & VN tools for",
-        "external AI agents and IDE clients",
-    ])
-    c.node(1010, 112, 306, 56, "Reporting & Excel Exports", [
-        "Live-formula .xlsx credit memos,",
-        "peer grids, scenarios & forecasts",
-    ])
+    # 1. CLIENT LAYER (top center, y=84..166)
+    c.zone(320, 84, 520, 82, "Client Layer")
+    c.node(340, 112, 224, 42, "Web Application", ["@Research UI · PDF Viewer · Upload"])
+    c.node(596, 112, 224, 42, "MCP Client & Exports", ["@stdio MCP (10 tools) · Excel .xlsx"])
 
-    # 2. PLANNING & AGENT ORCHESTRATION (y=212..354)
-    c.zone(28, 212, 1304, 142, "2. Query Planning & Agent Orchestration", tag="LangGraph · Deterministic Routing")
-    c.node(44, 242, 276, 98, "Request Entry & Temporal Scope", [
-        "Bilingual (EN / VI) normalization",
-        "Issuer & filing scope authorization",
-        "Point-in-time cutoff (knowledge_as_of)",
-        "Prevents future-filing data leakage",
+    # 2. APPLICATION LAYER (left, x=44..288, y=198..768)
+    c.zone(44, 198, 244, 570, "Application Layer", tag="API · Auth")
+    c.node(62, 232, 208, 54, "API Server", [
+        "@Starlette ASGI / HTTP Server",
+        "Request validation & routing",
     ])
-    c.node(350, 242, 294, 98, "Financial Question Planner", [
-        "Extracts entities, metrics & periods",
-        "Identifies reporting scope & formulas",
-        "Checks corpus inventory availability",
-        "Compiles typed operand requirements",
+    c.node(62, 314, 208, 54, "OIDC / RBAC", [
+        "@Authlib · Session & Scope",
+        "Workspace access enforcement",
     ])
-    c.node(674, 242, 290, 98, "Complexity Router & Budget", [
-        "Deterministic route selection:",
-        "FAST | RESEARCH | UNSUPPORTED",
-        "Enforces step, retrieval, token & USD caps",
-        "Fast-fails unsupported queries (0 LLM)",
+    c.node(62, 686, 208, 58, "Streaming Response", [
+        "@NDJSON Stage Events",
+        "Verified answer + PDF citations",
     ], emph=True)
-    c.node(994, 242, 322, 98, "Specialist Research Graph", [
-        "LangGraph StateGraph + parallel fan-out",
-        "Specialist workers: Filing, Structured XBRL,",
-        "Table Evidence, Analyst & Reasoner",
-        "Request-scoped retrieval deduplication",
+    c.edge([(166, 286), (166, 314)])
+
+    # 3. AI ENGINE (center, x=320..840, y=198..768)
+    c.zone(320, 198, 520, 570, "AI Engine", tag="LangGraph · Deterministic + Conditional LLM")
+    c.node(436, 226, 288, 46, "Query Planning", [
+        "@Question Plan · knowledge_as_of cutoff",
+    ])
+    c.node(436, 290, 288, 46, "LangGraph Orchestration", [
+        "@SpecialistResearchGraph · parallel fan-out",
+    ])
+    c.node(436, 354, 288, 46, "Complexity Router", [
+        "@FAST | RESEARCH | UNSUPPORTED + RouteBudget",
     ], emph=True)
 
-    # Clean bus from Layer 1 -> Layer 2
-    c.edge([(196, 168), (196, 242)], label="query", label_pos=(162, 196))
-    c.edge([(518, 168), (518, 196), (196, 196)], muted=True, arrow=False)
-    c.edge([(840, 168), (840, 196), (518, 196)], muted=True, arrow=False)
-    c.edge([(1163, 168), (1163, 196), (840, 196)], muted=True, arrow=False)
-    # Layer 2 internal flow
-    c.edge([(320, 291), (350, 291)])
-    c.edge([(644, 291), (674, 291)])
-    c.edge([(964, 291), (994, 291)])
+    # Split inside AI Engine
+    c.node(338, 428, 214, 52, "Structured Lookup", [
+        "@Cell Index · SEC XBRL · VN VAS",
+    ])
+    c.node(592, 428, 230, 52, "Hybrid Retrieval", [
+        "@pgvector HNSW · GIN FTS · RRF",
+    ])
+    c.node(592, 502, 230, 48, "Cross-Encoder Reranking", [
+        "@MiniLM (conditional) + follow-up",
+    ], style="dotted")
 
-    # 3. EVIDENCE ACQUISITION & REASONING CORE (y=390..666, left x=28..672)
-    c.zone(28, 390, 644, 276, "3. Evidence Acquisition & Financial Computation", tag="Dual-Path Retrieval + Exact Math")
-    c.node(44, 422, 286, 98, "Direct Structured Lookup", [
-        "Financial statement cell & column index",
-        "SEC XBRL / Company Facts resolution",
-        "Vietnam VAS statements (TT200 / 49 / 210)",
-        "Note, segment & disclosure readers",
-    ])
-    c.node(372, 422, 284, 98, "Hybrid Document Retrieval", [
-        "Dense vector search (pgvector HNSW, 768-d)",
-        "Full-text lexical search (PostgreSQL GIN)",
-        "Reciprocal Rank Fusion (RRF) + SQL filters",
-        "Conditional Cross-Encoder reranking (MiniLM)",
-    ])
-    c.node(44, 552, 286, 98, "Evidence Coverage & Follow-Up", [
-        "Validates operand, unit & period alignment",
-        "Decisions: ANSWER | RETRIEVE_MORE | ABSTAIN",
-        "Bounded gap-targeted follow-up queries",
-        "Query dedup & no-progress termination",
+    # Converged computation, fallback, verification
+    c.node(426, 568, 268, 46, "Financial Computation", [
+        "@Deterministic Python Decimal DAG",
     ], emph=True)
-    c.node(372, 552, 284, 98, "Deterministic Financial Engine", [
-        "Exact Python Decimal calculation DAG",
-        "Ratios, YoY / CAGR, CCC, FCF, peer spreads",
-        "Margin bridges & variance decomposition",
-        "Records ordered operand provenance",
+    c.node(426, 632, 268, 46, "Conditional LLM Fallback", [
+        "@Groq gpt-oss-120b (budget-capped)",
+    ], style="dotted")
+    c.node(404, 698, 312, 52, "Evidence & Claim Verification", [
+        "@EvidenceLedger · Fail-Closed Release Gate",
     ], emph=True)
 
-    # 4. PROVENANCE, CONDITIONAL LLM & VERIFICATION GATE (y=390..666, right x=692..1332)
-    c.zone(692, 390, 640, 276, "4. Provenance, Conditional LLM & Verification Gate", tag="Fail-Closed Release")
-    c.node(708, 422, 292, 98, "Request Evidence Ledger", [
-        "Immutable evidence, facts & calculations",
-        "Binds claims to physical PDF page, span &",
-        "bounding-box coordinates + SHA-256 hash",
-        "Keeps raw text out of public graph state",
+    # AI Engine internal arrows
+    c.edge([(580, 272), (580, 290)])
+    c.edge([(580, 336), (580, 354)])
+    # Router -> Lookup (left) & Hybrid Retrieval (right)
+    c.edge([(510, 400), (510, 414), (445, 414), (445, 428)], label="direct", label_pos=(466, 414))
+    c.edge([(650, 400), (650, 414), (707, 414), (707, 428)], label="research", label_pos=(690, 414))
+    # Hybrid Retrieval -> Reranking + bounded RETRIEVE_MORE loop
+    c.edge([(707, 480), (707, 502)], dashed=True, muted=True)
+    c.edge([(822, 526), (832, 526), (832, 454), (822, 454)], dashed=True, muted=True)
+    # Lookup & Reranking -> Financial Computation
+    c.edge([(445, 480), (445, 556), (510, 556), (510, 568)])
+    c.edge([(707, 550), (707, 558), (610, 558), (610, 568)])
+    # Computation -> Verification (direct left bypass) & Conditional LLM Fallback (center dotted)
+    c.edge([(560, 614), (560, 632)], dashed=True, muted=True)
+    c.edge([(560, 678), (560, 698)], dashed=True, muted=True)
+    c.edge([(426, 591), (392, 591), (392, 724), (404, 724)], label="direct math", label_pos=(392, 656))
+
+    # 4. INGESTION LAYER (right, x=872..1232, y=198..768)
+    c.zone(872, 198, 360, 570, "Ingestion Layer", tag="Offline & Async")
+    c.node(890, 236, 154, 50, "SEC EDGAR", ["@10-K · 10-Q · 8-K"])
+    c.node(1060, 236, 154, 50, "Vietnamese Reports", ["@HOSE · VAS PDFs"])
+    c.node(934, 326, 236, 50, "Background Worker", ["@Async EDGAR & Filing Jobs"])
+    c.node(916, 416, 272, 52, "OCR / iXBRL / PDF Parsing", ["@PaddleOCR · Arelle · pypdf tables"])
+    c.node(916, 510, 272, 52, "Chunking & Embedding", ["@Structure-aware · Nomic v1.5 (768-d)"])
+
+    # Ingestion internal arrows
+    c.edge([(967, 286), (967, 306), (1052, 306), (1052, 326)])
+    c.edge([(1137, 286), (1137, 306), (1052, 306)], arrow=False)
+    c.edge([(1052, 376), (1052, 416)])
+    c.edge([(1052, 468), (1052, 510)])
+
+    # 5. DATA LAYER (bottom right/center, x=320..1232, y=800..944)
+    c.zone(320, 800, 912, 144, "Data Layer")
+    # PostgreSQL 17 unified box
+    c.zone(338, 826, 578, 104, "PostgreSQL 17 (pgvector)", tag="Unified Store", alt=True)
+    c.node(354, 856, 172, 58, "pgvector HNSW", ["@768-d dense cosine"])
+    c.node(540, 856, 172, 58, "Full-Text Search", ["@tsvector GIN index"])
+    c.node(726, 856, 174, 58, "Metadata & Ledgers", ["@Filings · Cutoffs · Jobs"])
+    # PDF Storage box
+    c.node(934, 826, 280, 104, "PDF Storage", [
+        "@Immutable SEC & VN PDFs",
+        "SHA-256 pinned on disk / volume",
+        "Direct page & bbox reopening",
+        "(Never stored as DB BLOBs)",
     ], emph=True)
-    c.node(1028, 422, 288, 98, "Conditional LLM Fallback", [
-        "Groq (openai/gpt-oss-120b) invoked only",
-        "on unresolved narrative or note synthesis",
-        "Hard call, token & USD budget tracker",
-        "Content-hashed response cache",
-    ], status="CONDITIONAL", style="dotted")
-    c.node(708, 552, 292, 98, "Claim & Citation Verifier", [
-        "Audits every [Source N] against cited",
-        "pages only (no ungrounded extrapolation)",
-        "Recomputes numeric claims in Decimal",
-        "Arbitrates deterministic vs LLM drafts",
-    ], emph=True)
-    c.node(1028, 552, 288, 98, "Fail-Closed Release Gate", [
-        "At most 1 bounded arithmetic correction",
-        "pass followed by full re-verification",
-        "Outputs: VERIFIED | PARTIAL | ABSTAIN",
-        "Withholds unsupported or cutoff-violating claims",
-    ], emph=True)
 
-    # Layer 2 -> Layer 3 connectors
-    c.edge([(1090, 340), (1090, 366), (187, 366), (187, 422)], label="direct path", label_pos=(330, 366))
-    c.edge([(1165, 340), (1165, 378), (446, 378), (446, 422)], label="research / hybrid", label_pos=(620, 378))
-    # Layer 3 internal flow (both paths converge on Coverage -> Financial Engine)
-    c.edge([(187, 520), (187, 552)])
-    c.edge([(514, 520), (514, 536), (235, 536), (235, 552)])
-    c.edge([(330, 601), (372, 601)], label="ANSWER", label_pos=(351, 588))
-    c.edge([(292, 552), (292, 532), (420, 532), (420, 520)], label="RETRIEVE_MORE", label_pos=(356, 532), dashed=True, muted=True)
-    # Layer 3 -> Layer 4 (Ledger)
-    c.edge([(656, 601), (682, 601), (682, 471), (708, 471)], label="ledger", label_pos=(682, 536))
-    # Layer 4 internal flow
-    c.edge([(1000, 471), (1028, 471)], dashed=True, muted=True)
-    c.edge([(854, 520), (854, 552)])
-    c.edge([(1172, 520), (1172, 536), (920, 536), (920, 552)], dashed=True, muted=True)
-    c.edge([(1000, 601), (1028, 601)])
+    # 6. EVALUATION & CI BOUNDARY (bottom left, x=44..288, y=800..944, isolated!)
+    c.zone(44, 800, 244, 144, "Evaluation & CI", tag="Isolated", style="dashed", alt=True)
+    c.node(60, 830, 212, 46, "Frozen Benchmarks", ["@FinanceBench V2 · M6 · VN80"])
+    c.node(60, 886, 212, 46, "GitHub Actions CI", ["@195 suites · PG17 · OCR · XLSX"])
 
-    # 5. DATA INGESTION & DOCUMENT INTELLIGENCE (y=702..888, left x=28..620)
-    c.zone(28, 702, 592, 186, "5. Data Ingestion & Document Intelligence", tag="Offline & Async Pipelines")
-    c.node(44, 734, 272, 66, "U.S. SEC EDGAR & Inline XBRL", [
-        "10-K / 10-Q / 8-K acquisition, Inline XBRL",
-        "(Arelle) & layout-aware PDF table parsing",
-    ])
-    c.node(332, 734, 272, 66, "Vietnam Filings & Scanned OCR", [
-        "HOSE / VAS filings (TT200, TT49, TT210),",
-        "PaddleOCR table & bbox coordinate extraction",
-    ])
-    c.node(44, 812, 560, 62, "Structure-Aware Chunking, Table Reconstruction & Embeddings", [
-        "Section & note-table chunking with physical page, span & fiscal-period metadata",
-        "Dense vector generation via pinned Nomic Embed v1.5 (768-dim, CPU)",
-    ])
-    c.edge([(180, 800), (180, 812)])
-    c.edge([(468, 800), (468, 812)])
+    # --- CLEAN INTER-LAYER CONNECTORS (zero text collisions!) ---
+    # Client -> Application Layer (Web App -> API Server)
+    c.edge([(452, 154), (452, 180), (166, 180), (166, 232)], label="HTTP request", label_pos=(258, 180))
+    # Client -> AI Engine (MCP Client -> Query Planning, entering left of zone tag at x=530)
+    c.edge([(708, 154), (708, 180), (530, 180), (530, 226)], label="MCP tool call", label_pos=(630, 180))
+    # Application Layer -> AI Engine (OIDC/RBAC -> Query Planning)
+    c.edge([(270, 341), (304, 341), (304, 249), (436, 249)], label="authorized", label_pos=(358, 249))
+    # AI Engine -> Application Layer (Verification -> Streaming Response)
+    c.edge([(404, 724), (270, 724)])
+    # Application Layer -> Client Layer (Streaming Response -> Web Application along clean far-left rail x=20)
+    c.edge([(62, 715), (20, 715), (20, 133), (340, 133)], label="stream answer", label_pos=(150, 133))
 
-    # 6. STORAGE & DATABASE LAYER (y=702..888, right x=656..1332)
-    c.zone(656, 702, 676, 186, "6. Storage & Data Layer", tag="PostgreSQL 17 + Document Store")
-    c.node(672, 734, 348, 140, "PostgreSQL 17 + pgvector", [
-        "Filing & chunk metadata (issuer, period, scope,",
-        "publication cutoff, page/span/bbox locators)",
-        "pgvector HNSW (768-d) + tsvector GIN FTS",
-        "Pilot workspaces, watchlists, job queues,",
-        "evidence ledgers & workspace access grants",
-        "(Offline/CI local file mode supported as fallback)",
-    ], emph=True)
-    c.node(1038, 734, 278, 140, "Immutable Document Store", [
-        "Raw SEC & Vietnam PDF binaries stored",
-        "on filesystem / read-only container volume",
-        "Pinned by SHA-256 content hashes",
-        "Never stored as multi-MB DB BLOBs",
-        "Enables direct PDF page & table-cell",
-        "citation reopening in the UI & verifier",
-    ])
+    # AI Engine -> Data Layer (read/verify paths cleanly routed in y=774..794 corridor)
+    # Structured Lookup -> Metadata & Ledgers (clean drop along left edge x=344)
+    c.edge([(344, 480), (344, 784), (788, 784), (788, 856)], label="structured read", label_pos=(560, 784), dashed=True, muted=True)
+    # Hybrid Retrieval -> pgvector HNSW & GIN FTS (drops cleanly at x=504 & x=626 avoiding PostgreSQL label)
+    c.edge([(765, 480), (765, 492), (856, 492), (856, 773), (504, 773), (504, 856)], label="vector + FTS", label_pos=(690, 773), dashed=True, muted=True)
+    c.edge([(626, 773), (626, 856)], dashed=True, muted=True)
+    # Verification -> PDF Storage (reopen spans)
+    c.edge([(716, 724), (848, 724), (848, 792), (1024, 792), (1024, 826)], label="verify PDF spans", label_pos=(938, 792), dashed=True, muted=True)
 
-    # Ingestion -> Storage write arrow
-    c.edge([(604, 842), (672, 842)], label="index", label_pos=(638, 830), dashed=True, muted=True)
-    # Storage -> Retrieval read corridor at y=684
-    c.edge([(846, 734), (846, 684), (514, 684), (514, 666)], label="SQL / vector / FTS read", label_pos=(680, 684), dashed=True, muted=True)
-    c.edge([(1177, 734), (1177, 684), (846, 684)], label="PDF open", label_pos=(1010, 684), dashed=True, muted=True, arrow=False)
+    # Ingestion Layer -> Data Layer (write/index paths)
+    c.edge([(1188, 442), (1214, 442), (1214, 792), (1126, 792), (1126, 826)], label="store PDF", label_pos=(1170, 792), dashed=True, muted=True)
+    c.edge([(1052, 562), (1052, 756), (866, 756), (866, 826)], label="index chunks & vectors", label_pos=(965, 756), dashed=True, muted=True)
 
-    # 7. EVALUATION, QUALITY & OPERATIONS BOUNDARY (y=908..994)
-    c.zone(28, 908, 1304, 86, "7. Evaluation, Automated Testing & Deployment", alt=True)
-    c.node(44, 934, 412, 48, "Isolated Evaluation Harness", [
-        "Frozen FinanceBench V2, M6 & VN80 graders; gold labels excluded from inference",
-    ])
-    c.node(474, 934, 412, 48, "Continuous Integration (GitHub Actions)", [
-        "Secret scan, Ruff, Mypy, 195 pytest suites, MCP, iXBRL, XLSX recalc, PG17, OCR",
-    ])
-    c.node(904, 934, 412, 48, "Containerized Deployment (Docker Compose)", [
-        "PostgreSQL 17 (pgvector) + ASGI API (OIDC/RBAC) + async EDGAR worker",
-    ])
-
-    c.legend(1008)
+    c.legend(958)
     return c.render()
 
 
