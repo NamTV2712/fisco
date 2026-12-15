@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430" fill="none">
+  <defs>
+    <linearGradient id="bgCard" x1="0" y1="0" x2="960" y2="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="barCyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#06B6D4"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+    <linearGradient id="barEmerald" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="barIndigo" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="barAmber" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#D97706"/>
+      <stop offset="100%" stop-color="#FBBF24"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Card -->
+  <rect x="2" y="2" width="956" height="426" rx="16" fill="url(#bgCard)" stroke="#1E293B" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="32" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#F8FAFC">FiSco Evaluation Scorecard</text>
+  <text x="32" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#94A3B8">Pinned commit c97344e · Fresh frozen predictions · Rule-based graders (RAGAS unmeasured on this commit)</text>
+
+  <!-- Top-right pill -->
+  <rect x="752" y="24" width="176" height="30" rx="15" fill="#064E3B" stroke="#10B981" stroke-width="1"/>
+  <text x="840" y="43" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#A7F3D0">0 Tool / Runtime Errors</text>
+
+  <line x1="32" y1="82" x2="928" y2="82" stroke="#1E293B" stroke-width="1"/>
+
+  <!-- LEFT PANEL: Accuracy & Grounding -->
+  <text x="32" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#E2E8F0">Accuracy &amp; Grounding Pass Rates</text>
+
+  <!-- Row 1: FinanceBench SEC Grounded V2 -->
+  <text x="32" y="142" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#CBD5E1">FinanceBench SEC (post-tuning V2)</text>
+  <text x="530" y="142" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700" fill="#22D3EE">92.7% (139/150)</text>
+  <rect x="32" y="150" width="498" height="14" rx="7" fill="#1E293B"/>
+  <rect x="32" y="150" width="461.6" height="14" rx="7" fill="url(#barCyan)"/>
+
+  <!-- Row 2: SEC Numeric V2 -->
+  <text x="32" y="190" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#CBD5E1">SEC Numeric Accuracy (V2 subscore)</text>
+  <text x="530" y="190" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700" fill="#22D3EE">93.9% (92/98)</text>
+  <rect x="32" y="198" width="498" height="14" rx="7" fill="#1E293B"/>
+  <rect x="32" y="198" width="467.5" height="14" rx="7" fill="url(#barCyan)"/>
+
+  <!-- Row 3: SEC Former Holdout45 (post-tuning vs first-run marker) -->
+  <text x="32" y="238" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#CBD5E1">Former Holdout45 (post-tuning vs 28.9% first-run)</text>
+  <text x="530" y="238" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700" fill="#818CF8">84.4% (38/45)</text>
+  <rect x="32" y="246" width="498" height="14" rx="7" fill="#1E293B"/>
+  <rect x="32" y="246" width="420.5" height="14" rx="7" fill="url(#barIndigo)"/>
+  <!-- First-exposure 28.9% marker -->
+  <line x1="175.9" y1="242" x2="175.9" y2="264" stroke="#FBBF24" stroke-width="2" stroke-dasharray="3 2"/>
+  <text x="181" y="274" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#FBBF24">↑ First-exposure baseline: 28.9% (13/45)</text>
+
+  <!-- Row 4: VN80 Rubric -->
+  <text x="32" y="302" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#CBD5E1">Vietnam VN80 Rubric (Dev50 + Val30)</text>
+  <text x="530" y="302" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700" fill="#34D399">97.5% (78/80)</text>
+  <rect x="32" y="310" width="498" height="14" rx="7" fill="#1E293B"/>
+  <rect x="32" y="310" width="485.6" height="14" rx="7" fill="url(#barEmerald)"/>
+
+  <!-- Row 5: VN80 Rule-based Claim Faithfulness -->
+  <text x="32" y="350" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#CBD5E1">VN80 Claim Faithfulness (rule-based) &amp; Traps</text>
+  <text x="530" y="350" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700" fill="#34D399">97.1% (66/68) · 12/12</text>
+  <rect x="32" y="358" width="498" height="14" rx="7" fill="#1E293B"/>
+  <rect x="32" y="358" width="483.4" height="14" rx="7" fill="url(#barEmerald)"/>
+
+  <!-- Vertical Divider -->
+  <line x1="564" y1="100" x2="564" y2="398" stroke="#1E293B" stroke-width="1.5"/>
+
+  <!-- RIGHT PANEL: Production Efficiency KPI Cards -->
+  <text x="594" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#E2E8F0">Production Efficiency &amp; Grounding</text>
+
+  <!-- KPI 1: PDF Span Reopening -->
+  <rect x="594" y="128" width="160" height="114" rx="12" fill="#111C33" stroke="#1E293B" stroke-width="1.2"/>
+  <text x="610" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#94A3B8">PDF Span Reopening</text>
+  <text x="610" y="192" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="30" font-weight="800" fill="#34D399">100%</text>
+  <text x="610" y="214" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#CBD5E1">488/488 SEC</text>
+  <text x="610" y="230" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#CBD5E1">106/106 VN80</text>
+
+  <!-- KPI 2: Local Deterministic Rate -->
+  <rect x="768" y="128" width="160" height="114" rx="12" fill="#111C33" stroke="#1E293B" stroke-width="1.2"/>
+  <text x="784" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#94A3B8">Local Deterministic</text>
+  <text x="784" y="192" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="30" font-weight="800" fill="#22D3EE">87.3%</text>
+  <text x="784" y="214" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#CBD5E1">131/150 SEC (0 LLM)</text>
+  <text x="784" y="230" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#34D399">80/80 VN80 (0 LLM)</text>
+
+  <!-- KPI 3: Median Latency (p50) -->
+  <rect x="594" y="258" width="160" height="114" rx="12" fill="#111C33" stroke="#1E293B" stroke-width="1.2"/>
+  <text x="610" y="282" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#94A3B8">Local Latency (p50)</text>
+  <text x="610" y="322" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="28" font-weight="800" fill="#F8FAFC">29.2 ms</text>
+  <text x="610" y="344" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#CBD5E1">SEC p95: 320.9 ms</text>
+  <text x="610" y="360" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#34D399">VN p50: 2.3 ms</text>
+
+  <!-- KPI 4: Avg Cost / Query -->
+  <rect x="768" y="258" width="160" height="114" rx="12" fill="#111C33" stroke="#1E293B" stroke-width="1.2"/>
+  <text x="784" y="282" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#94A3B8">Avg Cost / Query</text>
+  <text x="784" y="322" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="800" fill="#FBBF24">$0.0007</text>
+  <text x="784" y="344" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#CBD5E1">SEC: $0.100 / 150q</text>
+  <text x="784" y="360" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#34D399">VN80: $0.00 / 80q</text>
+
+  <!-- Footer -->
+  <text x="32" y="406" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#64748B">SEC M6 Strict: 54/150 (36.0%) · Internal VERIFIED: 148/150 SEC, 60/80 VN · Groq fallback triggered on 19/150 SEC cases (p50 5.6s) and 0/80 VN cases.</text>
+</svg>

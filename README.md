@@ -1,14 +1,59 @@
-# FiSco
+<div align="center">
 
-FiSco is an agentic RAG platform for financial research across U.S. SEC filings and Vietnamese financial reports.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/fisco-logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/fisco-logo-light.svg">
+  <img alt="FiSco — Financial Scope" src="docs/assets/fisco-logo-dark.svg" width="340">
+</picture>
+
+<br/>
+
+![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
+![License: MIT](https://img.shields.io/badge/license-MIT-10B981?style=flat-square)
+![FinanceBench Grounded V2](https://img.shields.io/badge/FinanceBench_V2-92.7%25_(139%2F150)-06B6D4?style=flat-square)
+![Vietnam VN80](https://img.shields.io/badge/VN80_Rubric-97.5%25_(78%2F80)-10B981?style=flat-square)
+![PDF Reopening](https://img.shields.io/badge/PDF_Span_Reopening-100%25-34D399?style=flat-square)
+
+<br/>
+
+**An agentic RAG platform for financial research across U.S. SEC filings and Vietnamese financial reports.**
+
+Deterministic `Decimal` calculations · Physical PDF citation verification · Conditional hybrid retrieval &amp; bounded LLM fallback.
+
+<p>
+  <a href="#real-examples-c97344e">Examples</a> ·
+  <a href="#benchmark-snapshot-c97344e">Benchmarks</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#engineering-highlights">Engineering</a> ·
+  <a href="#repository-structure">Repo Map</a> ·
+  <a href="#quickstart-windows-powershell">Quickstart</a> ·
+  <a href="docs/BENCHMARKS.md">Full Report</a>
+</p>
+
+</div>
+
+---
 
 For each question, FiSco routes between direct financial-table lookup and filing research, runs a bounded follow-up search when required operands or disclosures are missing, computes ratios and period comparisons with Python `Decimal`, and verifies every citation against physical PDF pages—or abstains with the exact missing gap. Cross-encoder reranking and hosted LLM calls (`openai/gpt-oss-120b` via Groq) are conditional, not run on every query.
 
-[Examples](#real-examples-c97344e) · [Benchmarks](#benchmark-snapshot-c97344e) · [Architecture](#architecture) · [Engineering Highlights](#engineering-highlights) · [Repository Map](#repository-structure) · [Quickstart](#quickstart-windows-powershell) · [Docs](#documentation)
-
 - **Dual-path routing & targeted recovery:** Direct structured lookups (`FinancialCellIndex`, SEC XBRL, VN VAS tables) handle standard metrics locally; open-QA questions use scoped hybrid retrieval with bounded follow-up search when evidence is incomplete.
-- **Deterministic math & fail-closed verification:** Financial formulas execute in Python `Decimal` with claim-level citation verification (`VERIFIED`, `PARTIAL`, or `ABSTAIN` on missing operands or point-in-time cutoff traps).
+- **Deterministic math & fail-closed verification:** Financial formulas execute in Python `Decimal` with claim-level citation checks (`VERIFIED`, `PARTIAL`, or `ABSTAIN` on missing operands or point-in-time cutoff traps).
 - **Measured on pinned commit `c97344e`:** **92.7% Grounded V2 pass rate** (`139/150`) on FinanceBench after tuning; **97.5% rubric pass rate** (`78/80`) on the internal VN80 suite with **zero Groq calls** on that run — see [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+
+---
+
+## Benchmark Snapshot (`c97344e`)
+
+<div align="center">
+  <img alt="FiSco Evaluation Scorecard on commit c97344e" src="docs/assets/fisco-benchmarks-c97344e.svg" width="100%">
+</div>
+
+| Suite | Primary Pass Rate | Numeric Accuracy | PDF Span Reopening | Latency (`p50` / `p95`) | Groq Usage & Cost |
+|---|---:|---:|---:|---:|---:|
+| **FinanceBench SEC (150)**<br>*Post-tuning full run* | **139 / 150 (92.7%)**<br>*Grounded V2* (`M6: 54/150`) | **92 / 98 (93.9%)** | **488 / 488 (100%)** | Local: `29.2 / 320.9 ms`<br>All: `34.9 / 5,988.8 ms` | `19/150` cases (`$0.100` total, `$0.0007/q`) |
+| **Vietnam VN80 (80)**<br>*Dev50 + Val30 (`Test30` sealed)* | **78 / 80 (97.5%)**<br>*VN80 Rubric* | **64 / 66 (97.0%)**<br>*Calc: `24/24 (100%)`* | **106 / 106 (100%)** | All local: `2.3 / 519.3 ms` | **0 / 80 cases** (`$0.00`) |
+
+- **Key distinctions:** Original first-exposure Holdout45 (`13/45`) is preserved separately from post-tuning Holdout45 (`38/45`). External `PASS` is kept separate from internal `VERIFIED` (`148/150` SEC, `60/80` VN). VN claim faithfulness (`66/68 = 97.1%`) is rule-based, not RAGAS; trap abstention is `12/12 (100%)`. RAGAS was not run on `c97344e` (`UNMEASURED`). Full breakdowns and limitations live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ---
 
@@ -43,41 +88,11 @@ Recorded in the repo-contained PG & Cisco FY2026 replay ([`docs/DEMO_COMPARISON_
 
 ---
 
-## Benchmark Snapshot (`c97344e`)
-
-| Suite | Primary Pass Rate | Numeric Accuracy | PDF Span Reopening | Latency (`p50` / `p95`) | Groq Usage & Cost |
-|---|---:|---:|---:|---:|---:|
-| **FinanceBench SEC (150)**<br>*Post-tuning full run* | **139 / 150 (92.7%)**<br>*Grounded V2* (`M6: 54/150`) | **92 / 98 (93.9%)** | **488 / 488 (100%)** | Local: `29.2 / 320.9 ms`<br>All: `34.9 / 5,988.8 ms` | `19/150` cases (`$0.100` total, `$0.0007/q`) |
-| **Vietnam VN80 (80)**<br>*Dev50 + Val30 (`Test30` sealed)* | **78 / 80 (97.5%)**<br>*VN80 Rubric* | **64 / 66 (97.0%)**<br>*Calc: `24/24 (100%)`* | **106 / 106 (100%)** | All local: `2.3 / 519.3 ms` | **0 / 80 cases** (`$0.00`) |
-
-- **Key distinctions:** Original first-exposure Holdout45 (`13/45`) is preserved separately from post-tuning Holdout45 (`38/45`). External `PASS` is kept separate from internal `VERIFIED` (`148/150` SEC, `60/80` VN). VN claim faithfulness (`66/68 = 97.1%`) is rule-based, not RAGAS; trap abstention is `12/12 (100%)`. RAGAS was not run on `c97344e` (`UNMEASURED`). Full breakdowns and limitations live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
-
----
-
 ## Architecture
 
-```mermaid
-flowchart TD
-    Q["Question (EN / VI) + Cutoff"] --> R["Question Plan & Complexity Router"]
-
-    R -->|"Direct table / metric"| D["Structured Cells & XBRL / VN VAS"]
-    R -->|"Open-QA / multi-hop"| H["Scoped Hybrid Search (Dense + FTS5/BM25)"]
-    R -->|"Out of scope"| U["Typed Abstention (UNSUPPORTED)"]
-
-    H -->|"Conditional: bounded rerank"| RR["MiniLM Cross-Encoder"]
-    H --> L["Evidence Ledger"]
-    RR --> L
-    D --> L
-
-    L -->|"Missing operand / page"| H
-    L --> C["Deterministic Decimal Engine & Writer"]
-    C -->|"Conditional: unresolved SEC gap"| G["Bounded Groq Fallback (gpt-oss-120b)"]
-    G --> V{"Citation & Claim Check"}
-    C --> V
-
-    V -->|"Verified"| OK["VERIFIED Answer + Page Citations"]
-    V -->|"Missing or conflicting"| ABS["ABSTAIN / PARTIAL + Exact Gap"]
-```
+<div align="center">
+  <img alt="FiSco Agentic RAG Architecture" src="docs/assets/fisco-architecture.svg" width="100%">
+</div>
 
 ---
 
