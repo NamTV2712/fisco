@@ -48,7 +48,7 @@ FiSco (Financial Scope) is a financial research and verification engine designed
 
 For every query, FiSco compiles a typed financial plan, authorizes filing scope and point-in-time cutoffs (`knowledge_as_of`), routes between direct structured lookup and scoped hybrid retrieval, computes financial operations in Python `Decimal`, tracks all inputs in a request-scoped `EvidenceLedger`, and enforces a fail-closed claim verification gate before releasing an answer. Cross-encoder reranking (`MiniLM`) and hosted LLM inference (`openai/gpt-oss-120b` via Groq) are invoked conditionally under explicit token and USD caps rather than on every request.
 
-**PostgreSQL Migration Status:** FiSco ships with a reversible dual-backend storage layer (`configs/settings.py`). Local file-backed indexes (`.npz` vectors, SQLite FTS5, and local VN caches) remain the zero-setup default (`METADATA_BACKEND=local`, `RETRIEVAL_BACKEND=local`). An opt-in **PostgreSQL 17 + `pgvector` HNSW + `tsvector` GIN** backend (`deploy/postgres/001`–`007`, `src/storage/metadata_store.py`, `src/retrieval/postgres_retriever.py`) is implemented and verified with idempotent backfill and citation/retrieval parity, while raw PDF binaries stay on filesystem/volume storage referenced by SHA-256.
+**Primary Storage Backend:** FiSco uses **PostgreSQL 17 + `pgvector` HNSW + `tsvector` GIN** (`deploy/postgres/001`–`007`, `src/storage/metadata_store.py`, `src/retrieval/postgres_retriever.py`) as its **primary** metadata and hybrid retrieval backend (`METADATA_BACKEND=postgres`, `RETRIEVAL_BACKEND=postgres`), with automatic first-boot backfill and live `pgvector/pgvector:pg17` verification in CI. Raw PDF binaries stay on filesystem/volume storage referenced by SHA-256. A reversible file-backed fallback (`METADATA_BACKEND=local`, `RETRIEVAL_BACKEND=local`, or `.\demo.ps1 -LocalOnly`) remains available for zero-DB offline tests and frozen benchmark replay.
 
 ---
 
@@ -114,7 +114,7 @@ FiSco is organized into seven bounded subsystems across two logical planes:
 3. **Retrieval, Coverage & Deterministic Computation (`src/retrieval/`, `src/runtime/`):** Direct structured lookup (`FinancialCellIndex`, SEC XBRL, Vietnam VAS) alongside scoped hybrid retrieval (`pgvector` HNSW + GIN FTS or local `.npz` + SQLite FTS5), `EvidenceDecisionLayer` bounded follow-up loops, and the `Decimal` `FinancialOperationEngine`.
 4. **Provenance, Conditional LLM & Verification Gate (`src/ledger/`, `src/generation/`, `src/verification/`):** Request-scoped `EvidenceLedger`, conditional budget-capped Groq fallback (`openai/gpt-oss-120b`), cited-chunk-only `AtomicClaimVerifier`/`ClaimLevelVerifier`, and fail-closed `verify_and_release()` (`VERIFIED`, `PARTIAL`, `ABSTAIN`, `REJECTED`).
 5. **Ingestion & Indexing (`src/ingestion/`):** SEC EDGAR/iXBRL, layout-aware PDF tables, Vietnam HOSE + `PaddleOCR` extraction, structure-aware chunking, and pinned CPU embeddings (`nomic-embed-text-v1.5`, 768-d).
-6. **Storage & PostgreSQL 17 Migration (`deploy/postgres/001`–`007`, `src/storage/`):** Opt-in PostgreSQL 17 (`pgvector/pgvector:pg17`) storing operational pilot tables (`001`–`005`), canonical `filing_metadata`/`chunk_metadata` (`006`), and `chunk_text` + GIN `search_tsv` + HNSW `embedding vector(768)` (`007`) with portable `embedding_json` fallback. Raw PDFs stay on disk/volume storage (`local_pdf_path` + SHA-256). Qdrant (`src/retrieval/vector_store.py`) remains only as a legacy standalone store.
+6. **Storage & PostgreSQL 17 (`deploy/postgres/001`–`007`, `src/storage/`):** Primary **PostgreSQL 17 (`pgvector/pgvector:pg17`)** backend storing operational pilot tables (`001`–`005`), canonical `filing_metadata`/`chunk_metadata` (`006`), and `chunk_text` + GIN `search_tsv` + HNSW `embedding vector(768)` (`007`) with portable `embedding_json` fallback. Raw PDFs stay on disk/volume storage (`local_pdf_path` + SHA-256); local file mode remains as a reversible offline fallback, and Qdrant (`src/retrieval/vector_store.py`) remains only as a legacy standalone store.
 7. **Evaluation, CI & Deployment Boundaries (`src/evaluation/`, `.github/workflows/backend.yml`, `deploy/`):** Frozen graders strictly isolated from inference, 3-job offline/staging/OCR GitHub Actions CI, and 3-service Docker Compose stack (`pgvector:pg17`, `api`, `edgar-worker`).
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for supplementary diagrams detailing the runtime verification flow and PostgreSQL 17 storage migration topology.
@@ -127,7 +127,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for supplementary diagrams de
 |---|---|---|
 | **Language & Contracts** | Python 3.12, `uv`, Pydantic v2, `pydantic-settings`, NumPy, `decimal.Decimal` | Core runtime; pinned `uv.lock` |
 | **Agent Orchestration** | LangGraph 1.2 (`StateGraph`, `Send`), `ComplexityRouter`, `EvidenceLedger` | Bounded deterministic routing & fan-out |
-| **Database & Storage** | PostgreSQL 17 (`pgvector/pgvector:pg17`), `psycopg 3`, SQL migrations `001`–`007`, SQLite FTS5, `.npz` | `local` default; `postgres` opt-in & verified; Qdrant retained as legacy standalone |
+| **Database & Storage** | PostgreSQL 17 (`pgvector/pgvector:pg17`), `psycopg 3`, SQL migrations `001`–`007`, SQLite FTS5, `.npz` | **`postgres` primary default**; `local` offline/CI fallback; Qdrant retained as legacy standalone |
 | **Retrieval & NLP** | PyTorch (CPU), Hugging Face Transformers, Sentence Transformers (`nomic-embed-text-v1.5`, `ms-marco-MiniLM-L-6-v2`), `rank-bm25` | Pinned model revisions; cross-encoder reranking is conditional |
 | **LLM Inference (Conditional)** | Groq SDK (`openai/gpt-oss-120b`), `tiktoken` | Triggered only on unresolved gaps or translation under `LLMBudgetTracker` caps |
 | **Document Intelligence** | `pypdf`, `pypdfium2`, BeautifulSoup4, `lxml`, `openpyxl`, `arelle-release` (`--extra ixbrl`), `paddleocr`/`paddlepaddle` (`--extra vn-ocr`) | Layout PDF tables, SEC Inline XBRL, VN VAS scanned OCR, live-formula Excel |
@@ -161,24 +161,32 @@ Full per-split breakdowns, SHA-256 receipts, and remaining error analyses are in
 ### Prerequisites
 
 - Python `3.12` and [`uv`](https://docs.astral.sh/uv/) (`>=0.11.28`)
-- Optional: `.env` copied from `.env.example` (`GROQ_API_KEY` for conditional LLM fallback/translation; `SEC_USER_AGENT` with contact email for Live SEC EDGAR downloads)
-- Optional: Docker Desktop / Docker Engine for the PostgreSQL 17 + `pgvector` backend
+- Docker Desktop / Docker Engine (for the primary **PostgreSQL 17 + `pgvector`** database)
+- Optional: `.env` copied from `.env.example` (`METADATA_POSTGRES_DSN` for PostgreSQL 17; `GROQ_API_KEY` for conditional LLM fallback/translation; `SEC_USER_AGENT` with contact email for Live SEC EDGAR downloads)
 
-### 1. Install & Run Offline Verification (`$0.00`, no network)
+### 1. Install Dependencies & Start PostgreSQL 17 (`pgvector`)
 
 ```powershell
-uv sync --locked --python 3.12
+uv sync --locked --python 3.12 --extra enterprise
 .venv\Scripts\Activate.ps1
 Copy-Item .env.example .env
 
-# Run offline checks (syntax, unit, regression, and lightweight evaluation suites)
-python -m scripts.run_offline_checks
+# Start primary PostgreSQL 17 + pgvector database
+docker compose -f deploy/docker-compose.yml up -d postgres
+
+# Optional explicit backfill + idempotency & parity verification
+# (First server boot also auto-bootstraps an empty database from the active bundle)
+python -m scripts.backfill_postgres_metadata `
+  --dsn postgresql://filingscope:filingscope@127.0.0.1:5432/filingscope `
+  --sec-chunks data/acceptance-2026-v2/index/corpus_chunks.jsonl `
+  --vn-cache-dir .local/vn-pilot `
+  --include-embeddings --verify-idempotency
 ```
 
-### 2. Launch Local Research Workspace (Default `local` Backend)
+### 2. Launch Research Workspace (Primary PostgreSQL 17 Backend)
 
 ```powershell
-# Standard PG & Cisco FY2026 workspace (127.0.0.1:8765)
+# Primary mode: PostgreSQL 17 + pgvector HNSW + GIN FTS (127.0.0.1:8765)
 .\demo.ps1
 
 # Side-by-side retrieval policy comparator (Research Lab)
@@ -188,27 +196,15 @@ python -m scripts.run_offline_checks
 .\demo.ps1 -LiveSEC
 ```
 
-### 3. Optional: Run with PostgreSQL 17 + `pgvector` Storage & Hybrid Retrieval
+### 3. Offline / No-Docker Mode & Verification (`$0.00`, no network)
 
 ```powershell
-# Install enterprise extras (psycopg, Starlette, Uvicorn, Authlib)
-uv sync --locked --python 3.12 --extra enterprise
+# Run workspace without PostgreSQL using local file-backed indexes
+.\demo.ps1 -LocalOnly
 
-# Start PostgreSQL 17 with pgvector
-docker compose -f deploy/docker-compose.yml up -d postgres
-
-# Idempotently backfill SEC & VN metadata, FTS text, and 768-d embeddings
-python -m scripts.backfill_postgres_metadata `
-  --dsn postgresql://filingscope:<password>@127.0.0.1:5432/filingscope `
-  --sec-chunks data/acceptance-2026-v2/index/corpus_chunks.jsonl `
-  --vn-cache-dir .local/vn-pilot `
-  --include-embeddings --verify-idempotency
-
-# Start local server using PostgreSQL for metadata and hybrid retrieval
-python -m scripts.run_local_research `
-  --bundle data/acceptance-2026-v2 `
-  --metadata-backend postgres --retrieval-backend postgres `
-  --postgres-dsn postgresql://filingscope:<password>@127.0.0.1:5432/filingscope
+# Run offline checks (syntax, unit, regression, and lightweight evaluation suites)
+$env:METADATA_BACKEND = "local"; $env:RETRIEVAL_BACKEND = "local"
+python -m scripts.run_offline_checks
 ```
 
 For full operator instructions, optional extras (`--extra mcp`, `--extra ixbrl`, `--extra vn-ocr`), and troubleshooting, see [`docs/OPERATOR_RUNBOOK.md`](docs/OPERATOR_RUNBOOK.md).

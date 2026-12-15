@@ -1,7 +1,8 @@
 param(
     [switch]$Rollback,
     [switch]$ResearchLab,
-    [switch]$LiveSEC
+    [switch]$LiveSEC,
+    [switch]$LocalOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,7 +16,11 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
 $env:TIKTOKEN_CACHE_DIR = Join-Path $ProjectRoot '.local/tokenizer'
 New-Item -ItemType Directory -Force -Path $env:TIKTOKEN_CACHE_DIR | Out-Null
 
-uv sync --locked --python 3.12
+if ($LocalOnly) {
+    uv sync --locked --python 3.12
+} else {
+    uv sync --locked --python 3.12 --extra enterprise
+}
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 uv run --locked python -c "from configs.settings import settings; assert settings.groq_api_key.get_secret_value(), 'Set GROQ_API_KEY in the environment or .env.'"
@@ -68,11 +73,19 @@ if ($ResearchLab) {
     $ServerArgs += '--research-lab'
 }
 
+if ($LocalOnly) {
+    $ServerArgs += @('--metadata-backend', 'local', '--retrieval-backend', 'local')
+}
+
 if ($LiveSEC) {
     uv run --locked python -c "from configs.settings import settings; assert '@' in settings.sec_user_agent, 'Set SEC_USER_AGENT with a real contact email in the environment or .env before launching -LiveSEC.'"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $ServerArgs += '--live-sec'
 }
 
-uv run --locked python @ServerArgs
+if ($LocalOnly) {
+    uv run --locked python @ServerArgs
+} else {
+    uv run --locked --extra enterprise python @ServerArgs
+}
 exit $LASTEXITCODE

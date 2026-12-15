@@ -1770,20 +1770,25 @@ def main() -> None:
     parser.add_argument("--stage-traces", action="store_true", help="Log typed research-stage metadata to stderr")
     parser.add_argument(
         "--metadata-backend",
-        choices=("local", "postgres"),
+        choices=("postgres", "local"),
         default=None,
-        help="Filing/chunk metadata backend (defaults to METADATA_BACKEND env var, 'local')",
+        help="Filing/chunk metadata backend (defaults to METADATA_BACKEND env var, primary 'postgres')",
     )
     parser.add_argument(
         "--retrieval-backend",
-        choices=("local", "postgres"),
+        choices=("postgres", "local"),
         default=None,
-        help="Chunk retrieval backend (defaults to RETRIEVAL_BACKEND env var, 'local')",
+        help="Chunk retrieval backend (defaults to RETRIEVAL_BACKEND env var, primary 'postgres')",
     )
     parser.add_argument(
         "--postgres-dsn",
         default=None,
-        help="PostgreSQL DSN when using --metadata-backend postgres or --retrieval-backend postgres",
+        help="PostgreSQL DSN (falls back to METADATA_POSTGRES_DSN, FILINGSCOPE_DATABASE_URL, or PG* env vars)",
+    )
+    parser.add_argument(
+        "--no-auto-backfill",
+        action="store_true",
+        help="Disable automatic first-boot backfill when PostgreSQL chunk_metadata is empty",
     )
     args = parser.parse_args()
     if not 1 <= args.threads <= 16 or not 0 <= args.port <= 65535:
@@ -1954,6 +1959,9 @@ def main() -> None:
         retrieval_backend=args.retrieval_backend,
         dsn=args.postgres_dsn,
         graph=graph,
+        bundle_path=bundle_path,
+        vn_provider=vn_provider,
+        auto_backfill=not args.no_auto_backfill,
     )
     if postgres_retriever is not None:
         graph.retriever = postgres_retriever
@@ -1984,24 +1992,74 @@ def _init_postgres_backends(
     retrieval_backend: str | None,
     dsn: str | None,
     graph: Any,
+    bundle_path: Path | None = None,
+    vn_provider: Any | None = None,
+    auto_backfill: bool = True,
 ) -> tuple[Any | None, Any | None]:
-    """Initialize opt-in PostgreSQL metadata & hybrid retrieval backends when configured."""
+    """Initialize primary PostgreSQL 17 metadata & hybrid retrieval backends (reversible to `local`)."""
     from configs.settings import settings
+    from src.storage.metadata_store import (
+        LocalMetadataStore,
+        PostgresMetadataStore,
+        load_sec_texts_and_embeddings,
+        resolve_metadata_postgres_dsn,
+    )
 
     eff_meta = metadata_backend or settings.metadata_backend
     eff_ret = retrieval_backend or settings.retrieval_backend
     if eff_meta != "postgres" and eff_ret != "postgres":
         return None, None
-    resolved_dsn = (dsn or settings.metadata_postgres_dsn or settings.pilot_database_url or "").strip()
+    resolved_dsn = resolve_metadata_postgres_dsn(dsn or settings.metadata_postgres_dsn or None)
     if not resolved_dsn:
         raise ValueError(
-            "PostgreSQL backend requested (METADATA_BACKEND/RETRIEVAL_BACKEND=postgres) "
-            "but neither --postgres-dsn, METADATA_POSTGRES_DSN, nor PILOT_DATABASE_URL is configured."
+            "PostgreSQL backend is active (primary default) but no DSN was found. "
+            "Set --postgres-dsn, METADATA_POSTGRES_DSN, FILINGSCOPE_DATABASE_URL, or PG* env vars "
+            "(or pass --metadata-backend local --retrieval-backend local for offline file mode)."
         )
-    from src.storage.metadata_store import PostgresMetadataStore
 
     store = PostgresMetadataStore(resolved_dsn)
     store.migrate()
+
+    # Auto-bootstrap an empty PostgreSQL database from the active local bundle + VN cache on first boot
+    if auto_backfill and store.counts().get("chunks_total", 0) == 0:
+        sec_paths: list[Path] = []
+        if bundle_path is not None:
+            cand = bundle_path / "index" / "corpus_chunks.jsonl"
+            if cand.is_file():
+                sec_paths.append(cand)
+        vn_dir: Path | None = None
+        if vn_provider is not None and hasattr(vn_provider, "cache"):
+            cand_vn = Path(getattr(vn_provider.cache, "root", ""))
+            if cand_vn.is_dir() and (cand_vn / "registry.json").is_file():
+                vn_dir = cand_vn
+        if sec_paths or vn_dir is not None:
+            local_seed = LocalMetadataStore.from_local_paths(
+                sec_chunks_paths=tuple(sec_paths),
+                vn_cache_dir=vn_dir,
+            )
+            store.upsert_filings(local_seed.list_filings())
+            texts: dict[str, str] = {}
+            vecs: dict[str, list[float]] = {}
+            emb_rev: str | None = None
+            for sp in sec_paths:
+                t_part, v_part, rev_part = load_sec_texts_and_embeddings(sp)
+                texts.update(t_part)
+                vecs.update(v_part)
+                if rev_part:
+                    emb_rev = rev_part
+            stats = store.upsert_chunks_with_text_and_embeddings(
+                local_seed.list_chunks(),
+                texts_by_chunk_id=texts,
+                embeddings_by_chunk_id=vecs,
+                embedding_model_revision=emb_rev,
+            )
+            LOGGER.info(
+                "Bootstrapped empty PostgreSQL store: filings=%d chunks=%d pgvector_rows=%d",
+                len(local_seed.list_filings()),
+                stats["chunks_upserted"],
+                stats["pgvector_indexed_rows"],
+            )
+
     pg_retriever = None
     if eff_ret == "postgres":
         from src.retrieval.postgres_retriever import PostgresHybridRetriever

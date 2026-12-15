@@ -160,7 +160,13 @@ def test_local_metadata_store_and_reversible_switch_defaults(tmp_path: Path, mon
     monkeypatch.delenv("PGHOST", raising=False)
 
     sec_jsonl, vn_dir, _, _ = _synthetic_sec_and_vn_fixture(tmp_path)
-    store = build_metadata_store(sec_chunks_paths=(sec_jsonl,), vn_cache_dir=vn_dir)
+
+    # Primary default is postgres; missing DSN fails closed with an actionable message
+    with pytest.raises(ValueError, match="METADATA_BACKEND=postgres"):
+        build_metadata_store(sec_chunks_paths=(sec_jsonl,), vn_cache_dir=vn_dir)
+
+    # Explicit local fallback works completely offline
+    store = build_metadata_store(backend="local", sec_chunks_paths=(sec_jsonl,), vn_cache_dir=vn_dir)
     assert isinstance(store, LocalMetadataStore)
     assert store.counts() == {
         "filings_total": 3,
@@ -172,9 +178,10 @@ def test_local_metadata_store_and_reversible_switch_defaults(tmp_path: Path, mon
     assert [f.filing_id for f in store.list_filings(published_by="2025-03-01")] == ["ACME_2024_10K"]
     assert [f.filing_id for f in store.list_filings(published_by="2025-05-01")] == ["ACME_2024_10K", "FPT_FY2024_ANNUAL"]
 
-    # Opt-in postgres without DSN fails closed clearly
-    with pytest.raises(ValueError, match="METADATA_BACKEND=postgres"):
-        build_metadata_store(backend="postgres")
+    # Explicit env switch to local also works
+    monkeypatch.setenv("METADATA_BACKEND", "local")
+    env_local = build_metadata_store(sec_chunks_paths=(sec_jsonl,), vn_cache_dir=vn_dir)
+    assert isinstance(env_local, LocalMetadataStore)
 
 
 def test_postgres_metadata_backfill_idempotency_parity_and_rollback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -189,9 +196,13 @@ def test_postgres_metadata_backfill_idempotency_parity_and_rollback(tmp_path: Pa
     local_store = LocalMetadataStore.from_local_paths(sec_chunks_paths=(sec_jsonl,), vn_cache_dir=vn_dir)
     pg_store = build_metadata_store(backend="postgres", dsn=dsn)
     assert isinstance(pg_store, PostgresMetadataStore)
+    pg_store.migrate()
+    with pg_store._conn() as db:
+        db.execute("TRUNCATE TABLE chunk_metadata, filing_metadata RESTART IDENTITY CASCADE")
+        db.commit()
 
     # 1. Initial backfill
-    run1 = backfill_metadata_to_postgres(local_store, pg_store, ensure_migrated=True)
+    run1 = backfill_metadata_to_postgres(local_store, pg_store, ensure_migrated=False)
     assert run1["filings_upserted"] == 3
     assert run1["chunks_upserted"] == 3
     assert run1["postgres_counts"] == local_store.counts()

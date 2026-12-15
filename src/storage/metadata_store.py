@@ -1,11 +1,11 @@
-"""Opt-in PostgreSQL and Local filing/chunk metadata backends with idempotent backfill & parity verification.
+"""Primary PostgreSQL 17 (+ pgvector) and fallback Local filing/chunk metadata backends.
 
 Design invariants:
-- Keeps raw PDFs, .npz dense vector arrays, and SQLite FTS5/BM25 indexes untouched on disk.
-- Never deletes local files or migrates embedding vectors into PostgreSQL.
+- Primary backend is PostgreSQL 17 (`METADATA_BACKEND=postgres`, `RETRIEVAL_BACKEND=postgres`).
+- Raw PDF binaries remain immutable on disk/volume storage referenced by `local_pdf_path` + `content_sha256`.
 - Preserves stable IDs, market, issuer, period, reporting scope, filing version/hash,
   publication cutoff (knowledge_as_of), and exact citation page/span/bbox provenance.
-- Reversible switch via `METADATA_BACKEND=local|postgres` (default: `local`).
+- Reversible offline/CI fallback via `METADATA_BACKEND=local` without deleting local files.
 """
 
 from __future__ import annotations
@@ -1224,24 +1224,25 @@ def resolve_metadata_postgres_dsn(explicit_dsn: str | None = None) -> str:
 
 def build_metadata_store(
     *,
-    backend: Literal["local", "postgres"] | None = None,
+    backend: Literal["postgres", "local"] | None = None,
     dsn: str | None = None,
     sec_chunks_paths: Sequence[Path] = (),
     vn_cache_dir: Path | None = None,
     sec_manifest_hashes: dict[str, str] | None = None,
     workspace: str = "metadata",
 ) -> LocalMetadataStore | PostgresMetadataStore:
-    """Reversible opt-in metadata backend selector (defaults to `local`)."""
-    selected = (backend or os.getenv("METADATA_BACKEND") or "local").strip().lower()
+    """Metadata backend selector (defaults to primary `postgres`; reversible to `local`)."""
+    selected = (backend or os.getenv("METADATA_BACKEND") or "postgres").strip().lower()
     if selected == "postgres":
         resolved_dsn = resolve_metadata_postgres_dsn(dsn)
         if not resolved_dsn:
             raise ValueError(
-                "METADATA_BACKEND=postgres requires METADATA_POSTGRES_DSN, FILINGSCOPE_DATABASE_URL, or PG* env vars."
+                "METADATA_BACKEND=postgres (primary default) requires METADATA_POSTGRES_DSN, "
+                "FILINGSCOPE_DATABASE_URL, or PG* env vars — or set METADATA_BACKEND=local for offline file mode."
             )
         return PostgresMetadataStore(resolved_dsn, workspace=workspace)
     if selected != "local":
-        raise ValueError(f"Unsupported metadata backend: {selected!r} (expected 'local' or 'postgres').")
+        raise ValueError(f"Unsupported metadata backend: {selected!r} (expected 'postgres' or 'local').")
     return LocalMetadataStore.from_local_paths(
         sec_chunks_paths=sec_chunks_paths,
         vn_cache_dir=vn_cache_dir,

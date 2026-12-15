@@ -3,6 +3,8 @@ x-pilot-environment: &pilot-environment
   PGDATABASE: filingscope
   PGUSER: filingscope
   PGPASSWORD: ${FILINGSCOPE_DB_PASSWORD:?Set FILINGSCOPE_DB_PASSWORD}
+  METADATA_BACKEND: postgres
+  RETRIEVAL_BACKEND: postgres
   FILINGSCOPE_WORKSPACE: ${FILINGSCOPE_WORKSPACE:-pilot}
   FILINGSCOPE_LIVE_SEC_DIR: /var/lib/filingscope/live-sec
 
@@ -13,6 +15,8 @@ services:
       POSTGRES_DB: filingscope
       POSTGRES_USER: filingscope
       POSTGRES_PASSWORD: ${FILINGSCOPE_DB_PASSWORD:?Set FILINGSCOPE_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${PGPORT:-5432}:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:

@@ -16,6 +16,8 @@ jobs:
       HF_HUB_OFFLINE: '1'
       TRANSFORMERS_OFFLINE: '1'
       PYTHONUTF8: '1'
+      METADATA_BACKEND: 'local'
+      RETRIEVAL_BACKEND: 'local'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,7 +62,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:17-alpine
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_USER: fisco
           POSTGRES_PASSWORD: fisco_staging_password
@@ -76,6 +78,8 @@ jobs:
       HF_HUB_OFFLINE: '1'
       TRANSFORMERS_OFFLINE: '1'
       PYTHONUTF8: '1'
+      METADATA_BACKEND: 'postgres'
+      RETRIEVAL_BACKEND: 'postgres'
       FILINGSCOPE_TEST_DATABASE_URL: postgresql://fisco:fisco_staging_password@127.0.0.1:5432/fisco_staging
       FILINGSCOPE_REQUIRE_LIBREOFFICE: '1'
     steps:
@@ -91,9 +95,9 @@ jobs:
           uv sync --locked --python 3.12 --extra enterprise
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libreoffice-calc
-      - name: Run PostgreSQL pilot integration, 60-intent EN/VI qualification, and LibreOffice staging suite
+      - name: Run PostgreSQL 17 pgvector retrieval, metadata parity, pilot integration, and LibreOffice staging suite
         run: |
-          uv run --offline --locked --extra enterprise python -m pytest -v --tb=short tests/test_m13_enterprise_pilot.py tests/test_p4_staging_pilot_qualification.py tests/test_p4_whole_question_release.py tests/test_p4_definitions_and_grader.py tests/test_p4_wired_calculations.py
+          uv run --offline --locked --extra enterprise python -m pytest -v --tb=short tests/test_phase2_postgres_metadata.py tests/test_postgres_hybrid_retrieval.py tests/test_m13_enterprise_pilot.py tests/test_p4_staging_pilot_qualification.py tests/test_p4_whole_question_release.py tests/test_p4_definitions_and_grader.py tests/test_p4_wired_calculations.py
 
   vn-ocr-real:
     runs-on: ubuntu-24.04

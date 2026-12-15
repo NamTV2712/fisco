@@ -43,10 +43,12 @@ def _test_dsn() -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def test_default_settings_stay_local() -> None:
+def test_default_settings_use_postgres_primary(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("METADATA_BACKEND", raising=False)
+    monkeypatch.delenv("RETRIEVAL_BACKEND", raising=False)
     s = Settings(_env_file=None)
-    assert s.metadata_backend == "local"
-    assert s.retrieval_backend == "local"
+    assert s.metadata_backend == "postgres"
+    assert s.retrieval_backend == "postgres"
 
 
 def test_vector_literal_and_cosine_helpers() -> None:
@@ -284,6 +286,30 @@ def test_pgvector_hybrid_retrieval_filters_and_cutoff(pg_store: PostgresMetadata
     assert retriever.get_document_sha256("ACME_FY2024_10K") == "b" * 64
     meta = retriever.get_document_metadata("FPT_FY2024_AUDITED")
     assert meta is not None and meta["market"] == "VN_VAS" and meta["reporting_scope"] == "parent"
+
+
+def test_init_postgres_backends_auto_bootstraps_empty_db(pg_store: PostgresMetadataStore) -> None:
+    bundle_dir = REPO_ROOT / "data" / "acceptance-2026-v2"
+    if not (bundle_dir / "index" / "corpus_chunks.jsonl").is_file():
+        pytest.skip("Acceptance SEC bundle not present")
+    from scripts.run_local_research import _init_postgres_backends
+
+    assert pg_store.counts()["chunks_total"] == 0
+    store, retriever = _init_postgres_backends(
+        metadata_backend="postgres",
+        retrieval_backend="postgres",
+        dsn=pg_store.dsn,
+        graph=_MinimalGraph(None),
+        bundle_path=bundle_dir,
+        auto_backfill=True,
+    )
+    assert store is not None
+    assert retriever is not None
+    counts = store.counts()
+    assert counts["filings_total"] >= 2
+    assert counts["chunks_total"] >= 672
+    hits = retriever.retrieve("revenue", top_k=3, mode="fts", market="US_SEC")
+    assert len(hits) >= 1
 
 
 def test_real_sec_pgvector_parity_and_http_api(pg_store: PostgresMetadataStore) -> None:

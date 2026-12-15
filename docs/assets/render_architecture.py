@@ -665,20 +665,20 @@ def build_storage_migration(theme: Theme) -> str:
     c.edge([(208, 496), (208, 516)], dashed=True, muted=True)
 
     # Middle: Reversible Backend Switch & Read/Write Plane (x=436..836)
-    c.zone(436, 86, 400, 570, "Storage & Retrieval Abstraction Layer", tag="Reversible Switch")
+    c.zone(436, 86, 400, 570, "Storage & Retrieval Abstraction Layer", tag="Primary PG17 + Fallback")
     c.node(454, 120, 364, 98, "Configuration Switch", [
         "@configs/settings.py",
-        "METADATA_BACKEND = local | postgres (default: local)",
-        "RETRIEVAL_BACKEND = local | postgres (default: local)",
-        "Local files are never modified or deleted on switch",
+        "METADATA_BACKEND = postgres | local (default: postgres)",
+        "RETRIEVAL_BACKEND = postgres | local (default: postgres)",
+        "Auto-bootstraps empty DB; local files never deleted",
     ], emph=True)
-    c.node(454, 242, 364, 124, "Local Backend (Default / Zero-Setup)", [
+    c.node(454, 242, 364, 124, "Local Backend (Offline / CI Fallback)", [
         "@LocalMetadataStore · FrozenDenseRetriever",
         "SparseFts5Index (SQLite FTS5 BM25 sidecar)",
         "FrozenPdfPages + .local/vn-pilot cache",
         "QdrantVectorStore (legacy / standalone)",
-        "Used by offline CI, frozen eval & default local demo",
-    ], status="DEFAULT")
+        "Used by offline CI, frozen eval & -LocalOnly mode",
+    ], status="FALLBACK", style="dotted")
     c.node(454, 390, 364, 134, "PostgreSQL Backend", [
         "@src/storage/metadata_store.py · postgres_retriever.py",
         "PostgresMetadataStore (psycopg 3)",
@@ -686,16 +686,16 @@ def build_storage_migration(theme: Theme) -> str:
         "SQL pushdown: document_ids, market, cutoff, scope",
         "RRF (k=60) fusing pgvector <=> + ts_rank_cd",
         "Portable embedding_json fallback without pgvector",
-    ], status="OPT-IN", style="dashed", emph=True)
+    ], status="PRIMARY", emph=True)
     c.node(454, 548, 364, 88, "Runtime HTTP & Sync Integration", [
         "@scripts/run_local_research.py",
         "GET /api/workspace · GET /api/metadata/filings",
         "GET /api/metadata/citation · POST /api/metadata/search",
-        "VN PDF upload auto-upserts metadata when PG attached",
-    ], style="dashed")
+        "VN PDF upload auto-upserts metadata into PostgreSQL",
+    ])
 
     # Right: Physical Stores (x=888..1272)
-    c.zone(888, 86, 384, 570, "Physical Persistence & Migration State")
+    c.zone(888, 86, 384, 570, "Physical Persistence & Storage State")
     c.node(906, 120, 348, 122, "Filesystem / Volume (Raw PDFs)", [
         "Raw SEC & VN PDF binaries stay on disk / volume",
         "Referenced by local_pdf_path + content_sha256",
@@ -710,8 +710,8 @@ def build_storage_migration(theme: Theme) -> str:
         "  vector(768)), filing_chunk_grants, scenarios",
         "006: filing_metadata + chunk_metadata",
         "007: chunk_text, search_tsv (GIN), vector(768) (HNSW)",
-        "CI staging uses postgres:17-alpine (JSON fallback)",
-    ], status="001-007", style="dashed", emph=True)
+        "CI staging & Compose both run pgvector/pgvector:pg17",
+    ], status="PRIMARY", emph=True)
     c.node(906, 464, 348, 172, "Local Index Artifacts (Preserved)", [
         "@data/acceptance-2026-v2/index/",
         "  corpus_chunks.jsonl + embedded_chunks.jsonl",

@@ -37,10 +37,10 @@ class Settings(BaseSettings):
     embedding_generations_dir: Path = Path("data/embedding_generations")
     embedding_generation_path: Path | None = None
 
-    # Opt-in PostgreSQL filing/chunk metadata & hybrid retrieval backend.
-    # Defaults to "local" so offline CI and zero-setup demos remain unchanged unless opted in.
-    metadata_backend: Literal["local", "postgres"] = "local"
-    retrieval_backend: Literal["local", "postgres"] = "local"
+    # Primary PostgreSQL 17 (pgvector + GIN FTS) metadata & hybrid retrieval backend.
+    # Set METADATA_BACKEND=local and RETRIEVAL_BACKEND=local for offline/CI file-backed mode.
+    metadata_backend: Literal["postgres", "local"] = "postgres"
+    retrieval_backend: Literal["postgres", "local"] = "postgres"
     metadata_postgres_dsn: str = ""
 
     @model_validator(mode="after")
