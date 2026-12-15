@@ -1,0 +1,95 @@
+direction: down
+
+vars: {
+  d2-config: {
+    pad: 24
+  }
+}
+
+ingress: "Question & LangGraph Router\nUS SEC · VN VAS · knowledge_as_of\nFinancialQuestionPlan · ComplexityRouter" {
+  style: {
+    border-radius: 10
+    fill: "#1E293B"
+    stroke: "#38BDF8"
+    stroke-width: 2
+    font-color: "#F8FAFC"
+  }
+}
+
+direct: "Path A · Direct (87.3% SEC · $0)" {
+  style: {
+    border-radius: 12
+    fill: "#062C2B"
+    stroke: "#10B981"
+    stroke-width: 2
+    font-color: "#A7F3D0"
+  }
+  tables: "Structured Tables\nFinancialCellIndex\nSEC iXBRL · VN PaddleOCR" {
+    style: { border-radius: 8; fill: "#0F2928"; stroke: "#34D399"; font-color: "#ECFDF5" }
+  }
+  decimal: "Decimal Engine\nExact Ratios · Bridges\nCalculation DAG" {
+    style: { border-radius: 8; fill: "#0F2928"; stroke: "#34D399"; font-color: "#ECFDF5" }
+  }
+  tables -> decimal
+}
+
+research: "Path B · Agentic Research" {
+  style: {
+    border-radius: 12
+    fill: "#171C3A"
+    stroke: "#6366F1"
+    stroke-width: 2
+    font-color: "#C7D2FE"
+  }
+  hybrid: "Hybrid Retrieval + Rerank\nQdrant (Nomic v1.5) + FTS5\nPageIndex-Lite · MiniLM" {
+    style: { border-radius: 8; fill: "#1E254D"; stroke: "#818CF8"; font-color: "#EEF2FF" }
+  }
+  groq: "Conditional Groq Fallback\nopenai/gpt-oss-120b\nEvidence-Gated (12.7% SEC)" {
+    style: { border-radius: 8; fill: "#2C1D0D"; stroke: "#F59E0B"; stroke-dash: 4; font-color: "#FEF3C7" }
+  }
+  hybrid -> groq: "if unresolved"
+}
+
+verify: "Fail-Closed Verification & Gate" {
+  style: {
+    border-radius: 12
+    fill: "#111827"
+    stroke: "#38BDF8"
+    stroke-width: 2
+    font-color: "#E0F2FE"
+  }
+  ledger: "EvidenceLedger & ClaimVerifier\nPDF Page/Span Reopening\nSign · Unit · Period · Scope" {
+    style: { border-radius: 8; fill: "#1E293B"; stroke: "#38BDF8"; font-color: "#F0F9FF" }
+  }
+  release: "Release Policy\nVERIFIED + Citations\nor ABSTAIN on Gap" {
+    style: { border-radius: 8; fill: "#064E3B"; stroke: "#34D399"; font-color: "#ECFDF5" }
+  }
+  ledger -> release
+}
+
+storage: "Local Artifacts + PostgreSQL 17\nPDFs · .npz · FTS5 · Metadata · OIDC" {
+  shape: cylinder
+  style: {
+    fill: "#1E293B"
+    stroke: "#64748B"
+    stroke-width: 2
+    font-color: "#E2E8F0"
+  }
+}
+
+interfaces: "Delivery Interfaces\nLocal Research UI · MCP (stdio)\nLive Excel (.xlsx) · Pilot API" {
+  style: {
+    border-radius: 10
+    fill: "#1E1B4B"
+    stroke: "#818CF8"
+    stroke-width: 2
+    font-color: "#EEF2FF"
+  }
+}
+
+ingress -> direct.tables: "direct metric" { style.stroke: "#34D399"; style.stroke-width: 2 }
+ingress -> research.hybrid: "open-QA / gap" { style.stroke: "#818CF8"; style.stroke-width: 2 }
+direct.decimal -> verify.ledger { style.stroke: "#34D399"; style.stroke-width: 2 }
+research.groq -> verify.ledger: "grounded / offline" { style.stroke: "#F59E0B"; style.stroke-width: 2 }
+storage -> verify.ledger: "reopen spans" { style.stroke: "#94A3B8"; style.stroke-dash: 3 }
+verify.release -> interfaces { style.stroke: "#38BDF8"; style.stroke-width: 2 }
