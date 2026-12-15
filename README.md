@@ -11,30 +11,36 @@
 ![FinanceBench Grounded V2](https://img.shields.io/badge/FinanceBench_V2-92.7%25_(139%2F150)-06B6D4?style=flat-square)
 ![Vietnam VN80](https://img.shields.io/badge/VN80_Rubric-97.5%25_(78%2F80)-10B981?style=flat-square)
 ![PDF Reopening](https://img.shields.io/badge/PDF_Span_Reopening-100%25-34D399?style=flat-square)
-![License: MIT](https://img.shields.io/badge/license-MIT-475569?style=flat-square)
+![Local Resolution](https://img.shields.io/badge/Local_Deterministic-87.3%25_(0_LLM)-0EA5E9?style=flat-square)
+![License: MIT](https://img.shields.io/badge/License-MIT-475569?style=flat-square)
 
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
-![Agentic RAG](https://img.shields.io/badge/Agentic_RAG-Hybrid_%2B_Decimal-0EA5E9?style=flat-square)
+![Agentic RAG](https://img.shields.io/badge/Agentic_RAG-Hybrid_%2B_Decimal-0284C7?style=flat-square)
 ![LangGraph](https://img.shields.io/badge/LangGraph-Orchestration-1C3C3C?style=flat-square&logo=langchain&logoColor=white)
-![Qdrant + FTS5](https://img.shields.io/badge/Qdrant_%2B_SQLite_FTS5-Hybrid_Search-DC244C?style=flat-square)
+![Qdrant](https://img.shields.io/badge/Qdrant-Vector_Search-DC244C?style=flat-square)
+![SQLite FTS5](https://img.shields.io/badge/SQLite_FTS5-BM25_Pushdown-003B57?style=flat-square&logo=sqlite&logoColor=white)
 ![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17_Pilot-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-CPU_Inference-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)
+![HuggingFace](https://img.shields.io/badge/HuggingFace-Nomic_%2B_MiniLM-FFD21E?style=flat-square&logo=huggingface&logoColor=black)
+![Pydantic v2](https://img.shields.io/badge/Pydantic-v2_Contracts-E92063?style=flat-square&logo=pydantic&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-stdio_Server-6366F1?style=flat-square)
-![Groq](https://img.shields.io/badge/Groq-GPT--OSS_120B_Fallback-F55036?style=flat-square)
+![Groq](https://img.shields.io/badge/Groq-GPT--OSS_120B-F55036?style=flat-square)
+![Docker](https://img.shields.io/badge/Docker-Compose_Pilot-2496ED?style=flat-square&logo=docker&logoColor=white)
 
 <br/>
 
 **An agentic RAG platform for financial research across U.S. SEC filings and Vietnamese financial reports.**
 
-Deterministic `Decimal` calculations · Physical PDF citation verification · Conditional hybrid retrieval &amp; bounded LLM fallback.
+Deterministic `Decimal` math · Physical PDF citation verification · Point-in-time cutoff enforcement · Conditional hybrid retrieval &amp; bounded LLM fallback.
 
 <p>
-  <a href="#real-examples-c97344e">Examples</a> ·
+  <a href="#why-fisco">Why FiSco</a> ·
   <a href="#benchmark-snapshot-c97344e">Benchmarks</a> ·
+  <a href="#real-examples-c97344e">Examples</a> ·
   <a href="#architecture">Architecture</a> ·
-  <a href="#engineering-highlights">Engineering</a> ·
-  <a href="#repository-structure">Repo Map</a> ·
-  <a href="#quickstart-windows-powershell">Quickstart</a> ·
-  <a href="docs/BENCHMARKS.md">Full Report</a>
+  <a href="#interfaces--integrations">Interfaces</a> ·
+  <a href="#tech-stack">Tech Stack</a> ·
+  <a href="#quickstart-windows-powershell">Quickstart</a>
 </p>
 
 </div>
@@ -43,9 +49,17 @@ Deterministic `Decimal` calculations · Physical PDF citation verification · Co
 
 For each question, FiSco routes between direct financial-table lookup and filing research, runs a bounded follow-up search when required operands or disclosures are missing, computes ratios and period comparisons with Python `Decimal`, and verifies every citation against physical PDF pages—or abstains with the exact missing gap. Cross-encoder reranking and hosted LLM calls (`openai/gpt-oss-120b` via Groq) are conditional, not run on every query.
 
-- **Dual-path routing & targeted recovery:** Direct structured lookups (`FinancialCellIndex`, SEC XBRL, VN VAS tables) handle standard metrics locally; open-QA questions use scoped hybrid retrieval with bounded follow-up search when evidence is incomplete.
-- **Deterministic math & fail-closed verification:** Financial formulas execute in Python `Decimal` with claim-level citation checks (`VERIFIED`, `PARTIAL`, or `ABSTAIN` on missing operands or point-in-time cutoff traps).
-- **Measured on pinned commit `c97344e`:** **92.7% Grounded V2 pass rate** (`139/150`) on FinanceBench after tuning; **97.5% rubric pass rate** (`78/80`) on the internal VN80 suite with **zero Groq calls** on that run — see [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+## Why FiSco?
+
+| Capability | Typical Financial PDF Chat (Naive RAG) | FiSco (Agentic Financial RAG) |
+|---|---|---|
+| **Financial Arithmetic** | LLM mental math with rounding drift and ungrounded formulas | **Deterministic Python `Decimal` engine** with typed operand binding & calculation-DAG lineage (`24/24 = 100%` VN calc accuracy) |
+| **Citation Grounding** | Unchecked page guesses or chunk-level summaries | **Request-scoped `EvidenceLedger`** with physical PDF page/span reopening (`488/488` SEC + `106/106` VN = **100%**) |
+| **Missing Data & Cutoffs** | Hallucinates missing operands or leaks future filings | **Fail-closed release policy (`ABSTAIN`)** with `knowledge_as_of` point-in-time enforcement (`12/12 = 100%` VN trap abstention) |
+| **Retrieval Strategy** | Single-pass top-k vector similarity | **LangGraph dual-path routing**: direct `FinancialCellIndex` / XBRL / VAS lookup vs. scoped Qdrant + FTS5 + PageIndex-Lite + bounded follow-up |
+| **Multi-Market Filings** | English text chunks that scramble multi-column tables | **Layout-aware PDF table reconstruction**, SEC Inline XBRL (`Arelle`), and **VN VAS scanned-PDF OCR (`PaddleOCR`)** (`TT200 / TT49 / TT210`) |
+| **Latency & Unit Cost** | Calls an LLM on every query (`3–10s`, `$0.05–$0.20/q`) | **87.3% local deterministic resolution** (`p50 = 29.2 ms` SEC local, `2.3 ms` VN80; **`$0.0007/q`** SEC, **`$0.00/q`** VN80) |
+| **Analyst & Agent UX** | Chat box only | **Local Research UI + Research Lab**, **Official `stdio` MCP Server**, **Live-Formula Excel (`.xlsx`) exports**, and **PostgreSQL 17 + OIDC/RBAC Docker pilot** |
 
 ---
 
@@ -53,6 +67,12 @@ For each question, FiSco routes between direct financial-table lookup and filing
 
 <div align="center">
   <img alt="FiSco Evaluation Scorecard on commit c97344e" src="docs/assets/fisco-benchmarks-c97344e.svg" width="100%">
+</div>
+
+<br/>
+
+<div align="center">
+  <img alt="FiSco FinanceBench Dev+Val 105 Grounded V2 Progression from 56.2% to 96.2%" src="docs/assets/fisco-progression.svg" width="100%">
 </div>
 
 | Suite | Primary Pass Rate | Numeric Accuracy | PDF Span Reopening | Latency (`p50` / `p95`) | Groq Usage & Cost |
@@ -115,10 +135,20 @@ Recorded in the repo-contained PG & Cisco FY2026 replay ([`docs/DEMO_COMPARISON_
 - **Vietnamese VAS Scanned-PDF Pipeline:** Handles corporate (TT200), bank (TT49), and securities (TT210/TT334) reports with optional `PaddleOCR` table extraction, dynamic Big-4 column clustering, `Mã số` code mapping, and balance-sheet identity checks (`270 = 440`).
 - **Deterministic `Decimal` Engine:** Computes ratios (CCC, DPO/DSO/DIO, working capital, retention/payout ratio, FCF conversion, effective tax rate), peer comparisons, version diffs, and gross-margin bridges with full calculation-DAG lineage.
 
-### Verification, Interfaces & Evaluation Rigor
+### Verification & Evaluation Rigor
 - **Claim & Span Verification:** Request-scoped `EvidenceLedger` binds every numeric claim and formula operand to physical PDF pages/spans and checks sign, period, unit, and consolidation scope before release.
-- **Agent & Analyst Interfaces:** Includes a local research UI (`127.0.0.1:8765`) with a side-by-side Research Lab, a local **`stdio` MCP server** (`sec_find_filings`, `sec_search_evidence`, `sec_read_evidence`; see [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md)), live-formula **Excel workbook exports** ([PepsiCo OCF Grid](docs/examples/pepsico_q2_fy2024_ocf_grid.xlsx), [US Memo](docs/examples/us_sec_credit_review_memo.xlsx), [VN Memo](docs/examples/vn_msn_credit_review_memo.xlsx)), and a self-hosted PostgreSQL 17 + Docker Compose pilot scaffold (`deploy/docker-compose.yml`).
 - **Reproducible Evaluation Harness:** Freezes and SHA-256 hashes predictions before scoring, tracks microdollar-exact Groq spend in SQLite (`SharedProviderBudget`), and enforces offline regression tests (`192` test files across `pytest`, `ruff`, and `mypy`).
+
+---
+
+## Interfaces & Integrations
+
+| Interface | What It Provides | Where to Inspect |
+|---|---|---|
+| **Local Research UI & Research Lab** | Interactive loopback web workspace (`127.0.0.1:8765`) with NDJSON streaming, PDF citation inspection, live SEC discovery, and side-by-side retrieval comparison | [`src/research_ui/`](src/research_ui/) · [`docs/LOCAL_RESEARCH.md`](docs/LOCAL_RESEARCH.md) |
+| **Official `stdio` MCP Server** | Exposes `sec_find_filings`, `sec_search_evidence`, and `sec_read_evidence` tools to external AI agents (Claude Desktop, Cursor, custom MCP clients) | [`src/mcp/`](src/mcp/) · [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md) |
+| **Live-Formula Excel Workbooks** | Exports auditable `.xlsx` credit-review memos and OCF grids with live Excel formulas (`openpyxl`) linked to verified filing cells | [PepsiCo OCF Grid](docs/examples/pepsico_q2_fy2024_ocf_grid.xlsx) · [US Memo](docs/examples/us_sec_credit_review_memo.xlsx) · [VN Memo](docs/examples/vn_msn_credit_review_memo.xlsx) |
+| **Self-Hosted Enterprise Pilot** | Multi-user Starlette + Uvicorn API with PostgreSQL 17 (`psycopg`), OIDC/RBAC (`authlib`), and Docker Compose deployment scaffold | [`src/enterprise/`](src/enterprise/) · [`deploy/docker-compose.yml`](deploy/docker-compose.yml) |
 
 ---
 
@@ -126,11 +156,12 @@ Recorded in the repo-contained PG & Cisco FY2026 replay ([`docs/DEMO_COMPARISON_
 
 | Layer | Technologies |
 |---|---|
-| **Orchestration & Core** | Python 3.12, `uv`, LangGraph, Pydantic v2, `Decimal` arithmetic |
-| **Retrieval & Models** | Qdrant, SQLite FTS5, `rank-bm25`, `nomic-embed-text-v1.5`, MiniLM Cross-Encoder (`sentence-transformers`), Groq (`openai/gpt-oss-120b`) |
-| **Document & Data Parsing** | `pypdf`, `pypdfium2`, `beautifulsoup4` / `lxml`, `arelle-release` (iXBRL), `PaddleOCR` (optional VN OCR), `openpyxl` |
-| **Interfaces & Pilot Infra** | Local HTTP/NDJSON Research UI, Official `mcp` SDK (`stdio`), Starlette + Uvicorn, PostgreSQL 17 (`psycopg`), `authlib` (OIDC/RBAC), Docker Compose |
-| **Quality & Testing** | `pytest`, `ruff`, `mypy`, frozen SHA-256 evaluation graders |
+| **Core & Orchestration** | ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white) ![LangGraph](https://img.shields.io/badge/LangGraph-1.2-1C3C3C?style=flat-square&logo=langchain&logoColor=white) ![Pydantic v2](https://img.shields.io/badge/Pydantic-v2-E92063?style=flat-square&logo=pydantic&logoColor=white) ![uv](https://img.shields.io/badge/uv-Package_Manager-DE5FE9?style=flat-square&logo=uv&logoColor=white) ![Decimal](https://img.shields.io/badge/Decimal-Exact_Math-0EA5E9?style=flat-square) |
+| **Retrieval & Embeddings** | ![Qdrant](https://img.shields.io/badge/Qdrant-Vector_DB-DC244C?style=flat-square) ![SQLite FTS5](https://img.shields.io/badge/SQLite_FTS5-BM25-003B57?style=flat-square&logo=sqlite&logoColor=white) ![PyTorch](https://img.shields.io/badge/PyTorch-CPU-EE4C2C?style=flat-square&logo=pytorch&logoColor=white) ![Transformers](https://img.shields.io/badge/HuggingFace-Transformers-FFD21E?style=flat-square&logo=huggingface&logoColor=black) ![Nomic](https://img.shields.io/badge/Nomic_Embed-v1.5_(768d)-06B6D4?style=flat-square) ![MiniLM](https://img.shields.io/badge/MiniLM-Cross--Encoder-0284C7?style=flat-square) |
+| **LLM & Agent Protocols** | ![Groq](https://img.shields.io/badge/Groq-GPT--OSS_120B-F55036?style=flat-square) ![MCP](https://img.shields.io/badge/MCP-Official_SDK_(stdio)-6366F1?style=flat-square) ![tiktoken](https://img.shields.io/badge/tiktoken-Token_Budgets-475569?style=flat-square) |
+| **Financial Document Parsing** | ![SEC EDGAR](https://img.shields.io/badge/SEC_EDGAR-10--K%2F10--Q%2F8--K-1E3A8A?style=flat-square) ![Arelle iXBRL](https://img.shields.io/badge/Arelle-Inline_XBRL-0F766E?style=flat-square) ![PyPDF](https://img.shields.io/badge/PyPDF_%2B_PyPDFium2-Layout_Tables-DC2626?style=flat-square) ![PaddleOCR](https://img.shields.io/badge/PaddleOCR-VN_Scanned_PDFs-2563EB?style=flat-square) ![openpyxl](https://img.shields.io/badge/openpyxl-Live_Excel-15803D?style=flat-square) |
+| **API, Pilot Infra & Auth** | ![Starlette](https://img.shields.io/badge/Starlette_%2B_Uvicorn-ASGI_API-0F172A?style=flat-square) ![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17_Pilot-4169E1?style=flat-square&logo=postgresql&logoColor=white) ![Authlib](https://img.shields.io/badge/Authlib-OIDC_%2F_RBAC-7C3AED?style=flat-square) ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white) |
+| **Verification & Quality** | ![pytest](https://img.shields.io/badge/pytest-192_Test_Suites-0A9EDC?style=flat-square&logo=pytest&logoColor=white) ![Ruff](https://img.shields.io/badge/Ruff-Linter-D7FF64?style=flat-square&logo=ruff&logoColor=black) ![Mypy](https://img.shields.io/badge/Mypy-Static_Typing-2A6DB2?style=flat-square) ![SHA-256](https://img.shields.io/badge/SHA--256-Frozen_Graders-10B981?style=flat-square) |
 
 ---
 
