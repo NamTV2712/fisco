@@ -793,8 +793,82 @@ def build_storage_migration(theme: Theme) -> str:
     return c.render()
 
 
+# ---------------------------------------------------------------------------
+# Diagram 0: Compact High-Level Overview (for README.md)
+# ---------------------------------------------------------------------------
+
+
+def build_architecture_overview(theme: Theme) -> str:
+    w, h = 920, 510
+    t = theme
+    stroke = "#8B949E" if t.name == "dark" else "#334155"
+    outer_stroke = "#30363D" if t.name == "dark" else "#CBD5E1"
+    box_bg = "#0D1117" if t.name == "dark" else "#FFFFFF"
+    line_col = "#6E7681" if t.name == "dark" else "#64748B"
+
+    parts: list[str] = [
+        f'<rect x="0" y="0" width="{w}" height="{h}" fill="{t.bg}" rx="8"/>',
+        f'<rect x="16" y="16" width="{w - 32}" height="{h - 32}" fill="none" stroke="{outer_stroke}" stroke-width="1" rx="8"/>',
+    ]
+
+    def box(x: int, y: int, bw: int, bh: int, title: str, subtitle: str) -> None:
+        parts.append(
+            f'<rect x="{x}" y="{y}" width="{bw}" height="{bh}" rx="8" '
+            f'fill="{box_bg}" stroke="{stroke}" stroke-width="1.4"/>'
+        )
+        cx = x + bw / 2
+        parts.append(
+            f'<text x="{cx:.1f}" y="{y + 28}" text-anchor="middle" font-family="{FONT_SANS}" '
+            f'font-size="15.5" font-weight="600" fill="{t.text_primary}">{escape(title)}</text>'
+        )
+        parts.append(
+            f'<text x="{cx:.1f}" y="{y + 47}" text-anchor="middle" font-family="{FONT_MONO}" '
+            f'font-size="10.2" fill="{t.text_muted}">{escape(subtitle)}</text>'
+        )
+
+    def line(pts: list[tuple[int, int]]) -> None:
+        pstr = " ".join(f"{px},{py}" for px, py in pts)
+        parts.append(
+            f'<polyline points="{pstr}" fill="none" stroke="{line_col}" stroke-width="1.35" stroke-linejoin="miter"/>'
+        )
+
+    box(44, 36, 832, 60, "Interfaces", "Local UI (NDJSON)  ·  Enterprise Pilot API (OIDC/RBAC)  ·  MCP stdio (10 tools)  ·  Excel (.xlsx)")
+    box(44, 130, 832, 60, "Agent Orchestration", "Question Plan  ·  ComplexityRouter (FAST / RESEARCH / UNSUPPORTED)  ·  LangGraph Fan-Out")
+    box(44, 226, 404, 60, "Structured Lookup", "FinancialCellIndex · SEC XBRL · VN VAS")
+    box(472, 226, 404, 60, "Document Retrieval", "pgvector HNSW + GIN FTS · Local .npz/FTS5 · MiniLM")
+    box(44, 320, 404, 60, "Financial Computation", "Python Decimal DAG · Note & Disclosure Readers")
+    box(472, 320, 404, 60, "Evidence Verification", "EvidenceLedger · Fail-Closed Gate · Conditional Groq")
+    box(44, 416, 264, 60, "Storage Layer", "PostgreSQL 17 (pgvector) · Local PDFs")
+    box(328, 416, 264, 60, "Data Ingestion", "SEC iXBRL · PDF Tables · PaddleOCR")
+    box(612, 416, 264, 60, "Evaluation & CI", "Frozen V2 · M6 · VN80 · GitHub Actions")
+
+    # Clean orthogonal connectors matching the reference structure
+    # Row 1 -> Row 2
+    line([(460, 96), (460, 130)])
+    # Row 2 -> Row 3 split
+    line([(460, 190), (460, 208)])
+    line([(246, 226), (246, 208), (674, 208), (674, 226)])
+    # Row 3 -> Row 4
+    line([(246, 286), (246, 320)])
+    line([(674, 286), (674, 320)])
+    # Row 4 -> Row 5 (clean bus connecting Computation/Verification to Storage, Ingestion, Evaluation)
+    line([(246, 380), (246, 398), (674, 398), (674, 380)])
+    line([(176, 398), (176, 416)])
+    line([(460, 398), (460, 416)])
+    line([(744, 398), (744, 416)])
+    line([(176, 398), (744, 398)])
+
+    body = "\n  ".join(parts)
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
+        f'viewBox="0 0 {w} {h}" role="img" aria-label="FiSco High-Level System Architecture">\n'
+        f"  {body}\n</svg>\n"
+    )
+
+
 def main() -> None:
     generators = {
+        "fisco-architecture-overview": build_architecture_overview,
         "fisco-system-architecture": build_system_architecture,
         "fisco-runtime-verification": build_runtime_verification,
         "fisco-storage-migration": build_storage_migration,

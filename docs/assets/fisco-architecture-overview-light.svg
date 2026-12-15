@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="510" viewBox="0 0 920 510" role="img" aria-label="FiSco High-Level System Architecture">
+  <rect x="0" y="0" width="920" height="510" fill="#FFFFFF" rx="8"/>
+  <rect x="16" y="16" width="888" height="478" fill="none" stroke="#CBD5E1" stroke-width="1" rx="8"/>
+  <rect x="44" y="36" width="832" height="60" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+  <text x="460.0" y="64" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#0F172A">Interfaces</text>
+  <text x="460.0" y="83" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.2" fill="#64748B">Local UI (NDJSON)  ·  Enterprise Pilot API (OIDC/RBAC)  ·  MCP stdio (10 tools)  ·  Excel (.xlsx)</text>
+  <rect x="44" y="130" width="832" height="60" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+  <text x="460.0" y="158" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#0F172A">Agent Orchestration</text>
+  <text x="460.0" y="177" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.2" fill="#64748B">Question Plan  ·  ComplexityRouter (FAST / RESEARCH / UNSUPPORTED)  ·  LangGraph Fan-Out</text>
+  <rect x="44" y="226" width="404" height="60" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+  <text x="246.0" y="254" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#0F172A">Structured Lookup</text>
+  <text x="246.0" y="273" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.2" fill="#64748B">FinancialCellIndex · SEC XBRL · VN VAS</text>
+  <rect x="472" y="226" width="404" height="60" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+  <text x="674.0" y="254" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#0F172A">Document Retrieval</text>
+  <text x="674.0" y="273" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.2" fill="#64748B">pgvector HNSW + GIN FTS · Local .npz/FTS5 · MiniLM</text>
+  <rect x="44" y="320" width="404" height="60" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+  <text x="246.0" y="348" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#0F172A">Financial Computation</text>
+  <text x="246.0" y="367" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.2" fill="#64748B">Python Decimal DAG · Note &amp; Disclosure Readers</text>
+  <rect x="472" y="320" width="404" height="60" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+  <text x="674.0" y="348" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#0F172A">Evidence Verification</text>
+  <text x="674.0" y="367" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.2" fill="#64748B">EvidenceLedger · Fail-Closed Gate · Conditional Groq</text>
+  <rect x="44" y="416" width="264" height="60" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+  <text x="176.0" y="444" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#0F172A">Storage Layer</text>
+  <text x="176.0" y="463" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.2" fill="#64748B">PostgreSQL 17 (pgvector) · Local PDFs</text>
+  <rect x="328" y="416" width="264" height="60" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+  <text x="460.0" y="444" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#0F172A">Data Ingestion</text>
+  <text x="460.0" y="463" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.2" fill="#64748B">SEC iXBRL · PDF Tables · PaddleOCR</text>
+  <rect x="612" y="416" width="264" height="60" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.4"/>
+  <text x="744.0" y="444" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#0F172A">Evaluation &amp; CI</text>
+  <text x="744.0" y="463" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.2" fill="#64748B">Frozen V2 · M6 · VN80 · GitHub Actions</text>
+  <polyline points="460,96 460,130" fill="none" stroke="#64748B" stroke-width="1.35" stroke-linejoin="miter"/>
+  <polyline points="460,190 460,208" fill="none" stroke="#64748B" stroke-width="1.35" stroke-linejoin="miter"/>
+  <polyline points="246,226 246,208 674,208 674,226" fill="none" stroke="#64748B" stroke-width="1.35" stroke-linejoin="miter"/>
+  <polyline points="246,286 246,320" fill="none" stroke="#64748B" stroke-width="1.35" stroke-linejoin="miter"/>
+  <polyline points="674,286 674,320" fill="none" stroke="#64748B" stroke-width="1.35" stroke-linejoin="miter"/>
+  <polyline points="246,380 246,398 674,398 674,380" fill="none" stroke="#64748B" stroke-width="1.35" stroke-linejoin="miter"/>
+  <polyline points="176,398 176,416" fill="none" stroke="#64748B" stroke-width="1.35" stroke-linejoin="miter"/>
+  <polyline points="460,398 460,416" fill="none" stroke="#64748B" stroke-width="1.35" stroke-linejoin="miter"/>
+  <polyline points="744,398 744,416" fill="none" stroke="#64748B" stroke-width="1.35" stroke-linejoin="miter"/>
+  <polyline points="176,398 744,398" fill="none" stroke="#64748B" stroke-width="1.35" stroke-linejoin="miter"/>
+</svg>
