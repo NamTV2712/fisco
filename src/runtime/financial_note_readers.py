@@ -12,6 +12,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Sequence
 
 from src.decision.financial_question_plan import FinancialQuestionPlan
+from src.ingestion.financial_note_tables import read_generic_note_tables
 from src.ingestion.period_identity import PeriodKind
 from src.retrieval.financial_cell_index import FinancialCellIndex
 from src.runtime.filing_passages import DisclosureCalculation, Passage
@@ -33,16 +34,33 @@ def _split_sentences(text: str) -> list[str]:
 
 def _safe_quote_on_cached_page(cached_body: str, candidates: Sequence[str], fallback_anchor: str = "") -> str | None:
     """Return the first verbatim quote substring guaranteed to appear in `cached_body`."""
+    norm_body = _flat(cached_body)
     for cand in candidates:
         c = " ".join((cand or "").split()).strip()
         if len(c) >= 12 and c in cached_body:
             return c
-    # Try normalized punctuation match against cached_body
+        c_norm = _flat(c)
+        if len(c_norm) >= 12 and c_norm in norm_body:
+            # Map normalized match back to exact verbatim slice in cached_body via regex permitting curly quotes/dashes
+            pat = re.escape(c_norm)
+            pat = pat.replace(r"\'", r"['\u2019]").replace(r"\-", r"[-\u2013\u2014]").replace(r"\"", r'["\u201c\u201d]')
+            m_ver = re.search(pat, cached_body)
+            if m_ver:
+                verbatim = m_ver.group(0).strip()
+                if verbatim and verbatim in cached_body:
+                    return verbatim
+    # Try normalized punctuation match against cached_body, snapping to word boundaries
     if fallback_anchor:
-        m = re.search(re.escape(fallback_anchor), cached_body, re.I)
+        anc = _flat(fallback_anchor)
+        pat = re.escape(anc).replace(r"\'", r"['\u2019]").replace(r"\-", r"[-\u2013\u2014]")
+        m = re.search(pat, cached_body, re.I)
         if m:
             lo = max(0, m.start() - 40)
+            while lo > 0 and not cached_body[lo - 1].isspace():
+                lo -= 1
             hi = min(len(cached_body), m.end() + 140)
+            while hi < len(cached_body) and not cached_body[hi].isspace():
+                hi += 1
             snippet = cached_body[lo:hi].strip()
             if snippet and snippet in cached_body:
                 return snippet
@@ -861,7 +879,43 @@ def _statement_line_absence(plan: FinancialQuestionPlan, index: FinancialCellInd
                     normalized_inputs=("0",),
                     source_indices=(0,),
                 )
-                return [Passage(doc, pg, rec.pdf_sha256, cached_flat, quote, stmt, calculations=(calc,), evidence_role="primary_measurement")]
+                primary = Passage(doc, pg, rec.pdf_sha256, cached_flat, quote, stmt, calculations=(calc,), evidence_role="primary_measurement")
+                # Also inspect footnote tables in the same filing to distinguish face-of-statement absence from embedded note charges
+                note_passage: Passage | None = None
+                if req_yr is not None:
+                    total_pat = re.compile(rf"\btotal\s+{re.escape(core_kw)}\b", re.I)
+                    for npg in index.pages.page_numbers(doc):
+                        if npg == pg:
+                            continue
+                        nraw = index.pages.get(doc, npg) or ""
+                        if f"total {core_kw}" not in nraw.casefold():
+                            continue
+                        for table in read_generic_note_tables(doc, npg, nraw):
+                            yr_cols = [i for i, col in enumerate(table.columns) if col.year == req_yr]
+                            if len(yr_cols) != 1:
+                                continue
+                            col_i = yr_cols[0]
+                            r_tot = next((r for r in table.rows if total_pat.search(r.label)), None)
+                            if r_tot is None or col_i >= len(r_tot.cells):
+                                continue
+                            cell_obj = r_tot.cells[col_i]
+                            nval = cell_obj.value if hasattr(cell_obj, "value") else _parse_dec(str(cell_obj))
+                            if nval is None:
+                                continue
+                            nflat = " ".join(nraw.split())
+                            nquote = _safe_quote_on_cached_page(nflat, [r_tot.printed, r_tot.label], fallback_anchor=r_tot.label)
+                            if not nquote:
+                                continue
+                            scale_word = f" {table.scale}" if table.scale and table.scale != "units" else ""
+                            nstmt = (
+                                f"The separate {core_kw} footnote reports FY{req_yr} {r_tot.label.lower()} "
+                                f"of {table.currency} {nval:,.0f}{scale_word} embedded within other operating lines."
+                            )
+                            note_passage = Passage(doc, npg, rec.pdf_sha256, nflat, nquote, nstmt, evidence_role="disclosure_passage")
+                            break
+                        if note_passage is not None:
+                            break
+                return [primary, note_passage] if note_passage is not None else [primary]
     return []
 
 
@@ -980,6 +1034,8 @@ def _customer_concentration_enhanced(plan: FinancialQuestionPlan, index: Financi
                 sl = sent.casefold()
                 if len(sent) < 40 or len(sent) > 650:
                     continue
+                if re.search(r"\b(?:services\s+market|markets?\s+served|addressable\s+market)\b", sl):
+                    continue
                 if re.search(
                     r"\b(?:u\.s\.\s+government|commercial\s+airlines?|primary\s+customers?|major\s+customers?|"
                     r"single\s+customer|10%\s+of|%\s+of\s+(?:our\s+)?(?:total\s+)?revenues?|"
@@ -987,7 +1043,9 @@ def _customer_concentration_enhanced(plan: FinancialQuestionPlan, index: Financi
                     sl,
                 ):
                     score = 5
-                    if re.search(r"\b\d{1,2}%\b", sl) and ("u.s. government" in sl or "revenue" in sl):
+                    if re.search(r"\b\d{1,3}(?:\.\d+)?%(?!\w)|\b\d{1,3}(?:\.\d+)?\s+percent\b", sl) and (
+                        "our revenue" in sl or "total revenue" in sl or "of revenue" in sl or "customer" in sl
+                    ):
                         score += 12
                     if "commercial airlines" in sl or "u.s. government" in sl:
                         score += 6
@@ -1049,48 +1107,96 @@ def _business_cyclicality(plan: FinancialQuestionPlan, index: FinancialCellIndex
 
 def _legal_proceedings_enhanced(plan: FinancialQuestionPlan, index: FinancialCellIndex, docs: Sequence[str]) -> list[Passage]:
     """Extract distinct material legal proceedings prioritizing dedicated Commitments & Contingencies / Legal Proceedings footnotes."""
+    yrs = _target_years(plan)
     ordered = _ordered_docs(plan, index, docs, prefer_forms=("10-K",))
-    # (score, topic_key, doc, pg, sha, cached_flat, sent)
-    hits: list[tuple[int, str, str, int, str, str, str]] = []
+    if yrs:
+        yr_set = set(yrs)
+        yr_filtered = [
+            (doc, rec) for doc, rec in ordered
+            if rec.fiscal_year_label in yr_set or any(_doc_matches_year(rec, y) for y in yrs)
+        ]
+        if yr_filtered:
+            ordered = yr_filtered
+
+    # (score, topic_key, doc, pg, sha, cached_flat, statement_text, quote_candidates)
+    hits: list[tuple[int, str, str, int, str, str, str, list[str]]] = []
+    dollar_amt_re = re.compile(r"\$\s*\d[\d,]*(?:\.\d+)?\s*(?:million|billion)", re.I)
+    boilerplate_re = re.compile(
+        r"\b(?:forward-looking\s+statements|private\s+securities\s+litigation\s+reform\s+act|"
+        r"risks?\s+related\s+to\s+legal|risks?\s+related\s+to\s+our|"
+        r"outcome\s+of\s+litigation\s+and\s+of\s+government\s+inquiries\s+and\s+investigations\s+involving\s+our\s+business\s+is\s+unpredictable|"
+        r"failure\s+to\s+maintain\s+adequate\s+oversight|"
+        r"depending\s+on\s+the\s+function\s+involved|"
+        r"compliance\s+with\s+competition\s+and\s+antitrust\s+laws\s+is\s+of\s+special\s+importance|"
+        r"will\s+not\s+have\s+a\s+material\s+adverse\s+effect)\b",
+        re.I,
+    )
     for doc, rec in ordered:
         for pg in index.pages.page_numbers(doc):
             raw = index.pages.get(doc, pg) or ""
             flat = _flat(raw)
             low = flat.casefold()
-            if not re.search(r"\blegal\s+proceedings\b|\bcontrolled\s+substances\b|\blitigation\b|\blawsuits?\b|\bsettlement\b", low):
+            if not re.search(
+                r"\blegal\s+proceedings\b|\blegal\s+actions?\b|\bcontrolled\s+substances\b|\blitigation\b|\blawsuits?\b|\barbitration\b|\bsettlement\b",
+                low,
+            ):
                 continue
-            # Strongly prioritize dedicated Legal Proceedings / Commitments & Contingencies footnotes over MD&A income commentary
+            # Strongly require dedicated Legal Proceedings / Commitments & Contingencies note pages; exclude Item 1A Risk Factors boilerplate
+            is_risk_factor_page = bool(
+                re.search(r"\bitem\s+1a\b|\brisk\s+factors\b|\bforward-looking\s+statements\b", low)
+                and not re.search(r"\bitem\s+3\.\s*legal\s+proceedings\b|\bnote\s+\d+\b[^.]{0,60}(?:contingenc|litigation|legal)", low)
+            )
+            if is_risk_factor_page:
+                continue
             is_legal_note_page = bool(
                 re.search(
                     r"\b(?:named\s+as\s+a\s+defendant|class\s+actions?|attorneys?\s+general|multidistrict\s+litigation|"
-                    r"qui\s+tam|loss\s+contingenc|putative\s+class|legal\s+matters|plaintiffs?\s+executive|judicial\s+panel)\b",
+                    r"qui\s+tam|loss\s+contingenc|putative\s+class|legal\s+matters|plaintiffs?\s+executive|judicial\s+panel|"
+                    r"multiple\s+legal\s+actions|legal\s+proceedings\b[^.]{0,160}\bnote\s+\d+|"
+                    r"note\s+\d+\s*[-–—.]?\s*(?:contingenc|commitments\s+and\s+contingenc|legal\s+proceedings))\b",
                     low,
                 )
             )
+            if not is_legal_note_page:
+                continue
             is_mda_income_commentary = bool(
                 re.search(r"\b(?:decrease\s+in\s+operating\s+income|increase\s+in\s+operating\s+income|adjusted\s+operating\s+income)\b", low)
-                and not is_legal_note_page
+                and not re.search(r"\b(?:named\s+as\s+a\s+defendant|multidistrict\s+litigation|multiple\s+legal\s+actions)\b", low)
             )
-            for sent in _split_sentences(flat):
+            sents = _split_sentences(flat)
+            cached_flat = " ".join(raw.split())
+            for s_idx, sent in enumerate(sents):
                 sl = sent.casefold()
-                if len(sent) < 45 or len(sent) > 700:
+                if len(sent) < 40 or len(sent) > 700:
+                    continue
+                if boilerplate_re.search(sl):
                     continue
                 if re.search(
-                    r"\b(?:litigation|lawsuits?|class\s+actions?|settlement\s+agreement|attorneys?\s+general|"
+                    r"\b(?:litigation|lawsuits?|legal\s+actions?|arbitration|class\s+actions?|settlement\s+agreement|attorneys?\s+general|"
                     r"subpoenas?|antitrust|controlled\s+substances|opioid|usual\s+and\s+customary|rebate\s+arrangements?|"
                     r"drug\s+pricing|named\s+as\s+a\s+defendant)\b",
                     sl,
                 ):
-                    score = 8
+                    score = 10
                     if is_legal_note_page:
                         score += 15
                     if is_mda_income_commentary:
                         score -= 10
-                    if re.search(r"\b(?:named\s+as\s+a\s+defendant|facing\s+multiple\s+lawsuits|formal\s+settlement\s+agreement|consolidated\s+numerous\s+cases)\b", sl):
-                        score += 8
-                    if re.search(r"\$\s*\d[\d,]*(?:\.\d+)?\s*(?:million|billion)", sl):
+                    if re.search(
+                        r"\b(?:named\s+as\s+a\s+defendant|facing\s+multiple\s+lawsuits|multiple\s+legal\s+actions\s+have\s+been\s+filed|"
+                        r"formal\s+settlement\s+agreement|consolidated\s+numerous\s+cases|arbitration\s+proceedings?)\b",
+                        sl,
+                    ):
+                        score += 10
+                    if dollar_amt_re.search(sl):
                         score += 5
-                    if re.search(r"\b(?:usual\s+and\s+customary|overcharged)\b", sl):
+                    if re.search(r"\b(?:accident|crash|flight\s+\d+|737\s+max)\b", sl) and re.search(r"\b(?:legal\s+actions?|lawsuits?|pending)\b", sl):
+                        topic = "product_accident_litigation"
+                        score += 12
+                    elif re.search(r"\barbitration\b", sl):
+                        topic = "arbitration_dispute"
+                        score += 8
+                    elif re.search(r"\b(?:usual\s+and\s+customary|overcharged)\b", sl):
                         topic = "pricing_overcharge_litigation"
                         score += 7
                     elif re.search(r"\b(?:rebate|pbm|drug\s+pricing|antitrust)\b", sl):
@@ -1099,6 +1205,9 @@ def _legal_proceedings_enhanced(plan: FinancialQuestionPlan, index: FinancialCel
                     elif re.search(r"\b(?:controlled\s+substances|opioid|opiate)\b", sl):
                         topic = "controlled_substances_litigation"
                         score += 7
+                    elif re.search(r"\b(?:settlement\s+agreement|formal\s+settlement)\b", sl):
+                        topic = f"settlement_agreement_p{pg}"
+                        score += 8
                     elif re.search(r"\b(?:securities|shareholder|derivative|fiduciary)\b", sl):
                         topic = "securities_litigation"
                         score += 4
@@ -1106,19 +1215,35 @@ def _legal_proceedings_enhanced(plan: FinancialQuestionPlan, index: FinancialCel
                         topic = f"general_litigation_p{pg}"
                     if re.search(r"\b(?:2022|2021|2020|2023|2024)\b", sl):
                         score += 2
-                    hits.append((score, topic, doc, pg, rec.pdf_sha256, " ".join(raw.split()), sent))
+
+                    # If a settlement/litigation sentence omits the financial amount, attach the adjacent quantifying sentence on the same page
+                    stmt_text = sent
+                    quote_cands = [sent]
+                    if (
+                        re.search(r"\b(?:settlement|agreed\s+to|judgment|charge|accrual)\b", sl)
+                        and not dollar_amt_re.search(sent)
+                    ):
+                        for nxt in sents[s_idx + 1 : s_idx + 4]:
+                            if dollar_amt_re.search(nxt) and re.search(r"\b(?:settlement|payable|remediation|attorneys|charge|judgment|million|billion)\b", nxt, re.I):
+                                combined = f"{sent} {nxt}"
+                                stmt_text = combined
+                                quote_cands = [combined, nxt, sent]
+                                score += 6
+                                break
+
+                    hits.append((score, topic, doc, pg, rec.pdf_sha256, cached_flat, stmt_text, quote_cands))
     if not hits:
         return []
     hits.sort(key=lambda x: x[0], reverse=True)
     selected: list[Passage] = []
     seen_topics: set[str] = set()
-    for _, topic, doc, pg, sha, cached_flat, sent in hits:
+    for _, topic, doc, pg, sha, cached_flat, stmt_text, quote_cands in hits:
         if topic in seen_topics or len(selected) >= 4:
             continue
         seen_topics.add(topic)
-        quote = _safe_quote_on_cached_page(cached_flat, [sent], fallback_anchor=sent[:40])
+        quote = _safe_quote_on_cached_page(cached_flat, quote_cands, fallback_anchor=quote_cands[-1][:45])
         if quote:
-            selected.append(Passage(doc, pg, sha, cached_flat, quote, sent, evidence_role="disclosure_passage"))
+            selected.append(Passage(doc, pg, sha, cached_flat, quote, stmt_text, evidence_role="disclosure_passage"))
     if selected:
         issuer = plan.authorized_issuer or "The issuer"
         lead = f"Yes. {issuer} reported multiple materially important ongoing legal proceedings across the disclosed periods: {selected[0].statement}"

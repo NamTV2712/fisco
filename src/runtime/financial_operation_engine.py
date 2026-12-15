@@ -430,9 +430,11 @@ def _build_primary_conclusion(
             f"{yn}{lead_prefix} cash and cash equivalents {movement} from {cells[0].fiscal_period} "
             f"to {cells[-1].fiscal_period} by {formatted}{pct_clause}."
         )
-    elif op == "working_capital" and "positive" in plan.normalized_question.casefold():
-        yn = "Yes. " if terminal and terminal.value > 0 else "No. "
-        direct = f"{yn}{lead_prefix} {period_str} working capital is positive at {formatted}."
+    elif op in {"working_capital", "operating_working_capital"} and "positive" in plan.normalized_question.casefold():
+        is_pos = bool(terminal and terminal.value > 0)
+        yn = "Yes. " if is_pos else "No. "
+        polarity_word = "positive" if is_pos else ("negative" if terminal and terminal.value < 0 else "zero")
+        direct = f"{yn}{lead_prefix} {period_str} working capital is {polarity_word} at {formatted}."
     elif op == "revenue_growth" and terminal is not None:
         direct = f"{lead_prefix} year-over-year revenue growth from {plan.periods[0]} to {plan.periods[-1]} was {formatted}."
     elif op == "capital_intensity" and terminal is not None:
@@ -1078,7 +1080,7 @@ def execute_financial_operation(
         nodes.append(node)
         return _finalize(node, format_kind="ratio", currency=ca.currency)
 
-    # 3. Working capital = Conventional (Current Assets - Current Liabilities) + Operating Working Capital
+    # 3. Working capital = Conventional (Current Assets - Current Liabilities) + optional Operating Working Capital
     if op in {"working_capital", "operating_working_capital"}:
         ca = _add_cell(_pick_cell(index, "current_assets", target_period, docs, family="balance_sheet"), "missing_current_assets", missing)
         cl = _add_cell(_pick_cell(index, "current_liabilities", target_period, docs, family="balance_sheet"), "missing_current_liabilities", missing)
@@ -1096,17 +1098,37 @@ def execute_financial_operation(
         )
         nodes.append(conv_node)
 
-        # Operating Working Capital = (Current Assets - Cash - Short-Term Investments) - (Current Liabilities - Short-Term Debt - Notes Payable)
+        low_q = plan.normalized_question.casefold()
+        explicit_conventional = bool(
+            re.search(
+                r"\b(?:total\s+)?current\s+assets\s+(?:less|minus|-)\s+(?:total\s+)?current\s+liabilities\b",
+                low_q,
+            )
+        )
+        explicit_operating = bool(
+            op == "operating_working_capital"
+            or re.search(r"\b(?:operating|non[- ]cash)\s+(?:net\s+)?working\s+capital\b", low_q)
+        )
+        if explicit_conventional and not explicit_operating:
+            return _finalize(conv_node, format_kind="amount", currency=ca.currency, default_scale=ca.scale)
+
+        # Operating Working Capital = (Current Assets - Cash - Short-Term Investments) - (Current Liabilities - Short-Term Debt - Current Portion of LT Debt - Notes Payable)
         cash = _pick_cell(index, "cash_and_equivalents", target_period, docs, family="balance_sheet")
         sti = _pick_cell(index, "short_term_investments", target_period, docs, family="balance_sheet")
         st_debt = _pick_cell(index, "short_term_debt", target_period, docs, family="balance_sheet")
+        curr_ltd = _pick_cell(index, "current_portion_of_long_term_debt", target_period, docs, family="balance_sheet")
         notes_pay = _pick_cell(index, "notes_payable", target_period, docs, family="balance_sheet")
         cust_rec = _pick_cell(index, "customer_funds_receivable", target_period, docs, family="balance_sheet")
         cust_pay = _pick_cell(index, "customer_funds_payable", target_period, docs, family="balance_sheet")
 
         if cash is not None:
             non_op_ca_cells = [c for c in (cash, sti) if c is not None]
-            non_op_cl_cells = [c for c in (st_debt, notes_pay) if c is not None]
+            seen_cl_ids: set[str] = set()
+            non_op_cl_cells = []
+            for c in (st_debt, curr_ltd, notes_pay):
+                if c is not None and c.cell_id not in seen_cl_ids:
+                    seen_cl_ids.add(c.cell_id)
+                    non_op_cl_cells.append(c)
             for extra in (*non_op_ca_cells, *non_op_cl_cells):
                 _add_cell(extra, "", missing)
             op_ca = ca.base_amount - sum((c.base_amount for c in non_op_ca_cells), Decimal("0"))
@@ -1129,25 +1151,47 @@ def execute_financial_operation(
             op_bn_note = ""
             if abs(op_wc) >= Decimal("1000000000"):
                 op_bn_1dp = (op_wc / Decimal("1000000000")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-                op_bn_note = f" (approximately ${op_bn_1dp} billion)"
+                op_bn_note = f" (approximately {'-' if op_bn_1dp < 0 else ''}${abs(op_bn_1dp)} billion)"
             cust_note = ""
             if cust_rec is not None and cust_pay is not None:
                 cust_note = (
                     " Customer-funds balances (funds receivable and customer accounts vs. funds payable and amounts due to customers) "
                     "are retained within operating current assets and liabilities consistent with the company's payments operating model."
                 )
+            if conv_wc > 0 and op_wc > 0:
+                sign_summary = "Both standard working-capital definitions are positive"
+            elif conv_wc < 0 and op_wc < 0:
+                sign_summary = "Both standard working-capital definitions are negative"
+            else:
+                sign_summary = "Working-capital definitions differ in sign"
+            if explicit_operating:
+                methodology = (
+                    f"{sign_summary}: "
+                    f"Operating Working Capital (non-cash current assets minus non-debt current liabilities) = {op_fmt}{op_bn_note}; "
+                    f"Conventional Working Capital (Total Current Assets minus Total Current Liabilities) = {conv_fmt}.{cust_note}"
+                )
+                return _finalize(
+                    op_wc_node,
+                    format_kind="amount",
+                    methodology=methodology,
+                    currency=ca.currency,
+                    default_scale=ca.scale,
+                    alternative_interpretations=(f"Conventional working capital = {conv_fmt}",),
+                )
+            # Keep terminal conv_node LAST in nodes (required by DAG terminal-node invariant)
+            nodes[:] = [op_wc_node, conv_node]
             methodology = (
-                f"Both standard working-capital definitions are positive: "
-                f"Operating Working Capital (non-cash current assets minus non-debt current liabilities) = {op_fmt}{op_bn_note}; "
-                f"Conventional Working Capital (Total Current Assets minus Total Current Liabilities) = {conv_fmt}.{cust_note}"
+                f"{sign_summary}: "
+                f"Conventional Working Capital (Total Current Assets minus Total Current Liabilities) = {conv_fmt}; "
+                f"Operating Working Capital (non-cash current assets minus non-debt current liabilities) = {op_fmt}{op_bn_note}.{cust_note}"
             )
             return _finalize(
-                op_wc_node,
+                conv_node,
                 format_kind="amount",
                 methodology=methodology,
                 currency=ca.currency,
                 default_scale=ca.scale,
-                alternative_interpretations=(f"Conventional working capital = {conv_fmt}",),
+                alternative_interpretations=(f"Operating working capital = {op_fmt}",),
             )
         return _finalize(conv_node, format_kind="amount", currency=ca.currency, default_scale=ca.scale)
 
@@ -1466,6 +1510,34 @@ def execute_financial_operation(
             node,
             format_kind="ratio",
             methodology=f"Cash dividends paid magnitude ({div.row_label}) divided by {ni.row_label}.",
+            currency=ni.currency,
+        )
+
+    # 9b. Retention ratio (plowback ratio) = (net_income_attributable - abs(cash_dividends_paid)) / net_income_attributable
+    if op == "retention_ratio":
+        div = _add_cell(_pick_cell(index, "dividends", target_period, docs, family="cash_flow_statement"), "missing_cash_dividends_paid", missing)
+        ni = _add_cell(_pick_cell(index, "net_income", target_period, docs, family="income_statement", prefer_attributable=True), "missing_net_income_attributable", missing)
+        if missing or div is None or ni is None:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=tuple(missing))
+        if ni.base_amount == 0:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("zero_denominator",))
+        retained = ni.base_amount - abs(div.base_amount)
+        val = retained / ni.base_amount
+        node = CalculationNode(
+            node_id=_node_id(op, target_period, 1),
+            operation=op,
+            formula=f"({ni.base_amount} - abs({div.base_amount})) / {ni.base_amount}",
+            depends_on_cells=(ni.cell_id, div.cell_id),
+            value=val,
+            unit="ratio",
+            period=target_period,
+            note="Converted cash dividends paid outflow to positive magnitude.",
+        )
+        nodes.append(node)
+        return _finalize(
+            node,
+            format_kind="ratio",
+            methodology=f"Retained earnings share: ({ni.row_label} minus cash dividends paid magnitude ({div.row_label})) divided by {ni.row_label}.",
             currency=ni.currency,
         )
 

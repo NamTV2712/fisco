@@ -3845,11 +3845,11 @@ def run_evidence_grounded_refinement(
                 extra_pages = _retrieve_followup_pages(
                     context.retriever,
                     scope,
-                    question,
-                    followup_queries=missing_queries[:3],
+                    target_docs=tuple(target_docs),
+                    follow_up_queries=missing_queries[:3],
                     requested_pages=[],
-                    seen=seen_doc_pg,
-                    max_extra=4,
+                    already_seen=seen_doc_pg,
+                    max_new_pages=4,
                     max_chars_per_page=max_chars_per_page,
                 )
                 for cand in extra_pages:

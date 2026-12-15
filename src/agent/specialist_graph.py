@@ -210,6 +210,7 @@ ENGINE_OPERATIONS = frozenset({
     "dso",
     "roa",
     "dividend_payout_ratio",
+    "retention_ratio",
     "dpo",
     "revenue_growth",
     "gross_margin_profile",
@@ -1865,6 +1866,57 @@ def _citation_number(runtime: SpecialistRuntime, chunk_id: str, order: dict[str,
     return order.get(record.chunk_id or "")
 
 
+def _lookup_fact_statement_rank(
+    runtime: SpecialistRuntime,
+    question: str,
+    metric_id: str,
+    evidence_id: str,
+) -> tuple[int, int]:
+    """Prefer the requested or natural primary financial statement over secondary copies (e.g. Net income on Income Statement vs Cash Flow Statement)."""
+    q_low = (question or "").casefold()
+    ev_id = runtime.preferred_evidence_by_chunk_id.get(evidence_id) or runtime.evidence_id_by_chunk_id.get(evidence_id)
+    ev = runtime.ledger.evidence(ev_id) if ev_id else None
+    chunk = runtime.source_chunks.get(evidence_id) or {}
+    title = " ".join(
+        part for part in (
+            str(getattr(ev, "table_title", None) or ""),
+            str(chunk.get("table_title") or ""),
+            str(chunk.get("section") or ""),
+            str(chunk.get("text") or "")[:240],
+        )
+        if part
+    ).casefold()
+    is_cf = "cash flow" in title
+    is_ci = "comprehensive income" in title or "comprehensive loss" in title
+    is_bs = "balance sheet" in title or "financial position" in title
+    is_is = (
+        ("statements of operations" in title or "statement of operations" in title
+         or "statements of income" in title or "statement of income" in title
+         or "statements of earnings" in title or "statement of earnings" in title)
+        and not is_cf
+        and not is_ci
+    )
+
+    wants_is = bool(re.search(r"\b(?:income\s+statement|statement\s+of\s+(?:operations|income|earnings))\b", q_low))
+    wants_cf = bool(re.search(r"\bcash\s+flow\s+statement|statement\s+of\s+cash\s+flows\b", q_low))
+    wants_bs = bool(re.search(r"\bbalance\s+sheet\b", q_low))
+    income_metrics = {
+        "net_income", "net_income_attributable", "revenue", "gross_profit", "operating_income",
+        "cost_of_revenue", "ebit", "ebitda", "income_tax_expense", "interest_expense", "sga", "rd",
+    }
+
+    if wants_is or (metric_id in income_metrics and not wants_cf and not wants_bs):
+        stmt_rank = 0 if is_is else (1 if is_ci else (3 if is_cf else 2))
+    elif wants_cf:
+        stmt_rank = 0 if is_cf else 2
+    elif wants_bs:
+        stmt_rank = 0 if is_bs else 2
+    else:
+        stmt_rank = 1
+    page = int(getattr(ev, "page", None) or chunk.get("page") or 9999)
+    return (stmt_rank, page)
+
+
 def _render_lookup(runtime: SpecialistRuntime) -> str:
     coverage = runtime.coverage
     if coverage is None:
@@ -1874,6 +1926,19 @@ def _render_lookup(runtime: SpecialistRuntime) -> str:
     sentences: list[str] = []
     for finding in coverage.findings:
         value_facts = [fact for fact in finding.facts if fact.value]
+        if len(value_facts) > 1:
+            req_metric = getattr(finding, "metric_id", None) or (
+                finding.requirement_id.split(":")[1] if ":" in finding.requirement_id else ""
+            )
+            value_facts = sorted(
+                value_facts,
+                key=lambda f: _lookup_fact_statement_rank(
+                    runtime,
+                    coverage.requirements.question,
+                    req_metric,
+                    f.evidence_id,
+                ),
+            )
         for fact in value_facts[:1]:
             citation_number = _citation_number(runtime, fact.evidence_id, order)
             citations = [citation_number] if citation_number is not None else []
@@ -1960,6 +2025,12 @@ def _output_clauses(question: str) -> list[set[str]]:
     )
     text = re.sub(
         r"\b(?:address|answer)\s+the\s+question\s+by\s+using\b[^.?]*\.?",
+        " ",
+        text,
+        flags=re.I,
+    )
+    text = re.sub(
+        r"\(\s*(?:using|defined\s+as|based\s+on)\b[^)]*\)",
         " ",
         text,
         flags=re.I,

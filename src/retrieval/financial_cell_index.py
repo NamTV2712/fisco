@@ -391,10 +391,19 @@ class FinancialCellIndex:
                     continue
                 metric_rank = candidates_order.index(cell.canonical_metric)
                 matched.append((metric_rank, doc_rank, cell))
+        _natural_income_metrics = {
+            "net_income", "net_income_attributable", "revenue", "cost_of_revenue", "gross_profit",
+            "operating_income", "pretax_income", "income_tax_expense", "interest_expense", "sga", "rd",
+        }
         matched.sort(
             key=lambda item: (
                 item[0],
                 item[1],
+                (
+                    0 if item[2].statement_family == "income_statement" else (2 if item[2].statement_family == "cash_flow_statement" else 1)
+                )
+                if statement_family is None and metric_id in _natural_income_metrics
+                else 0,
                 0 if "consolidated" in item[2].table_title.casefold() else 1,
                 -item[2].page_0based,
                 item[2].row_index,

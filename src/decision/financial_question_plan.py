@@ -1115,6 +1115,25 @@ def _compile_operation(
             ),
         )
 
+    # 9b. Retention ratio (plowback ratio)
+    if re.search(r"\b(?:retention|plowback)\s+ratio\b", low):
+        p = latest_fy
+        return _CompiledOp(
+            operation="retention_ratio",
+            category="calculation",
+            metric_definition="retention_ratio",
+            format_kind="ratio",
+            periods=(p,) if p else (),
+            inputs=(
+                _slot("cash_dividends_paid", p, "cash_flow_statement"),
+                _slot("net_income", p, "income_statement"),
+            ),
+            outputs=(
+                PlanOutputObligation(output_id="retention_ratio", kind="numeric_result", description="Retention ratio"),
+                *_cond_outputs(),
+            ),
+        )
+
     # 10. Multi-year average EBITDA margin, EBITDA less capex, or single-year unadjusted EBITDA / EBITDA margin
     if re.search(r"\bunadjusted\s+ebitda\b|\bebitda\s+margin\b|\bebitda\s+(?:less|minus)\s+(?:capex|capital\s+expenditures?)\b", low) and not re.search(r"\badjusted\s+ebitda\b", low):
         is_less_capex = bool(re.search(r"\bebitda\s+(?:less|minus)\s+(?:capex|capital\s+expenditures?)\b", low))

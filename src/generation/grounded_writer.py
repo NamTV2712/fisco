@@ -310,6 +310,53 @@ def no_answer() -> AnswerGenerationResult:
                                   prompt_tokens=0, completion_tokens=0, latency_ms=0.0)
 
 
+def _writer_fact_statement_rank(
+    question: str,
+    metric_id: str,
+    source: ApprovedSource,
+) -> tuple[int, int]:
+    """Prefer the requested or natural primary financial statement over secondary copies (e.g. Net income on Income Statement vs Cash Flow Statement)."""
+    q_low = (question or "").casefold()
+    rec_title = " ".join(str(getattr(r, "table_title", None) or "") for r in source.records if getattr(r, "table_title", None))
+    chunk = source.chunk
+    title = " ".join(
+        part for part in (
+            rec_title,
+            str(chunk.get("table_title") or ""),
+            str(chunk.get("section") or ""),
+            str(chunk.get("text") or "")[:240],
+        )
+        if part
+    ).casefold()
+    is_cf = "cash flow" in title
+    is_ci = "comprehensive income" in title or "comprehensive loss" in title
+    is_bs = "balance sheet" in title or "financial position" in title
+    is_is = (
+        ("statements of operations" in title or "statement of operations" in title
+         or "statements of income" in title or "statement of income" in title
+         or "statements of earnings" in title or "statement of earnings" in title)
+        and not is_cf
+        and not is_ci
+    )
+    wants_is = bool(re.search(r"\b(?:income\s+statement|statement\s+of\s+(?:operations|income|earnings))\b", q_low))
+    wants_cf = bool(re.search(r"\bcash\s+flow\s+statement|statement\s+of\s+cash\s+flows\b", q_low))
+    wants_bs = bool(re.search(r"\bbalance\s+sheet\b", q_low))
+    income_metrics = {
+        "net_income", "net_income_attributable", "revenue", "gross_profit", "operating_income",
+        "cost_of_revenue", "ebit", "ebitda", "income_tax_expense", "interest_expense", "sga", "rd",
+    }
+    if wants_is or (metric_id in income_metrics and not wants_cf and not wants_bs):
+        stmt_rank = 0 if is_is else (1 if is_ci else (3 if is_cf else 2))
+    elif wants_cf:
+        stmt_rank = 0 if is_cf else 2
+    elif wants_bs:
+        stmt_rank = 0 if is_bs else 2
+    else:
+        stmt_rank = 1
+    page = int(getattr(source.records[0], "page", None) or chunk.get("page") or 9999) if source.records else int(chunk.get("page") or 9999)
+    return (stmt_rank, page)
+
+
 class DeterministicWriter:
     def write(self, report: GroundedReportInput) -> AnswerGenerationResult:
         started = time.perf_counter()
@@ -337,7 +384,20 @@ class DeterministicWriter:
             sentences = []
             for finding in report.coverage.findings:
                 topics: dict[object, tuple[str, int]] = {}
-                for fact in finding.facts:
+                req_metric = getattr(finding, "metric_id", None) or (
+                    finding.requirement_id.split(":")[1] if ":" in finding.requirement_id else ""
+                )
+                ordered_facts = list(finding.facts)
+                if len(ordered_facts) > 1:
+                    ordered_facts = sorted(
+                        ordered_facts,
+                        key=lambda f: _writer_fact_statement_rank(
+                            report.requirements.question,
+                            req_metric,
+                            sources[f.evidence_id],
+                        ) if f.evidence_id in sources else (9, 9999),
+                    )
+                for fact in ordered_facts:
                     if fact.evidence_id not in sources:
                         continue
                     source = sources[fact.evidence_id]

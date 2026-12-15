@@ -471,6 +471,56 @@ def _extract_two_comparison_cutoffs(question: str) -> tuple[str, str] | None:
     return None
 
 
+_VN_METRIC_LEAD_LABELS: dict[str, tuple[str, str]] = {
+    "revenue": ("Doanh thu thuần", "Net revenue"),
+    "gross_profit": ("Lợi nhuận gộp", "Gross profit"),
+    "operating_profit": ("Lợi nhuận thuần từ hoạt động kinh doanh", "Operating profit"),
+    "pretax_income": ("Tổng lợi nhuận trước thuế", "Profit before tax"),
+    "net_income": ("Lợi nhuận sau thuế", "Net profit"),
+    "net_income_parent": ("Lợi nhuận sau thuế của cổ đông công ty mẹ", "Net profit attributable to parent"),
+    "total_assets": ("Tổng tài sản", "Total assets"),
+    "total_liabilities": ("Tổng nợ phải trả", "Total liabilities"),
+    "equity": ("Vốn chủ sở hữu", "Total equity"),
+    "cash_and_equivalents": ("Tiền và tương đương tiền", "Cash and cash equivalents"),
+    "net_interest_income": ("Thu nhập lãi thuần", "Net interest income"),
+    "operating_cash_flow": ("Lưu chuyển tiền thuần từ hoạt động kinh doanh", "Operating cash flow"),
+    "customer_loans": ("Cho vay khách hàng", "Customer loans"),
+    "customer_deposits": ("Tiền gửi của khách hàng", "Customer deposits"),
+    "margin_loans": ("Các khoản cho vay", "Margin loans"),
+}
+
+
+def _is_garbled_ocr_label(label: str) -> bool:
+    """Detect OCR-garbled or stray-sentence-break Vietnamese row labels (e.g. 'C. N PHI TR', 'N PHI TR C.')."""
+    s = " ".join((label or "").split()).strip()
+    if not s:
+        return True
+    # Stray section-prefix period like "C. N PHI TR" or "N PHI TR C." breaks lead sentence structure
+    if re.search(r"[.!?](?:\s|$)", s):
+        return True
+    # Multiple short all-caps tokens lacking vowels (OCR dropped Vietnamese diacritic vowels like Ợ/Ả/ẢI)
+    tokens = re.findall(r"[A-Za-zÀ-ỹ]+", s)
+    if len(tokens) >= 2:
+        vowels = set("aeiouyAEIOUYăâêôơưĂÂÊÔƠƯáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ")
+        vowelless_caps = sum(1 for t in tokens if t.isupper() and not any(ch in vowels for ch in t))
+        if vowelless_caps >= 2:
+            return True
+    return False
+
+
+def _clean_vn_lead_metric_label(row_label: str | None, metric_id: str, out_lang: str) -> str:
+    """Return a clean, sentence-safe display metric label for the headline answer without altering raw source spans."""
+    raw = " ".join((row_label or "").split()).strip()
+    canonical_pair = _VN_METRIC_LEAD_LABELS.get(metric_id)
+    canonical = (canonical_pair[0] if out_lang == "vi" else canonical_pair[1]) if canonical_pair else ""
+    if not raw or _is_garbled_ocr_label(raw):
+        if canonical:
+            return canonical
+        cleaned = re.sub(r"[.!?]+", "", raw).strip()
+        return cleaned or metric_id
+    return raw
+
+
 class VietnamVasProvider:
     """Market-independent `MarketProvider` implementation for Vietnam corporate, bank, and securities filings."""
 
@@ -979,15 +1029,16 @@ class VietnamVasProvider:
     def extract_issuers_from_question(self, question: str) -> list[NormalizedIssuer]:
         raw_q = question or ""
         folded = strip_vietnamese_diacritics(raw_q).casefold()
-        found: list[NormalizedIssuer] = []
+        found_with_pos: list[tuple[int, int, NormalizedIssuer]] = []
         seen: set[str] = set()
-        for ticker, info in self._all_issuers().items():
+        for dict_idx, (ticker, info) in enumerate(self._all_issuers().items()):
             tk_low = ticker.casefold()
-            matched = False
+            match_pos: int | None = None
             if ticker == "VND":
                 # Guard against Vietnamese Dong currency mentions ("triệu VND", "tỷ VND", "(VND)")
-                if re.search(r"\bvndirect\b|chung\s+khoan\s+vnd\b|ctck\s+vnd\b|(?:ma|co\s+phieu)\s+vnd\b", folded):
-                    matched = True
+                m = re.search(r"\bvndirect\b|chung\s+khoan\s+vnd\b|ctck\s+vnd\b|(?:ma|co\s+phieu)\s+vnd\b", folded)
+                if m:
+                    match_pos = m.start()
             elif ticker == "HCM":
                 # Guard against city mentions ("TP. HCM", "TP HCM", "tại HCM") while matching company/ticker references
                 issuer_context = re.search(
@@ -995,27 +1046,33 @@ class VietnamVasProvider:
                     r"|\bhcm(?:['’]s\b|\s+(?:nam|quy|fy20|report\w*|disclos\w*))"
                     r"|\b(?:issuer|ticker|at|of)\s+hcm\b", folded)
                 city_context = re.search(r"(?:tp\.?|thanh\s+pho|tai|o|city of)\s+hcm\b|\bhcm\s+city\b", folded)
-                matched = bool(issuer_context and not city_context)
+                if issuer_context and not city_context:
+                    match_pos = issuer_context.start()
             elif ticker in {"BID", "GAS", "POW", "REE"}:
                 # Avoid English common words ("bid", "gas", "pow") unless explicit uppercase ticker or company alias
-                if re.search(r"(?<!\w)" + re.escape(ticker) + r"(?!\w)", raw_q):
-                    matched = True
+                m = re.search(r"(?<!\w)" + re.escape(ticker) + r"(?!\w)", raw_q)
+                if m:
+                    match_pos = m.start()
                 else:
                     for alias in info.get("aliases") or ():
-                        if alias != tk_low and len(alias) >= 3 and re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", folded):
-                            matched = True
-                            break
+                        if alias != tk_low and len(alias) >= 3:
+                            ma = re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", folded)
+                            if ma and (match_pos is None or ma.start() < match_pos):
+                                match_pos = ma.start()
             else:
-                matched = bool(re.search(r"(?<!\w)" + re.escape(tk_low) + r"(?!\w)", folded))
-                if not matched:
-                    for alias in info.get("aliases") or ():
-                        if len(alias) >= 3 and re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", folded):
-                            matched = True
-                            break
-            if matched and ticker not in seen:
+                m = re.search(r"(?<!\w)" + re.escape(tk_low) + r"(?!\w)", folded)
+                if m:
+                    match_pos = m.start()
+                for alias in info.get("aliases") or ():
+                    if len(alias) >= 3:
+                        ma = re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", folded)
+                        if ma and (match_pos is None or ma.start() < match_pos):
+                            match_pos = ma.start()
+            if match_pos is not None and ticker not in seen:
                 seen.add(ticker)
-                found.append(self.resolve_issuer(ticker))
-        return found
+                found_with_pos.append((match_pos, dict_idx, self.resolve_issuer(ticker)))
+        found_with_pos.sort(key=lambda item: (item[0], item[1]))
+        return [item[2] for item in found_with_pos]
 
     def list_filings_and_events(
         self,
@@ -1751,7 +1808,7 @@ class VietnamVasProvider:
         """Compare a verified metric across 2+ Vietnam issuers using shared CalcNode arithmetic."""
         if not 2 <= len(issuers) <= 4:
             return None
-        per_issuer: list[tuple[NormalizedIssuer, dict[str, Any]]] = []
+        per_issuer: list[tuple[NormalizedIssuer, dict[str, Any], list[int]]] = []
         all_sources: list[dict[str, Any]] = []
         all_cells: list[dict[str, Any]] = []
         for iss in issuers[:4]:
@@ -1768,17 +1825,21 @@ class VietnamVasProvider:
                 return None
             if all_cells and any(cell.get(field) != all_cells[0].get(field) for field in ("fiscal_period", "unit", "scope")):
                 return None
-            per_issuer.append((iss, sub))
+            cit_nums: list[int] = []
             for s in sub.get("sources") or []:
                 s_copy = dict(s)
-                s_copy["citation"] = len(all_sources) + 1
-                s_copy["id"] = f"vn_src_{len(all_sources) + 1}"
+                cit_num = len(all_sources) + 1
+                s_copy["citation"] = cit_num
+                s_copy["id"] = f"vn_src_{cit_num}"
                 all_sources.append(s_copy)
+                cit_nums.append(cit_num)
+            per_issuer.append((iss, sub, cit_nums))
             all_cells.extend(sub["cells"])
 
         lines = [
             f"- **{iss.name} ({iss.ticker})**: {sub['cells'][0]['display_value']} ({sub['cells'][0]['fiscal_period']})"
-            for iss, sub in per_issuer
+            + (" " + " ".join(f"[Source {n}]" for n in cit_nums) if cit_nums else "")
+            for iss, sub, cit_nums in per_issuer
         ]
         # Exact Decimal difference between first two issuers
         v0 = Decimal(per_issuer[0][1]["cells"][0]["value"])
@@ -2288,19 +2349,29 @@ class VietnamVasProvider:
                         sources.append(self._fact_to_source(early_facts[-1], issuer, citation=1))
                     if late_facts:
                         sources.append(self._fact_to_source(late_facts[-1], issuer, citation=2))
+                    metric_lbl = _clean_vn_lead_metric_label(None, cmp_metric, out_lang)
                     if out_lang == "vi":
+                        status_note = "không đổi" if not d0["value_changed"] else "có điều chỉnh"
+                        formula_line = (
+                            f"\nCông thức: {d0['late_display']} [Source 2] − {d0['early_display']} [Source 1]"
+                            if len(sources) == 2
+                            else ""
+                        )
                         ans = (
-                            f"So sánh {cmp_metric} của {issuer.name} ({issuer.ticker}, kỳ {d0['fiscal_period']}, phạm vi {d0['scope']}):\n"
-                            f"- Tại ngày chốt {early_c} ({d0['early_filing_id']}): **{d0['early_display']}** [Source 1]\n"
-                            f"- Tại ngày chốt {late_c} ({d0['late_filing_id']}): **{d0['late_display']}** [Source 2]\n"
-                            f"- Chênh lệch: **{d0['delta_display']}** ({'không đổi' if not d0['value_changed'] else 'có điều chỉnh'})."
+                            f"Chênh lệch {metric_lbl} của {issuer.name} ({issuer.ticker}) kỳ {d0['fiscal_period']} "
+                            f"(phạm vi {d0['scope']}, giữa ngày chốt {early_c} [{d0['early_filing_id']}] và {late_c} [{d0['late_filing_id']}]) "
+                            f"là **{d0['delta_display']}** ({status_note}).{formula_line}"
                         )
                     else:
+                        formula_line = (
+                            f"\nDefinition: {d0['late_display']} [Source 2] - {d0['early_display']} [Source 1]"
+                            if len(sources) == 2
+                            else ""
+                        )
                         ans = (
-                            f"Version comparison for {cmp_metric} of {issuer.name} ({issuer.ticker}, {d0['fiscal_period']}, scope={d0['scope']}):\n"
-                            f"- As of {early_c} ({d0['early_filing_id']}): **{d0['early_display']}** [Source 1]\n"
-                            f"- As of {late_c} ({d0['late_filing_id']}): **{d0['late_display']}** [Source 2]\n"
-                            f"- Delta: **{d0['delta_display']}**."
+                            f"Revision difference in {metric_lbl} for {issuer.name} ({issuer.ticker}) for {d0['fiscal_period']} "
+                            f"(scope={d0['scope']}, between {early_c} [{d0['early_filing_id']}] and {late_c} [{d0['late_filing_id']}]) "
+                            f"is **{d0['delta_display']}**.{formula_line}"
                         )
                     return {
                         "status": "VERIFIED",
@@ -2641,16 +2712,17 @@ class VietnamVasProvider:
             else:
                 label = "Trích dẫn gốc" if out_lang == "vi" else "Source excerpt"
                 quote_str = f"\n{label}: “{chosen.locator.quoted_span}”"
+        lead_label = _clean_vn_lead_metric_label(chosen.locator.row_label, chosen.metric_id, out_lang)
         if out_lang == "vi":
             ans = (
-                f"{chosen.locator.row_label or chosen.metric_id} của {issuer.name} ({issuer.ticker}) "
+                f"{lead_label} của {issuer.name} ({issuer.ticker}) "
                 f"kỳ {chosen.fiscal_period} (kết thúc {chosen.period_end}, phạm vi {chosen.reporting_scope}, "
                 f"chế độ {chosen.accounting_basis}) là **{disp}** [Source 1] "
                 f"(hồ sơ {chosen.form_type}, công bố ngày {chosen.filing_date}{page_str}).{quote_str}"
             )
         else:
             ans = (
-                f"{chosen.locator.row_label or chosen.metric_id} of {issuer.name} ({issuer.ticker}) "
+                f"{lead_label} of {issuer.name} ({issuer.ticker}) "
                 f"for {chosen.fiscal_period} (period end {chosen.period_end}, scope={chosen.reporting_scope}, "
                 f"regime={chosen.accounting_basis}) was **{disp}** [Source 1] "
                 f"({chosen.form_type}, published {chosen.filing_date}{page_str}).{quote_str}"
