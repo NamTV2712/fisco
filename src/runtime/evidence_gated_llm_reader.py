@@ -3747,10 +3747,10 @@ def run_evidence_grounded_refinement(
     tc = getattr(plan, "task_contract", None)
     tc_dict = (
         {
-            "operation": tc.operation,
-            "operation_family": tc.operation_family,
-            "requires_calculation": tc.requires_calculation,
-            "answer_format": tc.answer_format,
+            "primary_operation": tc.primary_operation,
+            "required_outputs": list(tc.required_outputs),
+            "required_financial_metrics": list(tc.required_financial_metrics),
+            "missing_information_policy": tc.missing_information_policy,
         }
         if tc is not None
         else None
