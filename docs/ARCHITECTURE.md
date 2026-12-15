@@ -1,293 +1,117 @@
-# FiSco Architecture
+# FiSco — System Architecture
 
-## Current implementation (P0–P5 and M1–M9)
+This document describes the current implemented architecture of **FiSco** (Financial Scope) based on direct inspection of the codebase, SQL migrations (`deploy/postgres/001`–`007`), runtime configuration (`configs/settings.py`), and deployment manifests (`deploy/docker-compose.yml`, `.github/workflows/backend.yml`).
 
-### Offline document and evaluation paths
+Historical milestone design notes (P0–P5 and M1–M15) remain preserved in [`MILESTONE_HISTORY.md`](MILESTONE_HISTORY.md) and the individual milestone documents under `docs/`.
 
-```text
-SEC EDGAR HTML ──→ section extraction ──→ chunks and financial tables
-                                              │
-FinanceBench PDFs ──→ page extraction ────────┤
-                                              ↓
-                           pinned embeddings ──→ Qdrant
-                                              ↓
-                         BM25 + dense + lexical candidates
-                                              ↓
-                              RRF + optional reranker
-```
+---
 
-The ingestion and retrieval code is migrated from the source project. P1 adds
-PDF page extraction, a corpus manifest, and an offline retrieval evaluator.
-Dataset labels remain inside the evaluation package and are not passed to the
-runtime retrieval implementation.
+## 1. End-to-End System Overview
 
-### Evidence decision and adaptive retrieval
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/fisco-system-architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/fisco-system-architecture-light.svg">
+  <img alt="FiSco End-to-End System Architecture" src="assets/fisco-system-architecture-light.svg" width="100%">
+</picture>
 
-```text
-Question + retrieved chunks
-           ↓
-Requirement extractor
-  entities · metrics · explicit periods · operations · required slots
-           ↓
-Evidence coverage analyzer
-  provenance · value/period alignment · conflicts · operation compatibility
-           ↓
-Decision policy + remaining retrieval-attempt budget
-  ├── ANSWER       structurally sufficient inputs
-  ├── RETRIEVE_MORE
-  │       ↓
-  │   Bounded controller plans a company/metric/period query
-  │       ↓
-  │   Existing HybridRetriever.retrieve() → merge unique evidence
-  │       └──────────────────────────────────────────→ reassess
-  └── ABSTAIN      unsupported requirement or exhausted retrieval budget
-```
+*Vector source: [`docs/assets/render_architecture.py`](assets/render_architecture.py).*
 
-`src/decision/` does not call a model or inspect retrieval scores. The analyzer
-only sees chunks explicitly supplied by its caller. `ANSWER` means the
-registered evidence requirements are met; it does not assert that a generated
-answer is correct. The decision result retains requirement IDs, operation gap
-codes, evidence IDs, page/source provenance, and reason codes.
+FiSco separates **evidence acquisition and research** from **deterministic computation, provenance tracking, and fail-closed claim verification**. Rather than delegating extraction, arithmetic, and citation generation simultaneously to an LLM, FiSco resolves structured financial statements deterministically whenever possible and invokes hosted LLM inference (`openai/gpt-oss-120b` via Groq) only as a bounded, budget-capped fallback for unresolved extraction or narrative synthesis.
 
-`src/agent/adaptive_retrieval.py` handles only `RETRIEVE_MORE`. It derives one
-target query from a current missing/conflicted slot or operation gap, invokes
-the migrated `HybridRetriever.retrieve()`, preserves initial evidence, merges
-new chunks, and reassesses. Round, total-query, evidence-token, and cooperative
-elapsed-time limits bound the run. Query fingerprints prevent exact duplicate
-calls; coverage changes and trace outcomes make no-progress stops inspectable.
+---
 
-The P2 evaluation uses 15 fixed synthetic scenarios. The P3 controller uses
-nine fixed synthetic scenarios plus a temporary Qdrant/HybridRetriever
-integration test. See [`DECISION_EVALUATION.md`](DECISION_EVALUATION.md) and
-[`ADAPTIVE_RETRIEVAL_EVALUATION.md`](ADAPTIVE_RETRIEVAL_EVALUATION.md) for
-measured results and limitations.
+## 2. Subsystem Inventory & Component Status
 
-### Claim, citation, and numerical verification
+| Subsystem | Primary Code Paths | Status | Role |
+|---|---|---|---|
+| **Local Research UI & HTTP/NDJSON API** | `src/research_ui/`, `scripts/run_local_research.py` | Implemented (Default) | Loopback research server (`127.0.0.1:8765`), NDJSON stage streaming, PDF evidence drawer, Research Lab policy comparison, VN PDF upload, and `/api/metadata/*` endpoints. |
+| **Enterprise Pilot API & Worker** | `src/enterprise/pilot_api.py`, `pilot_worker.py`, `auth_rbac.py`, `job_queue.py` | Opt-in (`--extra enterprise`) | Multi-user Starlette + Uvicorn ASGI service with OIDC/RBAC (`authlib`), watchlists, comparisons, briefs, audit logs, and lease-based background EDGAR job queue. |
+| **MCP `stdio` Server** | `src/mcp/sec_server.py` | Optional (`--extra mcp`) | Exposes 10 JSON-RPC/MCP tools (`sec_find_filings`, `sec_search_evidence`, `sec_read_evidence`, `sec_answer_question`, `sec_peer_grid`, `sec_explain_margin_change`, `vn_find_filings`, `vn_answer_question`, `compare_cross_market`, `explain_metric_change`). |
+| **Live-Formula Excel & Reporting** | `src/runtime/peer_grid_export.py`, `credit_review_memo.py`, `xlsx_recalc.py` | Implemented | Generates auditable `.xlsx` workbooks (`openpyxl`) with live Excel formulas verified via headless LibreOffice recalculation in CI. |
+| **Agent Orchestration & Routing** | `src/runtime/application.py`, `src/agent/complexity_router.py`, `specialist_graph.py`, `specialists.py`, `adaptive_retrieval.py` | Implemented | Shared `answer_question()` entry, `ComplexityRouter` (`FAST` / `RESEARCH` / `UNSUPPORTED` + `RouteBudget`), LangGraph `StateGraph` with bounded `Send` parallel fan-out, and bounded follow-up retrieval. |
+| **Planning & Financial Semantics** | `src/decision/financial_question_plan.py`, `requirement_extractor.py`, `financial_formula_compiler.py`, `statement_columns.py`, `policy.py` | Implemented | Compiles typed question plans, metric/period/scope requirements, formula DAGs, multi-column financial statement parsing, and `EvidenceDecisionLayer` (`ANSWER` / `RETRIEVE_MORE` / `ABSTAIN`). |
+| **Deterministic Financial Engine** | `src/runtime/financial_operation_engine.py`, `sec_capability_ops.py`, `sec_disclosure_reader.py`, `financial_note_readers.py`, `vietnam_provider.py` | Implemented | Python `Decimal` execution of ratios, YoY/CAGR growth, Cash Conversion Cycle, Free Cash Flow, peer grids, margin bridges, and Vietnam VAS (`TT200 / TT49 / TT210`) computations. |
+| **Retrieval & Indexing (Local Default)** | `src/retrieval/frozen_dense.py`, `sparse_fts5.py`, `financial_cell_index.py`, `pdf_page_cache.py` | Implemented (Default) | Direct cell/table lookup (`FinancialCellIndex`), `.npz` dense cosine retrieval, SQLite FTS5 BM25 sidecar, and conditional `cross-encoder/ms-marco-MiniLM-L-6-v2` reranking. |
+| **Retrieval & Metadata (PostgreSQL 17)** | `src/storage/metadata_store.py`, `src/retrieval/postgres_retriever.py`, `scripts/backfill_postgres_metadata.py` | Opt-in / Active Migration | PostgreSQL 17 + `pgvector` HNSW cosine search (`vector(768)`) + `tsvector` GIN FTS + RRF (`k=60`) with single-query SQL pushdown (`document_ids`, `market`, `published_on <= cutoff`, `reporting_scope`) and `embedding_json` fallback. |
+| **Qdrant Vector Store** | `src/retrieval/vector_store.py`, `hybrid_retriever.py` | Legacy / Standalone | Local/cloud Qdrant vector store retained for the standalone ingestion/ablation pipeline; superseded by `.npz` frozen bundles locally and `pgvector` in the PostgreSQL backend. |
+| **Evidence Ledger & Verification** | `src/ledger/evidence_ledger.py`, `src/verification/atomic_claim_verifier.py`, `claim_verifier.py`, `response_policy.py` | Implemented | Request-scoped immutable provenance snapshots, cited-chunk-only claim verification, `Decimal` recomputation, max-1 bounded arithmetic correction pass, and fail-closed `VERIFIED` / `PARTIAL` / `ABSTAIN` / `REJECTED` release policy. |
+| **Conditional LLM Fallback** | `src/runtime/evidence_gated_llm_reader.py`, `src/generation/grounded_writer.py`, `groq_translation.py`, `src/runtime/llm_disk_cache.py` | Conditional | Groq `openai/gpt-oss-120b` invoked only for unresolved complex extraction/narrative synthesis or EN/VI translation, governed by `LLMBudgetTracker` call/token/USD hard caps and content-hashed disk caching. |
+| **Document Ingestion & OCR** | `src/ingestion/sec_client.py`, `inline_xbrl.py`, `pdf_layout_tables.py`, `vn_hose_client.py`, `vn_ocr_paddle.py`, `vn_table_extractor.py`, `chunker.py` | Implemented (iXBRL / OCR optional extras) | SEC EDGAR HTML/iXBRL (`Arelle`), layout-aware PDF tables (`pypdf`, `pypdfium2`), Vietnam HOSE downloads & scanned-PDF OCR (`PaddleOCR`), structure-aware chunking, and pinned CPU embeddings (`nomic-embed-text-v1.5`, 768-d). |
+| **Evaluation Harness** | `src/evaluation/`, `scripts/qualify_product.py` | Implemented (Isolated) | Frozen Grounded V2, M6 Strict, VN80 Rubric, `SharedProviderLedger` SQLite spend tracker, and SHA-256 prediction freezing. Strictly separated from runtime inference. |
 
-```text
-Question + answer clauses + source-ordered evidence chunks
-                         ↓
-             Canonical citation audit
-     valid · missing · malformed · out-of-range
-                         ↓
-        Claim entity / metric / period / value
-                         ↓
-  P2 evidence facts from cited chunks only
-     ├── direct financial fact matching
-     ├── percentage growth recomputation
-     ├── period difference recomputation
-     └── topical lexical-anchor comparison
-                         ↓
-       claim status + response disposition
-  VERIFIED · PARTIAL · REJECTED · ABSTAIN
-```
+---
 
-`ClaimLevelVerifier` adapts the source project's `[Source N]` citation,
-malformed legacy citation, and fallback-answer integrity checks from
-`src/evaluation/answer_contract.py`. Claim values are matched using the P2
-period/value parser and entity/metric-scoped evidence analyzer; source text
-outside the citations attached to a claim is never considered. Growth and
-difference calculations use `Decimal`, require compatible currencies and
-scales, and fail closed when inputs conflict or are missing. Direct financial
-fact mismatches are contradicted; absent metric/period support is unsupported;
-invalid citations, ambiguous values, or conflicting sources are unverifiable.
+## 3. Runtime Execution, Conditional Fallback & Verification Flow
 
-Topical checking is intentionally lexical, so a valid paraphrase can be
-classified as partial, unsupported, or unverifiable. The fixed P4 test set
-contains 15 synthetic cases and is not a semantic benchmark or a real-response
-accuracy estimate. Results and failure categories are in
-[`VERIFICATION_EVALUATION.md`](VERIFICATION_EVALUATION.md).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/fisco-runtime-verification-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/fisco-runtime-verification-light.svg">
+  <img alt="FiSco Runtime Execution, Conditional Fallback and Verification Flow" src="assets/fisco-runtime-verification-light.svg" width="100%">
+</picture>
 
-## P5 offline end-to-end evaluation
+### Execution Stages
 
-`src/evaluation/end_to_end_evaluation.py` joins the frozen P1 retrieval
-artifacts to the runtime decision layer, bounded adaptive controller, grounded
-answer generator, and claim verifier. A0–A2 compare retrieval variants; A3
-gates generation on evidence sufficiency; A4 adds bounded targeted retrieval;
-A5 applies claim verification as the final answer gate. The harness also checks
-replay parity and records per-stage timing, usage, and per-case checkpoints.
-This is a reproducible batch evaluation path, not a public request API or
-interactive research application.
+1. **Scope Authorization & Question Compilation (`src/runtime/application.py`, `src/decision/financial_question_plan.py`)**
+   - Normalizes bilingual (EN/VI) calendar dates and binds any point-in-time constraint (`knowledge_as_of` / `published_by`) before retrieval begins.
+   - Extracts requested entities, canonical financial metrics, explicit fiscal periods, reporting scope (`consolidated` vs `parent`), and arithmetic operations into a typed `FinancialQuestionPlan`.
+   - Checks `CorpusMap` availability and authorizes document access through `FilingScope`.
 
-The provider-backed run completed for 150 FinanceBench cases. Held-out answer
-coverage was 44.4%, 35.6%, and 40.0% for A0–A2 and 0% for A3–A5; numeric exact
-accuracy was 0% for every variant on held-out cases. The strict decision and
-verification components therefore work as controls but currently reject or
-abstain on too many cases. These are failure findings, not a demonstrated
-end-user quality gain. See [`BENCHMARK_RESULTS.md`](BENCHMARK_RESULTS.md) and
-[`FAILURE_ANALYSIS.md`](FAILURE_ANALYSIS.md).
+2. **Finite Complexity Routing (`src/agent/complexity_router.py`)**
+   - Routes every query deterministically to one of three branches with an explicit `RouteBudget` (graph steps, tool calls, retrieval calls, candidate chunks, context tokens, LLM calls, concurrency, wall time):
+     - `FAST`: 4-node direct lookup, analysis, deterministic writing, and claim verification.
+     - `RESEARCH`: 8-node specialist graph with LangGraph `Send` parallel filing fan-out across `FilingResearchWorker`, `StructuredFinancialDataWorker`, `TableEvidenceWorker`, `EvidenceAnalyst`, and `FinancialReasoner`.
+     - `UNSUPPORTED`: zero downstream tool/LLM budget; returns an explicit insufficiency response immediately.
 
-## M4 corpus-aware planning
+3. **Evidence Coverage & Bounded Follow-Up (`src/decision/policy.py`, `src/agent/adaptive_retrieval.py`)**
+   - `EvidenceDecisionLayer` inspects only retrieved/structured evidence (never LLM confidence or raw retrieval scores) to verify operand presence, currency/scale compatibility, period alignment, and conflict-free provenance.
+   - When a specific slot or operation operand is missing and budget remains, `adaptive_retrieval.py` issues a targeted follow-up query deduplicated by query fingerprint and terminates on no-progress or budget exhaustion.
+   - A request-scoped `retrieval_cache` eliminates duplicate retrieval calls within the same question execution.
 
-`src/research/corpus_map.py` aggregates a versioned metadata-only inventory of
-the indexed corpus. `src/research/planner.py` exposes question-only and
-Corpus-Map-conditioned planning modes, with explicit `AVAILABLE`, `MISSING`,
-and `UNKNOWN` states and document IDs sourced only from the map. A fixed
-150-case comparison showed a BM25 Recall@10 increase from 0.1133 to 0.1567
-overall and from 0.0889 to 0.1111 on held-out cases. The experiment also
-recorded the latency increase and missing metadata limits; it did not measure
-answer generation. The planner remains standalone and does not alter the P5
-path or dense retrieval default. See
-[`CORPUS_AWARE_PLANNING.md`](CORPUS_AWARE_PLANNING.md).
+4. **Deterministic Computation & Conditional LLM Fallback (`src/runtime/financial_operation_engine.py`, `evidence_gated_llm_reader.py`)**
+   - Standard financial ratios, multi-period comparisons, YoY/CAGR growth, Cash Conversion Cycle (`DIO + DSO - DPO`), Free Cash Flow, peer spreads, and margin bridges execute in Python `Decimal` and record ordered operand lineage (`DERIVED_FACT`) into the `EvidenceLedger`.
+   - If structured paths cannot satisfy a narrative or complex note disclosure request and a hosted provider is enabled, `evidence_gated_llm_reader.py` / `OptionalProviderWriter` invokes Groq (`openai/gpt-oss-120b`) within `LLMBudgetTracker` hard limits.
 
-## M5 finite complexity routing
+5. **Claim Verification & Fail-Closed Release (`src/ledger/`, `src/verification/`)**
+   - `EvidenceLedger` maintains immutable, request-scoped records linking every generated claim to canonical `[Source N]` citations with physical PDF page numbers, character spans, bounding boxes, and document SHA-256 hashes. Raw source text is kept out of public graph state.
+   - `AtomicClaimVerifier` and `ClaimLevelVerifier` inspect **only** the chunks explicitly cited by each claim, verify entity/metric/period/unit alignment, and recompute numerical claims in `Decimal`.
+   - `verify_and_release()` (`src/verification/response_policy.py`) permits at most one deterministic arithmetic/sign correction pass before full re-verification, then emits a final disposition (`VERIFIED`, `PARTIAL`, `ABSTAIN`, or `REJECTED`). Missing operands or cutoff violations fail closed (`ABSTAIN`).
 
-`src/agent/complexity_router.py` compiles a deterministic LangGraph with
-`classify_request` followed by one terminal branch: `fast_path`,
-`research_path`, or `unsupported_path`. The first two prepare bounded M4 plans;
-the unsupported branch assigns zero downstream call budget. Route profiles
-carry graph-step, tool, retrieval, LLM, candidate, context-token, concurrency,
-wall-time, and task caps. M5 enforces graph steps, planned task count, and
-planned retrieval count. The other caps require retrieval/generation
-executors, which are not part of this milestone. No branch invokes a model,
-provider, retriever, or worker, and the router does not change P5 behavior.
+---
 
-The authored 56-case policy fixture has 100% class agreement, but it is not
-independent semantic validation. In the label-free 150-case FinanceBench route
-distribution, the M4 Corpus Map selected 36 FAST, 10 RESEARCH, and 104
-UNSUPPORTED routes. Unknown metrics, period-scope gaps, and unresolved company
-names explain the high unsupported share. Answer quality and actual agent
-invocations were not measured. See
-[`COMPLEXITY_ROUTING.md`](COMPLEXITY_ROUTING.md).
+## 4. Data Ingestion & PostgreSQL 17 Migration Topology
 
-## M6 shared Evidence Ledger
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/fisco-storage-migration-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/fisco-storage-migration-light.svg">
+  <img alt="FiSco Data Ingestion, Indexing and PostgreSQL 17 Migration Topology" src="assets/fisco-storage-migration-light.svg" width="100%">
+</picture>
 
-`src/ledger/` provides immutable evidence/fact/calculation/claim/verification
-records and a mutable request-scoped `EvidenceLedger` that emits validated,
-deterministically sorted snapshots. Evidence IDs derive from request/source
-identity. Merges stage and validate the full reference graph before commit,
-coalesce duplicate discoveries, and reject incompatible stable task/claim or
-verification records. `DERIVED_FACT` rows point to a calculation and retain
-all ordered input evidence IDs. The ledger is in memory only; it does not
-replace or connect the P2, M3, or P4 decision authority, and P5 does not yet
-use it. See [`EVIDENCE_LEDGER.md`](EVIDENCE_LEDGER.md).
+### Current PostgreSQL Migration Status
 
-## M7 specialist research graph
+FiSco is transitioning from file-backed local stores to a unified **PostgreSQL 17 (`pgvector`)** metadata and hybrid retrieval backend while preserving zero-setup offline execution through reversible feature flags in [`configs/settings.py`](../configs/settings.py):
 
-`src/agent/specialist_graph.py` compiles the M5 route into a bounded execution
-path. FAST runs filing retrieval, evidence analysis, report writing, and claim
-verification in four graph nodes. RESEARCH runs the supervisor, filing worker,
-official SEC Company Facts worker, table worker, evidence analyst, financial
-reasoner, report writer, and claim verifier in eight nodes. UNSUPPORTED ends
-in one node with no downstream calls. The workers pass evidence IDs through a
-request-scoped M6 ledger; filing text stays in invocation-local runtime
-context. Retrieval, tool, candidate, token, LLM, and graph-step use is counted
-against the selected route budget.
+| Migration File | Schema Scope | Status |
+|---|---|---|
+| `001_enterprise_schema.sql` | `workspaces`, `watchlists`, `filing_events`, `alerts`, `briefs`, `brief_revisions`, `jobs`, `audit_log` | Implemented (Pilot API & CI staging) |
+| `002_pilot_runtime.sql` | `workspace_members`, `pilot_sessions`, lease-based job columns, `pilot_poll_cursors`, `pilot_grid_snapshots`, `pilot_edgar_rate` | Implemented (Pilot API & CI staging) |
+| `003_unified_postgres_and_market.sql` | Multi-market columns (`market`, `provider`), `evidence_ledgers`, `filing_chunks` (`search_tsv` GIN + conditional `vector(768)`), `mda_embedding_cache`, `scenario_runs`, `forecast_runs` | Implemented (Pilot API & CI staging) |
+| `004_comparison_revisions.sql` | `comparisons`, `comparison_revisions` | Implemented (Pilot API & CI staging) |
+| `005_chunk_visibility.sql` | `filing_chunk_grants` (workspace-level chunk access control) | Implemented (Pilot API & CI staging) |
+| `006_filing_chunk_metadata.sql` | Canonical `filing_metadata` & `chunk_metadata` (stable IDs, `US_SEC`/`VN_VAS`, issuer, period, reporting scope, `published_on` cutoff, SHA-256, page/span/bbox locators) | Implemented & verified (Opt-in `METADATA_BACKEND=postgres`) |
+| `007_pgvector_hybrid_retrieval.sql` | `chunk_text`, `embedding_model_revision`, `embedding_dim`, `embedding_json`, generated `search_tsv` GIN index (`idx_chunk_metadata_fts_gin`), and conditional `pgvector` `embedding vector(768)` + HNSW cosine index (`idx_chunk_metadata_embedding_hnsw`) | Implemented & verified on `pgvector/pgvector:pg17` (Opt-in `RETRIEVAL_BACKEND=postgres`) |
 
-The graph reuses P2 sufficiency and P4 verification. M3's candidate policy is
-not integrated. M7's XBRL support is deliberately narrow: standard concept
-aliases, a resolved ticker, and a requested period from official Company Facts
-fixtures or an explicitly supplied client. It does not resolve tag drift,
-amendment precedence, duration/instant equivalence, or restatements; M9 owns
-those cases. The graphs are tested with fake retrieval and SEC clients. No
-live SEC request, provider call, P5 integration, answer-quality benchmark,
-parallel fan-out, persistence, or deployment is part of M7. Details and
-limitations are in [`SPECIALIST_RESEARCH_GRAPH.md`](SPECIALIST_RESEARCH_GRAPH.md).
+### Key Storage Boundaries
 
-## M8 parallel filing research
+- **Raw PDFs remain on filesystem / volume storage:** PDF binaries are never stored as database BLOBs. Both local and PostgreSQL stores reference immutable PDFs via `local_pdf_path` and `content_sha256`. In `deploy/docker-compose.yml`, the API container mounts `sec_volume` read-only while `edgar-worker` holds write access.
+- **Reversible default (`local`):** `METADATA_BACKEND` and `RETRIEVAL_BACKEND` default to `"local"` so offline tests, frozen evaluations, and zero-setup demos continue running without PostgreSQL. Local `.npz` vectors, SQLite FTS5 databases, and `.local/vn-pilot` caches are never modified or deleted when enabling PostgreSQL.
+- **Portability across PostgreSQL images:** `deploy/docker-compose.yml` runs `pgvector/pgvector:pg17` (enabling native HNSW `<=>` cosine search). When running on plain PostgreSQL without the `vector` extension (such as `postgres:17-alpine` in `.github/workflows/backend.yml`), migration `007` skips the HNSW column safely and `PostgresHybridRetriever` falls back to cosine scoring over `embedding_json` alongside native GIN full-text search.
+- **Verified parity & idempotency:** `scripts/backfill_postgres_metadata.py --include-embeddings --verify-idempotency` has been verified against `pgvector/pgvector:pg17` across 21 real SEC + VN filings and 1,096 chunks/cells (including 672 real 768-d Nomic SEC embeddings), passing double-run idempotency, 10/10 citation provenance parity, dense top-K overlap parity (`>= 0.95`), and rollback to `local`.
 
-The RESEARCH supervisor dispatches independent filing tasks with LangGraph
-Send. Each worker receives a bounded assignment and keeps source text in
-private runtime storage. The next stage merges the worker ledgers and
-records failures before running the SEC worker. The existing evidence
-analyst consumes the merged sources. [M8 validation](PARALLEL_RESEARCH.md)
+---
 
-## M9 structured financial intelligence
+## 5. Deployment, Security & Evaluation Boundaries
 
-The Company Facts worker resolves an explicit company, concept, fiscal
-interval, unit and filing revision before creating a ledger record. The
-evidence analyst normalizes scale across structured and filing evidence.
-Explicit revision requests use resolved SEC facts with their filing
-accessions. The reasoner checks basis and period compatibility before
-calculating. [M9 fact policy and validation](FINANCIAL_FACT_ARCHITECTURE.md)
-
-## M10 document intelligence experiment
-
-The optional Docling adapter materializes reading-order blocks and native
-table spans with physical PDF page provenance. The offline benchmark
-compares layout text from pypdf, Docling page text, and Docling chunks
-with section headings and table column labels. The standard ingestion
-path uses pypdf. [M10 comparison](DOCUMENT_INTELLIGENCE.md)
-
-## M11 advanced verification
-
-The specialist claim verifier evaluates atomic assertions and links the
-cited and supporting evidence separately. The final policy checks claim
-support, requested coverage and arithmetic. An actionable verifier result
-can trigger one deterministic correction and recheck inside the existing
-claim-verifier stage. Both passes are inspectable in the request ledger.
-[M11 evaluation and limitations](ADVANCED_VERIFICATION.md)
-
-## M12 financial hard negatives
-
-The offline benchmark evaluates full-corpus ranking and curated pairwise
-discrimination independently. Passage judgments preserve source URLs,
-physical pages and chunk IDs. Filing year, disclosure type and revision
-basis can make identical numbers unsuitable for a particular request.
-[M12 cohort and ranking results](HARD_NEGATIVE_RETRIEVAL.md)
-
-## M13 evidence policy and ablation
-
-The specialist graph records a candidate decision for every observed
-requirement slot before downstream evidence sufficiency. The same company
-catalog is shared across planning, sufficiency and verification. Adapters
-that support document scopes can honor the corpus-aware planner's targets.
-The ablation compares solo and specialist configurations with pinned dense
-retrieval and SEC snapshots. [M13 results and failure modes](ABLATION_STUDY.md)
-
-## Target: separate logical planes
-
-```text
-RESEARCH PLANE
-question → intent/risk → bounded route → corpus-aware tasks → retrieval paths
-        → specialist observations linked to evidence IDs
-                                  │
-                                  ▼
-                       shared Evidence Ledger
-                                  │
-                                  ▼
-EVIDENCE CONTROL PLANE
-provenance + entity/metric/period + source authority + numeric consistency
-        → candidate policy → sufficiency/gaps → calculations → claim support
-        → deterministic ANSWER / PARTIAL / ABSTAIN / REJECTED release policy
-```
-
-The specialist graph now applies the independent M3 candidate policy. The
-P5 evaluation keeps its historical policy and verifier. M4 adds `src/research/`
-with a standalone runtime Corpus Map and corpus-aware task planner. M5 adds a
-finite complexity router; M7 executes its route through a finite sequential
-specialist graph and an in-memory M6 ledger. These components remain outside
-P5. M9 resolves standard US GAAP and IFRS concepts with fiscal and revision
-provenance. M8 adds filing fan-out for adapters that support
-concurrent retrieval. `src/decision/`,
-`src/verification/`, and `src/agent/adaptive_retrieval.py` remain the starting
-points; extend them instead of replacing them with broad framework
-abstractions. See [`CURRENT_ARCHITECTURE_AUDIT.md`](CURRENT_ARCHITECTURE_AUDIT.md)
-and [`RESEARCH_AGENDA.md`](RESEARCH_AGENDA.md).
-
-## Research milestone sequence
-
-M1 is complete as the offline end-to-end evaluation path. M2 retrieval stage
-diagnostics are complete; dense remains the permanent baseline because no
-fusion or reranking variant beat it on the held-out cohort. M3's deterministic
-candidate policy and separate 60-case synthetic benchmark are complete, with
-the limitation that the policy is not yet part of the P5 answer path and its
-fixtures do not measure financial-document accuracy. M4's standalone
-Corpus-Map-conditioned planner is complete and measured; dense remains the
-retrieval baseline, and P5 integration is deferred pending downstream
-evaluation. M5's deterministic router and route-budget contract are complete
-but are not connected to retrieval, generation, or P5. M6's in-memory shared
-ledger and deterministic merge contract are complete, but snapshots do not
-persist. M7 adds a bounded sequential specialist graph and a narrow SEC Company
-Facts path. M8 adds bounded parallel filing searches. M9 advances XBRL
-reconciliation. M10 measures parser and chunking variants on known dense
-retrieval failures, followed by verification, hard negatives and agent
-ablations. M14 compares parent context under a fixed token cap and reranks
-fixed dense candidates with late interaction, a cross-encoder and local
-provenance graphs. The production retrieval default stays dense.
-[Advanced retrieval experiments](ADVANCED_RETRIEVAL.md)
-
-M15 runs the specialist graph through a loopback-only research interface
-with the validated P1 dense snapshot and M13 SEC replay. The browser
-receives allowlisted lifecycle events and a projection of release decisions,
-claims, coverage, calculations, and sources. [Local workspace](LOCAL_RESEARCH.md)
+- **Self-Hosted Deployment (`deploy/docker-compose.yml`):** Three-service stack (`postgres` on `pgvector/pgvector:pg17`, `api` running Starlette/Uvicorn behind OIDC + RBAC, and `edgar-worker` consuming leased jobs from PostgreSQL).
+- **Local Security Defaults (`scripts/run_local_research.py`):** Binds strictly to `127.0.0.1`, validates `Host`/`Origin` headers, sets strict `Content-Security-Policy` and `Cache-Control: no-store`, and keeps research questions out of server logs.
+- **Evaluation Isolation (`src/evaluation/`):** Benchmark labels (`FinanceBench` gold answers, `VN80` rubrics, and sealed `VN Test30`) live strictly outside runtime inference. Predictions are written, frozen, and SHA-256 hashed prior to independent scoring.
+- **CI Pipeline (`.github/workflows/backend.yml`):** Three jobs on `ubuntu-24.04` with `HF_HUB_OFFLINE=1` — (1) `checks`: tracked-secret scan, `compileall`, `ruff`, `mypy`, offline test suite (`195` test files across the repo), MCP SDK parity, Inline XBRL fixtures, and headless LibreOffice `.xlsx` formula recalculation; (2) `staging-pilot`: live `postgres:17-alpine` integration and staging qualification; (3) `vn-ocr-real`: real `PaddleOCR` + `pypdfium2` Vietnamese PDF extraction verification.
