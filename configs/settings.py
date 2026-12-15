@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     embedding_generations_dir: Path = Path("data/embedding_generations")
     embedding_generation_path: Path | None = None
 
+    # Opt-in PostgreSQL filing/chunk metadata backend (Phase 2).
+    # Defaults to "local" so production/offline behavior is completely unchanged unless opted in.
+    metadata_backend: Literal["local", "postgres"] = "local"
+    metadata_postgres_dsn: str = ""
+
     @model_validator(mode="after")
     def validate_qdrant_cloud_settings(self) -> "Settings":
         if self.qdrant_mode == "cloud":
