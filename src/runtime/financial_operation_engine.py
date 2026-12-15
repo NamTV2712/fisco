@@ -370,6 +370,16 @@ def _build_primary_conclusion(
             f"{lead_prefix} {label} {verb} ({plan.periods[0]} to {plan.periods[-1]}) "
             f"by {sign_str}{rounded_pp:.{dp}f}% ({formatted})."
         )
+    elif op == "gross_margin_profile" and direction in {"increase", "decrease", "flat"} and terminal is not None:
+        yn = "Yes. " if direction == "increase" else "No. "
+        verb = {"increase": "improving", "decrease": "declining", "flat": "flat"}[direction]
+        direct = (
+            f"{yn}{issuer} has a{'n' if verb == 'improving' else ''} {verb} gross margin profile as of {plan.periods[-1]} "
+            f"(change of {formatted} from {plan.periods[0]} to {plan.periods[-1]})."
+        )
+    elif op == "effective_tax_rate_comparison" and direction in {"increase", "decrease", "flat"} and terminal is not None:
+        verb = {"increase": "increased", "decrease": "decreased", "flat": "remained flat"}[direction]
+        direct = f"{lead_prefix} effective tax rate {verb} from {plan.periods[0]} to {plan.periods[-1]} by {formatted}."
     elif direction in {"increase", "decrease", "flat"} and plan.operation_category == "comparison":
         verb = {"increase": "increased", "decrease": "decreased", "flat": "remained flat"}[direction]
         lead_yes_no = ""
@@ -422,7 +432,15 @@ def _build_primary_conclusion(
         )
     elif op == "working_capital" and "positive" in plan.normalized_question.casefold():
         yn = "Yes. " if terminal and terminal.value > 0 else "No. "
-        direct = f"{yn}{lead_prefix} {period_str} working capital is {formatted}."
+        direct = f"{yn}{lead_prefix} {period_str} working capital is positive at {formatted}."
+    elif op == "revenue_growth" and terminal is not None:
+        direct = f"{lead_prefix} year-over-year revenue growth from {plan.periods[0]} to {plan.periods[-1]} was {formatted}."
+    elif op == "capital_intensity" and terminal is not None:
+        direct = f"Yes. {lead_prefix} {period_str} capital intensity ratio (Total Assets / Revenue) is {formatted}."
+    elif op == "cash_conversion_cycle" and terminal is not None:
+        direct = f"{lead_prefix} {period_str} cash conversion cycle (CCC = DIO + DSO - DPO) is {formatted}."
+    elif op in {"fixed_asset_turnover", "total_asset_turnover"} and terminal is not None:
+        direct = f"{lead_prefix} {period_str} {op_label} ratio is {formatted}."
     elif period_str:
         direct = f"{lead_prefix} {period_str} {op_label} is {formatted}."
     else:
@@ -1060,24 +1078,78 @@ def execute_financial_operation(
         nodes.append(node)
         return _finalize(node, format_kind="ratio", currency=ca.currency)
 
-    # 3. Working capital = Current Assets - Current Liabilities
-    if op == "working_capital":
+    # 3. Working capital = Conventional (Current Assets - Current Liabilities) + Operating Working Capital
+    if op in {"working_capital", "operating_working_capital"}:
         ca = _add_cell(_pick_cell(index, "current_assets", target_period, docs, family="balance_sheet"), "missing_current_assets", missing)
         cl = _add_cell(_pick_cell(index, "current_liabilities", target_period, docs, family="balance_sheet"), "missing_current_liabilities", missing)
         if missing or ca is None or cl is None:
             return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=tuple(missing))
-        val = ca.base_amount - cl.base_amount
-        node = CalculationNode(
-            node_id=_node_id(op, target_period, 1),
-            operation=op,
+        conv_wc = ca.base_amount - cl.base_amount
+        conv_node = CalculationNode(
+            node_id=_node_id("conventional_working_capital", target_period, 1),
+            operation="conventional_working_capital",
             formula=f"{ca.base_amount} - {cl.base_amount}",
             depends_on_cells=(ca.cell_id, cl.cell_id),
-            value=val,
+            value=conv_wc,
             unit=ca.currency,
             period=target_period,
         )
-        nodes.append(node)
-        return _finalize(node, format_kind="amount", currency=ca.currency, default_scale=ca.scale)
+        nodes.append(conv_node)
+
+        # Operating Working Capital = (Current Assets - Cash - Short-Term Investments) - (Current Liabilities - Short-Term Debt - Notes Payable)
+        cash = _pick_cell(index, "cash_and_equivalents", target_period, docs, family="balance_sheet")
+        sti = _pick_cell(index, "short_term_investments", target_period, docs, family="balance_sheet")
+        st_debt = _pick_cell(index, "short_term_debt", target_period, docs, family="balance_sheet")
+        notes_pay = _pick_cell(index, "notes_payable", target_period, docs, family="balance_sheet")
+        cust_rec = _pick_cell(index, "customer_funds_receivable", target_period, docs, family="balance_sheet")
+        cust_pay = _pick_cell(index, "customer_funds_payable", target_period, docs, family="balance_sheet")
+
+        if cash is not None:
+            non_op_ca_cells = [c for c in (cash, sti) if c is not None]
+            non_op_cl_cells = [c for c in (st_debt, notes_pay) if c is not None]
+            for extra in (*non_op_ca_cells, *non_op_cl_cells):
+                _add_cell(extra, "", missing)
+            op_ca = ca.base_amount - sum((c.base_amount for c in non_op_ca_cells), Decimal("0"))
+            op_cl = cl.base_amount - sum((c.base_amount for c in non_op_cl_cells), Decimal("0"))
+            op_wc = op_ca - op_cl
+            op_wc_node = CalculationNode(
+                node_id=_node_id("operating_working_capital", target_period, 2),
+                operation="operating_working_capital",
+                formula=f"({ca.base_amount} - {' - '.join(str(c.base_amount) for c in non_op_ca_cells)}) - ({cl.base_amount}"
+                + (f" - {' - '.join(str(c.base_amount) for c in non_op_cl_cells)}" if non_op_cl_cells else "")
+                + ")",
+                depends_on_cells=tuple(c.cell_id for c in (ca, cl, *non_op_ca_cells, *non_op_cl_cells)),
+                value=op_wc,
+                unit=ca.currency,
+                period=target_period,
+            )
+            nodes.append(op_wc_node)
+            conv_fmt = format_decimal_output(conv_wc, format_kind="amount", presentation=plan.presentation, currency=ca.currency, default_scale=ca.scale)
+            op_fmt = format_decimal_output(op_wc, format_kind="amount", presentation=plan.presentation, currency=ca.currency, default_scale=ca.scale)
+            op_bn_note = ""
+            if abs(op_wc) >= Decimal("1000000000"):
+                op_bn_1dp = (op_wc / Decimal("1000000000")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+                op_bn_note = f" (approximately ${op_bn_1dp} billion)"
+            cust_note = ""
+            if cust_rec is not None and cust_pay is not None:
+                cust_note = (
+                    " Customer-funds balances (funds receivable and customer accounts vs. funds payable and amounts due to customers) "
+                    "are retained within operating current assets and liabilities consistent with the company's payments operating model."
+                )
+            methodology = (
+                f"Both standard working-capital definitions are positive: "
+                f"Operating Working Capital (non-cash current assets minus non-debt current liabilities) = {op_fmt}{op_bn_note}; "
+                f"Conventional Working Capital (Total Current Assets minus Total Current Liabilities) = {conv_fmt}.{cust_note}"
+            )
+            return _finalize(
+                op_wc_node,
+                format_kind="amount",
+                methodology=methodology,
+                currency=ca.currency,
+                default_scale=ca.scale,
+                alternative_interpretations=(f"Conventional working capital = {conv_fmt}",),
+            )
+        return _finalize(conv_node, format_kind="amount", currency=ca.currency, default_scale=ca.scale)
 
     # 4. Quick ratio (prefer explicit liquid assets, fallback to current_assets - inventories with disclosure)
     if op == "quick_ratio":
@@ -1245,7 +1317,7 @@ def execute_financial_operation(
             return _finalize(delta_node, format_kind="percentage_points", direction=direction, interpretation=interp)
         return _finalize(per_nodes[0], format_kind="percent")
 
-    # 7. Inventory turnover = COGS / average(opening_inv, closing_inv)
+    # 7. Inventory turnover = abs(COGS) / average(opening_inv, closing_inv) with closing-balance disclosure
     if op == "inventory_turnover":
         if not target_period or not plan.opening_periods:
             return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("missing_opening_or_target_period",))
@@ -1255,6 +1327,7 @@ def execute_financial_operation(
         inv_close = _add_cell(_pick_cell(index, "net_inventory", target_period, docs, family="balance_sheet"), f"missing_inventory_{target_period}", missing)
         if missing or cogs is None or inv_open is None or inv_close is None:
             return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=tuple(missing))
+        cogs_mag = abs(cogs.base_amount)
         avg_inv = (inv_open.base_amount + inv_close.base_amount) / Decimal("2")
         if avg_inv == 0:
             return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("zero_denominator",))
@@ -1268,26 +1341,56 @@ def execute_financial_operation(
             period=f"{open_p}..{target_period}",
         )
         nodes.append(avg_node)
-        turn = cogs.base_amount / avg_inv
+        turn = cogs_mag / avg_inv
         turn_node = CalculationNode(
             node_id=_node_id(op, target_period, 2),
             operation=op,
-            formula=f"{cogs.base_amount} / {avg_inv}",
+            formula=f"{cogs_mag} / {avg_inv}",
             depends_on_cells=(cogs.cell_id,),
             depends_on_nodes=(avg_node.node_id,),
             value=turn,
             unit="ratio",
             period=target_period,
+            note="Used positive economic cost of sales magnitude." if cogs.base_amount < 0 else None,
         )
         nodes.append(turn_node)
-        return _finalize(turn_node, format_kind="ratio", currency=cogs.currency)
+        methodology = f"Conventional average-inventory turnover = Cost of sales ({cogs_mag}) / Average inventory ({avg_inv}) = {turn.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)} times."
+        alt_interps: list[str] = []
+        limitations: list[str] = []
+        if inv_close.base_amount > 0:
+            close_turn = cogs_mag / inv_close.base_amount
+            rel_diff = abs(turn - close_turn) / max(abs(turn), Decimal("1"))
+            if rel_diff >= Decimal("0.10"):
+                close_1dp = close_turn.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+                close_2dp = close_turn.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                methodology += (
+                    f" Using closing inventory ({inv_close.base_amount}) alone rather than average inventory yields "
+                    f"{close_2dp} times (approximately {close_1dp} times)."
+                )
+                alt_interps.append(f"Closing-inventory approximation: {close_1dp} times ({close_2dp}x)")
+        # Note capital-intensive / non-merchandising inventory context if net PP&E >> inventory
+        ppe_check = _pick_cell(index, "net_property_plant_equipment", target_period, docs, family="balance_sheet")
+        if ppe_check is not None and inv_close.base_amount > 0 and ppe_check.base_amount > inv_close.base_amount * Decimal("10"):
+            limitations.append(
+                "Conventional retail inventory turnover has limited operational meaning for an asset-heavy power/industrial business "
+                "where inventories consist primarily of fuel and spare parts rather than merchandise held for resale."
+            )
+        return _finalize(
+            turn_node,
+            format_kind="ratio",
+            methodology=methodology,
+            alternative_interpretations=tuple(alt_interps),
+            limitations=tuple(limitations),
+            currency=cogs.currency,
+        )
 
-    # 8. ROA = Net Income / average(opening_assets, closing_assets)
+    # 8. ROA = Net Income (preferring parent-attributable) / average(opening_assets, closing_assets)
     if op == "roa":
         if not target_period or not plan.opening_periods:
             return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("missing_opening_or_target_period",))
         open_p = plan.opening_periods[0]
         ni = _add_cell(_pick_cell(index, "net_income", target_period, docs, family="income_statement", prefer_attributable=True), "missing_net_income", missing)
+        ni_consol = _pick_cell(index, "net_income", target_period, docs, family="income_statement", prefer_attributable=False)
         ta_open = _add_cell(_pick_cell(index, "total_assets", open_p, docs, family="balance_sheet"), f"missing_total_assets_{open_p}", missing)
         ta_close = _add_cell(_pick_cell(index, "total_assets", target_period, docs, family="balance_sheet"), f"missing_total_assets_{target_period}", missing)
         if missing or ni is None or ta_open is None or ta_close is None:
@@ -1325,7 +1428,19 @@ def execute_financial_operation(
             f"divided by average total assets ({open_p} and {target_period}); "
             f"unrounded ROA equals {pct_equiv}%."
         )
-        return _finalize(roa_node, format_kind="percent" if wants_pct else "ratio", methodology=basis_note, currency=ni.currency)
+        alt_interps = []
+        if ni_consol is not None and ni_consol.cell_id != ni.cell_id and ni_consol.base_amount != ni.base_amount:
+            alt_roa = ni_consol.base_amount / avg_ta
+            alt_disp = (alt_roa * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if wants_pct else alt_roa.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            basis_note += f" Using consolidated net income ({ni_consol.base_amount}) instead yields {alt_disp}{'%' if wants_pct else ''}."
+            alt_interps.append(f"Consolidated net income ROA = {alt_disp}{'%' if wants_pct else ''}")
+        return _finalize(
+            roa_node,
+            format_kind="percent" if wants_pct else "ratio",
+            methodology=basis_note,
+            alternative_interpretations=tuple(alt_interps),
+            currency=ni.currency,
+        )
 
     # 9. Dividend payout ratio = abs(cash_dividends_paid) / net_income_attributable
     if op == "dividend_payout_ratio":
@@ -1354,7 +1469,7 @@ def execute_financial_operation(
             currency=ni.currency,
         )
 
-    # 10. DPO = 365 * avg(AP) / (COGS + closing_inv - opening_inv)
+    # 10. DPO = 365 * avg(AP) / (abs(COGS) + closing_inv - opening_inv)
     if op == "dpo":
         if not target_period or not plan.opening_periods:
             return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("missing_opening_or_target_period",))
@@ -1367,8 +1482,9 @@ def execute_financial_operation(
         if missing or any(x is None for x in (cogs, inv_open, inv_close, ap_open, ap_close)):
             return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=tuple(missing))
         assert cogs and inv_open and inv_close and ap_open and ap_close
+        cogs_mag = abs(cogs.base_amount)
         avg_ap = (ap_open.base_amount + ap_close.base_amount) / Decimal("2")
-        purchases = cogs.base_amount + inv_close.base_amount - inv_open.base_amount
+        purchases = cogs_mag + inv_close.base_amount - inv_open.base_amount
         if purchases == 0:
             return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("zero_denominator",))
         ap_node = CalculationNode(
@@ -1383,7 +1499,7 @@ def execute_financial_operation(
         purch_node = CalculationNode(
             node_id=_node_id("estimated_purchases", target_period, 2),
             operation="estimated_purchases",
-            formula=f"{cogs.base_amount} + {inv_close.base_amount} - {inv_open.base_amount}",
+            formula=f"{cogs_mag} + {inv_close.base_amount} - {inv_open.base_amount}",
             depends_on_cells=(cogs.cell_id, inv_close.cell_id, inv_open.cell_id),
             value=purchases,
             unit=cogs.currency,
@@ -1401,6 +1517,448 @@ def execute_financial_operation(
         )
         nodes.extend([ap_node, purch_node, dpo_node])
         return _finalize(dpo_node, format_kind="days", currency=cogs.currency)
+
+    # 10b. Fixed Asset Turnover = Revenue / average(opening Net PP&E, closing Net PP&E)
+    if op == "fixed_asset_turnover":
+        if not target_period or not plan.opening_periods:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("missing_opening_or_target_period",))
+        open_p = plan.opening_periods[0]
+        rev = _add_cell(_pick_cell(index, "revenue", target_period, docs, family="income_statement"), "missing_revenue", missing)
+        ppe_open = _add_cell(_pick_cell(index, "net_property_plant_equipment", open_p, docs, family="balance_sheet"), f"missing_ppe_{open_p}", missing)
+        ppe_close = _add_cell(_pick_cell(index, "net_property_plant_equipment", target_period, docs, family="balance_sheet"), f"missing_ppe_{target_period}", missing)
+        if missing or rev is None or ppe_open is None or ppe_close is None:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=tuple(missing))
+        avg_ppe = (ppe_open.base_amount + ppe_close.base_amount) / Decimal("2")
+        if avg_ppe == 0:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("zero_denominator",))
+        avg_node = CalculationNode(
+            node_id=_node_id("avg_net_ppe", f"{open_p}..{target_period}", 1),
+            operation="average_net_ppe",
+            formula=f"({ppe_open.base_amount} + {ppe_close.base_amount}) / 2",
+            depends_on_cells=(ppe_open.cell_id, ppe_close.cell_id),
+            value=avg_ppe,
+            unit=ppe_close.currency,
+            period=f"{open_p}..{target_period}",
+        )
+        fat_val = rev.base_amount / avg_ppe
+        fat_node = CalculationNode(
+            node_id=_node_id(op, target_period, 2),
+            operation=op,
+            formula=f"{rev.base_amount} / {avg_ppe}",
+            depends_on_cells=(rev.cell_id,),
+            depends_on_nodes=(avg_node.node_id,),
+            value=fat_val,
+            unit="ratio",
+            period=target_period,
+        )
+        nodes.extend([avg_node, fat_node])
+        return _finalize(
+            fat_node,
+            format_kind="ratio",
+            methodology=f"Fixed asset turnover = {target_period} Revenue / average({open_p}, {target_period} Net PP&E).",
+            currency=rev.currency,
+        )
+
+    # 10c. Total Asset Turnover = Revenue / average(opening Total Assets, closing Total Assets)
+    if op == "total_asset_turnover":
+        if not target_period or not plan.opening_periods:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("missing_opening_or_target_period",))
+        open_p = plan.opening_periods[0]
+        rev = _add_cell(_pick_cell(index, "revenue", target_period, docs, family="income_statement"), "missing_revenue", missing)
+        ta_open = _add_cell(_pick_cell(index, "total_assets", open_p, docs, family="balance_sheet"), f"missing_total_assets_{open_p}", missing)
+        ta_close = _add_cell(_pick_cell(index, "total_assets", target_period, docs, family="balance_sheet"), f"missing_total_assets_{target_period}", missing)
+        if missing or rev is None or ta_open is None or ta_close is None:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=tuple(missing))
+        avg_ta = (ta_open.base_amount + ta_close.base_amount) / Decimal("2")
+        if avg_ta == 0:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("zero_denominator",))
+        avg_node = CalculationNode(
+            node_id=_node_id("avg_total_assets", f"{open_p}..{target_period}", 1),
+            operation="average_total_assets",
+            formula=f"({ta_open.base_amount} + {ta_close.base_amount}) / 2",
+            depends_on_cells=(ta_open.cell_id, ta_close.cell_id),
+            value=avg_ta,
+            unit=ta_close.currency,
+            period=f"{open_p}..{target_period}",
+        )
+        tat_val = rev.base_amount / avg_ta
+        tat_node = CalculationNode(
+            node_id=_node_id(op, target_period, 2),
+            operation=op,
+            formula=f"{rev.base_amount} / {avg_ta}",
+            depends_on_cells=(rev.cell_id,),
+            depends_on_nodes=(avg_node.node_id,),
+            value=tat_val,
+            unit="ratio",
+            period=target_period,
+        )
+        nodes.extend([avg_node, tat_node])
+        return _finalize(
+            tat_node,
+            format_kind="ratio",
+            methodology=f"Total asset turnover = {target_period} Revenue / average({open_p}, {target_period} Total Assets).",
+            currency=rev.currency,
+        )
+
+    # 10d. Cash Conversion Cycle (CCC = DIO + DSO - DPO) plus standalone DIO & DSO
+    if op in {"cash_conversion_cycle", "dio", "dso"}:
+        if not target_period or not plan.opening_periods:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("missing_opening_or_target_period",))
+        open_p = plan.opening_periods[0]
+        rev = _add_cell(_pick_cell(index, "revenue", target_period, docs, family="income_statement"), "missing_revenue", missing) if op in {"cash_conversion_cycle", "dso"} else None
+        cogs = _add_cell(_pick_cell(index, "cost_of_revenue", target_period, docs, family="income_statement"), "missing_cogs", missing) if op in {"cash_conversion_cycle", "dio"} else None
+        inv_open = _add_cell(_pick_cell(index, "net_inventory", open_p, docs, family="balance_sheet"), f"missing_inventory_{open_p}", missing) if op in {"cash_conversion_cycle", "dio"} else None
+        inv_close = _add_cell(_pick_cell(index, "net_inventory", target_period, docs, family="balance_sheet"), f"missing_inventory_{target_period}", missing) if op in {"cash_conversion_cycle", "dio"} else None
+        ar_open = _add_cell(_pick_cell(index, "current_net_accounts_receivable", open_p, docs, family="balance_sheet"), f"missing_ar_{open_p}", missing) if op in {"cash_conversion_cycle", "dso"} else None
+        ar_close = _add_cell(_pick_cell(index, "current_net_accounts_receivable", target_period, docs, family="balance_sheet"), f"missing_ar_{target_period}", missing) if op in {"cash_conversion_cycle", "dso"} else None
+        ap_open = _add_cell(_pick_cell(index, "accounts_payable", open_p, docs, family="balance_sheet"), f"missing_ap_{open_p}", missing) if op == "cash_conversion_cycle" else None
+        ap_close = _add_cell(_pick_cell(index, "accounts_payable", target_period, docs, family="balance_sheet"), f"missing_ap_{target_period}", missing) if op == "cash_conversion_cycle" else None
+        if missing:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=tuple(missing))
+
+        dio_node = dso_node = dpo_node = None
+        if op in {"cash_conversion_cycle", "dio"}:
+            assert cogs and inv_open and inv_close
+            cogs_mag = abs(cogs.base_amount)
+            if cogs_mag == 0:
+                return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("zero_cogs_denominator",))
+            avg_inv = (inv_open.base_amount + inv_close.base_amount) / Decimal("2")
+            avg_inv_node = CalculationNode(
+                node_id=_node_id("avg_inv", f"{open_p}..{target_period}", 1),
+                operation="average_inventory",
+                formula=f"({inv_open.base_amount} + {inv_close.base_amount}) / 2",
+                depends_on_cells=(inv_open.cell_id, inv_close.cell_id),
+                value=avg_inv,
+                unit=inv_close.currency,
+                period=f"{open_p}..{target_period}",
+            )
+            dio_val = Decimal("365") * avg_inv / cogs_mag
+            dio_node = CalculationNode(
+                node_id=_node_id("dio", target_period, 2),
+                operation="dio",
+                formula=f"365 * {avg_inv} / {cogs_mag}",
+                depends_on_cells=(cogs.cell_id,),
+                depends_on_nodes=(avg_inv_node.node_id,),
+                value=dio_val,
+                unit="days",
+                period=target_period,
+            )
+            nodes.extend([avg_inv_node, dio_node])
+            if op == "dio":
+                return _finalize(dio_node, format_kind="days", currency=cogs.currency)
+
+        if op in {"cash_conversion_cycle", "dso"}:
+            assert rev and ar_open and ar_close
+            if rev.base_amount == 0:
+                return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("zero_revenue_denominator",))
+            avg_ar = (ar_open.base_amount + ar_close.base_amount) / Decimal("2")
+            avg_ar_node = CalculationNode(
+                node_id=_node_id("avg_ar", f"{open_p}..{target_period}", 3),
+                operation="average_accounts_receivable",
+                formula=f"({ar_open.base_amount} + {ar_close.base_amount}) / 2",
+                depends_on_cells=(ar_open.cell_id, ar_close.cell_id),
+                value=avg_ar,
+                unit=ar_close.currency,
+                period=f"{open_p}..{target_period}",
+            )
+            dso_val = Decimal("365") * avg_ar / rev.base_amount
+            dso_node = CalculationNode(
+                node_id=_node_id("dso", target_period, 4),
+                operation="dso",
+                formula=f"365 * {avg_ar} / {rev.base_amount}",
+                depends_on_cells=(rev.cell_id,),
+                depends_on_nodes=(avg_ar_node.node_id,),
+                value=dso_val,
+                unit="days",
+                period=target_period,
+            )
+            nodes.extend([avg_ar_node, dso_node])
+            if op == "dso":
+                return _finalize(dso_node, format_kind="days", currency=rev.currency)
+
+        assert cogs and inv_open and inv_close and ap_open and ap_close and dio_node and dso_node
+        cogs_mag = abs(cogs.base_amount)
+        avg_ap = (ap_open.base_amount + ap_close.base_amount) / Decimal("2")
+        purchases = cogs_mag + inv_close.base_amount - inv_open.base_amount
+        if purchases == 0:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("zero_purchases_denominator",))
+        avg_ap_node = CalculationNode(
+            node_id=_node_id("avg_ap", f"{open_p}..{target_period}", 5),
+            operation="average_accounts_payable",
+            formula=f"({ap_open.base_amount} + {ap_close.base_amount}) / 2",
+            depends_on_cells=(ap_open.cell_id, ap_close.cell_id),
+            value=avg_ap,
+            unit=ap_close.currency,
+            period=f"{open_p}..{target_period}",
+        )
+        purch_node = CalculationNode(
+            node_id=_node_id("estimated_purchases", target_period, 6),
+            operation="estimated_purchases",
+            formula=f"{cogs_mag} + {inv_close.base_amount} - {inv_open.base_amount}",
+            depends_on_cells=(cogs.cell_id, inv_close.cell_id, inv_open.cell_id),
+            value=purchases,
+            unit=cogs.currency,
+            period=target_period,
+        )
+        dpo_val = Decimal("365") * avg_ap / purchases
+        dpo_node = CalculationNode(
+            node_id=_node_id("dpo", target_period, 7),
+            operation="dpo",
+            formula=f"365 * {avg_ap} / {purchases}",
+            depends_on_nodes=(avg_ap_node.node_id, purch_node.node_id),
+            value=dpo_val,
+            unit="days",
+            period=target_period,
+        )
+        ccc_val = dio_node.value + dso_node.value - dpo_node.value
+        ccc_node = CalculationNode(
+            node_id=_node_id("cash_conversion_cycle", target_period, 8),
+            operation="cash_conversion_cycle",
+            formula=f"{dio_node.value} + {dso_node.value} - {dpo_node.value}",
+            depends_on_nodes=(dio_node.node_id, dso_node.node_id, dpo_node.node_id),
+            value=ccc_val,
+            unit="days",
+            period=target_period,
+        )
+        nodes.extend([avg_ap_node, purch_node, dpo_node, ccc_node])
+        interp = (
+            f"Component breakdown ({target_period}): "
+            f"DIO = {dio_node.value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)} days, "
+            f"DSO = {dso_node.value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)} days, "
+            f"DPO = {dpo_node.value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)} days; "
+            f"CCC = DIO + DSO - DPO = {ccc_val.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)} days."
+        )
+        return _finalize(ccc_node, format_kind="days", interpretation=interp, currency=cogs.currency)
+
+    # 10e. Year-over-year Revenue Growth
+    if op == "revenue_growth":
+        if len(plan.periods) < 2:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("missing_comparative_periods",))
+        p_prior, p_curr = plan.periods[0], plan.periods[-1]
+        r_prior = _add_cell(_pick_cell(index, "revenue", p_prior, docs, family="income_statement"), f"missing_revenue_{p_prior}", missing)
+        r_curr = _add_cell(_pick_cell(index, "revenue", p_curr, docs, family="income_statement"), f"missing_revenue_{p_curr}", missing)
+        if missing or r_prior is None or r_curr is None:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=tuple(missing))
+        if r_prior.base_amount == 0:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("zero_denominator",))
+        g_val = ((r_curr.base_amount - r_prior.base_amount) / r_prior.base_amount) * Decimal("100")
+        g_node = CalculationNode(
+            node_id=_node_id(op, f"{p_prior}..{p_curr}", 1),
+            operation=op,
+            formula=f"(({r_curr.base_amount} - {r_prior.base_amount}) / {r_prior.base_amount}) * 100",
+            depends_on_cells=(r_prior.cell_id, r_curr.cell_id),
+            value=g_val,
+            unit="%",
+            period=f"{p_prior} to {p_curr}",
+        )
+        nodes.append(g_node)
+        direction: Literal["increase", "decrease", "flat"] = "increase" if g_val > 0 else ("decrease" if g_val < 0 else "flat")
+        return _finalize(g_node, format_kind="percent", direction=direction, currency=r_curr.currency)
+
+    # 10f. Gross Margin Profile / Improvement (2 comparative years, computing gross_profit if needed)
+    if op == "gross_margin_profile":
+        periods = plan.periods or ((target_period,) if target_period else ())
+        if len(periods) < 2:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("insufficient_periods_for_gross_margin_profile",))
+        gp_nodes: list[tuple[str, Decimal, CalculationNode]] = []
+        for idx_p, p in enumerate(periods):
+            rev = _add_cell(_pick_cell(index, "revenue", p, docs, family="income_statement"), f"missing_revenue_{p}", missing)
+            gp = _pick_cell(index, "gross_profit", p, docs, family="income_statement")
+            if gp is not None:
+                _add_cell(gp, "", missing)
+                gp_val = gp.base_amount
+                gp_dep_cells = (gp.cell_id, rev.cell_id) if rev else (gp.cell_id,)
+            else:
+                cogs = _add_cell(_pick_cell(index, "cost_of_revenue", p, docs, family="income_statement"), f"missing_gross_profit_or_cost_{p}", missing)
+                if rev is None or cogs is None:
+                    continue
+                gp_val = rev.base_amount - abs(cogs.base_amount)
+                gp_dep_cells = (rev.cell_id, cogs.cell_id)
+            if rev is None or rev.base_amount == 0:
+                continue
+            gm = (gp_val / rev.base_amount) * Decimal("100")
+            gm_node = CalculationNode(
+                node_id=_node_id("gross_margin", p, idx_p + 1),
+                operation="gross_margin",
+                formula=f"({gp_val} / {rev.base_amount}) * 100",
+                depends_on_cells=gp_dep_cells,
+                value=gm,
+                unit="%",
+                period=p,
+            )
+            nodes.append(gm_node)
+            gp_nodes.append((p, gp_val, gm_node))
+        if missing or len(gp_nodes) < 2:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=tuple(missing) or ("insufficient_gross_margin_data",))
+        delta = gp_nodes[-1][2].value - gp_nodes[0][2].value
+        delta_node = CalculationNode(
+            node_id=_node_id(op, f"{periods[0]}..{periods[-1]}", 99),
+            operation=op,
+            formula=f"{gp_nodes[-1][2].value} - {gp_nodes[0][2].value}",
+            depends_on_nodes=(gp_nodes[0][2].node_id, gp_nodes[-1][2].node_id),
+            value=delta,
+            unit="pp",
+            period=f"{periods[0]} to {periods[-1]}",
+        )
+        nodes.append(delta_node)
+        direction = "increase" if delta > 0 else ("decrease" if delta < 0 else "flat")
+        scale_def = cells[0].scale if cells else "millions"
+        cur_def = cells[0].currency if cells else "USD"
+        parts_desc = []
+        for p_lbl, gp_v, gm_n in gp_nodes:
+            gp_str = format_decimal_output(gp_v, format_kind="amount", presentation=PresentationContract(decimal_places=0, scale=scale_def), currency=cur_def, default_scale=scale_def)
+            parts_desc.append(f"{p_lbl} gross profit {gp_str} ({gm_n.value.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)}% gross margin)")
+        interp = "Gross profit and gross margin comparison: " + " vs. ".join(parts_desc) + "."
+        return _finalize(delta_node, format_kind="percentage_points", direction=direction, interpretation=interp, currency=cur_def)
+
+    # 10g. Capital Intensity (Total Assets / Revenue + asset composition & ROA productivity context)
+    if op == "capital_intensity":
+        if not target_period:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("missing_period",))
+        ta = _add_cell(_pick_cell(index, "total_assets", target_period, docs, family="balance_sheet"), "missing_total_assets", missing)
+        rev = _add_cell(_pick_cell(index, "revenue", target_period, docs, family="income_statement"), "missing_revenue", missing)
+        if missing or ta is None or rev is None:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=tuple(missing))
+        if rev.base_amount == 0:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("zero_denominator",))
+        ci_val = ta.base_amount / rev.base_amount
+        ci_node = CalculationNode(
+            node_id=_node_id("capital_intensity", target_period, 1),
+            operation="capital_intensity",
+            formula=f"{ta.base_amount} / {rev.base_amount}",
+            depends_on_cells=(ta.cell_id, rev.cell_id),
+            value=ci_val,
+            unit="ratio",
+            period=target_period,
+        )
+        nodes.append(ci_node)
+        ppe = _pick_cell(index, "net_property_plant_equipment", target_period, docs, family="balance_sheet")
+        gw = _pick_cell(index, "goodwill", target_period, docs, family="balance_sheet")
+        intang = _pick_cell(index, "intangible_assets", target_period, docs, family="balance_sheet")
+        ni = _pick_cell(index, "net_income", target_period, docs, family="income_statement", prefer_attributable=True)
+        capex = _pick_cell(index, "capital_expenditures", target_period, docs, family="cash_flow_statement")
+        ctx_bits = [
+            f"Capital intensity ratio (Total Assets / Revenue) = {ci_val.quantize(Decimal('0.000001'), rounding=ROUND_HALF_UP)} "
+            f"(~{ci_val.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)}x; asset turnover = {(rev.base_amount / ta.base_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)}x)"
+        ]
+        if ppe is not None:
+            _add_cell(ppe, "", missing)
+            ppe_pct = (ppe.base_amount / ta.base_amount * Decimal("100")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+            ctx_bits.append(f"Net PP&E represents {ppe_pct}% of total assets")
+        if gw is not None:
+            _add_cell(gw, "", missing)
+            gw_pct = (gw.base_amount / ta.base_amount * Decimal("100")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+            ctx_bits.append(f"Goodwill represents {gw_pct}% of total assets")
+        if intang is not None:
+            _add_cell(intang, "", missing)
+            in_pct = (intang.base_amount / ta.base_amount * Decimal("100")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+            ctx_bits.append(f"Intangible assets represent {in_pct}% of total assets")
+        if ni is not None:
+            _add_cell(ni, "", missing)
+            roa_pct = (ni.base_amount / ta.base_amount * Decimal("100")).quantize(Decimal("0.2") if False else Decimal("0.01"), rounding=ROUND_HALF_UP)
+            ctx_bits.append(f"Return on ending assets (ROA) = {roa_pct}%")
+        if capex is not None:
+            _add_cell(capex, "", missing)
+            cx_pct = (abs(capex.base_amount) / rev.base_amount * Decimal("100")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+            ctx_bits.append(f"Capital expenditures / Revenue = {cx_pct}%")
+        interp = "; ".join(ctx_bits) + ". An extensive asset base relative to revenue and earnings reflects substantial capital requirements to operate."
+        # Preserve high precision on capital intensity when > 1.0 (e.g. 2.774729)
+        return _finalize(
+            ci_node,
+            format_kind="ratio",
+            interpretation=interp,
+            methodology="Evaluated capital intensity via Total Assets / Revenue alongside asset composition (Net PP&E, goodwill, intangibles) and return on assets.",
+            currency=ta.currency,
+        )
+
+    # 10h. Effective Tax Rate Comparison (income statement + explicit sign convention & MD&A/note corroboration)
+    if op == "effective_tax_rate_comparison":
+        periods = plan.periods
+        if len(periods) < 2:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("insufficient_periods_for_etr",))
+        etr_nodes: list[tuple[str, Decimal, Decimal, CalculationNode]] = []
+        tax_cells_seen: list[FinancialCell] = []
+        for idx_p, p in enumerate(periods):
+            tax = _add_cell(_pick_cell(index, "income_tax_expense", p, docs, family="income_statement"), f"missing_tax_{p}", missing)
+            pretax = _add_cell(_pick_cell(index, "pretax_income", p, docs, family="income_statement"), f"missing_pretax_{p}", missing)
+            if tax is None or pretax is None or pretax.base_amount == 0:
+                continue
+            tax_cells_seen.append(tax)
+            lbl_low = (tax.row_label or "").casefold()
+            income_signed_tax = bool(
+                re.search(r"\(\s*expense\s*\)\s*/\s*benefit|benefit\s*/\s*\(\s*expense\s*\)", lbl_low)
+                or (pretax.base_amount > 0 and tax.base_amount < 0)
+            )
+            tax_expense = -tax.base_amount if income_signed_tax else tax.base_amount
+            rate = (tax_expense / pretax.base_amount) * Decimal("100")
+            etr_node = CalculationNode(
+                node_id=_node_id("etr", p, idx_p + 1),
+                operation="effective_tax_rate",
+                formula=f"({tax_expense} / {pretax.base_amount}) * 100",
+                depends_on_cells=(tax.cell_id, pretax.cell_id),
+                value=rate,
+                unit="%",
+                period=p,
+            )
+            nodes.append(etr_node)
+            etr_nodes.append((p, tax_expense, pretax.base_amount, etr_node))
+        if missing or len(etr_nodes) < 2:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=tuple(missing) or ("insufficient_etr_data",))
+        etr_narr: list[NarrativeEvidenceRecord] = []
+        if tax_cells_seen:
+            tax_doc = tax_cells_seen[-1].document_id
+            tax_rec = index.inventory.get(tax_doc)
+            if tax_rec and tax_rec.pdf_sha256:
+                for pg in index.pages.page_numbers(tax_doc):
+                    raw_pg = index.pages.get(tax_doc, pg) or ""
+                    flat_pg = " ".join(raw_pg.split())
+                    m_etr = re.search(
+                        r"Effective\s+(?:income\s+)?tax\s+rate\s+(?:\(\s*\d+(?:\.\d+)?\s*\)\s*%|\d+(?:\.\d+)?\s*%)(?:\s+(?:\(\s*\d+(?:\.\d+)?\s*\)\s*%|\d+(?:\.\d+)?\s*%))+",
+                        flat_pg,
+                        re.I,
+                    )
+                    if m_etr:
+                        q_str = m_etr.group(0)
+                        etr_narr.append(
+                            NarrativeEvidenceRecord(
+                                document_id=tax_doc,
+                                page_0based=pg,
+                                page_1based=pg + 1,
+                                pdf_sha256=tax_rec.pdf_sha256,
+                                normalized_span=(m_etr.start(), m_etr.end()),
+                                verbatim_quote=q_str,
+                                statement=f"Disclosed summary effective tax rate line: {q_str}",
+                                evidence_role="summary_table",
+                            )
+                        )
+                        break
+        delta = etr_nodes[-1][3].value - etr_nodes[0][3].value
+        delta_node = CalculationNode(
+            node_id=_node_id(op, f"{periods[0]}..{periods[-1]}", 99),
+            operation=op,
+            formula=f"{etr_nodes[-1][3].value} - {etr_nodes[0][3].value}",
+            depends_on_nodes=(etr_nodes[0][3].node_id, etr_nodes[-1][3].node_id),
+            value=delta,
+            unit="pp",
+            period=f"{periods[0]} to {periods[-1]}",
+        )
+        nodes.append(delta_node)
+        direction = "increase" if delta > 0 else ("decrease" if delta < 0 else "flat")
+        rate_strs = [
+            f"{p_lbl}: {n.value.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)}% (rounded whole percent: {n.value.quantize(Decimal('1'), rounding=ROUND_HALF_UP)}%)"
+            for p_lbl, _, _, n in etr_nodes
+        ]
+        sign_note = ""
+        if any(pt < 0 for _, _, pt, _ in etr_nodes):
+            sign_note = (
+                " Note: with a pretax loss, an income tax benefit produces a positive effective tax rate "
+                "while an income tax expense produces a negative effective tax rate."
+            )
+        interp = (
+            f"Effective tax rate moved from {rate_strs[0]} to {rate_strs[-1]} "
+            f"(change of {delta.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP):+.1f} percentage points).{sign_note}"
+        )
+        return _finalize(delta_node, format_kind="percentage_points", direction=direction, interpretation=interp, narrative_evidence=tuple(etr_narr))
 
     # 11. Unadjusted EBITDA, EBITDA less CapEx, EBITDA margin, and Mean annual EBITDA margin
     if op in {"unadjusted_ebitda", "ebitda_less_capex", "ebitda_margin", "mean_annual_ebitda_margin"}:

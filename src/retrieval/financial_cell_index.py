@@ -157,6 +157,11 @@ def locate_row_spans(
 
 def reconstruct_pdfium_rows(pdf_path: Path, page_0based: int, expected_sha256: str) -> str | None:
     """Reconstruct visual rows from PDFium character/word coordinates when flattened text loses column ownership."""
+    from src.ingestion.pdf_layout_tables import reconstruct_clean_page_text
+
+    clean = reconstruct_clean_page_text(pdf_path, page_0based, expected_sha256=expected_sha256)
+    if clean:
+        return clean
     if not pdf_path.is_file():
         return None
     try:
@@ -243,6 +248,20 @@ class FinancialCellIndex:
         )
         self._cells_cache: dict[str, tuple[FinancialCell, ...]] = {}
         self._rejected_cache: dict[str, tuple[RejectedCell, ...]] = {}
+        self._layout_text_cache: dict[tuple[str, int], str | None] = {}
+
+    def get_layout_page_text(self, document_id: str, page_0based: int) -> str | None:
+        """Return coordinate-reconstructed PDFium page text (cached) when original PDF is available."""
+        key = (document_id, page_0based)
+        if key in self._layout_text_cache:
+            return self._layout_text_cache[key]
+        rec = self.inventory.get(document_id)
+        if self.pages.pdf_directory is not None and rec is not None and rec.pdf_sha256:
+            rebuilt = reconstruct_pdfium_rows(self.pages.pdf_directory / f"{document_id}.pdf", page_0based, rec.pdf_sha256)
+            self._layout_text_cache[key] = rebuilt
+            return rebuilt
+        self._layout_text_cache[key] = None
+        return None
 
     def _index_document(self, document_id: str) -> None:
         if document_id in self._cells_cache:
@@ -268,10 +287,23 @@ class FinancialCellIndex:
                 confirmed_period_end=rec.reporting_end_date,
                 exact_balance_sheet=exact_bs,
             )
-            # If cached flattened text failed to extract values on a recognized statement page,
-            # attempt native PDFium text reconstruction once before rejecting.
-            if parsed.recognized and not parsed.values and self.pages.pdf_directory is not None and rec.pdf_sha256:
-                pdf_text = reconstruct_pdfium_rows(self.pages.pdf_directory / f"{document_id}.pdf", pg, rec.pdf_sha256)
+            # Trigger targeted secondary native PDFium reconstruction when a recognized statement
+            # either extracts zero values OR is partially parsed (missing core metrics or has ambiguous rows).
+            extracted_metrics = {v.metric_id for v in parsed.values}
+            core_missing = (
+                (_kind == PeriodKind.DURATION and not {"revenue", "cost_of_revenue", "net_income"}.issubset(extracted_metrics))
+                or (_kind == PeriodKind.INSTANT and not {"total_assets", "current_net_accounts_receivable", "net_property_plant_equipment"}.issubset(extracted_metrics))
+            )
+            merged_values: list[tuple[StatementValue, str, str]] = [
+                (v, raw_text, method) for v in parsed.values if not v.restated
+            ]
+            if (
+                parsed.recognized
+                and (not parsed.values or core_missing or parsed.ambiguous_rows)
+                and self.pages.pdf_directory is not None
+                and rec.pdf_sha256
+            ):
+                pdf_text = self.get_layout_page_text(document_id, pg)
                 if pdf_text and pdf_text != raw_text:
                     retry = parse_statement_columns(
                         pdf_text,
@@ -282,20 +314,33 @@ class FinancialCellIndex:
                         exact_balance_sheet=exact_bs,
                     )
                     if retry.values:
-                        parsed = retry
-                        raw_text = pdf_text
-                        method = "pdfium_statement_columns_v2"
-            for val in parsed.values:
-                if val.restated:
-                    continue
+                        existing_keys = {(v.metric_id, v.period): v.base_amount for v, _, _ in merged_values}
+                        for rv in retry.values:
+                            if rv.restated:
+                                continue
+                            rk = (rv.metric_id, rv.period)
+                            if rk not in existing_keys:
+                                merged_values.append((rv, pdf_text, "pdfium_statement_columns_v2"))
+                                existing_keys[rk] = rv.base_amount
+                            elif existing_keys[rk] != rv.base_amount:
+                                rejected.append(
+                                    RejectedCell(
+                                        document_id=document_id,
+                                        page_0based=pg,
+                                        metric_id=rv.metric_id,
+                                        row_index=rv.row_index or 0,
+                                        reason="secondary_extraction_value_conflict",
+                                    )
+                                )
+            for val, src_text, src_method in merged_values:
                 cells.append(
                     _cell_from_statement_value(
                         val,
                         document_id=document_id,
                         pdf_sha256=rec.pdf_sha256,
                         page_0based=pg,
-                        raw_page_text=raw_text,
-                        extraction_method=method,
+                        raw_page_text=src_text,
+                        extraction_method=src_method,
                     )
                 )
             for amb in parsed.ambiguous_rows:

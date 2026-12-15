@@ -194,6 +194,61 @@ class _SpecialistGraphState(TypedDict, total=False):
     filing_receipts: Annotated[dict[str, ParallelFilingReceipt], _merge_filing_receipts]
 
 
+ENGINE_OPERATIONS = frozenset({
+    "operating_cash_flow_ratio",
+    "working_capital_ratio",
+    "working_capital",
+    "operating_working_capital",
+    "quick_ratio",
+    "da_margin",
+    "fcf_conversion",
+    "inventory_turnover",
+    "fixed_asset_turnover",
+    "total_asset_turnover",
+    "cash_conversion_cycle",
+    "dio",
+    "dso",
+    "roa",
+    "dividend_payout_ratio",
+    "dpo",
+    "revenue_growth",
+    "gross_margin_profile",
+    "capital_intensity",
+    "effective_tax_rate_comparison",
+    "unadjusted_ebitda",
+    "ebitda_less_capex",
+    "ebitda_margin",
+    "mean_annual_ebitda_margin",
+    "gross_margin_consistency", "operating_margin_driver", "gross_margin_driver",
+    "business_line_max_income", "business_line_min_revenue", "domestic_category_revenue",
+    "quarterly_earnings_margin_change", "segment_revenue_growth",
+    "operating_income_growth", "cogs_margin", "mean_annual_net_margin",
+    "inventory_amount", "cash_balance_change", "operating_cash_flow_amount", "common_dividends_paid",
+    "mean_annual_operating_margin",
+    "mean_annual_gross_margin",
+    "operating_margin_change",
+    "gross_margin_change",
+    "net_margin_change",
+})
+
+PASSAGE_OPERATIONS = frozenset({
+    "member_retention", "restructuring_purpose", "book_value_scenario",
+    "bank_margin_applicability", "material_income_event", "acquisitions_list",
+    "guidance_acceleration", "growth_assessment", "product_portfolio",
+    "revenue_drivers", "customer_concentration", "geographic_sales_growth", "store_count_change",
+    "discontinued_segment", "transaction_status", "separation_gain", "separation_cash", "quarterly_risk",
+    "derivative_notional_ranking", "future_benefit_payment", "debt_movement", "revenue_concentration",
+    "quarterly_expenditure_share", "expense_driver_explanation", "expense_component_direction",
+    "statement_line_absence", "production_guidance", "business_cyclicality",
+    "executive_experience_assessment", "voting_results_comparison", "legal_proceedings_disclosure",
+})
+
+DISCLOSURE_OPERATIONS = frozenset({
+    "registered_debt_securities",
+    "explicit_disclosure_or_absence",
+})
+
+
 class SpecialistResearchGraph:
     """Execute a fixed FAST or RESEARCH sequence with route-specific ceilings.
 
@@ -447,32 +502,8 @@ class SpecialistResearchGraph:
         executed_reader = "specialist_research_graph"
         fallback_reason: str | None = None
         recovery_passes = 0
-        _ENGINE_OPERATIONS = frozenset({
-            "operating_cash_flow_ratio",
-            "working_capital_ratio",
-            "working_capital",
-            "quick_ratio",
-            "da_margin",
-            "fcf_conversion",
-            "inventory_turnover",
-            "roa",
-            "dividend_payout_ratio",
-            "dpo",
-            "unadjusted_ebitda",
-            "ebitda_less_capex",
-            "ebitda_margin",
-            "mean_annual_ebitda_margin",
-            "gross_margin_consistency", "operating_margin_driver", "gross_margin_driver",
-            "business_line_max_income", "business_line_min_revenue", "domestic_category_revenue",
-            "quarterly_earnings_margin_change", "segment_revenue_growth",
-            "operating_income_growth", "cogs_margin", "mean_annual_net_margin",
-            "inventory_amount", "cash_balance_change", "operating_cash_flow_amount", "common_dividends_paid",
-            "mean_annual_operating_margin",
-            "mean_annual_gross_margin",
-            "operating_margin_change",
-            "gross_margin_change",
-            "net_margin_change",
-        })
+        _ENGINE_OPERATIONS = ENGINE_OPERATIONS
+        _PASSAGE_OPERATIONS = PASSAGE_OPERATIONS
         try:
             op_handled = False
             if policy_block or bounded and (resolved_scope is None or not resolved_scope.documents):
@@ -481,11 +512,7 @@ class SpecialistResearchGraph:
                 answer, runtime.verification = _abstain_result(context=runtime, reason=fallback_reason)
                 state = {**initial, "answer": answer, "verification": runtime.verification}
                 op_handled = True
-            elif (question_plan.operation in {"member_retention", "restructuring_purpose", "book_value_scenario",
-                                              "bank_margin_applicability", "material_income_event", "acquisitions_list",
-                                              "guidance_acceleration", "growth_assessment", "product_portfolio",
-                "revenue_drivers", "customer_concentration", "geographic_sales_growth", "store_count_change",
-                "discontinued_segment", "transaction_status", "separation_gain", "separation_cash", "quarterly_risk"}
+            elif (question_plan.operation in _PASSAGE_OPERATIONS
                   and resolved_scope is not None and resolved_scope.documents
                   and getattr(self.retriever, "cell_index", None) is not None):
                 from src.runtime.filing_passages import propose_passages, record_passages
@@ -717,7 +744,9 @@ class SpecialistResearchGraph:
                     question, self.router.corpus_map, pinned_document=pinned_document, published_by=published_by,
                     issuer_context=issuer_context,
                 )
-                # WP6 F.7: Snapshot FULL mutable runtime AND EvidenceLedger for strict candidate isolation
+                # WP6 F.7 / WP8 Section 12.2: Strict Atomic Candidate Isolation.
+                # Snapshot ALL mutable deterministic runtime state and run the LLM branch on a
+                # brand-new isolated EvidenceLedger so neither candidate can contaminate the other!
                 prev_ledger_snapshot = runtime.ledger.snapshot()
                 prev_retriever = runtime.retriever
                 prev_verification = runtime.verification
@@ -725,9 +754,11 @@ class SpecialistResearchGraph:
                 prev_generation = runtime.generation
                 prev_coverage = runtime.coverage
                 prev_margin_citations = runtime.margin_citations
+                prev_calculations = list(runtime.calculations)
                 llm_started = datetime.now(UTC)
-                # Evaluate LLM candidate on an isolated copy of EvidenceLedger so a losing candidate leaves ZERO residue!
-                runtime.ledger = EvidenceLedger.from_snapshot(prev_ledger_snapshot)
+                runtime.ledger = EvidenceLedger(request_id=request_id)
+                runtime.calculations = []
+                runtime.margin_citations = None
                 if llm_scope.entity and llm_scope.documents:
                     runtime.retriever = ScopedFilingRetriever(self.retriever, llm_scope)
                 catalog = self.router.extractor.catalog
@@ -748,6 +779,7 @@ class SpecialistResearchGraph:
                         llm_proposer=self.llm_proposer,
                         company_name=company_name,
                         budget_tracker=self.llm_budget_tracker,
+                        prior_ledger_snapshot=prev_ledger_snapshot,
                     )
                     recorder.add("evidence_grounded_refinement", llm_started, StageStatus.COMPLETE)
                 else:
@@ -830,6 +862,8 @@ class SpecialistResearchGraph:
                 kept_by_model = bool(refinement_diag and refinement_diag.get("decision") == "KEEP")
                 winner = None if kept_by_model else arbitrate_candidates((det_assessment, llm_assessment))
                 if winner is not None and winner.candidate_id == "evidence_gated_llm" and new_status in {"VERIFIED", "PARTIAL"}:
+                    if refinement_diag is not None:
+                        refinement_diag["adopted"] = True
                     executed_reader = "evidence_grounded_refinement" if should_run_refinement else "evidence_gated_llm_reader"
                     fallback_reason = (
                         "financial_risk_refinement_adopted"
@@ -847,9 +881,12 @@ class SpecialistResearchGraph:
                         "generation": runtime.generation,
                         "verification": llm_verification,
                         "status": new_status,
+                        "evidence_ids": sorted(
+                            rec.evidence_id for rec in runtime.ledger.snapshot().evidence_records
+                        ),
                     }
                 else:
-                    # WP6 F.7: Restore deterministic EvidenceLedger snapshot & ALL mutable runtime state completely!
+                    # WP6 F.7 / WP8 Section 12.2: Atomically restore deterministic EvidenceLedger & ALL mutable runtime state!
                     runtime.ledger = EvidenceLedger.from_snapshot(prev_ledger_snapshot)
                     runtime.retriever = prev_retriever
                     runtime.verification = prev_verification
@@ -857,12 +894,20 @@ class SpecialistResearchGraph:
                     runtime.generation = prev_generation
                     runtime.coverage = prev_coverage
                     runtime.margin_citations = prev_margin_citations
+                    runtime.calculations = prev_calculations
                     if cur_status not in {"VERIFIED", "PARTIAL"} and llm_verification is not None:
                         runtime.ledger.add_verification(
                             llm_verification,
                             verifier_id="evidence_gated_llm_rejection",
                             verifier_version="1",
                         )
+                if refinement_diag is not None:
+                    self._last_refinement_diag = {
+                        **refinement_diag,
+                        "winner": winner.candidate_id if winner else ("deterministic" if kept_by_model else "none"),
+                        "det_assessment": det_assessment.model_dump(),
+                        "llm_assessment": llm_assessment.model_dump(),
+                    }
 
             cur_status_after_llm = _execution_status(state.get("status", "ABSTAIN"), runtime.verification)
             if (
@@ -1905,6 +1950,20 @@ def _clause_metric_tokens(text: str) -> set[str]:
 def _output_clauses(question: str) -> list[set[str]]:
     """Separate requested outputs from references to statements and formula inputs."""
     text = question.split("Filing context:", 1)[0]
+    # Strip explicit formula definition clauses ("X is defined as: ...", "Address the question by using ...")
+    # so formula operand names are never mistaken for separate multi-part output obligations.
+    text = re.sub(
+        r"\b[A-Za-z][A-Za-z0-9 /&()-]{0,40}\s+is\s+defined\s+as\s*:[^.?]*\.?",
+        " ",
+        text,
+        flags=re.I,
+    )
+    text = re.sub(
+        r"\b(?:address|answer)\s+the\s+question\s+by\s+using\b[^.?]*\.?",
+        " ",
+        text,
+        flags=re.I,
+    )
     text = re.sub(
         r"\b(?:statements? of (?:cash flows?|income|financial position|operations)|"
         r"(?:income|cash flow|profit and loss|p&l) statements?|balance sheets?)\b",

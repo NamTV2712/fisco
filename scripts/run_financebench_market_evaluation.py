@@ -146,64 +146,9 @@ def _write_frozen_jsonl(path: Path, rows: list[dict[str, Any]]) -> str:
 
 
 def _annotate_reopening(row: dict[str, Any], execution: Any, pages: FrozenPdfPages) -> None:
-    sources = {s["id"]: s for s in row["sources"]}
-    ledger_records = {rec.evidence_id: rec for rec in execution.ledger_snapshot.evidence_records}
-    linked = {
-        sid
-        for claim in (row.get("verification") or {}).get("claims", ())
-        if claim["status"] == "SUPPORTED"
-        for sid in claim.get("source_ids", ())
-    }
-    linked.update(
-        term["source_id"]
-        for calc in row.get("calculations", ())
-        for term in calc.get("inputs", ())
-        if term.get("source_id")
-    )
-    span_failures: list[dict[str, Any]] = []
-    span_checked = span_reopened = span_norm_valid = 0
-    for eid in sorted(linked):
-        src = sources.get(eid)
-        if not src:
-            continue
-        span_checked += 1
-        rec = ledger_records.get(eid)
-        pl = dict(src)
-        if rec is not None:
-            pl.setdefault("page_text_span", rec.page_text_span)
-            pl.setdefault("raw_text_span", rec.raw_text_span)
-            pl.setdefault("raw_value", rec.raw_value)
-            pl.setdefault("pdf_extraction", rec.pdf_extraction)
-            pl.setdefault("pdf_sha256", rec.pdf_sha256)
-            pl.setdefault("table_cell_id", rec.table_cell_id)
-            pl.setdefault("calculation_id", rec.calculation_id)
-        res = CitationResolver.resolve(pl, pages)
-        src["span_reopened"] = res.reopened
-        src["resolved_raw_span"] = res.resolved_span
-        src["resolved_normalized_span"] = res.resolved_normalized_span
-        src["normalized_span_valid"] = res.normalized_span_valid
-        src["resolved_pdf_sha256"] = res.pdf_sha256
-        src["span_match_method"] = res.match_method
-        if res.reopened:
-            span_reopened += 1
-        if res.normalized_span_valid is True:
-            span_norm_valid += 1
-        if not res.reopened or res.normalized_span_valid is False:
-            span_failures.append(
-                {
-                    "source_id": eid,
-                    "document": src.get("document"),
-                    "page": src.get("page"),
-                    "match_method": res.match_method,
-                    "normalized_span_valid": res.normalized_span_valid,
-                }
-            )
-    row["citation_coordinate_integrity"] = {
-        "checked": span_checked,
-        "reopened": span_reopened,
-        "normalized_valid": span_norm_valid,
-        "failures": span_failures,
-    }
+    from src.evaluation.citation_lineage import classify_and_annotate_citations
+
+    classify_and_annotate_citations(row, execution, pages)
 
 
 def _execute_roster(

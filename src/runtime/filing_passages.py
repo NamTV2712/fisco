@@ -740,6 +740,15 @@ def find_dividend_policy_passage(plan, index, docs):
 
 
 def propose_passages(plan, index, docs):
+    from src.runtime.financial_note_readers import (
+        NOTE_AND_DISCLOSURE_OPERATIONS,
+        _bounded_acquisitions_absence,
+        _customer_concentration_enhanced,
+        propose_note_or_disclosure_passages,
+    )
+
+    if plan.operation in NOTE_AND_DISCLOSURE_OPERATIONS:
+        return propose_note_or_disclosure_passages(plan, index, docs)
     if (
         plan.operation == "acquisitions_list"
         and plan.authorized_issuer
@@ -747,7 +756,8 @@ def propose_passages(plan, index, docs):
         and not plan.source_constraints
         and plan.filing_form_constraints == ("10-K",)
     ):
-        return _named_acquisitions(plan, index, docs)
+        found = _named_acquisitions(plan, index, docs)
+        return found if found else _bounded_acquisitions_absence(plan, index, docs)
     if plan.source_constraints or plan.filing_form_constraints or plan.exclusions:
         return []
     if not plan.authorized_issuer or any(
@@ -774,7 +784,16 @@ def propose_passages(plan, index, docs):
         "guidance_acceleration",
         "acquisitions_list",
     }:
-        return _multi_page(plan, index, docs)
+        found = _multi_page(plan, index, docs)
+        if not found and plan.operation == "acquisitions_list":
+            return _bounded_acquisitions_absence(plan, index, docs)
+        return found
+    if plan.operation == "customer_concentration" and not re.search(
+        r"did .*report customer concentration", plan.normalized_question, re.I
+    ):
+        enhanced = _customer_concentration_enhanced(plan, index, docs)
+        if enhanced:
+            return enhanced
     for doc in docs:
         rec = index.inventory.get(doc)
         if (
@@ -810,6 +829,8 @@ def propose_passages(plan, index, docs):
                 if plan.operation == "geographic_sales_growth" and plan.periods:
                     complementary = complementary + _corroborate_geographic_sales_earnings(plan, index, docs, passages)
                 return passages + complementary
+    if plan.operation == "customer_concentration":
+        return _customer_concentration_enhanced(plan, index, docs)
     return []
 
 
@@ -943,7 +964,8 @@ def _transaction_status_passages(plan, index, docs):
             # 2. Check for completed historical spin-off (completion year strictly before target period)
             for m_comp in re.finditer(
                 r"([^.]*?\bin\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})\b"
-                r"[^.]*?\bcompleted\s+the\s+(?:transaction\s+to\s+)?spin[- ]?off\s+(?:of\s+|our\s+)?([A-Z][A-Za-z0-9 &'-]{2,45}?)[^.]*\.)",
+                r"[^.]*?\bcompleted\s+the\s+(?:transaction\s+to\s+)?spin[- ]?off\s+(?:of\s+|our\s+)?([A-Z][A-Za-z0-9&'-]+(?:\s+[A-Z][A-Za-z0-9&'-]+){0,3})(?=\s+(?:business|division|segment|unit|to|into|and|in|on|with)\b|[,.;]|\s*$)"
+                r"[^.]*\.)",
                 body,
                 re.I,
             ):

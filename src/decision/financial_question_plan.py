@@ -16,6 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.decision.capability_registry import CapabilityDecision, resolve_capability
 from src.decision.company_catalog import CompanyCatalog, normalize_entity
+from src.decision.financial_formula_compiler import CompiledFormula, compile_explicit_formula
+from src.decision.financial_task_contract import FinancialTaskContract, build_task_contract
 from src.decision.requirement_extractor import (
     EvidenceEntity,
     EvidenceRequirementExtractor,
@@ -167,6 +169,9 @@ class FinancialQuestionPlan(BaseModel):
     unsupported_reasons: tuple[str, ...] = ()
     requirements: QuestionRequirements | None = None
     capability: CapabilityDecision | None = None
+    task_contract: FinancialTaskContract | None = None
+    compiled_formula: CompiledFormula | None = None
+    target_payment_years: tuple[int, ...] = ()
 
 
 # ---- Normalization rules (preserve original financial meaning) ----
@@ -500,6 +505,195 @@ def _compile_operation(
                      PlanOutputObligation(output_id="direction",kind="direction",description="Direction")),
             format_kind="percentage_points")
 
+    # 0. Future benefit payment schedule (separate filing period from scheduled future payment year!)
+    if re.search(r"\b(?:future\s+benefit\s+payments?|estimated\s+.*benefit\s+payments?|expect\w*\s+to\s+pay\s+for\s+(?:its\s+)?retirees?)\b", low):
+        m_asof = re.search(r"\bas\s+of\s+(?:fy\s*)?((?:19|20)\d{2})\b", low)
+        m_in_yr = re.search(r"\b(?:in|for)\s+((?:19|20)\d{2})\b", low)
+        filing_p = (f"FY{m_asof.group(1)}",) if m_asof else (periods[:1] if periods else ())
+        pay_yrs = (int(m_in_yr.group(1)),) if m_in_yr else ()
+        return _CompiledOp(
+            operation="future_benefit_payment",
+            category="lookup",
+            metric_definition="future_benefit_payments",
+            format_kind="amount",
+            periods=filing_p,
+            dimensions=tuple(str(y) for y in pay_yrs),
+            inputs=(_slot("future_benefit_payments", filing_p[0] if filing_p else None, "note_table"),),
+            outputs=(
+                PlanOutputObligation(output_id="future_benefit_payments", kind="numeric_result", description="Scheduled future retiree benefit payments"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 0b. Derivative notional ranking (must precede generic compare/lookup)
+    if re.search(r"\bderivative\b", low) and re.search(r"\bnotional\b", low) and re.search(r"\b(?:highest|largest|most|greatest|max)\b", low):
+        p = latest_fy
+        return _CompiledOp(
+            operation="derivative_notional_ranking",
+            category="ranking",
+            metric_definition="derivative_notional",
+            format_kind="amount",
+            periods=(p,) if p else (),
+            inputs=(_slot("derivative_notional", p, "note_table"),),
+            outputs=(
+                PlanOutputObligation(output_id="winner", kind="ranking_winner", description="Derivative instrument with highest notional value"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 0c. Quarterly share of annual expenditure / share repurchases
+    if re.search(r"\b(?:what\s+(?:%|percent(?:age)?)|percent(?:age)?\s+of)\b", low) and re.search(
+        r"\bq[1-4]\b", low
+    ) and re.search(r"\b(?:repurchase|buyback|spend|expenditure|capex)\b", low):
+        p = latest_fy
+        q_match = re.search(r"\bQ([1-4])\s+FY((?:19|20)\d{2})\b", normalized)
+        q_lbl = f"Q{q_match.group(1)} FY{q_match.group(2)}" if q_match else (periods[0] if periods else None)
+        fy_lbl = f"FY{q_match.group(2)}" if q_match else p
+        return _CompiledOp(
+            operation="quarterly_expenditure_share",
+            category="calculation",
+            metric_definition="share_repurchases",
+            format_kind="percent",
+            periods=tuple(dict.fromkeys(x for x in (q_lbl, fy_lbl) if x)),
+            inputs=(
+                _slot("share_repurchases_quarterly", q_lbl, "disclosure"),
+                _slot("share_repurchases_annual", fy_lbl, "disclosure"),
+            ),
+            outputs=(
+                PlanOutputObligation(output_id="quarterly_share_percent", kind="numeric_result", description="Quarterly share of annual expenditure"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 0d. Explicit statement-line absence with user-defined zero rule
+    if re.search(r"\b(?:if\s+[^.?]*\bnot\s+(?:explicitly\s+|separately\s+)?outlined|state\s+0\b|answer\s+0\b|report\s+0\b)\b", low):
+        p = latest_fy
+        return _CompiledOp(
+            operation="statement_line_absence",
+            category="lookup",
+            metric_definition="statement_line_check",
+            format_kind="amount",
+            periods=(p,) if p else (),
+            inputs=(_slot("statement_line_check", p, "income_statement"),),
+            outputs=(
+                PlanOutputObligation(output_id="zero_if_absent_result", kind="numeric_result", description="Disclosed amount or 0 if not separately outlined"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 0e. Expense component direction (e.g. wages/payroll as % of sales — distinct from aggregate SG&A)
+    if re.search(r"\b(?:did|has|was)\b", low[:25]) and re.search(
+        r"\b(?:wages?|payroll|labor|marketing|advertising)\s+(?:expense|costs?)?\b", low
+    ) and re.search(r"\b(?:increase|decrease|grow|decline|higher|lower)\b", low):
+        p = latest_fy
+        return _CompiledOp(
+            operation="expense_component_direction",
+            category="comparison",
+            metric_definition="expense_component_direction",
+            format_kind="text",
+            periods=(p,) if p else (),
+            inputs=(_slot("expense_component_direction", p, "disclosure"),),
+            outputs=(
+                PlanOutputObligation(output_id="component_direction", kind="direction", description="Direction of requested expense component"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 0f. Expense / inventory driver management explanation (must precede numeric percentage/growth!)
+    if re.search(r"\b(?:what\s+drove|why\s+did|drivers?\s+of|explain\s+why)\b", low) and re.search(
+        r"\b(?:sg&a|selling,?\s+general|merchandise\s+inventories?|inventories?|inventory\s+balance|operating\s+expenses?)\b", low
+    ):
+        p = latest_fy
+        return _CompiledOp(
+            operation="expense_driver_explanation",
+            category="explanation",
+            metric_definition="expense_drivers",
+            format_kind="text",
+            periods=(p,) if p else (),
+            inputs=(_slot("expense_drivers", p, "disclosure"),),
+            outputs=(
+                PlanOutputObligation(output_id="primary_drivers", kind="causal_explanation", description="Management-disclosed drivers and offsets"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 0g. Revenue concentration threshold (e.g. product/service categories > 20% of revenue)
+    if re.search(r"\b(?:product|service|segment)\s+categor", low) and re.search(
+        r"\b(?:more\s+than|over|exceed\w*|greater\s+than)\s+\d+(?:\.\d+)?\s*%\s+of\b", low
+    ) and re.search(r"\b(?:revenue|sales)\b", low):
+        p = latest_fy
+        return _CompiledOp(
+            operation="revenue_concentration",
+            category="assessment",
+            metric_definition="revenue_concentration",
+            format_kind="text",
+            periods=(p,) if p else (),
+            inputs=(_slot("revenue", p, "income_statement"), _slot("segment_revenue", p, "segment_table", "segment")),
+            outputs=(
+                PlanOutputObligation(output_id="direct_threshold_conclusion", kind="assessment", description="Categories exceeding revenue threshold"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 0h. Disclosed management production rate / guidance forecast
+    if re.search(r"\b(?:production\s+rate|production\s+guidance|production\s+outlook)\b", low) or (
+        re.search(r"\bforecast\w*\b", low) and re.search(r"\bproduction\b", low)
+    ):
+        return _CompiledOp(
+            operation="production_guidance",
+            category="explanation",
+            metric_definition="production_guidance",
+            format_kind="text",
+            periods=periods,
+            inputs=(_slot("production_guidance", latest_fy, "disclosure"),),
+            outputs=(
+                PlanOutputObligation(output_id="disclosed_production_rates", kind="direct_answer", description="Management-disclosed production forecast"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 0i. Business cyclicality, executive experience similarity, board nominee voting, legal proceedings
+    if re.search(r"\bcyclical(?:ity)?\b", low):
+        return _CompiledOp(
+            operation="business_cyclicality",
+            category="assessment",
+            metric_definition="business_cyclicality",
+            format_kind="text",
+            periods=periods,
+            inputs=(_slot("business_cyclicality", latest_fy, "disclosure"),),
+            outputs=(PlanOutputObligation(output_id="direct_yes_no_conclusion", kind="assessment", description="Cyclicality assessment"), *_cond_outputs()),
+        )
+    if re.search(r"\bceo\b", low) and re.search(r"\b(?:previous|prior)\s+ceo\s+experience\b|\bsimilar\s+(?:company|business)\b", low):
+        return _CompiledOp(
+            operation="executive_experience_assessment",
+            category="assessment",
+            metric_definition="executive_experience",
+            format_kind="text",
+            periods=periods,
+            inputs=(_slot("executive_experience", latest_fy, "disclosure"),),
+            outputs=(PlanOutputObligation(output_id="direct_yes_no_conclusion", kind="assessment", description="Executive experience assessment"), *_cond_outputs()),
+        )
+    if re.search(r"\bnominees?\b", low) and re.search(r"\bvotes?\s+against\b", low):
+        return _CompiledOp(
+            operation="voting_results_comparison",
+            category="ranking",
+            metric_definition="shareholder_voting_results",
+            format_kind="text",
+            periods=periods,
+            inputs=(_slot("shareholder_voting_results", latest_fy, "disclosure"),),
+            outputs=(PlanOutputObligation(output_id="direct_yes_no_conclusion", kind="ranking_winner", description="Nominee votes-against comparison"), *_cond_outputs()),
+        )
+    if re.search(r"\b(?:ongoing\s+)?legal\s+(?:battles?|proceedings?|matters?|litigation)\b", low):
+        return _CompiledOp(
+            operation="legal_proceedings_disclosure",
+            category="explanation",
+            metric_definition="legal_proceedings",
+            format_kind="text",
+            periods=periods,
+            inputs=(_slot("legal_proceedings", latest_fy, "disclosure"),),
+            outputs=(PlanOutputObligation(output_id="direct_assessment", kind="direct_answer", description="Material legal proceedings disclosure"), *_cond_outputs()),
+        )
+
     # 1. Operating cash flow ratio
     if re.search(r"\boperating\s+cash\s+flow\s+ratio\b", low):
         p = latest_fy
@@ -613,6 +807,217 @@ def _compile_operation(
             ),
             outputs=(
                 PlanOutputObligation(output_id="da_margin", kind="numeric_result", description="D&A percentage of revenue"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 5b. Cash Conversion Cycle (CCC) — MUST precede DPO/DIO/DSO so embedded formulas never hijack CCC!
+    if re.search(r"\bcash\s+conversion\s+cycle\b|\bccc\b", low):
+        p = latest_fy
+        open_p = (prior_fy,) if prior_fy else ()
+        inputs = [
+            _slot("revenue", p, "income_statement"),
+            _slot("cost_of_revenue", p, "income_statement"),
+            _slot("net_inventory", p, "balance_sheet"),
+            _slot("current_net_accounts_receivable", p, "balance_sheet"),
+            _slot("accounts_payable", p, "balance_sheet"),
+        ]
+        if prior_fy:
+            inputs.extend([
+                _slot("net_inventory", prior_fy, "balance_sheet"),
+                _slot("current_net_accounts_receivable", prior_fy, "balance_sheet"),
+                _slot("accounts_payable", prior_fy, "balance_sheet"),
+            ])
+        return _CompiledOp(
+            operation="cash_conversion_cycle",
+            category="calculation",
+            metric_definition="cash_conversion_cycle",
+            format_kind="days",
+            periods=(p,) if p else (),
+            opening_periods=open_p,
+            inputs=tuple(inputs),
+            outputs=(
+                PlanOutputObligation(output_id="cash_conversion_cycle_days", kind="numeric_result", description="Cash Conversion Cycle (DIO + DSO - DPO in days)"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 5c. Fixed Asset Turnover — MUST precede generic asset turnover!
+    if re.search(r"\bfixed\s+asset\s+turnover\b", low):
+        p = latest_fy
+        open_p = (prior_fy,) if prior_fy else ()
+        inputs = [
+            _slot("revenue", p, "income_statement"),
+            _slot("net_property_plant_equipment", p, "balance_sheet"),
+        ]
+        if prior_fy:
+            inputs.append(_slot("net_property_plant_equipment", prior_fy, "balance_sheet"))
+        return _CompiledOp(
+            operation="fixed_asset_turnover",
+            category="calculation",
+            metric_definition="fixed_asset_turnover",
+            format_kind="ratio",
+            periods=(p,) if p else (),
+            opening_periods=open_p,
+            inputs=tuple(inputs),
+            outputs=(
+                PlanOutputObligation(output_id="fixed_asset_turnover_ratio", kind="numeric_result", description="Fixed asset turnover ratio"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 5d. Total Asset Turnover
+    if re.search(r"\b(?:total\s+)?asset\s+turnover(?:\s+ratio)?\b", low):
+        p = latest_fy
+        open_p = (prior_fy,) if prior_fy else ()
+        inputs = [
+            _slot("revenue", p, "income_statement"),
+            _slot("total_assets", p, "balance_sheet"),
+        ]
+        if prior_fy:
+            inputs.append(_slot("total_assets", prior_fy, "balance_sheet"))
+        return _CompiledOp(
+            operation="total_asset_turnover",
+            category="calculation",
+            metric_definition="total_asset_turnover",
+            format_kind="ratio",
+            periods=(p,) if p else (),
+            opening_periods=open_p,
+            inputs=tuple(inputs),
+            outputs=(
+                PlanOutputObligation(output_id="total_asset_turnover_ratio", kind="numeric_result", description="Total asset turnover ratio"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 5e. Capital Intensity
+    if re.search(r"\bcapital[- ]intens(?:ity|ive)\b", low):
+        p = latest_fy
+        open_p = (prior_fy,) if prior_fy else ()
+        inputs = [
+            _slot("total_assets", p, "balance_sheet"),
+            _slot("revenue", p, "income_statement"),
+            _slot("net_property_plant_equipment", p, "balance_sheet"),
+            _slot("net_income", p, "income_statement"),
+        ]
+        if prior_fy:
+            inputs.append(_slot("total_assets", prior_fy, "balance_sheet"))
+        return _CompiledOp(
+            operation="capital_intensity",
+            category="assessment",
+            metric_definition="capital_intensity",
+            format_kind="ratio",
+            periods=(p,) if p else (),
+            opening_periods=open_p,
+            inputs=tuple(inputs),
+            outputs=(
+                PlanOutputObligation(output_id="direct_assessment", kind="assessment", description="Capital intensity assessment"),
+                PlanOutputObligation(output_id="asset_to_revenue_ratio", kind="numeric_result", description="Total Assets / Revenue ratio"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 5f. Gross Margin Profile / Improvement (1 or 2 FYs)
+    if re.search(r"\bgross\s+margin\s+profile\b|\bimprov\w*\s+gross\s+margin\b", low):
+        target_periods = periods or ((latest_fy,) if latest_fy else ())
+        if len(target_periods) == 1 and prior_fy:
+            target_periods = (prior_fy, target_periods[0])
+        inputs = []
+        for p in target_periods:
+            inputs.append(_slot("gross_profit", p, "income_statement"))
+            inputs.append(_slot("revenue", p, "income_statement"))
+        return _CompiledOp(
+            operation="gross_margin_profile",
+            category="comparison",
+            metric_definition="gross_margin",
+            format_kind="percentage_points",
+            periods=target_periods,
+            inputs=tuple(inputs),
+            outputs=(
+                PlanOutputObligation(output_id="direct_direction_conclusion", kind="direction", description="Gross margin profile improvement conclusion"),
+                PlanOutputObligation(output_id="gross_margin_comparison", kind="numeric_result", description="Comparative gross margins"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 5g. Year-over-year Revenue Growth (consolidated, 2 FYs)
+    if len(periods) == 2 and re.search(r"\b(?:year.over.year\s+(?:change|growth)\s+in\s+(?:total\s+)?(?:revenue|net\s+sales)|(?:total\s+)?(?:revenue|net\s+sales)\s+(?:growth|year.over.year\s+change))\b", low) and not re.search(
+        r"\b(?:segment|international|domestic|why|drove|margin)\b", low
+    ):
+        ordered_p = tuple(sorted(periods, key=lambda x: int(x[-4:]) if x[-4:].isdigit() else 0))
+        return _CompiledOp(
+            operation="revenue_growth",
+            category="comparison",
+            metric_definition="revenue",
+            format_kind="percent",
+            periods=ordered_p,
+            inputs=tuple(_slot("revenue", p, "income_statement") for p in ordered_p),
+            outputs=(
+                PlanOutputObligation(output_id="revenue_growth_percent", kind="numeric_result", description="Year-over-year revenue growth percentage"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 5h. Effective Tax Rate Comparison (2 FYs)
+    if re.search(r"\beffective\s+(?:income\s+)?tax\s+rate\b", low) and (len(periods) == 2 or re.search(r"\b(?:chang\w*|compar\w*)\b", low)):
+        ordered_p = tuple(sorted(periods, key=lambda x: int(x[-4:]) if x[-4:].isdigit() else 0))
+        if len(ordered_p) == 1 and prior_fy:
+            ordered_p = (prior_fy, ordered_p[0])
+        inputs = []
+        for p in ordered_p:
+            inputs.append(_slot("income_tax_expense", p, "income_statement"))
+            inputs.append(_slot("pretax_income", p, "income_statement"))
+        return _CompiledOp(
+            operation="effective_tax_rate_comparison",
+            category="comparison",
+            metric_definition="effective_tax_rate",
+            format_kind="percentage_points",
+            periods=ordered_p,
+            inputs=tuple(inputs),
+            outputs=(
+                PlanOutputObligation(output_id="etr_change", kind="numeric_result", description="Effective tax rate comparison and change"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 5i. Working Capital (conventional + operating working capital reconciliation)
+    if re.search(r"\bworking\s+capital\b", low) and not re.search(
+        r"\b(?:ratio|turnover|days|change\s+in\s+working\s+capital|net\s+working\s+capital\s+change)\b", low
+    ):
+        p = latest_fy
+        return _CompiledOp(
+            operation="working_capital",
+            category="calculation",
+            metric_definition="working_capital",
+            format_kind="amount",
+            periods=(p,) if p else (),
+            inputs=(
+                _slot("current_assets", p, "balance_sheet"),
+                _slot("current_liabilities", p, "balance_sheet"),
+                _slot("cash_and_equivalents", p, "balance_sheet"),
+                _slot("short_term_investments", p, "balance_sheet"),
+                _slot("short_term_debt", p, "balance_sheet"),
+            ),
+            outputs=(
+                PlanOutputObligation(output_id="working_capital_amount", kind="numeric_result", description="Working capital and operating working capital"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 5j. Debt Movement across 2 FYs
+    if len(periods) == 2 and re.search(r"\b(?:total\s+)?debt\b", low) and re.search(
+        r"\b(?:increas\w*|decreas\w*|chang\w*|compar\w*|higher|lower)\b", low
+    ) and not re.search(r"\b(?:ratio|equity|ebitda|registered|securities|interest)\b", low):
+        ordered_p = tuple(sorted(periods, key=lambda x: int(x[-4:]) if x[-4:].isdigit() else 0))
+        return _CompiledOp(
+            operation="debt_movement",
+            category="comparison",
+            metric_definition="total_debt",
+            format_kind="amount",
+            periods=ordered_p,
+            inputs=tuple(_slot("total_debt", p, "note_table") for p in ordered_p),
+            outputs=(
+                PlanOutputObligation(output_id="direct_direction_conclusion", kind="direction", description="Direction and exact amount of total debt change"),
                 *_cond_outputs(),
             ),
         )
@@ -873,7 +1278,7 @@ def _compile_operation(
         )
 
     # 14. Customer concentration
-    if re.search(r"\b(?:major\s+customers?|customer\s+concentration|single\s+customer|10%\s+of\s+(?:total\s+)?(?:revenue|net\s+sales))\b", low):
+    if re.search(r"\b(?:primary|major|key|largest)\s+customers?\b|\bcustomer\s+concentration\b|\bsingle\s+customer\b|\b10%\s+of\s+(?:total\s+)?(?:revenue|net\s+sales)\b", low):
         return _CompiledOp(
             operation="customer_concentration",
             category="disclosure" if False else "lookup",
@@ -1178,6 +1583,26 @@ def compile_financial_question_plan(
     else:
         geographical_scope = "consolidated"
 
+    compiled_formula = compile_explicit_formula(normalized)
+    pay_years = tuple(int(d) for d in compiled.dimensions if re.fullmatch(r"(?:19|20)\d{2}", d)) if compiled.operation == "future_benefit_payment" else ()
+    task_contract = build_task_contract(
+        operation=compiled.operation,
+        periods=compiled.periods,
+        opening_periods=compiled.opening_periods,
+        entity_scope=tuple(e.entity_id for e in entities),
+        source_constraints=source_constraints,
+        required_input_metrics=tuple(inp.metric_id for inp in compiled.inputs),
+        required_output_ids=tuple(out.output_id for out in compiled.outputs),
+        currency=presentation.currency,
+        scale=presentation.scale,
+        precision=presentation.decimal_places,
+        accounting_basis=adjustment_basis,
+        comparison_direction=comparison_basis,
+        alternative_interpretations=tuple(dict.fromkeys(alt_interps)),
+        filing_period_scope=compiled.periods,
+        target_payment_years=pay_years,
+    )
+
     return FinancialQuestionPlan(
         original_question=original,
         normalized_question=normalized,
@@ -1215,4 +1640,7 @@ def compile_financial_question_plan(
         unsupported_reasons=tuple(dict.fromkeys(unsupported)),
         requirements=requirements,
         capability=capability,
+        task_contract=task_contract,
+        compiled_formula=compiled_formula,
+        target_payment_years=pay_years,
     )

@@ -58,7 +58,7 @@ _DEBT_CLASS = re.compile(r"\b(?:notes|debentures|bonds)\s+due\b", re.I)
 _EQUITY_ONLY = re.compile(
     r"(?:common (?:stock|shares?)(?:,?\s+(?:par value \$\d+(?:\.\d+)? per share|"
     r"\(par value \$\d+(?:\.\d+)? per share\)))?)\s+[A-Z0-9./-]{1,12}\s+"
-    r"(?:new york stock exchange|nyse|nasdaq(?: global (?:select )?market)?)\.?",
+    r"(?:the\s+)?(?:new york stock exchange|nyse|nasdaq(?:\s+stock\s+market|\s+global\s+(?:select\s+)?market|\s+capital\s+market)?)\.?",
     re.I,
 )
 

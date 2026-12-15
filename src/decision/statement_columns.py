@@ -175,15 +175,36 @@ _CELL_VALUE = re.compile(
 )
 _ALIGNED_LABELS = {
     **_LABELS, "total net revenue": "revenue", "total operating revenues": "revenue",
+    "consolidated operating revenues": "revenue",
     "net revenue": "revenue", "net revenues": "revenue", "operating revenues": "revenue",
     "net operating revenues": "revenue", "sales to customers": "revenue", "total net revenues": "revenue",
     "gross profit": "gross_profit",
     "operating income (loss)": "operating_income", "operating income/(loss)": "operating_income",
+    "loss from operations": "operating_income",
+    "income (loss) from operations": "operating_income",
+    "earnings (loss) from operations": "operating_income",
+    "earnings/(loss) from operations": "operating_income",
     "net income (loss)": "net_income", "net income/(loss)": "net_income",
+    "net loss": "net_income", "net earnings (loss)": "net_income",
     "consolidated net income": "net_income", "consolidated net earnings": "net_income",
+    "income before income taxes": "pretax_income",
+    "earnings before income taxes": "pretax_income",
+    "loss before income taxes": "pretax_income",
+    "income (loss) before income taxes": "pretax_income",
+    "earnings (loss) before income taxes": "pretax_income",
+    "income (loss) from continuing operations before taxes and equity in earnings of affiliates": "pretax_income",
+    "income tax (expense)/benefit": "income_tax_expense",
+    "income tax benefit (expense)": "income_tax_expense",
+    "income tax expense (benefit)": "income_tax_expense",
+    "provision for income taxes": "income_tax_expense",
+    "income tax expense": "income_tax_expense",
+    "income tax provision": "income_tax_expense",
     "operating margin": "operating_margin", "gross margin": "gross_margin",
     "diluted earnings per share": "earnings_per_share", "diluted eps": "earnings_per_share",
     "total cost of revenue": "cost_of_revenue",
+    "total cost of sales": "cost_of_revenue",
+    "total costs of sales": "cost_of_revenue",
+    "total costs and expenses": "cost_of_revenue",
     "cost of revenue": "cost_of_revenue", "cost of revenues": "cost_of_revenue",
     "cost of goods sold": "cost_of_revenue", "costs of goods sold": "cost_of_revenue",
     "cost of products sold": "cost_of_revenue", "cost of sales": "cost_of_revenue",
@@ -243,18 +264,44 @@ _ALIGNED_ROW = re.compile(
     rf"(?:\d{{1,2}}(?=\s+[$€£]))?\s*(?:{_FOOTNOTE}|{_NOTE_MARKER}|\(\d{{1,2}}\)(?=\s+[$€£]))?\s+(.+)$", re.I,
 )
 _ATTRIBUTABLE_NET_INCOME_ROW = re.compile(
-    rf"^((?:consolidated\s+)?net\s+(?:income|earnings)\s+attributable\s+to\s+[a-z0-9 &.,'-]{{2,80}}?)"
+    rf"^((?:consolidated\s+)?net\s+(?:income|loss|earnings)(?:\s*(?:/|\()\s*(?:loss|income)\s*\)?)?\s+attributable\s+to\s+[a-z0-9 &.,'-]{{2,80}}?)"
     rf"\s*(?:{_FOOTNOTE}|{_NOTE_MARKER})?\s+((?:{_CURRENCY_CODE}\b|[$€£]|[−–—-]|\(\s*[$€£]?\s*\d|\d).+)$",
     re.I,
 )
+_EPS_SECTION_HEADING = re.compile(
+    r"^(?:basic\s+and\s+diluted\s+|basic\s+|diluted\s+)?(?:earnings|income|loss)\s+(?:\(loss\)\s+)?per\s+(?:common\s+)?share\b",
+    re.I,
+)
+_EXTRA_INSTANT_METRICS = frozenset({
+    "long_term_debt",
+    "short_term_debt",
+    "notes_payable",
+    "prepaid_and_other_current_assets",
+    "other_current_assets",
+    "accrued_liabilities",
+    "other_current_liabilities",
+    "income_taxes_payable",
+    "customer_funds_receivable",
+    "customer_funds_payable",
+    "operating_loans_receivable",
+    "goodwill",
+    "intangible_assets",
+})
 _VALUE_START = re.compile(rf"^(?:{_CURRENCY_CODE}\b|[$€£]|[−–—-]|\(\s*[$€£]?\s*\d|\d)", re.I)
 _BALANCE_LABELS = {
     "accounts receivable, net": "current_net_accounts_receivable",
     "trade receivables, net": "current_net_accounts_receivable",
+    "trade accounts receivable, net": "current_net_accounts_receivable",
     "accounts receivable trade": "current_net_accounts_receivable",
     "receivables, net": "current_net_accounts_receivable",
     "net accounts receivable": "current_net_accounts_receivable",
     "accounts receivable": "current_net_accounts_receivable",
+    "trade receivables": "current_net_accounts_receivable",
+    "receivables": "current_net_accounts_receivable",
+    "loans and interest receivable, net": "operating_loans_receivable",
+    "funds receivable and customer accounts": "customer_funds_receivable",
+    "prepaid expenses and other current assets": "prepaid_and_other_current_assets",
+    "other current assets": "other_current_assets",
     "total current assets": "current_assets",
     "total noncurrent assets": "noncurrent_assets",
     "total non-current assets": "noncurrent_assets",
@@ -262,6 +309,17 @@ _BALANCE_LABELS = {
     "accounts payable": "accounts_payable",
     "trade payables": "accounts_payable",
     "trade accounts payable": "accounts_payable",
+    "funds payable and amounts due to customers": "customer_funds_payable",
+    "accrued expenses and other current liabilities": "accrued_liabilities",
+    "other accrued liabilities": "accrued_liabilities",
+    "other current liabilities": "other_current_liabilities",
+    "income taxes payable": "income_taxes_payable",
+    "current portion of long-term debt": "short_term_debt",
+    "current portion of long-term debt and short-term borrowings": "short_term_debt",
+    "debt maturing within one year": "short_term_debt",
+    "short-term debt": "short_term_debt",
+    "notes payable": "notes_payable",
+    "long-term debt": "long_term_debt",
     "short-term investments": "short_term_investments",
     "short term investments": "short_term_investments",
     "marketable securities": "short_term_investments",
@@ -274,6 +332,11 @@ _BALANCE_LABELS = {
     "inventories, net": "net_inventory",
     "property, plant and equipment, net": "net_property_plant_equipment",
     "property and equipment, net": "net_property_plant_equipment",
+    "land, buildings, and equipment": "net_property_plant_equipment",
+    "goodwill, net": "goodwill",
+    "goodwill": "goodwill",
+    "other intangible assets, net": "intangible_assets",
+    "intangible assets, net": "intangible_assets",
     "total shareholders' equity": "stockholders_equity",
     "total stockholders' equity": "stockholders_equity",
 }
@@ -284,9 +347,13 @@ _BALANCE_ROW = re.compile(
 _BALANCE_NOTE_AMOUNTS = rf"\$\s*{_AMOUNT} and \$\s*{_AMOUNT}(?:, respectively)?(?=\s)"
 _DOT_LEADER = re.compile(r"(?:\.{2,}|…+|·{2,})\s*")
 _RECEIVABLE_ALLOWANCES = re.compile(
-    rf"^(?:trade (?:accounts )?receivables?(?:,\s*|\s*\()(?:less|net of) allowances?(?: for doubtful accounts)?(?: of)?\s+"
-    rf"|accounts receivable(?: trade)?(?:,\s*|\s*\()(?:less|net of) allowances? for doubtful accounts(?: of)?\s+)"
+    rf"^(?:trade (?:accounts )?receivables?(?:,\s*|\s*\()(?:less|net of)(?: allowances? for)? doubtful accounts(?: of|\s*[-–—])?\s+"
+    rf"|accounts receivable(?: trade)?(?:,\s*|\s*\()(?:less|net of) allowances? for doubtful accounts(?: of|\s*[-–—])?\s+)"
     rf"(?:{_BALANCE_NOTE_AMOUNTS}|\$\s*{_AMOUNT}\s*\(\d{{4}},\s*\$\s*{_AMOUNT}\)|[^)]+\))",
+    re.I,
+)
+_LOANS_RECEIVABLE_ALLOWANCES = re.compile(
+    r"^loans\s+and\s+interest\s+receivable,?\s+net\s+of\s+allowances\b.*?(?=\s+(?:[$€£]\s*)?\d[\d,]*(?:\.\d+)?\s+(?:[$€£]\s*)?\d)",
     re.I,
 )
 _ACCUMULATED_DEPRECIATION = re.compile(
@@ -625,11 +692,32 @@ def _column_periods(
     if not years or len(years) > 8:
         return ()
     dates = _parse_dates(header, years)
+    is_strictly_ascending = len(years) >= 2 and all(right - left == 1 for left, right in zip(years, years[1:]))
+    is_strictly_descending = len(years) >= 2 and all(left - right == 1 for left, right in zip(years, years[1:]))
     ascending_balance = bool(
         exact_balance_sheet and len(years) == 2 and dates[1] is not None
         and years[1] == years[0] + 1 and (confirmed_period_end is None or dates[1] == confirmed_period_end),
     )
-    if confirmed_period_end and dates[0] and dates[0] != confirmed_period_end and not ascending_balance:
+    ascending_annual = bool(
+        quarter is None
+        and is_strictly_ascending
+        and (
+            ascending_balance
+            or (
+                kind == PeriodKind.DURATION
+                and abs(years[-1] - fiscal_year) <= 1
+                and (confirmed_period_end is None or dates[-1] is None or dates[-1] == confirmed_period_end)
+            )
+            or (
+                kind == PeriodKind.INSTANT
+                and abs(years[-1] - fiscal_year) <= 1
+                and (confirmed_period_end is None or dates[-1] == confirmed_period_end)
+            )
+        )
+    )
+    if confirmed_period_end and not ascending_annual and dates[0] and dates[0] != confirmed_period_end:
+        return ()
+    if confirmed_period_end and ascending_annual and dates[-1] and dates[-1] != confirmed_period_end:
         return ()
     body = " ".join(header)
     months = [_QUARTER_MONTHS[match.casefold()] for match in _DURATION.findall(body)]
@@ -644,24 +732,24 @@ def _column_periods(
         except ValueError:
             return ()
     if quarter is None:
-        if (not ascending_balance and any(left <= right for left, right in zip(years, years[1:]))) or months and months != [12]:
+        if (not ascending_annual and any(left <= right for left, right in zip(years, years[1:]))) or months and months != [12]:
             return ()
         anniversary_dates = all(
-            left is not None and right is not None and 350 <= (left - right).days <= 380
+            left is not None and right is not None and 350 <= abs((left - right).days) <= 380
             for left, right in zip(dates, dates[1:])
         )
         consecutive_annual = (
             len(years) >= 2
             and not months
-            and all(left - right == 1 for left, right in zip(years, years[1:]))
-            and years[0] == fiscal_year
+            and (is_strictly_descending or is_strictly_ascending)
+            and (years[-1] if ascending_annual else years[0]) == fiscal_year
             and confirmed_period_end is not None
         )
         if kind == PeriodKind.DURATION and not (
             _ANNUAL_HEADER.search(body) or months == [12] or (len(dates) > 1 and anniversary_dates) or consecutive_annual
         ):
             return ()
-        current_column = -1 if ascending_balance else 0
+        current_column = -1 if ascending_annual else 0
         current_end, current_year = dates[current_column], years[current_column]
         if (current_year != fiscal_year or (current_end and current_end.month <= 2)) and (
             confirmed_period_end is None or current_end != confirmed_period_end
@@ -671,11 +759,16 @@ def _column_periods(
             return ()
         starts = [None] * len(dates)
         if (infer_annual_starts and kind == PeriodKind.DURATION and confirmed_period_end is not None
-                and dates[0] == confirmed_period_end and anniversary_dates and not _REVISION.search(body)
+                and dates[current_column] == confirmed_period_end and anniversary_dates and not _REVISION.search(body)
                 and (_ANNUAL_HEADER.search(body) or months == [12])):
-            for index, preceding_end in enumerate(dates[1:]):
-                if preceding_end is not None:
-                    starts[index] = preceding_end + timedelta(days=1)
+            if ascending_annual:
+                for index in range(1, len(dates)):
+                    if dates[index - 1] is not None:
+                        starts[index] = dates[index - 1] + timedelta(days=1)
+            else:
+                for index, preceding_end in enumerate(dates[1:]):
+                    if preceding_end is not None:
+                        starts[index] = preceding_end + timedelta(days=1)
         return tuple(PeriodIdentity.from_label(
             f"FY{fiscal_year + year - current_year}", kind=kind, start=start, end=end, filing_fiscal_year=fiscal_year,
         ) for year, start, end in zip(years, starts, dates, strict=True))
@@ -827,8 +920,16 @@ def _balance_rows(body: list[str]) -> list[tuple[int, str, str]]:
         ):
             current_assets = False
             assets_complete = True
-        label_text = re.sub(r"^(.+?) [–—] net ", r"\1, net ", row, flags=re.I).replace("’", "'")
+        effective_bs_row = row
+        if (
+            index > 0
+            and re.match(r"^respectively\b", row, re.I)
+            and re.search(r"\bloans\s+and\s+interest\s+receivable\b", body[index - 1], re.I)
+        ):
+            effective_bs_row = f"{body[index - 1]} {row}"
+        label_text = re.sub(r"^(.+?) [–—] net ", r"\1, net ", effective_bs_row, flags=re.I).replace("’", "'")
         label_text = _RECEIVABLE_ALLOWANCES.sub("Accounts receivable, net", label_text)
+        label_text = _LOANS_RECEIVABLE_ALLOWANCES.sub("Loans and interest receivable, net", label_text)
         label_text = _ACCUMULATED_DEPRECIATION.sub(r"\1, net", label_text)
         if not has_explicit_net_ppe:
             label_text = re.sub(
@@ -841,13 +942,31 @@ def _balance_rows(body: list[str]) -> list[tuple[int, str, str]]:
         if match is None or not _VALUE_START.search(match[2]):
             continue
         metric = _BALANCE_LABELS[match[1].casefold()]
-        if metric in {"current_net_accounts_receivable", "net_inventory", "short_term_investments"} and not current_assets:
+        if metric in {
+            "current_net_accounts_receivable",
+            "net_inventory",
+            "short_term_investments",
+            "operating_loans_receivable",
+            "customer_funds_receivable",
+            "prepaid_and_other_current_assets",
+            "other_current_assets",
+        } and not current_assets:
             continue
-        if metric in {"current_assets", "noncurrent_assets", "net_property_plant_equipment"} and assets_complete:
+        if metric in {"current_assets", "noncurrent_assets", "net_property_plant_equipment", "goodwill", "intangible_assets"} and assets_complete:
             continue
-        if metric in {"noncurrent_assets", "net_property_plant_equipment"} and not current_assets_complete:
+        if metric in {"noncurrent_assets", "net_property_plant_equipment", "goodwill", "intangible_assets"} and not current_assets_complete:
             continue
-        if metric in {"current_liabilities", "accounts_payable"} and not assets_complete:
+        if metric in {
+            "current_liabilities",
+            "accounts_payable",
+            "customer_funds_payable",
+            "accrued_liabilities",
+            "other_current_liabilities",
+            "income_taxes_payable",
+            "short_term_debt",
+            "notes_payable",
+            "long_term_debt",
+        } and not assets_complete:
             continue
         if metric == "stockholders_equity" and (not assets_complete or has_noncontrolling):
             continue
@@ -964,9 +1083,12 @@ def parse_statement_columns(
         "payments for", "purchases of", "merchandise",
     })
     is_cash_flow_stmt = "cash flow" in title_text.casefold()
+    in_eps_section = False
     for row_index, row in enumerate(body):
         if _statement_kind(row) is not None:
             break
+        if not is_cash_flow_stmt and kind == PeriodKind.DURATION and _EPS_SECTION_HEADING.match(row):
+            in_eps_section = True
         effective_row = row
         if (
             row_index > 0
@@ -976,11 +1098,15 @@ def parse_statement_columns(
         ):
             effective_row = f"{body[row_index - 1].strip()} {row}"
         if match := _ALIGNED_ROW.fullmatch(effective_row):
+            matched_lbl = match[1].casefold()
+            if in_eps_section and _ALIGNED_LABELS.get(matched_lbl) != "earnings_per_share":
+                continue
             if _VALUE_START.search(match[2]):
-                candidates.append((row_index, match[1].casefold(), match[2]))
+                candidates.append((row_index, matched_lbl, match[2]))
                 continue
         if (
             not is_cash_flow_stmt
+            and not in_eps_section
             and kind == PeriodKind.DURATION
             and not _NONCONTROLLING_INTEREST.search(effective_row)
             and (attr_match := _ATTRIBUTABLE_NET_INCOME_ROW.fullmatch(effective_row))
@@ -996,6 +1122,39 @@ def parse_statement_columns(
     if kind == PeriodKind.DURATION and not any(_ALIGNED_LABELS.get(label, label) == "revenue" for _, label, _ in candidates):
         if subtotal := _subtotal(body, len(periods)):
             candidates.append((subtotal[0], "total revenue", subtotal[1]))
+    # Unlabeled gross-profit subtotal recovery (exact reconciliation: Revenue - abs(Total costs) == subtotal row)
+    if (
+        kind == PeriodKind.DURATION
+        and not is_cash_flow_stmt
+        and not any(_ALIGNED_LABELS.get(label, label) == "gross_profit" for _, label, _ in candidates)
+    ):
+        rev_cands = [c for c in candidates if _ALIGNED_LABELS.get(c[1], c[1]) == "revenue"]
+        cost_cands = [c for c in candidates if _ALIGNED_LABELS.get(c[1], c[1]) == "cost_of_revenue"]
+        if len(rev_cands) == 1 and len(cost_cands) == 1:
+            r_cells = _statement_cells(rev_cands[0][2])
+            c_cells = _statement_cells(cost_cands[0][2])
+            if len(r_cells) >= len(periods) and len(c_cells) >= len(periods):
+                try:
+                    r_amts = [_cell_amount(x) for x in r_cells[: len(periods)]]
+                    c_amts = [_cell_amount(x) for x in c_cells[: len(periods)]]
+                except ValueError:
+                    r_amts, c_amts = [], []
+                if r_amts and c_amts and all(x is not None for x in (*r_amts, *c_amts)):
+                    expected_gp = [r - abs(c) for r, c in zip(r_amts, c_amts, strict=True)]  # type: ignore[operator]
+                    c_idx = cost_cands[0][0]
+                    for probe_idx in range(c_idx + 1, min(len(body), c_idx + 3)):
+                        probe_row = body[probe_idx].strip()
+                        if re.search(r"[A-Za-z]", probe_row):
+                            continue
+                        p_cells = _statement_cells(probe_row)
+                        if len(p_cells) == len(periods):
+                            try:
+                                p_amts = [_cell_amount(x) for x in p_cells]
+                            except ValueError:
+                                continue
+                            if p_amts == expected_gp:
+                                candidates.append((probe_idx, "gross profit", probe_row))
+                                break
     results = []
     ambiguous = []
     by_metric: dict[str, list[tuple[int, str, str]]] = {}
@@ -1005,6 +1164,19 @@ def parse_statement_columns(
     for metric, rows in by_metric.items():
         totals = [item for item in rows if item[1].startswith("total ")]
         rows = totals or rows
+        # Deduplicate identical dollar-value repetitions (e.g. attributable net income repeated in summary section)
+        if len(rows) > 1 and metric == "net_income_attributable":
+            parsed_sigs: list[tuple[Decimal | None, ...]] = []
+            for _, _, raw in rows:
+                r_cells = _statement_cells(raw)
+                if len(r_cells) == len(periods) + int(change):
+                    try:
+                        parsed_sigs.append(tuple(_cell_amount(c) for c in r_cells[: len(periods)]))
+                    except ValueError:
+                        parsed_sigs = []
+                        break
+            if parsed_sigs and len(parsed_sigs) == len(rows) and len(set(parsed_sigs)) == 1:
+                rows = [rows[0]]
         for row_index, _, raw in rows:
             source_row = body_start + row_index
             row_label = None
@@ -1024,7 +1196,11 @@ def parse_statement_columns(
             for column, (period, amount, cell) in enumerate(zip(periods, amounts, cells)):
                 if period is None or amount is None:
                     continue
-                expected_kind = PeriodKind.INSTANT if metric in INSTANT_METRICS else PeriodKind.DURATION
+                expected_kind = (
+                    PeriodKind.INSTANT
+                    if (metric in INSTANT_METRICS or metric in _EXTRA_INSTANT_METRICS)
+                    else PeriodKind.DURATION
+                )
                 if kind != expected_kind:
                     continue
                 percent = "%" in cell
