@@ -257,6 +257,7 @@ class SpecialistRuntime:
     parallel_task_count: int = 0
     deduplicated_query_count: int = 0
     duplicate_candidate_chunks: int = 0
+    retrieval_cache: dict[tuple[str, tuple[str, ...], int], list[dict[str, Any]]] = field(default_factory=dict)
     _pending_workers: dict[str, "SpecialistRuntime"] = field(default_factory=dict, init=False, repr=False)
     _artifact_lock: Any = field(default_factory=threading.Lock, init=False, repr=False)
     budget_tracker: _RuntimeBudget = field(init=False)
@@ -295,6 +296,7 @@ class SpecialistRuntime:
                 self.evidence_id_by_chunk_id[chunk_id] = worker.evidence_id_by_chunk_id[chunk_id]
                 self.preferred_evidence_by_chunk_id[chunk_id] = worker.preferred_evidence_by_chunk_id[chunk_id]
             self.chunk_tasks.setdefault(chunk_id, set()).update(worker.chunk_tasks[chunk_id])
+        self.retrieval_cache.update(worker.retrieval_cache)
 
 
 class FilingResearchWorker:
@@ -325,34 +327,41 @@ class FilingResearchWorker:
             missing.update(requirement_id for task in tasks for requirement_id in task.requirement_ids)
             observations.append(SpecialistObservation(key="retrieval", value="retriever_not_configured"))
         else:
-            for index, ((_, scope), grouped_tasks) in enumerate(query_groups.items()):
+            for index, ((normalized_query, scope), grouped_tasks) in enumerate(query_groups.items()):
                 if not runtime.budget_tracker.remaining_candidates():
                     missing.update(req for task in grouped_tasks for req in task.requirement_ids)
                     observations.append(SpecialistObservation(key="budget", value="candidate_limit_reached"))
                     continue
-                if not runtime.budget_tracker.can_start(retrieval=True):
-                    missing.update(req for task in grouped_tasks for req in task.requirement_ids)
-                    observations.append(SpecialistObservation(key="budget", value="retrieval_or_tool_budget_reached"))
-                    continue
-                runtime.budget_tracker.charge(retrieval=True)
                 remaining_queries = min(len(query_groups) - index,
-                                        runtime.budget.max_retrieval_calls - runtime.budget_tracker.retrieval_calls + 1)
+                                        max(1, runtime.budget.max_retrieval_calls - runtime.budget_tracker.retrieval_calls))
                 candidate_room = runtime.budget_tracker.remaining_candidates()
                 top_k = min(10, max(1, candidate_room // remaining_queries))
-                try:
-                    filters = {"document_ids": scope} if scope and getattr(runtime.retriever, "supports_document_scope", False) else {}
-                    found = runtime.retriever.retrieve(grouped_tasks[0].query or "", top_k=top_k, **filters)
-                except Exception as error:  # report an adapter failure without hiding it
-                    if isinstance(error, OSError):
-                        retryable_tasks.update(task.task_id for task in grouped_tasks)
-                    observations.append(SpecialistObservation(
-                        key="retrieval_error",
-                        value=type(error).__name__,
-                    ))
-                    missing.update(req for task in grouped_tasks for req in task.requirement_ids)
-                    continue
-
-                normalized = [_chunk_mapping(item) for item in found]
+                cache_key = (normalized_query, scope, top_k)
+                cached_hits = runtime.retrieval_cache.get(cache_key)
+                if cached_hits is not None:
+                    normalized = [dict(item) for item in cached_hits]
+                    runtime.deduplicated_query_count += 1
+                    observations.append(SpecialistObservation(key="retrieval_cache", value="hit"))
+                else:
+                    if not runtime.budget_tracker.can_start(retrieval=True):
+                        missing.update(req for task in grouped_tasks for req in task.requirement_ids)
+                        observations.append(SpecialistObservation(key="budget", value="retrieval_or_tool_budget_reached"))
+                        continue
+                    runtime.budget_tracker.charge(retrieval=True)
+                    try:
+                        filters = {"document_ids": scope} if scope and getattr(runtime.retriever, "supports_document_scope", False) else {}
+                        found = runtime.retriever.retrieve(grouped_tasks[0].query or "", top_k=top_k, **filters)
+                    except Exception as error:  # report an adapter failure without hiding it
+                        if isinstance(error, OSError):
+                            retryable_tasks.update(task.task_id for task in grouped_tasks)
+                        observations.append(SpecialistObservation(
+                            key="retrieval_error",
+                            value=type(error).__name__,
+                        ))
+                        missing.update(req for task in grouped_tasks for req in task.requirement_ids)
+                        continue
+                    normalized = [_chunk_mapping(item) for item in found]
+                    runtime.retrieval_cache[cache_key] = [dict(item) for item in normalized]
                 normalized = [item for item in normalized if item.get("chunk_id") and _in_filing_scope(item, scope)]
                 deduplicated: dict[str, dict[str, Any]] = {}
                 for item in normalized:
@@ -515,17 +524,26 @@ class TableEvidenceWorker:
             key = " ".join(query.casefold().split()), scope
             if key not in table_queries:
                 top_k = min(10, runtime.budget_tracker.remaining_candidates())
-                if not top_k or runtime.retriever is None or not runtime.budget_tracker.can_start(retrieval=True):
-                    observations.append(SpecialistObservation(key="table_budget", value="budget_or_retriever_unavailable"))
-                    continue
-                runtime.budget_tracker.charge(retrieval=True)
-                try:
-                    filters = {"document_ids": scope} if scope and getattr(runtime.retriever, "supports_document_scope", False) else {}
-                    found = runtime.retriever.retrieve(query, top_k=top_k, **filters)
-                    table_queries[key] = [_chunk_mapping(item) for item in found[:top_k]]
-                except Exception as error:
-                    table_queries[key] = []
-                    observations.append(SpecialistObservation(key="table_retrieval_error", value=type(error).__name__))
+                cache_key = (key[0], scope, top_k)
+                cached_table_hits = runtime.retrieval_cache.get(cache_key) if top_k else None
+                if cached_table_hits is not None:
+                    table_queries[key] = [dict(item) for item in cached_table_hits[:top_k]]
+                    runtime.deduplicated_query_count += 1
+                    observations.append(SpecialistObservation(key="table_retrieval_cache", value="hit"))
+                else:
+                    if not top_k or runtime.retriever is None or not runtime.budget_tracker.can_start(retrieval=True):
+                        observations.append(SpecialistObservation(key="table_budget", value="budget_or_retriever_unavailable"))
+                        continue
+                    runtime.budget_tracker.charge(retrieval=True)
+                    try:
+                        filters = {"document_ids": scope} if scope and getattr(runtime.retriever, "supports_document_scope", False) else {}
+                        found = runtime.retriever.retrieve(query, top_k=top_k, **filters)
+                        mapped_hits = [_chunk_mapping(item) for item in found[:top_k]]
+                        table_queries[key] = mapped_hits
+                        runtime.retrieval_cache[cache_key] = [dict(item) for item in mapped_hits]
+                    except Exception as error:
+                        table_queries[key] = []
+                        observations.append(SpecialistObservation(key="table_retrieval_error", value=type(error).__name__))
             table_candidates = [
                 item for item in table_queries[key]
                 if item.get("chunk_id") and _in_filing_scope(item, scope) and _is_table_chunk(item)

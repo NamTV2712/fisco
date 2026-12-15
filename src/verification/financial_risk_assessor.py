@@ -43,6 +43,11 @@ _EXPLANATION_QUESTION_RE = re.compile(
     r"\b(?:why\b|what\s+drove|drivers?\s+of|nature\s*(?:&|and)\s*purpose|explain\s+why|management\s+explan)\b",
     re.I,
 )
+_CONDITIONAL_NON_APPLICABILITY_CLAUSE_RE = re.compile(
+    r"\bif\b[^.?!]{0,160}\b(?:not\s+(?:a\s+)?(?:useful|relevant|applicable|meaningful)|"
+    r"irrelevant|inapplicable)\b[^.?!]{0,180}(?:[.?!]|$)",
+    re.I,
+)
 _RAW_CELL_LEAD_RE = re.compile(
     r"^[A-Za-z][A-Za-z0-9 ,&/'()-]{2,80}\s*\((?:FY\d{4}|Q[1-4]\s+FY\d{4})\):\s*\$?\s*[\d,.()-]+\s*\((?:USD|EUR|GBP|%)",
     re.I,
@@ -113,13 +118,16 @@ def assess_financial_answer_risk(
     ):
         signals.append("unresolved_transaction_chronology")
 
-    # 9. Missing management explanation when question asks for drivers/purpose/explanation
+    # 9. Missing management explanation when core question genuinely asks for drivers/purpose/explanation
+    # Strip conditional metric-applicability boilerplate ("If X is not a useful or relevant metric..., explain why.")
+    # so clean VERIFIED numerical calculations do not trigger wasted Groq refinement passes.
+    core_q_low = _CONDITIONAL_NON_APPLICABILITY_CLAUSE_RE.sub(" ", q_low)
     has_text_ev = any(
         getattr(rec, "source_type", None) == EvidenceSourceType.TEXT_EVIDENCE
         or getattr(rec, "retrieval_method", "") == "structured_narrative_evidence"
         for rec in evidence_records
     )
-    if _EXPLANATION_QUESTION_RE.search(q_low) and not has_text_ev and disp == ResponseDisposition.VERIFIED:
+    if _EXPLANATION_QUESTION_RE.search(core_q_low) and not has_text_ev and disp == ResponseDisposition.VERIFIED:
         signals.append("missing_management_explanation")
 
     # 10. Weakly supported qualitative conclusion (short single-claim qualitative answer with no numeric calc)

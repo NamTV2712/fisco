@@ -437,6 +437,10 @@ def _build_primary_conclusion(
         direct = f"{yn}{lead_prefix} {period_str} working capital is {polarity_word} at {formatted}."
     elif op == "revenue_growth" and terminal is not None:
         direct = f"{lead_prefix} year-over-year revenue growth from {plan.periods[0]} to {plan.periods[-1]} was {formatted}."
+    elif op == "revenue_cagr" and terminal is not None and len(plan.periods) >= 2:
+        direct = f"{lead_prefix} revenue compound annual growth rate (CAGR) from {plan.periods[0]} to {plan.periods[-1]} was {formatted}."
+    elif op == "free_cash_flow" and terminal is not None:
+        direct = f"{lead_prefix} {period_str} free cash flow (FCF = cash from operations - capex) is {formatted}."
     elif op == "capital_intensity" and terminal is not None:
         direct = f"Yes. {lead_prefix} {period_str} capital intensity ratio (Total Assets / Revenue) is {formatted}."
     elif op == "cash_conversion_cycle" and terminal is not None:
@@ -1296,6 +1300,67 @@ def execute_financial_operation(
         return _finalize(node, format_kind="percent", currency=rev.currency)
 
     # 6. FCF conversion = (OCF - abs(CapEx)) / Net Income (supports 1 or 2 periods)
+    if op == "free_cash_flow":
+        if not target_period:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("missing_period",))
+        ocf = _add_cell(_pick_cell(index, "operating_cash_flow", target_period, docs, family="cash_flow_statement"), f"missing_ocf_{target_period}", missing)
+        capex = _add_cell(_pick_cell(index, "capital_expenditures", target_period, docs, family="cash_flow_statement"), f"missing_capex_{target_period}", missing)
+        if missing or ocf is None or capex is None:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=tuple(missing))
+        capex_mag = abs(capex.base_amount)
+        fcf = ocf.base_amount - capex_mag
+        fcf_node = CalculationNode(
+            node_id=_node_id("free_cash_flow", target_period, 1),
+            operation="free_cash_flow",
+            formula=f"{ocf.base_amount} - abs({capex.base_amount})",
+            depends_on_cells=(ocf.cell_id, capex.cell_id),
+            value=fcf,
+            unit=ocf.currency,
+            period=target_period,
+            note="Converted capital expenditure cash outflow to positive magnitude before subtracting from cash from operations.",
+        )
+        nodes.append(fcf_node)
+        return _finalize(
+            fcf_node,
+            format_kind="amount",
+            methodology="Free cash flow = Cash from operating activities - Capital expenditures (magnitude of cash outflow).",
+            currency=ocf.currency,
+            default_scale=ocf.scale,
+        )
+
+    if op == "revenue_cagr":
+        fy_periods = [p for p in plan.periods if re.fullmatch(r"FY\d{4}", p)]
+        if len(fy_periods) < 2:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("annual_pair_required",))
+        start_p, end_p = sorted(fy_periods, key=lambda p: int(p[2:]))[0], sorted(fy_periods, key=lambda p: int(p[2:]))[-1]
+        n_years = int(end_p[2:]) - int(start_p[2:])
+        if n_years <= 0:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("invalid_cagr_horizon",))
+        rev_start = _add_cell(_pick_cell(index, "revenue", start_p, docs, family="income_statement"), f"missing_revenue_{start_p}", missing)
+        rev_end = _add_cell(_pick_cell(index, "revenue", end_p, docs, family="income_statement"), f"missing_revenue_{end_p}", missing)
+        if missing or rev_start is None or rev_end is None:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=tuple(missing))
+        if rev_start.base_amount <= 0 or rev_end.base_amount <= 0:
+            return OperationExecutionResult(operation=op, succeeded=False, failure_reasons=("nonpositive_cagr_input",))
+        ratio = rev_end.base_amount / rev_start.base_amount
+        cagr_pct = ((ratio.ln() / Decimal(n_years)).exp() - Decimal("1")) * Decimal("100")
+        cagr_node = CalculationNode(
+            node_id=_node_id("revenue_cagr", f"{start_p}..{end_p}", 1),
+            operation="revenue_cagr",
+            formula=f"(({rev_end.base_amount} / {rev_start.base_amount}) ** (1 / {n_years}) - 1) * 100",
+            depends_on_cells=(rev_start.cell_id, rev_end.cell_id),
+            value=cagr_pct,
+            unit="%",
+            period=f"{start_p} to {end_p}",
+        )
+        nodes.append(cagr_node)
+        return _finalize(
+            cagr_node,
+            format_kind="percent",
+            methodology=f"{n_years}-year revenue CAGR = (({end_p} Revenue / {start_p} Revenue)^(1/{n_years}) - 1) × 100%.",
+            currency=rev_end.currency,
+        )
+
     if op == "fcf_conversion":
         periods = plan.periods or ((target_period,) if target_period else ())
         if not periods:

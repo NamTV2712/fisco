@@ -2084,18 +2084,46 @@ def _signed_tokens(text: str):
         yield number, match
 
 
+_CASH_OUTFLOW_LINE_RE = re.compile(
+    r"\b(?:capital\s+expenditures?|capex|purchases?\s+of\s+(?:property|land|buildings|equipment|plant)|"
+    r"additions?\s+to\s+property|land,?\s+buildings\s+and\s+equipment|dividends?\s+paid|"
+    r"repurchas\w*\s+of\s+(?:common\s+)?stock|repayments?\s+of\s+(?:debt|borrowings)|"
+    r"cash\s+paid\s+for|acquisitions?\s+of\s+businesses?)\b",
+    re.I,
+)
+
+
 def _locate_number_span_on_page(
     full_page_text: str, value: Decimal, fallback_span: tuple[int, int],
 ) -> tuple[int, int] | None:
     left, right = fallback_span
     if not 0 <= left < right <= len(full_page_text):
         return None
-    matches = [m for number, m in _signed_tokens(full_page_text[left:right]) if number == value]
-    if len(matches) != 1:
+    snippet = full_page_text[left:right]
+    tokens = list(_signed_tokens(snippet))
+    matches = [m for number, m in tokens if number == value]
+    if len(matches) == 1:
+        match = matches[0]
+        start = left + match.start() + len(match.group()) - len(match.group().lstrip())
+        return start, start + len(match.group().strip())
+    if matches:
         return None
-    match = matches[0]
-    start = left + match.start() + len(match.group()) - len(match.group().lstrip())
-    return start, start + len(match.group().strip())
+    # Cash-flow statements conventionally print outflows (e.g., CapEx, dividends paid) in parentheses `(460.8)`
+    # while user-defined formulas like `FCF = OCF - CapEx` use the positive magnitude `460.8`.
+    # Allow unique parenthesized outflow magnitude ONLY on explicit cash-outflow lines.
+    if value > 0 and _CASH_OUTFLOW_LINE_RE.search(snippet):
+        paren_matches = [
+            m
+            for number, m in tokens
+            if number == -value
+            and m.group().strip().startswith("(")
+            and m.group().strip().endswith(")")
+        ]
+        if len(paren_matches) == 1:
+            match = paren_matches[0]
+            start = left + match.start() + len(match.group()) - len(match.group().lstrip())
+            return start, start + len(match.group().strip())
+    return None
 
 
 @dataclass(frozen=True)

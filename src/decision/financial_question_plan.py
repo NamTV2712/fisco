@@ -790,6 +790,29 @@ def _compile_operation(
             outputs=(*outs, *_cond_outputs()),
         )
 
+    # 4b. Free Cash Flow (FCF = cash from operations - capex)
+    if (
+        re.search(r"\b(?:free\s+cash\s+flow|fcf)\b", low)
+        and not re.search(r"\b(?:conversion|margin|yield|ratio|growth|change|per\s+share|average|avg|mean|compare|why|drove)\b", low)
+        and len(periods) == 1
+    ):
+        p = periods[0]
+        return _CompiledOp(
+            operation="free_cash_flow",
+            category="calculation",
+            metric_definition="free_cash_flow",
+            format_kind="amount",
+            periods=(p,),
+            inputs=(
+                _slot("cash_from_operations", p, "cash_flow_statement"),
+                _slot("capital_expenditures", p, "cash_flow_statement"),
+            ),
+            outputs=(
+                PlanOutputObligation(output_id="free_cash_flow_amount", kind="numeric_result", description="Free cash flow (cash from operations minus capital expenditures)"),
+                *_cond_outputs(),
+            ),
+        )
+
     # 5. D&A margin (depreciation and amortization as % of revenue)
     if re.search(r"\bdepreciation\s+and\s+amortization\b.*\b(?:margin|%\s+of\s+(?:revenue|net\s+sales)|percent(?:age)?\s+of\s+(?:revenue|net\s+sales))\b", low) or re.search(
         r"\bdepreciation\s+and\s+amortization\s+(?:%\s+|percent(?:age)?\s+)?margin\b", low
@@ -936,6 +959,30 @@ def _compile_operation(
             outputs=(
                 PlanOutputObligation(output_id="direct_direction_conclusion", kind="direction", description="Gross margin profile improvement conclusion"),
                 PlanOutputObligation(output_id="gross_margin_comparison", kind="numeric_result", description="Comparative gross margins"),
+                *_cond_outputs(),
+            ),
+        )
+
+    # 5g-0. Multi-year Revenue CAGR (2 explicit FY endpoints)
+    if (
+        len(fy_years) >= 2
+        and re.search(r"\b(?:cagr|compound\s+annual\s+growth\s+rate)\b", low)
+        and re.search(r"\b(?:revenue|net\s+sales|total\s+sales)\b", low)
+        and not re.search(r"\b(?:segment|international|domestic|why|drove|margin|adjusted|organic|constant[- ]currency)\b", low)
+    ):
+        start_fy, end_fy = f"FY{fy_years[0]}", f"FY{fy_years[-1]}"
+        return _CompiledOp(
+            operation="revenue_cagr",
+            category="calculation",
+            metric_definition="revenue_cagr",
+            format_kind="percent",
+            periods=(start_fy, end_fy),
+            inputs=(
+                _slot("revenue", start_fy, "income_statement"),
+                _slot("revenue", end_fy, "income_statement"),
+            ),
+            outputs=(
+                PlanOutputObligation(output_id="revenue_cagr_percent", kind="numeric_result", description="Compound annual revenue growth rate"),
                 *_cond_outputs(),
             ),
         )
