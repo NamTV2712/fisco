@@ -308,7 +308,7 @@ class PostgresHybridRetriever:
                     published_by=eff_cutoff,
                     reporting_scope=reporting_scope,
                 )
-        if active_mode in ("fts", "hybrid") or (active_mode == "dense" and not dense_hits and self.embedder is None):
+        if active_mode in ("fts", "hybrid"):
             fts_hits = self._search_fts(
                 query,
                 limit=pool_k,
@@ -343,16 +343,17 @@ class PostgresHybridRetriever:
                 candidates.append(fused)
 
         if self.reranker is not None and len(candidates) > 1:
-            rerank_pool = candidates[: min(len(candidates), 12)]
+            rerank_pool = candidates[:12]
             with self._model_lock:
                 pairs = [(query, c.get("text", "")) for c in rerank_pool]
                 rr_scores = self.reranker.predict(pairs)
             rescored = [
                 (float(sc), c["chunk_id"], {**c, "score": float(sc), "retrieval_method": f"{c['retrieval_method']}+rerank"})
-                for sc, c in zip(rr_scores, rerank_pool)
+                for sc, c in zip(rr_scores, rerank_pool, strict=True)
             ]
             rescored.sort(key=lambda item: (-item[0], item[1]))
-            candidates = [c for _, _, c in rescored]
+            # The cross-encoder budget limits rescoring, not the caller's result count.
+            candidates[:len(rerank_pool)] = [c for _, _, c in rescored]
 
         return candidates[:top_k]
 

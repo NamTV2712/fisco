@@ -123,6 +123,14 @@ def test_retrieval_policy_selects_statement_ranker_only_when_requested(bundle, r
     runtime = load_filing_runtime(directory, retrieval_policy=retrieval_policy)
 
     assert (runtime.retriever.statement_ranker is not None) is uses_statement_ranker
+    # Annual report covers need not display the form already validated against the corpus.
+    inventory = runtime.retriever.cell_index.inventory
+    record = inventory.get("fixture")
+    assert record.filing_form == "10-K"
+    assert record.fiscal_year_label == 2024
+    assert record.filing_date == date(2025, 2, 10)
+    if uses_statement_ranker:
+        assert runtime.retriever.statement_ranker.inventory is inventory
 
 
 def test_workspace_examples_follow_the_registered_filing_inventory(bundle):

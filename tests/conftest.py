@@ -35,6 +35,18 @@ def forbid_real_network(request):
         restore()
 
 
+@pytest.fixture(scope="session")
+def financebench_105_roster():
+    """Replay the two local cohorts only when the checkout has their inputs."""
+    from scripts import financebench_105 as fb105
+    from scripts.financebench_dev_pack import DEV_PACK
+
+    if not DEV_PACK.exists() and not fb105.OPENED.exists():
+        pytest.skip("Requires the local FinanceBench dev60 and validation45 packs")
+    # Keep the original integrity checks for incomplete or modified packs.
+    return fb105.roster()
+
+
 def skip_without_data(*paths: str):
     """Skip tests that replay git-ignored data artifacts when absent.
 

@@ -16,6 +16,7 @@ from src.agent.complexity_router import ComplexityRouter
 from src.agent.specialist_graph import SpecialistResearchGraph
 from src.runtime.company_facts_replay import CompanyFactsReplay
 from src.research.corpus_map import CorpusMap
+from src.research.filing_inventory import FilingDocumentInventory
 from src.retrieval.canonical_json import sha256_file
 from src.retrieval.financial_statement_ranker import FinancialStatementRanker
 from src.retrieval.frozen_artifacts import load_frozen_corpus, load_frozen_vectors
@@ -142,7 +143,13 @@ def load_filing_runtime(
     tickers = {row["company"]: row.get("ticker") or ticker_by_cik.get(int(row["cik"])) for row in chunks}
     tickers.update({row.company: row.ticker for row in inventory.values() if row.ticker})
     router = ComplexityRouter(CorpusMap.from_chunks(chunks, index_generation_id=corpus.index_id))
-    ranker = FinancialStatementRanker(pages, router.extractor) if retrieval_policy != "dense" else None
+    # Annual report covers can omit the SEC form. Use the validated chunk metadata
+    # alongside the PDF so ranking and cell lookup share the same filing identity.
+    filing_inventory = FilingDocumentInventory.build(pages, chunks, corpus_map=router.corpus_map)
+    ranker = (
+        FinancialStatementRanker(pages, router.extractor, inventory=filing_inventory)
+        if retrieval_policy != "dense" else None
+    )
     sparse_index = None
     if retrieval_policy in {"hybrid_statement", "hybrid_statement_rerank", "adaptive_no_rerank", "adaptive", "adaptive_v2_no_rerank", "adaptive_v2"}:
         sidecar_dir = (retrieval_sidecar_dir or index).resolve()
@@ -158,7 +165,8 @@ def load_filing_runtime(
 
         reranker = CrossEncoder(CROSS_ENCODER_MODEL, revision=CROSS_ENCODER_REVISION, device="cpu")
     dense = FrozenDenseRetriever(chunks, vectors, Embedder(device="cpu", revision=P1_EMBEDDING_REVISION),
-                                 pdf_pages=pages, statement_ranker=ranker, retrieval_policy=retrieval_policy,
+                                 pdf_pages=pages, statement_ranker=ranker, filing_inventory=filing_inventory,
+                                 retrieval_policy=retrieval_policy,
                                  sparse_index=sparse_index, reranker=reranker)
     retriever = retriever_wrapper(dense) if retriever_wrapper else dense
     graph = SpecialistResearchGraph(router=router, retriever=retriever, sec_client=sec,

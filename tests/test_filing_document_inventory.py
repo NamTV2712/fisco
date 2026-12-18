@@ -137,13 +137,13 @@ def test_january_february_and_52_53_week_fiscal_year_ends():
     assert set(ranked) == {"RETAIL_2020_10K", "RETAIL_2024Q2_10Q"}
 
 
-def test_exposed_60_documents_inventory_and_subset_manifests():
+def test_exposed_60_documents_inventory_and_subset_manifests(financebench_105_roster):
     from scripts import financebench_105 as fb105
     from scripts import financebench_dev_pack as pack
     from src.evaluation.filing_dev import development_vectors
     from src.retrieval.pdf_page_cache import FrozenPdfPages
 
-    roster = fb105.roster()
+    roster = financebench_105_roster
     expected_counts = {
         fb105.DEV: (33, 10449),
         fb105.VAL: (27, 9993),

@@ -140,7 +140,7 @@ _OCR_FINANCIAL_TITLE_SPLITS = (
     (re.compile(r"\bflow\s+s\b", re.I), "flows"),
 )
 _ISSUER_NAME = re.compile(r"\b(?:inc|incorporated|corporation|company|plc|limited|llc|ltd)\b", re.I)
-_TABLE_SCALE = re.compile(r"\b(?:in )?(thousands|millions|billions)(?=\s*[,)]|\s+except|\s+of dollars\b|\s*$|\s+(?:19|20)\d{2})", re.I)
+_TABLE_SCALE = re.compile(r"\b(?:in )?(thousands|millions|billions)(?=\s*[,;)]|\s+except|\s+of dollars\b|\s*$|\s+(?:19|20)\d{2})", re.I)
 _MONTHS = "January February March April May June July August September October November December".split()
 _MONTH_NUMBERS = {
     alias.casefold(): number
@@ -220,6 +220,7 @@ _ALIGNED_LABELS = {
     "net cash from operating activities": "operating_cash_flow",
     "cash flows provided by operating activities": "operating_cash_flow",
     "total cash provided by operating activities": "operating_cash_flow",
+    "total operating activities": "operating_cash_flow",
     "total cash used in investing activities": "investing_cash_flow",
     "total cash used in financing activities": "financing_cash_flow",
     "cash provided by operating activities": "operating_cash_flow",
@@ -248,6 +249,7 @@ _ALIGNED_LABELS = {
     "purchases of property, plant and equipment": "capital_expenditures",
     "purchases of property, plant and equipment (pp&e)": "capital_expenditures",
     "purchases of property and equipment": "capital_expenditures",
+    "acquisition of property and equipment": "capital_expenditures",
     "payments for property and equipment": "capital_expenditures",
     "additions to property, plant and equipment": "capital_expenditures",
     "additions to property and equipment": "capital_expenditures",

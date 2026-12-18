@@ -1079,6 +1079,24 @@ def _prior_year_period_label(fiscal_period: str) -> str | None:
     return None
 
 
+def reporting_scope_key(scope: str) -> str:
+    return {"group": "consolidated", "separate": "parent", "standalone": "parent"}.get(scope, scope)
+
+
+def compatible_period_operands(first: NormalizedFact, *others: NormalizedFact) -> bool:
+    """Check the basis of a single-period calculation. Values already include their scale."""
+    return all(
+        fact.issuer_id == first.issuer_id
+        and fact.fiscal_period == first.fiscal_period
+        and fact.period_end == first.period_end
+        and (not fact.period_start or not first.period_start or fact.period_start == first.period_start)
+        and fact.currency == first.currency
+        and fact.accounting_basis == first.accounting_basis
+        and reporting_scope_key(fact.reporting_scope) == reporting_scope_key(first.reporting_scope)
+        for fact in others
+    )
+
+
 def build_peer_grid_from_provider(
     provider: MarketProvider,
     issuers: Sequence[str],
@@ -1161,7 +1179,7 @@ def build_peer_grid_from_provider(
                 if metric_id == "gross_margin":
                     rev_f = by_mp.get(("revenue", fp))
                     cogs_f = by_mp.get(("cost_of_revenue", fp))
-                    if rev_f and cogs_f and rev_f.currency == cogs_f.currency and rev_f.value != 0:
+                    if rev_f and cogs_f and compatible_period_operands(rev_f, cogs_f) and rev_f.value != 0:
                         tree: CalcNode = DivideNode(
                             numerator=SubtractNode(left=rev_f.to_leaf_node(), right=cogs_f.to_leaf_node(), unit=rev_f.currency),
                             denominator=rev_f.to_leaf_node(),
@@ -1192,7 +1210,7 @@ def build_peer_grid_from_provider(
                 elif metric_id == "operating_margin":
                     rev_f = by_mp.get(("revenue", fp))
                     oi_f = by_mp.get(("operating_income", fp))
-                    if rev_f and oi_f and rev_f.currency == oi_f.currency and rev_f.value != 0:
+                    if rev_f and oi_f and compatible_period_operands(rev_f, oi_f) and rev_f.value != 0:
                         tree = DivideNode(numerator=oi_f.to_leaf_node(), denominator=rev_f.to_leaf_node(), unit="percent")
                         val = evaluate_calc_tree(tree)
                         sids = [_register_fact(oi_f, iss), _register_fact(rev_f, iss)]
@@ -1247,7 +1265,7 @@ def build_peer_grid_from_provider(
                 elif metric_id == "free_cash_flow":
                     ocf_f = by_mp.get(("operating_cash_flow", fp))
                     capex_f = by_mp.get(("capital_expenditures", fp))
-                    if ocf_f and capex_f and ocf_f.currency == capex_f.currency:
+                    if ocf_f and capex_f and compatible_period_operands(ocf_f, capex_f):
                         tree = SubtractNode(left=ocf_f.to_leaf_node(), right=capex_f.to_leaf_node(), unit=ocf_f.currency)
                         val = evaluate_calc_tree(tree)
                         sids = [_register_fact(ocf_f, iss), _register_fact(capex_f, iss)]
@@ -1275,7 +1293,7 @@ def build_peer_grid_from_provider(
                     ca_f = by_mp.get(("current_assets", fp))
                     inv_f = by_mp.get(("inventory", fp))
                     cl_f = by_mp.get(("current_liabilities", fp))
-                    if ca_f and inv_f and cl_f and ca_f.currency == inv_f.currency == cl_f.currency and cl_f.value != 0:
+                    if ca_f and inv_f and cl_f and compatible_period_operands(ca_f, inv_f, cl_f) and cl_f.value != 0:
                         tree = DivideNode(
                             numerator=SubtractNode(left=ca_f.to_leaf_node(), right=inv_f.to_leaf_node(), unit=ca_f.currency),
                             denominator=cl_f.to_leaf_node(),

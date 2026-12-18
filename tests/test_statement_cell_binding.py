@@ -91,6 +91,23 @@ Net cash used in financing activities (4,100) (3,800)
     assert cf_mp[("financing_cash_flow", "FY2022")].amount == Decimal("-4100")
 
 
+def test_cash_flow_header_and_property_acquisitions_bind_to_the_correct_columns():
+    table = """
+Consolidated Statements of Cash Flows
+Amounts in millions; fiscal years ended June 30 2026 2025 2024
+Net earnings $ 750 650 520
+TOTAL OPERATING ACTIVITIES 900 800 700
+Investing activities
+Purchases of investments (420) (380) (310)
+Acquisition of property and equipment................... (130) (110) (90)
+"""
+    parsed = parse_statement_columns(table, form="10-K", fiscal_year=2026)
+    amounts = {(v.metric_id, v.period): v.base_amount for v in parsed.values}
+    assert amounts[("operating_cash_flow", "FY2026")] == Decimal("900000000")
+    assert amounts[("capital_expenditures", "FY2026")] == Decimal("-130000000")
+    assert amounts[("capital_expenditures", "FY2024")] == Decimal("-90000000")
+
+
 def test_adversarial_missing_currency_and_reversed_columns_and_duplicate_labels():
     no_currency = """
 CONSOLIDATED STATEMENTS OF INCOME
@@ -135,13 +152,13 @@ Total revenues $ 2,000 $ 1,800
     assert any(a.metric_id == "operating_income" and a.reason == "row_or_column_ownership_ambiguous" for a in res_dup.ambiguous_rows)
 
 
-def test_wp3_diagnostic_control_filings_via_financial_cell_index():
+def test_wp3_diagnostic_control_filings_via_financial_cell_index(financebench_105_roster):
     from scripts import financebench_105 as fb105
     from src.evaluation.filing_dev import development_vectors
     from src.research.filing_inventory import FilingDocumentInventory
     from src.retrieval.pdf_page_cache import FrozenPdfPages
 
-    roster = fb105.roster()
+    roster = financebench_105_roster
     val_pages = FrozenPdfPages.from_run(fb105.VALIDATION / "pages.jsonl", fb105.VALIDATION)
     val_chunks, _ = development_vectors({q.issuer for q in roster if q.suite == fb105.VAL}, run=fb105.VALIDATION)
     val_inv = FilingDocumentInventory.build(val_pages, val_chunks)

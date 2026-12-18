@@ -16,6 +16,7 @@ from src.decision.filing_disclosures import (
 from src.decision.shareholder_votes import SHAREHOLDER_VOTE_METRIC, match_shareholder_proposal
 from src.decision.statement_columns import issuer_names_balance_sheet, issuer_names_statement, item8_statement_date
 from src.ingestion.period_identity import PeriodKind
+from src.research.filing_inventory import FilingDocumentInventory
 from src.retrieval.financial_statement_ranker import STATEMENT_CANDIDATE_POOL, FinancialStatementRanker
 from src.retrieval.pdf_page_cache import FrozenPdfPages
 from src.retrieval.retrieval_timing import (
@@ -45,6 +46,7 @@ class FrozenDenseRetriever:
     def __init__(
         self, chunks: list[dict[str, Any]], vectors: np.ndarray, embedder: Any, *,
         pdf_pages: FrozenPdfPages | None = None, statement_ranker: FinancialStatementRanker | None = None,
+        filing_inventory: FilingDocumentInventory | None = None,
         trusted_statement_documents: frozenset[str] = frozenset(), retrieval_policy: str = "statement",
         sparse_index: SparseFts5Index | None = None, reranker: Any | None = None,
     ):
@@ -55,7 +57,7 @@ class FrozenDenseRetriever:
         self.model_lock = threading.Lock()
         self.pdf_pages = pdf_pages
         self.statement_ranker = statement_ranker
-        self.filing_inventory = getattr(statement_ranker, "inventory", None)
+        self.filing_inventory = filing_inventory or getattr(statement_ranker, "inventory", None)
         self._cell_index = None
         self.trusted_statement_documents = trusted_statement_documents
         if retrieval_policy not in RETRIEVAL_POLICIES:

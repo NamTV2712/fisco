@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Sequence
+from copy import copy
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
@@ -67,6 +68,8 @@ from src.runtime.market_provider import (
     NormalizedIssuer,
     SourceLocator,
     build_peer_grid_from_provider,
+    compatible_period_operands,
+    reporting_scope_key,
     vietnam_accounting_regime_for_fiscal_year,
 )
 from src.runtime.peer_grid_export import export_peer_grid_xlsx
@@ -558,7 +561,7 @@ class VietnamVasProvider:
         self._facts: list[NormalizedFact] = []
         self._notes: list[dict[str, Any]] = []
         self._custom_issuers: dict[str, dict[str, Any]] = {}
-        self._active_source_id: str | None = None
+        self._export_source_id: str | None = None
         self._extracted_cache: dict[tuple[str, str], tuple[list[NormalizedFact], list[dict[str, Any]]]] = {}
         self._note_tables_cache: dict[str, list[Any]] = {}
 
@@ -1126,6 +1129,15 @@ class VietnamVasProvider:
         out.sort(key=lambda f: (f.filing_date, f.report_date or "", f.filing_id), reverse=True)
         return out[:limit]
 
+    def _selected_version(self, source_id: str, cutoff_iso: str) -> VnDocumentVersion | None:
+        ver = self.cache.get_version_by_source_id(source_id) or self.cache.get_version(source_id)
+        if ver is None:
+            return None
+        event = self.cache.get_event(ver.event_id)
+        if event is None or (event.published_on_vn and event.published_on_vn > cutoff_iso):
+            return None
+        return ver
+
     def retrieve_financial_facts(
         self,
         issuer: str,
@@ -1142,14 +1154,14 @@ class VietnamVasProvider:
         cutoff_iso = _parse_cutoff(knowledge_as_of).isoformat()
         wanted_metrics = set(metrics)
         wanted_periods = set(periods) if periods else None
-        active_sid = selected_source_id or self._active_source_id
+        active_sid = selected_source_id or self._export_source_id
 
         candidate_facts: list[NormalizedFact] = []
         needs_table_extraction = not wanted_metrics or bool(wanted_metrics - {"headcount", "avg_monthly_income"})
 
         if active_sid:
-            ver = self.cache.get_version_by_source_id(active_sid) or self.cache.get_version(active_sid)
-            if ver is None:
+            ver = self._selected_version(active_sid, cutoff_iso)
+            if ver is None or ver.issuer != resolved.ticker:
                 return []
             # Real PDF extracted facts from this exact pinned version (allows user uploads without published_on_vn!)
             pdf_facts, _ = self._ensure_extracted_facts_for_version(ver) if needs_table_extraction else ([], [])
@@ -1185,23 +1197,24 @@ class VietnamVasProvider:
                     continue
                 candidate_facts.append(f)
 
+        # Pass line 440 through exactly the same filters and revision policy as line 270.
+        eligible_metrics = set(wanted_metrics)
+        if "total_assets" in wanted_metrics:
+            eligible_metrics.add("total_liabilities_and_equity")
         eligible: list[NormalizedFact] = []
         for fact in candidate_facts:
-            if not active_sid and fact.issuer_id != resolved.issuer_id:
+            if fact.issuer_id != resolved.issuer_id:
                 continue
-            if wanted_metrics and fact.metric_id not in wanted_metrics:
+            if eligible_metrics and fact.metric_id not in eligible_metrics:
                 continue
             if wanted_periods is not None and not _period_matches_request(fact.fiscal_period, fact.period_end or "", wanted_periods):
                 continue
-            if not active_sid and fact.filing_date and fact.filing_date > cutoff_iso:
+            if fact.filing_date and fact.filing_date > cutoff_iso:
                 continue
             if requested_currency and fact.currency.upper() != requested_currency.upper():
                 continue
-            if requested_scope is not None:
-                if requested_scope == "parent" and fact.reporting_scope not in {"parent", "separate"}:
-                    continue
-                if requested_scope == "consolidated" and fact.reporting_scope not in {"consolidated", "group"}:
-                    continue
+            if requested_scope and reporting_scope_key(fact.reporting_scope) != reporting_scope_key(requested_scope):
+                continue
             eligible.append(fact)
 
         # Group by (metric_id, fiscal_period, period_end) so Q3 standalone & 9M YTD never collide!
@@ -1222,34 +1235,15 @@ class VietnamVasProvider:
             else:
                 selected.append(items[-1])
 
-        # VAS Balance Sheet Accounting Identity: Total Assets (code 270) === Total Liabilities & Equity (code 440 = 300 + 400).
-        # If total_assets was requested and a verified 440 fact exists for a period lacking 270, derive total_assets cleanly.
-        if wanted_metrics and "total_assets" in wanted_metrics:
+        # Prefer a reported 270. Preserve the original 440 locator when using the VAS identity.
+        if "total_assets" in wanted_metrics:
             have_assets_periods = {(f.fiscal_period, f.period_end or "") for f in selected if f.metric_id == "total_assets"}
-            for fact in candidate_facts:
-                if fact.metric_id != "total_liabilities_and_equity":
-                    continue
-                if not active_sid and fact.issuer_id != resolved.issuer_id:
-                    continue
-                if wanted_periods is not None and not _period_matches_request(fact.fiscal_period, fact.period_end or "", wanted_periods):
-                    continue
-                if not active_sid and fact.filing_date and fact.filing_date > cutoff_iso:
-                    continue
-                if requested_scope == "parent" and fact.reporting_scope not in {"parent", "separate"}:
-                    continue
-                if requested_scope == "consolidated" and fact.reporting_scope not in {"consolidated", "group"}:
-                    continue
-                pkey = (fact.fiscal_period, fact.period_end or "")
-                if pkey in have_assets_periods:
-                    continue
-                have_assets_periods.add(pkey)
-                selected.append(
-                    replace(
-                        fact,
-                        metric_id="total_assets",
-                        label=f"{fact.label} (VAS identity: Tổng Tài sản [270] = Tổng Nguồn vốn [440])",
-                    )
-                )
+            derived = [
+                replace(f, metric_id="total_assets", fact_id=f"{f.fact_id}:vas_440_to_270")
+                for f in selected if f.metric_id == "total_liabilities_and_equity"
+                and (f.fiscal_period, f.period_end or "") not in have_assets_periods
+            ]
+            selected = [f for f in selected if f.metric_id in wanted_metrics] + derived
         return selected
 
     def open_cited_evidence(
@@ -1823,8 +1817,12 @@ class VietnamVasProvider:
             cell = sub["cells"][0]
             if any(s.get("ticker") != iss.ticker for s in sub.get("sources", [])):
                 return None
-            if all_cells and any(cell.get(field) != all_cells[0].get(field) for field in ("fiscal_period", "unit", "scope")):
-                return None
+            if all_cells:
+                first = all_cells[0]
+                if any(cell.get(field) != first.get(field) for field in ("metric_id", "fiscal_period", "period_end", "unit")):
+                    return None
+                if reporting_scope_key(cell["reporting_scope"]) != reporting_scope_key(first["reporting_scope"]):
+                    return None
             cit_nums: list[int] = []
             for s in sub.get("sources") or []:
                 s_copy = dict(s)
@@ -2447,24 +2445,23 @@ class VietnamVasProvider:
                 requested_scope=req_scope,
                 selected_source_id=pinned_ver.source_id if pinned_ver else None,
             )
-            by_period: dict[str, dict[str, NormalizedFact]] = {}
+            by_period: dict[tuple[str, str], dict[str, NormalizedFact]] = {}
             for f in facts:
-                by_period.setdefault(f.fiscal_period, {})[f.metric_id] = f
+                by_period.setdefault((f.period_end, f.fiscal_period), {})[f.metric_id] = f
 
-            # For gross_margin, prefer exact shared formula (revenue - cost_of_revenue) / revenue (same CalcTree as Excel!)
-            use_rev_minus_cogs = False
-            if matched_metric == "gross_margin":
-                complete_periods = [
-                    p for p, mp in sorted(by_period.items()) if "revenue" in mp and "cost_of_revenue" in mp
-                ]
-                if complete_periods:
-                    use_rev_minus_cogs = True
-                else:
-                    complete_periods = [p for p, mp in sorted(by_period.items()) if num_id in mp and den_id in mp]
+            # Pick the latest compatible period first, then prefer the Excel gross-margin formula.
+            for (_, chosen_p), operands in sorted(by_period.items(), reverse=True):
+                use_rev_minus_cogs = (
+                    matched_metric == "gross_margin"
+                    and "revenue" in operands and "cost_of_revenue" in operands
+                    and compatible_period_operands(operands["revenue"], operands["cost_of_revenue"])
+                )
+                if use_rev_minus_cogs or (
+                    num_id in operands and den_id in operands
+                    and compatible_period_operands(operands[num_id], operands[den_id])
+                ):
+                    break
             else:
-                complete_periods = [p for p, mp in sorted(by_period.items()) if num_id in mp and den_id in mp]
-
-            if not complete_periods:
                 return {
                     "status": "ABSTAIN",
                     "market": self.market,
@@ -2480,10 +2477,9 @@ class VietnamVasProvider:
                     "verification": {"disposition": "ABSTAIN", "reason_codes": ["vn_missing_ratio_operands"]},
                     "elapsed_ms": int((time.perf_counter() - started) * 1000),
                 }
-            chosen_p = complete_periods[-1]
             if use_rev_minus_cogs:
-                f_rev = by_period[chosen_p]["revenue"]
-                f_cogs = by_period[chosen_p]["cost_of_revenue"]
+                f_rev = operands["revenue"]
+                f_cogs = operands["cost_of_revenue"]
                 if f_rev.value == 0:
                     return {
                         "status": "ABSTAIN",
@@ -2552,8 +2548,8 @@ class VietnamVasProvider:
                 payload["chart_spec"] = build_declarative_chart_spec(payload, language=out_lang)
                 return payload
 
-            f_num = by_period[chosen_p][num_id]
-            f_den = by_period[chosen_p][den_id]
+            f_num = operands[num_id]
+            f_den = operands[den_id]
             if f_den.value == 0:
                 return {
                     "status": "ABSTAIN",
@@ -2713,6 +2709,8 @@ class VietnamVasProvider:
                 label = "Trích dẫn gốc" if out_lang == "vi" else "Source excerpt"
                 quote_str = f"\n{label}: “{chosen.locator.quoted_span}”"
         lead_label = _clean_vn_lead_metric_label(chosen.locator.row_label, chosen.metric_id, out_lang)
+        if chosen.fact_id.endswith(":vas_440_to_270"):
+            lead_label = "Tổng tài sản (270 = 440)" if out_lang == "vi" else "Total assets (270 = 440)"
         if out_lang == "vi":
             ans = (
                 f"{lead_label} của {issuer.name} ({issuer.ticker}) "
@@ -2751,24 +2749,20 @@ class VietnamVasProvider:
         selected_source_id: str | None = None,
     ) -> bytes:
         """Build a shared Peer Grid and export a live-formula Excel workbook for Vietnam issuers."""
-        prev = self._active_source_id
-        self._active_source_id = selected_source_id
-        try:
-            target_issuers = list(issuers)
-            if selected_source_id and not target_issuers:
-                ver = self.cache.get_version_by_source_id(selected_source_id) or self.cache.get_version(selected_source_id)
-                if ver is not None:
-                    target_issuers = [ver.issuer]
-            grid = build_peer_grid_from_provider(
-                self,
-                target_issuers,
-                kpis=tuple(kpis),
-                knowledge_as_of=knowledge_as_of,
-                revision_policy=revision_policy,
-            )
-            return export_peer_grid_xlsx(grid)
-        finally:
-            self._active_source_id = prev
+        provider = self
+        if selected_source_id:
+            ver = self._selected_version(selected_source_id, _parse_cutoff(knowledge_as_of).isoformat())
+            if ver is None or any(self.resolve_issuer(i).ticker != ver.issuer for i in issuers):
+                raise ValueError("Selected filing is unavailable for the requested issuer or cutoff.")
+            # The HTTP server shares this provider. Only this export sees the pin.
+            provider = copy(self)
+            provider._export_source_id = ver.source_id
+            issuers = [ver.issuer]
+        grid = build_peer_grid_from_provider(
+            provider, issuers, kpis=tuple(kpis),
+            knowledge_as_of=knowledge_as_of, revision_policy=revision_policy,
+        )
+        return export_peer_grid_xlsx(grid)
 
     def _leaf_from_fact(self, fact: NormalizedFact, issuer: NormalizedIssuer) -> LeafNode:
         op_key = operand_key_for(

@@ -172,10 +172,8 @@ def test_exclusions_and_multi_year_operand_expansion():
     assert len(notes) >= 5
 
 
-def test_all_105_exposed_questions_compile_with_authorized_issuer():
-    from scripts import financebench_105 as fb105
-
-    roster = fb105.roster()
+def test_all_105_exposed_questions_compile_with_authorized_issuer(financebench_105_roster):
+    roster = financebench_105_roster
     catalog = CompanyCatalog.from_document_rows([{"company": q.issuer} for q in roster])
     ext = EvidenceRequirementExtractor(catalog)
     for item in roster:

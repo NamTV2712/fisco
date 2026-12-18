@@ -114,6 +114,25 @@ class _MinimalGraph:
         self.sec_client = None
 
 
+@pytest.mark.parametrize("mode", ["dense", "fts", "hybrid"])
+def test_reranking_preserves_requested_results_beyond_the_model_window(monkeypatch, mode):
+    class Reranker:
+        def predict(self, pairs):
+            assert len(pairs) == 12
+            return list(range(len(pairs)))
+
+    hits = [{"chunk_id": f"c{i:02d}", "text": f"chunk {i}", "retrieval_method": "stub"} for i in range(25)]
+    retriever = PostgresHybridRetriever(
+        store=object(), embedder=_LookupEmbedder({"revenue": [1.0]}), reranker=Reranker(),
+    )
+    monkeypatch.setattr(retriever, "_search_dense", lambda *args, **kwargs: hits)
+    monkeypatch.setattr(retriever, "_search_fts", lambda *args, **kwargs: hits)
+    results = retriever.retrieve("revenue", top_k=20, mode=mode)
+    expected_order = [*reversed(range(12)), *range(12, 20)]
+    assert [h["chunk_id"] for h in results] == [f"c{i:02d}" for i in expected_order]
+    assert sum(h["retrieval_method"].endswith("+rerank") for h in results) == 12
+
+
 @pytest.fixture()
 def pg_store() -> Any:
     dsn = _test_dsn()

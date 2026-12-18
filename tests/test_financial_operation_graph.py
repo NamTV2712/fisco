@@ -121,12 +121,12 @@ def test_synthetic_mixed_scales_zero_denominator_currency_conflict_and_signed_op
     assert "future cash payment" in (rem.interpretation or "")
 
 
-def test_wp4_all_ten_independent_numerical_controls():
+def test_wp4_all_ten_independent_numerical_controls(financebench_105_roster):
     from scripts import financebench_105 as fb105
     from src.evaluation.filing_dev import development_vectors
     from src.retrieval.pdf_page_cache import FrozenPdfPages
 
-    roster = fb105.roster()
+    roster = financebench_105_roster
     val_pages = FrozenPdfPages.from_run(fb105.VALIDATION / "pages.jsonl", fb105.VALIDATION)
     val_chunks, _ = development_vectors({q.issuer for q in roster if q.suite == fb105.VAL}, run=fb105.VALIDATION)
     val_inv = FilingDocumentInventory.build(val_pages, val_chunks)
