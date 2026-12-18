@@ -7,8 +7,8 @@
 </picture>
 
 <h2>From Financial Filings to Verifiable Answers</h2>
-<p>An Agentic RAG platform that combines adaptive retrieval, financial reasoning,<br>
-and deterministic computation across U.S. and Vietnamese markets.</p>
+<p>Agentic RAG for U.S. SEC filings and Vietnamese financial statements.<br>
+Trace a reported figure or a calculated metric back to the disclosure that supports it.</p>
 
 <p>
   <a href="#langgraph-routing"><img alt="LangGraph · Agentic RAG" src="https://img.shields.io/badge/LangGraph-Agentic_RAG-106555?style=flat-square&amp;logo=langgraph&amp;logoColor=white"></a>
@@ -41,34 +41,25 @@ and deterministic computation across U.S. and Vietnamese markets.</p>
 
 ## Overview
 
-FiSco (Financial Scope) helps analysts and developers answer questions about U.S. SEC filings and Vietnamese financial statements. You can look up a reported figure, calculate a metric, compare companies or check what was public on a particular date.
+FiSco (Financial Scope) helps analysts and developers investigate company filings. You can look up a figure, calculate a metric, compare reporting periods or check what was public on a particular date.
 
-FiSco uses agentic retrieval-augmented generation (RAG) to choose how to answer. A single figure may come straight from a structured fact. A calculation may require several statements, a follow-up search and a check that the figures share the right period and units. FiSco links supported claims to their sources and can withhold a number when an input is missing.
+Consider a question about free cash flow. Cisco calls capital spending *Acquisition of property and equipment*. Finding that row is only the first step. The answer also depends on the fiscal column, the scale of the figures and whether the outflow is already negative.
 
-### Why financial questions need more than a text match
-
-A search for “capital expenditure” can miss a row called *Acquisition of property and equipment*. Even a perfect match can point to last year's column, a parent company's statement or a filing published after the date under review.
-
-| Research problem | How FiSco handles it |
-|---|---|
-| A formula needs figures from different statements. | Plan the required inputs, check coverage and look for missing evidence where the route permits. |
-| A value depends on a header, unit or accounting definition. | Keep the table row and period together, normalize scale and apply an explicit formula. |
-| A new filing or amendment changes the answer. | Restrict eligible disclosures by publication date and retain the selected version. |
-| An answer sounds plausible but lacks support. | Check claims against cited evidence and withhold unsupported results. |
+FiSco uses agentic retrieval-augmented generation (RAG) to decide which evidence to collect. It can read a structured fact directly, search for missing inputs or withhold a calculation. A reviewer can inspect the cited rows, formula and verification status.
 
 ## What you can do
 
 - **Ask in English or Vietnamese.** Look up assets, revenue and cash flow, or calculate supported metrics such as free cash flow, working capital, EBITDA margin, revenue growth and cash conversion cycle.
 - **Compare companies and periods.** Check the fiscal period, currency and reporting scope behind a comparison. Supported Excel exports include source references and live formulas for calculated cells.
 - **Follow SEC filings.** Enable live discovery to find eligible 10-K, 10-Q and 8-K filings and amendments. Open the official filing or inspect the XBRL fact behind a result.
-- **Analyze Vietnamese reports.** Select an available HOSE report or upload a PDF. Inspect statement cells, accounting notes or quoted passages. Scans can use optional OCR.
-- **Inspect retrieval.** In Research Lab, compare policies on the same frozen filings, inspect ranking changes and check whether the supporting evidence or answer changed. [See a recorded comparison](docs/DEMO_COMPARISON_REPLAY.md).
+- **Analyze Vietnamese reports.** Select an available HOSE report or upload a PDF in the single-user workspace. Inspect statement cells, accounting notes or quoted passages. Scans can use optional OCR.
+- **Inspect retrieval.** The [file-backed Research Lab](docs/DEMO_COMPARISON_REPLAY.md) compares two ranking policies on the same filings and shows which sources and answers changed.
 
 ## Worked examples
 
 ### What was Cisco Systems, Inc.'s FY2026 free cash flow?
 
-**USD 12,767 million** · `VERIFIED` in the frozen demo. Both inputs appear on PDF page 78 of Cisco's FY2026 annual report, in the cash flow statement for the year ended July 25, 2026. [SEC filing](https://www.sec.gov/Archives/edgar/data/858877/000085887726000132/csco-20260725.htm)
+**USD 12,767 million** using operating cash flow less capital spending. Both rows appear on PDF page 78 of Cisco's FY2026 annual report, in the consolidated cash flow statement for the year ended July 25, 2026. [SEC filing](https://www.sec.gov/Archives/edgar/data/858877/000085887726000132/csco-20260725.htm)
 
 | Cash flow statement | USD millions |
 |---|---:|
@@ -84,20 +75,16 @@ The [financial engine](src/runtime/financial_operation_engine.py) subtracts the 
 
 ### Two recorded execution traces
 
-| Frozen FY2026 question | What ran | Evidence and result |
+| FY2026 question | Execution | Cited result |
 |---|---|---|
-| What were P&G’s total assets? | `FAST` checked structured facts and a statement table. **0 ranked searches.** | The `Assets` XBRL fact at June 30 supported **USD 126.521 billion**. Citation 2, `VERIFIED`. |
-| Which geographic segments did Cisco disclose? | `RESEARCH` dispatched a filing worker, checked facts and tables, then assessed the evidence. **2 searches** per policy. | Page 80 supported Americas, EMEA and APJC. Reranking changed the top pages. Both policies returned the same `VERIFIED` answer. |
+| What were Procter & Gamble's total assets? | `FAST` checked Company Facts and a statement table. **0 ranked searches** in 24.6 ms. | The June 30 XBRL fact `Assets` supported **USD 126.521 billion**. Citation 2, `VERIFIED`. |
+| Which geographic segments did Cisco disclose? | `RESEARCH` ran **2 searches** in 178.5 ms. A filing passage supported the answer even though the table search found no match. | Page 80 supported Americas, EMEA and APJC. Citation 1, `VERIFIED`. |
 
-These [recorded runs](docs/DEMO_COMPARISON_REPLAY.md) used file-backed retrieval without Groq. The [replay JSON](docs/demo_comparison_replay.json) includes worker stages, timings and citations.
-
-## Why Agentic RAG?
-
-A single search for free cash flow can find operating cash flow and miss capital spending. FiSco plans the inputs first. That gives the workers a reason to search a table, a way to detect conflicting figures and a stopping rule. Python computes supported formulas with `Decimal`, so a reviewer can reproduce the arithmetic from the cited rows.
+These are single requests using the historical file-backed `statement` policy. Both recorded zero LLM calls. Adding lexical search and reranking changed Cisco's top pages and raised request time to 1,400.3 ms, with the same answer. [Compare the traces](docs/DEMO_COMPARISON_REPLAY.md) · [Inspect the recorded JSON](docs/demo_comparison_replay.json)
 
 ## System architecture
 
-[Overview](#end-to-end-workflow) · [Ingestion](#document-processing) · [Agentic RAG](#single-pass-and-agentic-rag) · [LangGraph](#langgraph-routing) · [Hybrid search](#hybrid-retrieval) · [Calculation](#financial-calculations) · [Query execution](#query-execution) · [Recovery](#evidence-recovery)
+[Overview](#end-to-end-workflow) · [Query execution](#query-execution) · [Ingestion](#document-processing) · [Agentic RAG](#single-pass-and-agentic-rag) · [LangGraph](#langgraph-routing) · [Hybrid search](#hybrid-retrieval) · [Recovery](#evidence-recovery) · [Calculation](#financial-calculations)
 
 ### End-to-end workflow
 
@@ -105,9 +92,7 @@ A single search for free cash flow can find operating cash flow and miss capital
 
 ![The local API routes frozen SEC requests to LangGraph, live requests to EDGAR and Vietnam requests to a versioned PDF reader. Each path checks evidence before release.](docs/assets/excalidraw/system.svg)
 
-The workspace uses `source_mode` to choose the provider.
-
-| Mode | Evidence and execution |
+| Workspace `source_mode` | Evidence and execution |
 |---|---|
 | `frozen` · default | Pinned Cisco and Procter & Gamble FY2026 demo. LangGraph coordinates direct lookups and specialist workers. PostgreSQL handles ranked search by default. |
 | `live_sec` · opt-in | Discover eligible EDGAR filings at request time. Resolve facts and disclosures against official sources. [Replay a change in Cisco's reported assets](docs/DEMO_COMPARISON_REPLAY.md). |
@@ -132,7 +117,7 @@ The frozen SEC index is built ahead of time. Live SEC fetches eligible filings o
 
 ### Single-pass and agentic RAG
 
-If a search finds operating cash flow but misses capital spending, FiSco can request more evidence where the policy allows it. If an input remains missing, the calculation stops.
+A single retrieval pass can miss one side of a formula. FiSco uses the required operands to check coverage. A worker can spend remaining budget on a table-specific query, then stop if the evidence still cannot support the calculation.
 
 <details>
 <summary>View single-pass and agentic RAG</summary>
@@ -143,18 +128,15 @@ If a search finds operating cash flow but misses capital spending, FiSco can req
 
 ### LangGraph routing
 
-In frozen SEC mode, `ComplexityRouter` assigns a route and a budget. LangGraph can send filing tasks to parallel workers, while a simple lookup can go straight to structured evidence.
+Frozen SEC uses two LangGraph `StateGraph` workflows. **ComplexityRouter** chooses a route and resource limits. When a specialist workflow is needed, **SpecialistResearchGraph** coordinates the workers. Only filing tasks fan out through `Send`. Structured facts and tables are checked in sequence on the research route.
 
-<details>
-<summary>View LangGraph routing</summary>
+![Two LangGraph workflows showing FAST, RESEARCH and UNSUPPORTED, conditional filing fan-out, evidence analysis and claim checks.](docs/assets/excalidraw/routing.svg)
 
-![FAST, RESEARCH and UNSUPPORTED routes with LangGraph Send, evidence checks, financial reasoning and claim verification.](docs/assets/excalidraw/routing.svg)
-
-</details>
+[Graph state, route budgets and evidence reuse](docs/ARCHITECTURE.md#agentic-financial-reasoning) · [Edit diagram 4](docs/assets/excalidraw/routing.excalidraw)
 
 ### Hybrid retrieval
 
-PostgreSQL runs both vector search and keyword search. Reciprocal rank fusion (RRF) combines their rankings by chunk ID. A configured cross-encoder rescores up to 12 leading candidates when at least two are available.
+PostgreSQL combines keyword matches for exact labels with vector matches for related wording. Reciprocal rank fusion (RRF) uses rank positions so the two scoring scales can differ. An optional cross-encoder rescores up to 12 candidates when at least two are available.
 
 <details>
 <summary>View hybrid retrieval</summary>
@@ -165,7 +147,7 @@ PostgreSQL runs both vector search and keyword search. Reciprocal rank fusion (R
 
 ### Evidence recovery
 
-Reranking changes the order of existing candidates. A follow-up search can bring in a missing row. The frozen graph also supports two opt-in checks after the first decision. If both are enabled, it considers the evidence-gated reader before single-pass offline recovery.
+Reranking reorders existing candidates. Follow-up retrieval can find a missing row. After the first decision, two optional checks can review remaining gaps. When both are enabled, FiSco considers an evidence-gated model answer first, then checks whether one offline recovery pass is still warranted.
 
 <details>
 <summary>View adaptive retrieval, evidence recovery and LLM fallback</summary>
@@ -178,7 +160,7 @@ Reranking changes the order of existing candidates. A follow-up search can bring
 
 ### Financial calculations
 
-For the [Cisco example](#worked-examples), both inputs must come from the same fiscal column. The calculation preserves the source rows and treats the parenthesized amount as a cash outflow.
+FiSco uses `Decimal` for supported formulas and records the inputs with their source IDs. The [Cisco example](#worked-examples) shows why sign handling matters when subtracting capital spending.
 
 <details>
 <summary>View the calculation trace</summary>
@@ -194,11 +176,11 @@ For the [Cisco example](#worked-examples), both inputs must come from the same f
 | Engineering area | Implementation and purpose |
 |---|---|
 | Application and API | Python 3.12, FastAPI, Pydantic v2 and Uvicorn serve the [Docker pilot](src/enterprise/pilot_api.py) and [streaming demo](scripts/run_local_research.py). |
-| Agent orchestration | LangGraph `StateGraph`, conditional edges and `Send` dispatch bounded tasks. [Financial plans](src/decision/financial_question_plan.py) specify the inputs and periods needed. |
+| Agent orchestration | LangGraph controls dispatch. FiSco's [financial planner](src/decision/financial_question_plan.py) specifies operations, periods and evidence requirements. |
 | Financial reasoning | Python `Decimal`, calculation trees, [evidence ledger](src/ledger/evidence_ledger.py) and [claim checks](src/verification/claim_verifier.py) keep arithmetic and citations inspectable. |
 | Language models | Optional Groq `openai/gpt-oss-120b` for supported interpretation, writing and translation tasks. Provider budgets limit usage. |
-| Retrieval and storage | PostgreSQL 17, psycopg 3, pgvector HNSW and GIN full-text search. Reciprocal rank fusion combines results. Local policies can use NumPy, SQLite FTS5 and BM25. |
-| Model inference | CPU PyTorch and Sentence Transformers run pretrained Nomic embeddings, multilingual E5 or MiniLM reranking on the paths that use them. |
+| Retrieval and storage | PostgreSQL 17 and psycopg 3 persist metadata and chunks. pgvector HNSW indexes vectors and GIN indexes search text. File-backed policies can use NumPy and SQLite FTS5/BM25. |
+| Model inference | PyTorch and Sentence Transformers run pretrained Nomic embeddings for SEC passages, optional multilingual E5 for Vietnam and MiniLM for selected reranking policies. |
 | Document processing | SEC Company Facts, XBRL, Beautiful Soup, lxml, pypdf and PDFium. Optional Arelle for Inline XBRL and PaddleOCR for scanned Vietnamese pages. |
 | Integration and export | [MCP over stdio](docs/MCP_SERVER.md), openpyxl workbook generation and LibreOffice recalculation checks. |
 | Engineering and evaluation | [uv lockfile](uv.lock), pytest, Ruff, mypy, Docker and [GitHub Actions CI](.github/workflows/backend.yml). Frozen predictions separate execution from grading. |
@@ -216,7 +198,7 @@ These frozen runs used [`c97344e`](https://github.com/NamTV2712/fisco/commit/c97
 
 The project graders assess frozen answers independently of the runtime's release decision. A correct abstention can pass. All 150 SEC cases had been exposed during development. The original first-exposure holdout scored **13/45**. Vietnam Test30 remains sealed.
 
-Only 53 SEC questions invoked ranked retrieval. Of those, 13 had a reference page in the top 10. Ranking was unmeasured for 97 direct cases and for VN80. [Scoring methods, splits, citation checks, latency and costs](docs/BENCHMARKS.md)
+**Evidence and ranking.** The SEC grader accepted 92 of 98 numeric cases. Of 53 questions with ranked retrieval, 13 had a reference page in the first ten distinct pages. The other 97 had no ranked calls recorded. VN80 exposed no ranked lists. [Scoring methods, citation checks and performance](docs/BENCHMARKS.md)
 
 ## Limitations
 
@@ -231,19 +213,21 @@ The [M38 pilot handoff](docs/scorecards/m38_pilot_candidate_handoff.md) separate
 
 ## Quick start
 
-**Docker pilot.** From the repository root, [configure the database password, session secret, OIDC client and SEC access](docs/ARCHITECTURE.md#run-the-docker-pilot). Start the three services and check readiness with the default port.
+**Docker pilot.** Use Docker with Compose. [Configure PostgreSQL, OIDC and SEC access](docs/OPERATOR_RUNBOOK.md#run-the-docker-pilot), then run these commands from the repository root.
 
 ```sh
 docker compose -f deploy/docker-compose.yml up -d --build --wait
 curl -fsS http://127.0.0.1:8765/health/ready
 ```
 
-[Grant a workspace role](docs/ARCHITECTURE.md#run-the-docker-pilot) before signing in. The pilot returns a job ID for research requests. To inspect a result without setup, open the [recorded replay](docs/DEMO_COMPARISON_REPLAY.md).
+[Grant a role](docs/OPERATOR_RUNBOOK.md#run-the-docker-pilot) before signing in. Research requests return a job ID.
+
+**Single-user demo.** Follow the [Windows setup](docs/OPERATOR_RUNBOOK.md#getting-started) for Python 3.12, uv and credentials. Run `.\demo.ps1` with PostgreSQL or `.\demo.ps1 -LocalOnly` for file-backed storage and retrieval. Both launcher modes require a Groq key. [Explore a recorded run without setup](docs/DEMO_COMPARISON_REPLAY.md).
 
 <details>
 <summary>Streaming API example for the single-user workspace</summary>
 
-Start the [Windows demo](docs/OPERATOR_RUNBOOK.md#getting-started) separately. Both launchers default to port 8765. This request uses the demo’s frozen bundle.
+The demo and Docker pilot both default to port 8765. Start only the demo for this example. Run the following command in a POSIX shell.
 
 ```sh
 curl -N http://127.0.0.1:8765/api/research -H 'Content-Type: application/json' -d @- <<'JSON'
@@ -251,7 +235,7 @@ curl -N http://127.0.0.1:8765/api/research -H 'Content-Type: application/json' -
 JSON
 ```
 
-The API streams newline-delimited JSON. This abbreviated example uses the [recorded P&G result](docs/demo_comparison_replay.json) and the current event format. Intermediate events, other fields and the other source are omitted.
+The demo streams newline-delimited JSON. These abbreviated events use the current format and the [recorded P&G result](docs/demo_comparison_replay.json). Only the cited source is shown.
 
 ```jsonl
 {"type":"progress","stage":"understanding_question"}

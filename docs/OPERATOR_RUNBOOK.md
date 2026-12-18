@@ -1,10 +1,36 @@
-# FiSco Windows demo operator runbook
+# FiSco operator runbook
 
-[Getting started](#getting-started) · [Refresh PostgreSQL](#refreshing-postgresql) · [Offline checks](#offline-checks) · [Troubleshooting](#common-startup-errors)
+[Docker pilot](#run-the-docker-pilot) · [Windows demo](#getting-started) · [Refresh PostgreSQL](#refreshing-postgresql) · [Offline checks](#offline-checks) · [Troubleshooting](#common-startup-errors)
 
-## What this runs
+## Run the Docker pilot
 
-`demo.ps1` starts the single-user research UI on `127.0.0.1:8765`. The current
+From the repository root, supply these variables to [Compose](../deploy/docker-compose.yml) through your shell or a private environment file.
+
+| Setting | Value |
+|---|---|
+| `FILINGSCOPE_DB_PASSWORD`, `FILINGSCOPE_SESSION_SECRET` | A database password and a separate random session secret of at least 32 characters. |
+| `FILINGSCOPE_PUBLIC_ORIGIN` | Browser origin without a trailing slash, for example `http://127.0.0.1:8765` on loopback. Use HTTPS outside loopback. |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Confidential client with redirect URI `<public-origin>/auth/callback`. |
+| `SEC_USER_AGENT` | Project and real contact email for EDGAR. For a cached replay, set `FILINGSCOPE_SEC_OFFLINE=1` instead. |
+
+Start from the repository root. The following commands assume the variables above are exported in your shell and the default host port is available.
+
+```sh
+docker compose -f deploy/docker-compose.yml up -d --build --wait
+curl -fsS http://127.0.0.1:8765/health/ready
+```
+
+The [entry point](../scripts/run_enterprise_pilot.py) migrates PostgreSQL at startup. Grant membership using the user's stable OIDC subject, replacing `SUBJECT` below. The default workspace is `pilot`.
+
+```sh
+docker compose -f deploy/docker-compose.yml exec api .venv/bin/python -m scripts.run_enterprise_pilot grant SUBJECT analyst
+```
+
+Sign in at the configured origin. The [pilot API](ARCHITECTURE.md#end-to-end-query-execution) queues research jobs for the worker. Readiness checks database access. It does not exercise OIDC login, worker completion or live EDGAR access. Compose binds the API and PostgreSQL to loopback by default. Stop the demo before using the same API port. Use a reverse proxy for an external HTTPS origin.
+
+## Getting Started
+
+On Windows, `demo.ps1` starts the single-user research UI on `127.0.0.1:8765`. The current
 starter workspace is the internal PG/Cisco FY2026 regression cohort in
 `data/acceptance-2026-v2`; it is not the independent PFGC final-acceptance
 cohort. The default backend uses PostgreSQL 17 for metadata and ranked search. The frozen bundle supplies the source documents. Groq `openai/gpt-oss-120b` handles eligible narrative answers and translation. Financial
@@ -12,8 +38,6 @@ lookups, calculations, citations and verification run in the application.
 
 This demo binds to loopback and accepts one active research request. Do not
 publish the port through a reverse proxy or expose it to a network.
-
-## Getting Started
 
 ### First launch
 

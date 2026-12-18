@@ -4,7 +4,7 @@ This page documents the frozen evaluation results for **FinanceBench SEC (150 qu
 
 All predictions were generated fresh for every case, frozen, and SHA-256 hashed prior to scoring. Gold answers and grader feedback were excluded from inference.
 
-These runs predate the current PostgreSQL retrieval backend and subsequent changes to financial cell selection. They describe the recorded configurations. The two suites have not been rerun to measure the current architecture. The public FinanceBench questions and the internal VN80 questions use different graders, so the percentages cannot rank one market against the other.
+These runs predate PostgreSQL retrieval, FastAPI and subsequent changes to financial cell selection. They describe the recorded configurations. The two suites have not been rerun to measure the current architecture. The public FinanceBench questions and the internal VN80 questions use different graders, so the percentages cannot rank one market against the other.
 
 ---
 
@@ -53,8 +53,15 @@ These runs predate the current PostgreSQL retrieval backend and subsequent chang
 - **PDF citation reopening.** All 488 raw spans that reached the check reopened. One additional reference could not be resolved, so one of the 150 cases still had a citation failure.
 - **Integrity checks.** Three cases carried flags. Two had incomplete answers, including the unresolved citation case, and one had an incomplete ranking universe. A completed runtime call can still leave a question unresolved.
 - **Cited Gold-Page Coverage (separate from ranked retrieval):** `any_gold_page_in_citations = 148/150 (98.67%)`, `all_gold_pages_in_citations = 146/150 (97.33%)`.
-- **Ranked Retrieval (`any_gold@k` / `all_gold@k`):** Measured strictly on the **53 / 150** cases that invoked `retriever.retrieve()` (`any_gold@5 = 6/53`, `@10 = 13/53`, `@20 = 21/53`; `all_gold@5 = 4/53`, `@10 = 12/53`, `@20 = 19/53`). The **97 / 150** direct-path cases (resolved via `FinancialCellIndex`, `statement_columns`, or `financial_note_readers`) are **UNMEASURED** (`citations` are never substituted for ranked retrieval).
-- **Local Deterministic Resolution:** **131 / 150 (87.33%)** answered with `0` LLM calls.
+- **Ranked retrieval.** The [scoring script](../scripts/run_sec150_fresh_eval.py) walks ranked hits in call order and keeps the first occurrence of each document and page pair. The 53 questions with ranked calls supply the denominator. Final citations are checked separately.
+
+  | Reference pages found | First 5 pages | First 10 pages | First 20 pages |
+  |---|---:|---:|---:|
+  | At least one | 6/53 | 13/53 | 21/53 |
+  | All | 4/53 | 12/53 | 19/53 |
+
+- **Unmeasured ranking.** The other 97 predictions recorded no ranked calls. Their `execution_trace.executed_reader` values were `financial_operation_engine` (52), `sec_disclosure_reader` (33) and `specialist_research_graph` (12). The scorecard groups these under `unmeasured_direct_path_cases`. That field counts missing rankings across multiple routes, including RESEARCH.
+- **Model use.** 131/150 requests recorded zero LLM calls, including 34 of the 53 with ranked retrieval. The remaining 19 requests made 21 calls. Search and generation are separate decisions.
 - **End-to-End Latency:**
   - All (`n=150`): `p50 = 34.91 ms`, `p95 = 5,988.79 ms`
   - Local-only (`n=131`): `p50 = 29.24 ms`, `p95 = 320.94 ms`
@@ -71,7 +78,7 @@ FinanceBench case `financebench_id_04103` specifies a purchases-based denominato
 - Estimated purchases = cost of sales + closing inventory − opening inventory = 11,108.4 + 1,559.3 − 1,642.2 = 11,025.5.
 - DPO = 365 × 2,800.15 / 11,025.5 = **92.70 days**.
 
-The frozen answer reports 52.60 inventory days and 36.40 receivable days. The cash conversion cycle is **−3.70 days** after subtracting DPO. Using cost of sales alone would change the definition requested in this case.
+With the recorded inventory and receivable days, the cash conversion cycle is **52.60 + 36.40 − 92.70 = −3.70 days**. Using cost of sales alone would change the definition requested in this case.
 
 ## 3. Vietnam Filings VN80 (80 Questions)
 

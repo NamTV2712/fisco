@@ -8,7 +8,7 @@ FiSco exposes two FastAPI applications through Uvicorn. [Docker Compose](../depl
 
 ![The workspace chooses a frozen SEC, live SEC or Vietnamese filing provider. Each reads its own evidence and checks the result.](assets/excalidraw/system.svg)
 
-The [local server](../scripts/run_local_research.py) accepts `POST /api/research`. A request supplies a question, language and source mode, with optional date or filing constraints. The server streams progress followed by a result or error as newline-delimited JSON. The mode selects the provider. The provider decides which evidence and calculations are available.
+The [demo API](../scripts/run_local_research.py) selects a provider using `source_mode`. A publication cutoff limits what was knowable on a given date. The reporting period identifies the figures being compared. An FY2024 statement filed in 2025 can satisfy a FY2024 question only after it became public.
 
 | Mode | Execution owner | What can change between requests |
 |---|---|---|
@@ -16,7 +16,7 @@ The [local server](../scripts/run_local_research.py) accepts `POST /api/research
 | `live_sec` | [LiveSecService](../src/runtime/live_sec.py) | New EDGAR filings may be eligible at a later publication cutoff. |
 | `vn_filings` | [VietnamVasProvider](../src/runtime/vietnam_provider.py) | A fetched report, revision or selected upload can change the available evidence. |
 
-**Reading the diagrams.** The shared output in this view describes a contract. The providers implement their own checks. LangGraph owns the frozen path. The live and Vietnam providers do not run every question through that graph. All eight diagrams have [editable Excalidraw sources](assets/excalidraw/). Open a `.excalidraw` file in Excalidraw and export its matching SVG with the background and fonts included.
+Each provider owns its checks. Only frozen SEC uses the two LangGraph workflows below. [Edit the eight Excalidraw sources](assets/excalidraw/) and export each SVG with background and fonts included.
 
 ## End-to-end query execution
 
@@ -29,7 +29,7 @@ The [local server](../scripts/run_local_research.py) accepts `POST /api/research
 | [Docker pilot](../src/enterprise/pilot_api.py) | `POST /api/v1/workspaces/{workspace}/research/query` with a session, matching Origin, permission to run the job and an `Idempotency-Key` | HTTP 202 with `job_id` and `status`. Poll `GET /api/v1/workspaces/{workspace}/jobs/{job_id}`. The [worker](../src/enterprise/pilot_worker.py) sends `US_SEC` to live SEC and `VN_HOSE` to Vietnam. |
 | [Single-user demo](../scripts/run_local_research.py) | `POST /api/research` with a [validated question](../src/local_api.py) and optional `source_mode` | The client reads NDJSON progress events and a terminal `result` or `error`. The synchronous research worker runs outside the event loop. An overlapping research request or policy comparison gets HTTP 409. |
 
-The two entry points solve different problems. A queued job can outlast the HTTP request. The demo keeps one in-memory research slot and sends progress as it happens. Its frozen SEC graph, ranking controls and Research Lab are specific to that workspace. The pilot does not expose the frozen stream.
+The pilot queues jobs in PostgreSQL so work can outlast an HTTP request. The demo keeps one in-memory research slot and sends progress as it happens. Its optional `selected_source_id` pins a frozen document or a Vietnam version. The local live SEC call forwards the date and language, without forwarding that pin. [API contract tests](../tests/test_fastapi_contracts.py) check the stream, overlap handling and pilot access boundary.
 
 **Reading the paths.** Live SEC resolves the issuer and eligible accessions before checking facts or disclosures. Vietnam selects the report version and reporting basis before using a table, note or passage. Both return their own verification records. The rest of diagram 7 follows frozen SEC. Dashed search is conditional. A direct hit can reach the evidence analyst without scoring passages.
 
@@ -37,21 +37,25 @@ The two entry points solve different problems. A queued job can outlast the HTTP
 
 ![One retrieval followed by generation compared with a financial plan that can check for missing inputs.](assets/excalidraw/comparison.svg)
 
-A one-pass design can answer a self-contained disclosure question. Computing free cash flow requires two inputs. A relevant operating cash flow paragraph alone cannot establish capital spending.
-
-FiSco separates **which inputs are needed** from **how to find them**. A structured answer can finish immediately. A plan can also request evidence from several statements. The dashed arrow represents a conditional extra search where the selected policy supports it. The default PostgreSQL retriever runs one hybrid search per call. [Adaptive local policies](../src/retrieval/frozen_dense.py) can escalate when coverage is incomplete. The [standalone adaptive controller](../src/agent/adaptive_retrieval.py) is a separate bounded evaluation path.
+A passage can support a disclosure answer on its own. Free cash flow needs both operating cash flow and capital expenditure. The dashed retry is conditional on the execution policy. One call to the PostgreSQL retriever performs one search. A worker can issue another call when a required table is missing.
 
 ## Agentic financial reasoning
 
-![Frozen SEC LangGraph routes, specialist workers, evidence ledger, conditional reasoning and release decisions.](assets/excalidraw/routing.svg)
+![The routing graph selects a path. The specialist graph dispatches filing tasks, merges evidence, checks tables and verifies the written result.](assets/excalidraw/routing.svg)
+
+[Edit diagram 4](assets/excalidraw/routing.excalidraw) · [Router tests](../tests/test_complexity_router.py) · [Worker and merge tests](../tests/test_specialist_graph.py)
 
 ### Planning and routing
 
-The [application adapter](../src/runtime/application.py) can translate a question before dispatch. The [specialist runner](../src/agent/specialist_graph.py) resolves issuer context and calls [ComplexityRouter](../src/agent/complexity_router.py). This first LangGraph `StateGraph` uses [requirements](../src/decision/requirement_extractor.py) and source availability to choose a route, a budget and, where supported, a task plan.
+**Graph 1 · [ComplexityRouter](../src/agent/complexity_router.py).** After optional [translation](../src/runtime/application.py), `classify_request` extracts [financial requirements](../src/decision/requirement_extractor.py) and checks source availability. A conditional edge selects `fast_path`, `research_path` or `unsupported_path`. The first two build a bounded task plan. The third returns reason codes without a plan. Explicit research mode can promote a FAST decision to RESEARCH.
 
-The runner then compiles a [FinancialQuestionPlan](../src/decision/financial_question_plan.py) describing operations, periods, outputs and operands. It applies [filing constraints](../src/research/filing_scope.py) such as a document pin or publication cutoff and initializes a request [EvidenceLedger](../src/ledger/evidence_ledger.py) **before** running readers. An eligible disclosure reader or [operation engine](../src/runtime/financial_operation_engine.py) can record and check an answer before the second graph runs. A supported specialist capability can also handle some initial `UNSUPPORTED` decisions. Source restrictions still apply.
+**Between graphs.** The [runner](../src/agent/specialist_graph.py) compiles a [FinancialQuestionPlan](../src/decision/financial_question_plan.py) for the operation, periods, operands and expected outputs. It applies [filing constraints](../src/research/filing_scope.py) and opens a request [EvidenceLedger](../src/ledger/evidence_ledger.py) before readers run. A source restriction can stop execution. An eligible operation or disclosure reader can answer early, even for some requests the initial router marked unsupported.
 
-The router's default ceilings apply to the graph. Separate reader policies and translation have their own controls.
+**Graph 2 · [SpecialistResearchGraph](../src/agent/specialist_graph.py).** If dispatch is still needed, a conditional entry edge selects direct sources, a filing worker, the supervisor or the unsupported terminal node. LangGraph schedules these transitions and combines parallel results. FiSco implements the financial rules, search policies, calculations and release checks.
+
+### Route budgets
+
+The [configured ceilings](../src/agent/complexity_router.py) bound work before it starts. Actual use varies. The router and specialist runner check their own step traces separately. A parallel filing stage can contain several worker calls. Translation and optional post-decision readers have separate controls.
 
 | Route | Graph steps | Retrieval calls | Tool calls | Model calls | Concurrency |
 |---|---:|---:|---:|---:|---:|
@@ -61,10 +65,17 @@ The router's default ceilings apply to the graph. Separate reader policies and t
 
 ### Workers and stopping conditions
 
-1. **FAST.** For direct capabilities, check Company Facts or statement cells. If required coverage is missing, the direct node can still search filings. Other FAST plans begin with a filing worker. A complete direct lookup can use the deterministic writer without calling a model.
-2. **RESEARCH.** The supervisor can dispatch parallel filing tasks with LangGraph `Send` when the retriever is safe for concurrent use. Otherwise a filing worker runs serially. Workers merge evidence into the request ledger, checking chunk versions. Structured data and table workers run before the evidence analyst.
-3. **Reasoning.** The [analyst](../src/agent/specialists.py) checks coverage. The RESEARCH path then visits the reasoner. FAST can invoke it inside the analyst node for selected operations. A visit to the reasoner need not produce a calculation.
-4. **Release.** The writer receives approved evidence. The [verifier](../src/verification/claim_verifier.py) checks claims and the [response policy](../src/verification/response_policy.py) permits at most one budgeted arithmetic correction and recheck. The ledger connects evidence IDs, calculations, claims and verification records. [Public serialization](../src/local_research.py) withholds rejected drafts. A remaining unsupported route reports `UNSUPPORTED`.
+1. **FAST.** `direct_sources` checks Company Facts or statement cells. Missing coverage can still trigger a filing search. Other FAST tasks start at `filing_worker`. Both paths reach `evidence_analyst`.
+2. **RESEARCH.** The supervisor groups queries by normalized text and filing scope. For a concurrency-safe retriever, it emits a LangGraph `Send` to `parallel_filing_worker` for each assignment. With no assignments it proceeds to structured data. A retriever without concurrency support uses one serial filing worker.
+3. **Merge and inspect.** `structured_data_worker` first merges available filing results, then checks structured financial facts. `table_worker` inspects matching rows and can spend remaining budget on [follow-up searches](#before-the-first-decision). Both stages precede the analyst.
+4. **Reason and write.** The analyst checks coverage and conflicts. RESEARCH continues to `financial_reasoner`. FAST can calculate selected operations inside the analyst node and then proceeds directly to `report_writer`. The writer receives approved inputs.
+5. **Verify.** The [claim verifier](../src/verification/claim_verifier.py) checks sources and calculations. The [response policy](../src/verification/response_policy.py) allows at most one budgeted arithmetic correction and recheck. [Public serialization](../src/local_research.py) withholds rejected drafts.
+
+### What travels through the graph
+
+The graph state carries the route, plan, assignment IDs, worker results, evidence IDs, trace, draft and verification status. The [request runtime](../src/agent/specialists.py) holds the ledger, retrieved chunks, cache and budget counters. The ledger links source records to operands, derived values and claims.
+
+Concurrent workers return a task result and a ledger snapshot. The reducer groups receipts by assignment ID and rejects conflicting writes. The structured worker merges successful snapshots in sorted order, excluding workers that disagree on a chunk's identity or text. This makes the evidence independent of completion order. A [six-task fixture](../tests/test_specialist_graph.py) demonstrates the distinction between **six assignments** and **at most three simultaneous filing workers**.
 
 ## Adaptive retrieval and evidence recovery
 
@@ -81,22 +92,22 @@ The router's default ceilings apply to the graph. Separate reader policies and t
 | Local adaptive ranking | The [file-backed policies](../src/retrieval/frozen_dense.py) start with statement candidates. A coverage gap can trigger one scoped FTS5 expansion. MiniLM can rescore competing candidates across the cutoff when the gap remains, up to eight pairs in `adaptive` or four in `adaptive_v2`. V2 skips escalation without typed requirements. The `_no_rerank` variants skip MiniLM. |
 | Follow-up search | On RESEARCH, the table stage can retry filing tasks marked after an `OSError`. It can issue a table-specific query for an eligible task lacking a matching table. Both consume remaining budget. The [coverage analyzer](../src/decision/evidence_coverage.py) checks entity, metric, period, units and conflicting values. The specialist analyst passes **zero** remaining retrieval attempts to the decision layer. |
 
-A separate [adaptive evaluation controller](../src/agent/adaptive_retrieval.py) explicitly targets missing or conflicting requirements. It merges new candidates and reassesses coverage. Progress means an answer is possible, fewer missing or conflicted requirements, or fewer operation gaps. It stops on success, unsupported input, retrieval error, no usable new query, no progress or a resource limit. Defaults are three rounds, six queries, 16,000 evidence tokens and 30 seconds. These limits belong to that controller.
+The separate [adaptive evaluation controller](../src/agent/adaptive_retrieval.py) explicitly targets missing or conflicting requirements. It skips duplicate query signatures, merges new candidates and reassesses coverage. Progress means an answer is possible, fewer missing or conflicted requirements, or fewer operation gaps. It stops on success, unsupported input, retrieval error, no usable new query, no progress or a resource limit. A new chunk alone does not establish progress. Defaults are three rounds, six queries, 16,000 evidence tokens and 30 seconds. These limits belong to that controller.
 
 ### After the first decision
 
 The [bundle loader](../src/runtime/filing_bundle.py) leaves the graph's LLM fallback and offline recovery switches off. Providing a Groq key for the writer does not activate them. In a configured [specialist run](../src/agent/specialist_graph.py), each stage evaluates the current result independently, in this order.
 
-1. **Evidence-gated reader.** Eligible `ABSTAIN`, `PARTIAL`, `UNSUPPORTED` or incomplete multipart answers may enter the [reader](../src/runtime/evidence_gated_llm_reader.py). It checks scope, eligible pages and proposer availability before inference. A supplied budget tracker checks spend before each call. Policies R0, R6 and R7 permit at most two rounds, others one. A second round may repair claims or request new pages. Claims, values, calculations and citation support are checked in an isolated ledger. Only a winning `VERIFIED` or `PARTIAL` candidate replaces the earlier answer. A separate optional refinement can review an at-risk verified answer when fallback was not selected.
+1. **Evidence-gated reader.** Eligible `ABSTAIN`, `PARTIAL`, `UNSUPPORTED` or incomplete multipart answers may enter the [reader](../src/runtime/evidence_gated_llm_reader.py). It checks scope, eligible pages and proposer availability before inference. A supplied budget tracker checks spend before each call. Policies R0, R6 and R7 permit at most two rounds, others one. A second round can repair a claim against existing evidence or request targeted pages. A page search with no new pages stops that branch. Claims, values, calculations and citation support are checked in an isolated ledger. Only a winning `VERIFIED` or `PARTIAL` candidate replaces the earlier answer. A separate optional refinement can review an at-risk verified answer when fallback was not selected.
 2. **Single-pass offline recovery.** The [offline reader](../src/runtime/offline_recovery.py) can run even if the hosted reader was skipped. It requires eligible scoped documents, an allowed gap and a result still unresolved or missing a clause. Source-policy blocks bypass recovery. Acceptance requires a checked snapshot with claims and additional support. The merge protects previous supported claims, rebuilds citations where needed and can limit a multipart answer to `PARTIAL`. A failed attempt leaves the existing result in place.
 
-**Language models.** The [configured model](../configs/end_to_end.py) is `openai/gpt-oss-120b` via Groq. The [grounded writer](../src/generation/grounded_writer.py) and [translation adapter](../src/generation/groq_translation.py) have different jobs. Translation can consume a model call even when retrieval is skipped. For live SEC and Vietnam, [structured intent fallback](../src/runtime/neuro_symbolic.py) can propose an interpretation when rules are inconclusive. Each provider still has to locate the evidence.
+**Other model calls.** The [configured Groq model](../configs/end_to_end.py) is `openai/gpt-oss-120b`. The [grounded writer](../src/generation/grounded_writer.py) drafts prose from approved evidence before claim verification. The [translator](../src/generation/groq_translation.py) can translate a question or result even when ranked search is skipped. For live SEC and Vietnam, [intent fallback](../src/runtime/neuro_symbolic.py) can propose a structured interpretation of an ambiguous question. Each provider still has to establish the facts.
 
 ## Hybrid retrieval
 
 ![PostgreSQL scope filters, vector and keyword ranking, reciprocal rank fusion, optional cross-encoder and top-k selection.](assets/excalidraw/retrieval.svg)
 
-The [PostgreSQL retriever](../src/retrieval/postgres_retriever.py) accepts document, market, publication and reporting-scope filters. In hybrid mode it queries two indexes over the same chunk identity.
+The [PostgreSQL retriever](../src/retrieval/postgres_retriever.py) accepts document, market, publication cutoff and reporting-scope filters. Filing workers pass eligible document IDs where supported. The plan and evidence checks still need to match fiscal periods and units to the right rows. Hybrid search uses a shared chunk ID to combine the two rankings.
 
 - **Dense.** For 768-dimensional Nomic embeddings, pgvector orders by cosine distance using `<=>`. [Migration 007](../deploy/postgres/007_pgvector_hybrid_retrieval.sql) defines an HNSW index when the extension is available. Without pgvector, the retriever can compute cosine similarity over stored `embedding_json`. Hybrid search can still use keyword matches if there is no query vector.
 - **Lexical.** PostgreSQL full-text search uses `websearch_to_tsquery('simple', ...)`, a GIN-indexed `tsvector` and `ts_rank_cd` for ranking. BM25 belongs to the local SQLite FTS5 path.
@@ -158,22 +169,7 @@ The [CI workflow](../.github/workflows/backend.yml) checks code, offline tests, 
 
 ### Run the Docker pilot
 
-From the repository root, supply these variables to [Compose](../deploy/docker-compose.yml) through your shell or a private environment file.
-
-| Setting | Value |
-|---|---|
-| `FILINGSCOPE_DB_PASSWORD`, `FILINGSCOPE_SESSION_SECRET` | A database password and a separate random session secret of at least 32 characters. |
-| `FILINGSCOPE_PUBLIC_ORIGIN` | Browser origin without a trailing slash, for example `http://127.0.0.1:8765` on loopback. Use HTTPS outside loopback. |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Confidential client with redirect URI `<public-origin>/auth/callback`. |
-| `SEC_USER_AGENT` | Project and real contact email for EDGAR. For a cached replay, set `FILINGSCOPE_SEC_OFFLINE=1` instead. |
-
-Use the [Quick start](../README.md#quick-start) to build and start the stack. The [entry point](../scripts/run_enterprise_pilot.py) migrates PostgreSQL at startup. Grant membership using the user's stable OIDC subject, replacing `SUBJECT` below. The default workspace is `pilot`.
-
-```sh
-docker compose -f deploy/docker-compose.yml exec api .venv/bin/python -m scripts.run_enterprise_pilot grant SUBJECT analyst
-```
-
-Sign in at the configured origin. Readiness checks database access. It does not exercise OIDC login, worker completion or live EDGAR access. The default Compose ports bind to loopback. Use a reverse proxy for an external HTTPS origin.
+The [operator runbook](OPERATOR_RUNBOOK.md#run-the-docker-pilot) covers Compose configuration, the OIDC callback, readiness and role assignment.
 
 ## Project structure
 
