@@ -6,6 +6,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "beautifulsoup4==4.12.3",
     "einops==0.8.2",
+    "fastapi==0.168.3",
     "fonttools==4.68.0",
     "groq==1.5.0",
     "langgraph==1.2.20",
@@ -22,10 +23,12 @@ dependencies = [
     "rank-bm25==0.2.2",
     "requests==2.33.0",
     "sentence-transformers==5.6.0",
+    "starlette>=1,<2",
     "tiktoken==0.13.0",
     "torch==2.15.0+cpu",
     # The pinned Nomic model uses APIs removed in Transformers 5.
     "transformers==4.57.6",
+    "uvicorn>=0.34,<1",
 ]
 
 [project.optional-dependencies]
@@ -40,8 +43,6 @@ enterprise = [
     "httpx>=0.28,<1",
     "itsdangerous>=2.2,<3",
     "psycopg[binary]>=3.2,<4",
-    "starlette>=1,<2",
-    "uvicorn>=0.34,<1",
 ]
 
 [dependency-groups]

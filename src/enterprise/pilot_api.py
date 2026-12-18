@@ -12,13 +12,11 @@ from urllib.parse import urlsplit
 from authlib.integrations.base_client import OAuthError
 from authlib.integrations.starlette_client import OAuth
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
-from starlette.applications import Starlette
+from fastapi import FastAPI, Request
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.middleware.sessions import SessionMiddleware
-from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
-from starlette.routing import Route
 
 from src.enterprise.auth_rbac import EnterprisePrincipal, ROLE_PERMISSIONS, enforce_workspace_permission
 from src.enterprise.pilot_worker import grid_key
@@ -219,7 +217,20 @@ def _source_ids(source: dict[str, Any]) -> set[str]:
     return {source[k] for k in ("id", "unit_id", "locator", "accession") if source.get(k)}
 
 
-def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | None = None) -> Starlette:
+def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | None = None) -> FastAPI:
+    app = FastAPI(
+        title="FiSco workspace API",
+        # Keep the authenticated pilot's public surface limited to its existing routes.
+        docs_url=None, redoc_url=None, openapi_url=None,
+    )
+    app.add_middleware(
+        SessionMiddleware, secret_key=config.session_secret, session_cookie="filingscope_oauth",
+        max_age=600, same_site="lax", https_only=config.secure,
+    )
+    watch = _API + "/watchlists/{watchlist_id}"
+    brief = _API + "/briefs/{brief_id}"
+    comp = _API + "/comparisons/{comparison_id}"
+
     def _get_vn_provider() -> Any:
         nonlocal vn_provider
         if vn_provider is None:
@@ -251,18 +262,25 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
             enforce_workspace_permission(user, action=action, target_workspace_id=workspace)
         return user
 
+    @app.get("/")
+    @app.head("/", include_in_schema=False)
     async def home(request: Request) -> Response:
         return FileResponse(_UI / "index.html", headers={"Cache-Control": "no-store"})
 
-    async def asset(request: Request) -> Response:
-        name = request.path_params["name"]
+    @app.get("/pilot/{name}")
+    @app.head("/pilot/{name}", include_in_schema=False)
+    async def asset(request: Request, name: str) -> Response:
         if name not in {"pilot.js", "pilot.css"}:
             raise HTTPException(404)
         return FileResponse(_UI / name)
 
+    @app.get("/auth/login")
+    @app.head("/auth/login", include_in_schema=False)
     async def login(request: Request) -> Response:
         return await oidc.authorize_redirect(request, config.public_origin + "/auth/callback")
 
+    @app.get("/auth/callback")
+    @app.head("/auth/callback", include_in_schema=False)
     async def callback(request: Request) -> Response:
         try:
             token = await oidc.authorize_access_token(request)
@@ -286,6 +304,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         )
         return response
 
+    @app.post("/auth/logout")
     async def logout(request: Request) -> Response:
         await principal(request)
         await run_in_threadpool(store.close_session, request.cookies[_COOKIE])
@@ -293,6 +312,8 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         response.delete_cookie(_COOKIE, httponly=True, secure=config.secure, samesite="lax")
         return response
 
+    @app.get("/api/v1/session")
+    @app.head("/api/v1/session", include_in_schema=False)
     async def session_info(request: Request) -> Response:
         user = await principal(request)
         return JSONResponse({
@@ -302,10 +323,13 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
             "knowledge_as_of": _cutoff(None),
         })
 
-    async def watchlists(request: Request) -> Response:
-        action = "watchlist:read" if request.method == "GET" else "watchlist:write"
+    @app.get(_API + "/watchlists")
+    @app.head(_API + "/watchlists", include_in_schema=False)
+    @app.post(_API + "/watchlists")
+    async def watchlists(request: Request, workspace: str) -> Response:
+        action = "watchlist:write" if request.method == "POST" else "watchlist:read"
         user = await principal(request, action)
-        if request.method == "GET":
+        if request.method != "POST":
             return JSONResponse(await run_in_threadpool(store.watchlists, user.workspace_id))
         payload = await _body(request, WatchlistInput)
         market = _require_pilot_market(payload.market)
@@ -315,7 +339,8 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         )
         return _job_reply(row)
 
-    async def poll(request: Request) -> Response:
+    @app.post(_API + "/poll")
+    async def poll(request: Request, workspace: str) -> Response:
         user = await principal(request, "watchlist:write")
         payload = await _body(request, CutoffInput)
         row = await run_in_threadpool(
@@ -329,8 +354,11 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         wl = await run_in_threadpool(store.watchlist, user.workspace_id, request.path_params["watchlist_id"])
         return user, wl
 
-    async def grid(request: Request) -> Response:
-        user, wl = await scoped_watchlist(request, "grid:read" if request.method == "GET" else "grid:run")
+    @app.get(watch + "/grid")
+    @app.head(watch + "/grid", include_in_schema=False)
+    @app.post(watch + "/grid")
+    async def grid(request: Request, workspace: str, watchlist_id: str) -> Response:
+        user, wl = await scoped_watchlist(request, "grid:run" if request.method == "POST" else "grid:read")
         if request.method == "POST":
             payload = await _body(request, CutoffInput)
             _require_pilot_market(payload.market)
@@ -347,7 +375,9 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
             raise HTTPException(404, "No current grid for this cutoff. Ask an analyst to refresh it.")
         return JSONResponse(result)
 
-    async def trends(request: Request) -> Response:
+    @app.get(watch + "/trends")
+    @app.head(watch + "/trends", include_in_schema=False)
+    async def trends(request: Request, workspace: str, watchlist_id: str) -> Response:
         from src.runtime.chart_spec import build_declarative_chart_spec
 
         user, wl = await scoped_watchlist(request, "grid:read")
@@ -361,7 +391,8 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         trend_payload["chart_spec"] = result.get("chart_spec") or build_declarative_chart_spec(result)
         return JSONResponse(trend_payload)
 
-    async def comparisons(request: Request) -> Response:
+    @app.post(_API + "/comparisons")
+    async def comparisons(request: Request, workspace: str) -> Response:
         user = await principal(request, "grid:run")
         payload = await _body(request, ComparisonInput)
         market = _require_pilot_market(payload.market)
@@ -390,16 +421,24 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         )
         return _job_reply(row)
 
-    async def comparison_detail(request: Request) -> Response:
+    @app.get(comp)
+    @app.head(comp, include_in_schema=False)
+    async def comparison_detail(request: Request, workspace: str, comparison_id: str) -> Response:
         user = await principal(request, "grid:read")
-        cid = request.path_params["comparison_id"]
-        rev_id = request.path_params.get("revision_id")
-        rev = await run_in_threadpool(store.get_comparison_revision, user.workspace_id, cid, rev_id)
+        rev = await run_in_threadpool(store.get_comparison_revision, user.workspace_id, comparison_id, None)
         return JSONResponse(rev)
 
-    async def comparison_select_issuer(request: Request) -> Response:
+    @app.get(comp + "/revisions/{revision_id}")
+    @app.head(comp + "/revisions/{revision_id}", include_in_schema=False)
+    async def comparison_revision(request: Request, workspace: str, comparison_id: str, revision_id: str) -> Response:
+        user = await principal(request, "grid:read")
+        rev = await run_in_threadpool(store.get_comparison_revision, user.workspace_id, comparison_id, revision_id)
+        return JSONResponse(rev)
+
+    @app.post(comp + "/select-issuer")
+    async def comparison_select_issuer(request: Request, workspace: str, comparison_id: str) -> Response:
         user = await principal(request, "grid:run")
-        cid = request.path_params["comparison_id"]
+        cid = comparison_id
         payload = await _body(request, SelectIssuerInput)
         # Ensure comparison exists in this workspace before queueing disambiguation job.
         await run_in_threadpool(store.get_comparison_revision, user.workspace_id, cid, None)
@@ -418,11 +457,12 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         )
         return _job_reply(row)
 
-    async def comparison_export(request: Request) -> Response:
+    @app.get(comp + "/revisions/{revision_id}/export.xlsx")
+    @app.head(comp + "/revisions/{revision_id}/export.xlsx", include_in_schema=False)
+    async def comparison_export(request: Request, workspace: str, comparison_id: str, revision_id: str) -> Response:
         user = await principal(request, "grid:read")
-        cid = request.path_params["comparison_id"]
-        rev_id = request.path_params.get("revision_id")
-        rev = await run_in_threadpool(store.get_comparison_revision, user.workspace_id, cid, rev_id)
+        cid = comparison_id
+        rev = await run_in_threadpool(store.get_comparison_revision, user.workspace_id, cid, revision_id)
         grid_payload = rev.get("result") or {}
         data = await run_in_threadpool(export_peer_grid_xlsx, grid_payload)
         return Response(
@@ -431,7 +471,9 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
             headers={"Content-Disposition": f'attachment; filename="comparison-{cid}-{rev["revision_id"]}.xlsx"'},
         )
 
-    async def timeline(request: Request) -> Response:
+    @app.get(watch + "/timeline")
+    @app.head(watch + "/timeline", include_in_schema=False)
+    async def timeline(request: Request, workspace: str, watchlist_id: str) -> Response:
         user, wl = await scoped_watchlist(request, "watchlist:read")
         _require_pilot_market(request.query_params.get("market"))
         raw_alerts = await run_in_threadpool(store.alerts, user.workspace_id)
@@ -445,7 +487,9 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         ]
         return JSONResponse({"events": build_filing_event_timeline(scoped)})
 
-    async def scenarios(request: Request) -> Response:
+    @app.post(watch + "/scenarios")
+    @app.post(watch + "/scenarios.xlsx")
+    async def scenarios(request: Request, workspace: str, watchlist_id: str) -> Response:
         user, wl = await scoped_watchlist(request, "grid:read")
         payload = await _body(request, ScenarioInput)
         _require_pilot_market(payload.market)
@@ -495,7 +539,8 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
             return Response(data, media_type=_XLSX, headers={"Content-Disposition": 'attachment; filename="scenario.xlsx"'})
         return JSONResponse(scenario)
 
-    async def explain(request: Request) -> Response:
+    @app.post(watch + "/explanations")
+    async def explain(request: Request, workspace: str, watchlist_id: str) -> Response:
         user, wl = await scoped_watchlist(request, "grid:run")
         payload = await _body(request, MarginInput)
         row = await run_in_threadpool(
@@ -505,7 +550,8 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         )
         return _job_reply(row)
 
-    async def new_brief(request: Request) -> Response:
+    @app.post(watch + "/briefs")
+    async def new_brief(request: Request, workspace: str, watchlist_id: str) -> Response:
         user, wl = await scoped_watchlist(request, "brief:create_draft")
         payload = await _body(request, BriefInput)
         row = await run_in_threadpool(
@@ -516,18 +562,24 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         )
         return _job_reply(row)
 
-    async def jobs(request: Request) -> Response:
+    @app.get(_API + "/jobs/{job_id}")
+    @app.head(_API + "/jobs/{job_id}", include_in_schema=False)
+    async def jobs(request: Request, workspace: str, job_id: str) -> Response:
         user = await principal(request, "job:read")
-        result = await run_in_threadpool(store.job, user.workspace_id, request.path_params["job_id"])
+        result = await run_in_threadpool(store.job, user.workspace_id, job_id)
         if result is None:
             raise HTTPException(404, "Job not found.")
         return JSONResponse(result)
 
-    async def alerts(request: Request) -> Response:
+    @app.get(_API + "/alerts")
+    @app.head(_API + "/alerts", include_in_schema=False)
+    async def alerts(request: Request, workspace: str) -> Response:
         user = await principal(request, "watchlist:read")
         return JSONResponse(await run_in_threadpool(store.alerts, user.workspace_id))
 
-    async def briefs(request: Request) -> Response:
+    @app.get(_API + "/briefs")
+    @app.head(_API + "/briefs", include_in_schema=False)
+    async def briefs(request: Request, workspace: str) -> Response:
         user = await principal(request, "brief:read_approved")
         return JSONResponse(await run_in_threadpool(store.brief_ids, user.workspace_id, approved_only=user.role == "viewer"))
 
@@ -542,14 +594,17 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
             raise HTTPException(404, "No approved revision is available.") from None
         return user, brief
 
-    async def brief_detail(request: Request) -> Response:
+    @app.get(brief)
+    @app.head(brief, include_in_schema=False)
+    async def brief_detail(request: Request, workspace: str, brief_id: str) -> Response:
         _, brief = await selected_brief(request, "brief:read_approved")
         return JSONResponse(brief)
 
-    async def edit(request: Request) -> Response:
+    @app.post(brief + "/revisions")
+    async def edit(request: Request, workspace: str, brief_id: str) -> Response:
         user = await principal(request, "brief:edit_draft")
         payload = await _body(request, EditInput)
-        bid = request.path_params["brief_id"]
+        bid = brief_id
         brief = await run_in_threadpool(store.brief, user.workspace_id, bid, viewer_only=False)
         base = brief["active_revision"]
         if base["revision_id"] != payload.base_revision:
@@ -561,17 +616,20 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         rev = await run_in_threadpool(store.edit_brief, user, bid, payload.base_revision, sentences)
         return JSONResponse(rev, status_code=201)
 
-    async def approve(request: Request) -> Response:
+    @app.post(brief + "/revisions/{revision_id}/approve")
+    async def approve(request: Request, workspace: str, brief_id: str, revision_id: str) -> Response:
         user = await principal(request, "brief:approve")
         payload = await _body(request, ApprovalInput)
         return JSONResponse(await run_in_threadpool(
-            store.approve_brief, user, request.path_params["brief_id"], request.path_params["revision_id"],
+            store.approve_brief, user, brief_id, revision_id,
             payload.evidence_fingerprint,
         ))
 
-    async def evidence(request: Request) -> Response:
+    @app.get(brief + "/evidence/{source_id}")
+    @app.head(brief + "/evidence/{source_id}", include_in_schema=False)
+    async def evidence(request: Request, workspace: str, brief_id: str, source_id: str) -> Response:
         _, brief = await selected_brief(request, "evidence:read_approved")
-        identity = request.path_params["source_id"]
+        identity = source_id
         records = [s for s in _source_records(brief) if identity in _source_ids(s)]
         if not records:
             raise HTTPException(404, "Evidence is unavailable for this brief.")
@@ -584,27 +642,32 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
                 raise HTTPException(409, "The referenced filing could not be verified on this host.")
         return JSONResponse({"sources": [{**s, "official_url": _location(s)} for s in records]})
 
-    async def brief_export(request: Request) -> Response:
+    @app.get(brief + "/export/{kind}")
+    @app.head(brief + "/export/{kind}", include_in_schema=False)
+    async def brief_export(request: Request, workspace: str, brief_id: str, kind: str) -> Response:
         user, brief = await selected_brief(request, "export:approved")
         rev = brief["active_revision"]
         if rev["status"] != "APPROVED":
             enforce_workspace_permission(user, action="export:draft", target_workspace_id=user.workspace_id)
-        if request.path_params["kind"] == "xlsx":
+        if kind == "xlsx":
             data = await run_in_threadpool(WeeklyBriefStore.export_brief_xlsx, brief, revision_id=rev["revision_id"])
             return Response(data, media_type=_XLSX, headers={"Content-Disposition": 'attachment; filename="brief.xlsx"'})
-        if request.path_params["kind"] == "html":
+        if kind == "html":
             data = await run_in_threadpool(WeeklyBriefStore.export_print_ready_html, brief, revision_id=rev["revision_id"])
             return HTMLResponse(data)
         raise HTTPException(404)
 
-    async def grid_export(request: Request) -> Response:
+    @app.get(watch + "/grid.xlsx")
+    @app.head(watch + "/grid.xlsx", include_in_schema=False)
+    async def grid_export(request: Request, workspace: str, watchlist_id: str) -> Response:
         result = await grid(request)
         import json
 
         data = await run_in_threadpool(export_peer_grid_xlsx, json.loads(result.body))
         return Response(data, media_type=_XLSX, headers={"Content-Disposition": 'attachment; filename="peer-grid.xlsx"'})
 
-    async def research_query(request: Request) -> Response:
+    @app.post(_API + "/research/query")
+    async def research_query(request: Request, workspace: str) -> Response:
         user = await principal(request, "grid:run")
         payload = await _body(request, ResearchQueryInput)
         if payload.market == "US_SEC" and payload.scope:
@@ -614,10 +677,10 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         job = await run_in_threadpool(store.enqueue, user.workspace_id, "research_query", data, _key(request))
         return _job_reply(job)
 
-    async def research_feedback(request: Request) -> Response:
+    @app.post(_API + "/research/{request_id}/feedback")
+    async def research_feedback(request: Request, workspace: str, request_id: str) -> Response:
         user = await principal(request, "grid:run")
         payload = await _body(request, ResearchFeedbackInput)
-        request_id = request.path_params["request_id"]
 
         def record():
             result = store.research_snapshot(user.workspace_id, request_id)
@@ -630,18 +693,20 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         await run_in_threadpool(record)
         return Response(status_code=204)
 
-    async def research_evidence(request: Request) -> Response:
+    @app.get(_API + "/research/{request_id}/evidence/{source_id}")
+    @app.head(_API + "/research/{request_id}/evidence/{source_id}", include_in_schema=False)
+    async def research_evidence(request: Request, workspace: str, request_id: str, source_id: str) -> Response:
         user = await principal(request, "grid:read")
-        request_id = request.path_params["request_id"]
         result = await run_in_threadpool(store.research_snapshot, user.workspace_id, request_id)
         if not result or result.get("request_id") != request_id:
             raise HTTPException(404, "Unknown research request")
         for index, source in enumerate(result.get("sources") or [], start=1):
-            if str(index) == request.path_params["source_id"]:
+            if str(index) == source_id:
                 return JSONResponse({"request_id": request_id, "source": source})
         raise HTTPException(404, "Unknown evidence")
 
-    async def vn_query(request: Request) -> Response:
+    @app.post(_API + "/vn/query")
+    async def vn_query(request: Request, workspace: str) -> Response:
         user = await principal(request, "grid:run")
         payload = await _body(request, VnQueryInput)
         market = _require_pilot_market(payload.market or "VN_HOSE")
@@ -662,9 +727,11 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         )
         return _job_reply(row)
 
-    async def vn_evidence(request: Request) -> Response:
+    @app.get(_API + "/vn/evidence/{source_id}")
+    @app.head(_API + "/vn/evidence/{source_id}", include_in_schema=False)
+    async def vn_evidence(request: Request, workspace: str, source_id: str) -> Response:
         await principal(request, "grid:read")
-        sid = request.path_params["source_id"]
+        sid = source_id
         prov = _get_vn_provider()
         ver = prov.cache.get_version_by_source_id(sid) or prov.cache.get_version(sid)
         if ver is None:
@@ -679,7 +746,8 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
                 raise HTTPException(409, "The referenced Vietnam PDF could not be verified on this host.")
         return JSONResponse({"version": {**ver.to_dict(), "local_path": None}, "verified_sha256": ver.content_sha256})
 
-    async def vn_export(request: Request) -> Response:
+    @app.post(_API + "/vn/export.xlsx")
+    async def vn_export(request: Request, workspace: str) -> Response:
         user = await principal(request, "export:draft")
         payload = await _body(request, VnExportInput)
         _require_pilot_market(payload.market or "VN_HOSE")
@@ -699,6 +767,8 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
             headers={"Content-Disposition": f'attachment; filename="vn-{user.workspace_id}.xlsx"'},
         )
 
+    @app.get("/health/ready")
+    @app.head("/health/ready", include_in_schema=False)
     async def ready(request: Request) -> Response:
         try:
             await run_in_threadpool(store.watchlists, config.workspace)
@@ -706,9 +776,13 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
             return JSONResponse({"status": "unavailable"}, status_code=503)
         return JSONResponse({"status": "ready"})
 
+    @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException) -> Response:
         return JSONResponse({"error": str(exc.detail)}, status_code=exc.status_code)
 
+    @app.exception_handler(ValueError)
+    @app.exception_handler(ValidationError)
+    @app.exception_handler(Conflict)
     async def invalid(request: Request, exc: Exception) -> Response:
         if isinstance(exc, UnsupportedMarketError):
             return JSONResponse(exc.to_error_payload(), status_code=400)
@@ -718,60 +792,16 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
             return JSONResponse({"error": str(exc)}, status_code=409)
         return JSONResponse({"error": str(exc)}, status_code=400)
 
+    @app.exception_handler(PermissionError)
     async def denied(request: Request, exc: Exception) -> Response:
         return JSONResponse({"error": "Workspace access denied."}, status_code=403)
 
+    @app.exception_handler(KeyError)
     async def absent(request: Request, exc: Exception) -> Response:
         return JSONResponse({"error": "The requested workspace resource was not found."}, status_code=404)
 
+    @app.exception_handler(OAuthError)
     async def login_failed(request: Request, exc: Exception) -> Response:
         return JSONResponse({"error": "The identity provider could not complete sign-in."}, status_code=401)
 
-    watch = _API + "/watchlists/{watchlist_id}"
-    brief = _API + "/briefs/{brief_id}"
-    comp = _API + "/comparisons/{comparison_id}"
-    app = Starlette(
-        routes=[
-            Route("/", home), Route("/pilot/{name}", asset), Route("/health/ready", ready),
-            Route("/auth/login", login), Route("/auth/callback", callback), Route("/auth/logout", logout, methods=["POST"]),
-            Route("/api/v1/session", session_info),
-            Route(_API + "/watchlists", watchlists, methods=["GET", "POST"]),
-            Route(_API + "/poll", poll, methods=["POST"]),
-            Route(_API + "/comparisons", comparisons, methods=["POST"]),
-            Route(comp, comparison_detail),
-            Route(comp + "/revisions/{revision_id}", comparison_detail),
-            Route(comp + "/revisions/{revision_id}/export.xlsx", comparison_export),
-            Route(comp + "/select-issuer", comparison_select_issuer, methods=["POST"]),
-            Route(watch + "/grid", grid, methods=["GET", "POST"]),
-            Route(watch + "/grid.xlsx", grid_export),
-            Route(watch + "/trends", trends),
-            Route(watch + "/timeline", timeline),
-            Route(watch + "/scenarios", scenarios, methods=["POST"]),
-            Route(watch + "/scenarios.xlsx", scenarios, methods=["POST"]),
-            Route(watch + "/explanations", explain, methods=["POST"]),
-            Route(watch + "/briefs", new_brief, methods=["POST"]),
-            Route(_API + "/jobs/{job_id}", jobs),
-            Route(_API + "/alerts", alerts),
-            Route(_API + "/briefs", briefs),
-            Route(brief, brief_detail),
-            Route(brief + "/revisions", edit, methods=["POST"]),
-            Route(brief + "/revisions/{revision_id}/approve", approve, methods=["POST"]),
-            Route(brief + "/evidence/{source_id}", evidence),
-            Route(brief + "/export/{kind}", brief_export),
-            Route(_API + "/research/query", research_query, methods=["POST"]),
-            Route(_API + "/research/{request_id}/feedback", research_feedback, methods=["POST"]),
-            Route(_API + "/research/{request_id}/evidence/{source_id}", research_evidence),
-            Route(_API + "/vn/query", vn_query, methods=["POST"]),
-            Route(_API + "/vn/evidence/{source_id}", vn_evidence, methods=["GET"]),
-            Route(_API + "/vn/export.xlsx", vn_export, methods=["POST"]),
-        ],
-        exception_handlers={
-            HTTPException: http_error, ValueError: invalid, Conflict: invalid, ValidationError: invalid,
-            PermissionError: denied, KeyError: absent, OAuthError: login_failed,
-        },
-    )
-    app.add_middleware(
-        SessionMiddleware, secret_key=config.session_secret, session_cookie="filingscope_oauth",
-        max_age=600, same_site="lax", https_only=config.secure,
-    )
     return app

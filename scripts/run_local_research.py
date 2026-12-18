@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import socket
 import hashlib
 import json
 import logging
@@ -10,11 +12,16 @@ import re
 from datetime import date
 from decimal import Decimal
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock
-from typing import Any
-from urllib.parse import quote, unquote, urlsplit
+from threading import Event, Lock
+from typing import Annotated, Any
+from urllib.parse import quote
+
+import uvicorn
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+
+from src.local_api import ComparisonInput, ResearchInput, error as error_response, workspace_app
 
 from src.agent.research_progress import ResearchProgress
 from src.agent.specialist_graph import SpecialistResearchGraph
@@ -24,7 +31,6 @@ from src.local_research import public_result
 from src.runtime.application import answer_question
 from src.runtime.live_sec import LiveSecService
 from src.runtime.policy_compare import (
-    CHALLENGER_POLICIES,
     compare_policies,
     describe_policy_availability,
 )
@@ -38,15 +44,14 @@ ASSETS = {
     "/research.css": ("research.css", "text/css; charset=utf-8"),
     "/research.js": ("research.js", "text/javascript; charset=utf-8"),
 }
-MAX_REQUEST_BYTES = 8192
-MAX_QUESTION_LENGTH = 1000
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 class _ClientDisconnectedError(Exception):
     """The NDJSON peer closed while the handler was sending progress."""
 
 
-class LocalResearchServer(ThreadingHTTPServer):
+class LocalResearchServer:
     def __init__(
         self,
         port: int,
@@ -63,7 +68,6 @@ class LocalResearchServer(ThreadingHTTPServer):
         metadata_store: Any | None = None,
         postgres_retriever: Any | None = None,
     ):
-        super().__init__(("127.0.0.1", port), ResearchHandler)
         self.graph = graph
         self.research_lock = Lock()
         self.stage_traces = stage_traces
@@ -79,126 +83,61 @@ class LocalResearchServer(ThreadingHTTPServer):
         from src.runtime.comparison_service import InMemoryComparisonStore
 
         self.comparison_store = InMemoryComparisonStore()
+        # Bind before announcing the URL so port 0 also works in tests and tools.
+        self._socket = socket.create_server(("127.0.0.1", port))
+        self.server_port = self._socket.getsockname()[1]
+        try:
+            self.app = create_local_app(self)
+            self._uvicorn = uvicorn.Server(uvicorn.Config(
+                self.app, access_log=False, log_config=None, proxy_headers=False,
+                lifespan="off", ws="none", timeout_keep_alive=15,
+            ))
+        except BaseException:
+            self._socket.close()
+            raise
 
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.server_port}"
 
-    def get_request(self):
-        connection, address = super().get_request()
-        connection.settimeout(15)
-        return connection, address
+    def serve_forever(self) -> None:
+        self._uvicorn.run(sockets=[self._socket])
+
+    def shutdown(self) -> None:
+        self._uvicorn.should_exit = True
+
+    def __enter__(self) -> LocalResearchServer:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.shutdown()
+        self._socket.close()
 
 
-class ResearchHandler(BaseHTTPRequestHandler):
-    server: LocalResearchServer
+class ResearchHandler:
+    """Request-scoped access to the shared workspace and its research services."""
 
-    def log_request(self, code="-", size="-"):
-        # Requests contain research questions. Keep input out of server logs.
-        pass
+    def __init__(self, request: Request):
+        self.request = request
+        self.server: LocalResearchServer = request.app.state.workspace
 
-    def _is_local(self) -> bool:
-        return (
-            self.headers.get("Host") == self.server.url.removeprefix("http://")
-            and self.headers.get("Origin", self.server.url) == self.server.url
-        )
+    @staticmethod
+    def _file(content: bytes, media_type: str, disposition: str) -> Response:
+        return Response(content, media_type=media_type, headers={"Content-Disposition": disposition})
 
-    def _headers(self, status: HTTPStatus, content_type: str, length: int | None = None,
-                 *, disposition: str | None = None) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
-        if length is not None:
-            self.send_header("Content-Length", str(length))
-        if disposition is not None:
-            self.send_header("Content-Disposition", disposition)
-        self.end_headers()
-
-    def _error(self, status: HTTPStatus, message: str) -> None:
-        body = json.dumps({"message": message}).encode("utf-8")
-        self._headers(status, "application/json; charset=utf-8", len(body))
-        self.wfile.write(body)
-
-    def do_GET(self) -> None:
-        if not self._is_local():
-            self._error(HTTPStatus.FORBIDDEN, "Open the workspace at its loopback address.")
-            return
-        if self.path == "/api/workspace":
-            self._workspace()
-            return
-        if self.path.startswith("/api/issuers/suggest"):
-            self._handle_issuer_suggest()
-            return
-        if self.path == "/api/evaluation/scorecard":
-            self._handle_evaluation_scorecard(as_html=False)
-            return
-        if self.path == "/evaluation":
-            self._handle_evaluation_scorecard(as_html=True)
-            return
-        if self.path == "/api/watchlists":
-            self._handle_list_watchlists()
-            return
-        if self.path.startswith("/api/comparisons/"):
-            self._handle_get_comparison()
-            return
-        if self.path.startswith("/api/watchlists/") and self.path.endswith("/brief"):
-            self._handle_watchlist_brief()
-            return
-        if self.path.startswith("/api/filings/"):
-            self._filing_pdf()
-            return
-        if self.path.startswith("/api/metadata/filings"):
-            self._handle_metadata_filings()
-            return
-        if self.path.startswith("/api/metadata/citation"):
-            self._handle_metadata_citation()
-            return
-        if self.path == "/api/vn/sources":
-            self._handle_vn_sources()
-            return
-        if self.path == "/api/vn/top50":
-            self._handle_vn_top50()
-            return
-        if self.path.startswith("/api/vn/hose/filings"):
-            self._handle_vn_hose_filings()
-            return
-        if self.path.startswith("/api/vn/pdf/"):
-            self._handle_vn_pdf()
-            return
-        if self.path.startswith("/api/vn/crop"):
-            self._handle_vn_crop()
-            return
-        if self.path not in ASSETS:
-            self._error(HTTPStatus.NOT_FOUND, "Page not found.")
-            return
-        filename, content_type = ASSETS[self.path]
-        body = (ASSET_DIR / filename).read_bytes()
-        self._headers(HTTPStatus.OK, content_type, len(body))
-        self.wfile.write(body)
-
-    def _filing_pdf(self) -> None:
+    def filing_pdf(self: Handler, document: str) -> Response:
         runtime = self.server.filing_runtime
-        path = urlsplit(self.path)
-        document = unquote(path.path.removeprefix("/api/filings/").removesuffix(".pdf"))
-        if (runtime is None or path.query or not path.path.endswith(".pdf")
-                or document not in runtime.documents):
-            self._error(HTTPStatus.NOT_FOUND, "Filing not found in this workspace.")
-            return
+        if runtime is None or self.request.url.query or document not in runtime.documents:
+            return error_response(HTTPStatus.NOT_FOUND, "Filing not found in this workspace.")
         try:
             content = runtime.documents[document].read_bytes()
         except OSError:
-            self._error(HTTPStatus.NOT_FOUND, "The local filing PDF is unavailable.")
-            return
+            return error_response(HTTPStatus.NOT_FOUND, "The local filing PDF is unavailable.")
         if f"sha256:{hashlib.sha256(content).hexdigest()}" != runtime.document_hashes[document]:
-            self._error(HTTPStatus.CONFLICT, "The local filing changed after verification. Reload the verified bundle.")
-            return
-        self._headers(HTTPStatus.OK, "application/pdf", len(content), disposition=f'inline; filename="{document}.pdf"')
-        self.wfile.write(content)
+            return error_response(HTTPStatus.CONFLICT, "The local filing changed after verification. Reload the verified bundle.")
+        return self._file(content, "application/pdf", f'inline; filename="{document}.pdf"')
 
-    def _workspace(self) -> None:
+    def workspace(self: Handler) -> Response:
         runtime = self.server.filing_runtime
         available_policies, unavailable_policies = describe_policy_availability(
             self.server.graph.retriever,
@@ -305,8 +244,7 @@ class ResearchHandler(BaseHTTPRequestHandler):
                             {"question": f"What were {company}'s total assets in FY2030?", "mode": "auto"},
                         ]
         content = json.dumps(result).encode("utf-8")
-        self._headers(HTTPStatus.OK, "application/json; charset=utf-8", len(content))
-        self.wfile.write(content)
+        return Response(content, media_type="application/json; charset=utf-8")
 
     def _source_links(self, result: dict[str, Any]) -> dict[str, Any]:
         runtime = self.server.filing_runtime
@@ -332,282 +270,133 @@ class ResearchHandler(BaseHTTPRequestHandler):
                         source["excerpt"] = row[:1000]
         return result
 
-    def _request_input(self) -> tuple[str, str, str, str, str | None] | None:
-        if self.headers.get_content_type() != "application/json":
-            self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Send the question as JSON.")
-            return None
-        try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= MAX_REQUEST_BYTES:
-                raise ValueError
-            data = json.loads(self.rfile.read(size))
-            if not isinstance(data, dict) or data.keys() - {
-                "question",
-                "mode",
-                "language",
-                "source_mode",
-                "knowledge_as_of",
-                "selected_source_id",
-            }:
-                raise ValueError
-            question = data.get("question")
-            mode = data.get("mode", "auto")
-            language = data.get("language", "auto")
-            source_mode = data.get("source_mode", "frozen")
-            knowledge_as_of = data.get("knowledge_as_of")
-            selected_source_id = data.get("selected_source_id")
-            if not isinstance(question, str) or not 0 < len(question.strip()) <= MAX_QUESTION_LENGTH:
-                raise ValueError
-            if mode not in ("auto", "research"):
-                raise ValueError
-            if language not in ("auto", "vi", "en"):
-                raise ValueError
-            if source_mode not in ("frozen", "live_sec", "vn_filings"):
-                raise ValueError
-            if selected_source_id is not None and not isinstance(selected_source_id, str):
-                raise ValueError
-            if knowledge_as_of is not None:
-                if not isinstance(knowledge_as_of, str):
-                    raise ValueError
-                knowledge_as_of = knowledge_as_of.strip() or None
-                if knowledge_as_of is not None:
-                    date.fromisoformat(knowledge_as_of)
-            question.encode("utf-8")
-        except (ValueError, RecursionError, TimeoutError):
-            self._error(
-                HTTPStatus.BAD_REQUEST,
-                "Enter a question of 1–1,000 characters, a valid search mode, and an optional ISO cutoff date (YYYY-MM-DD).",
-            )
-            return None
-        return question.strip(), mode, language, source_mode, knowledge_as_of, (
-            selected_source_id.strip() if isinstance(selected_source_id, str) and selected_source_id.strip() else None
-        )
-
-    def _compare_input(self) -> tuple[str, str, str, str] | None:
-        if self.headers.get_content_type() != "application/json":
-            self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Send the comparison request as JSON.")
-            return None
-        try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= MAX_REQUEST_BYTES:
-                raise ValueError
-            data = json.loads(self.rfile.read(size))
-            if not isinstance(data, dict) or data.keys() - {"question", "mode", "language", "challenger"}:
-                raise ValueError
-            question = data.get("question")
-            mode = data.get("mode", "auto")
-            language = data.get("language", "auto")
-            challenger = data.get("challenger")
-            if not isinstance(question, str) or not 0 < len(question.strip()) <= MAX_QUESTION_LENGTH:
-                raise ValueError
-            if mode not in ("auto", "research"):
-                raise ValueError
-            if language not in ("auto", "vi", "en"):
-                raise ValueError
-            if challenger not in CHALLENGER_POLICIES:
-                raise ValueError
-            question.encode("utf-8")
-        except (ValueError, RecursionError, TimeoutError):
-            self._error(
-                HTTPStatus.BAD_REQUEST,
-                "Enter a question of 1–1,000 characters, a valid search mode, and an allowlisted challenger policy.",
-            )
-            return None
-        return question.strip(), mode, language, challenger
-
-    def do_POST(self) -> None:
-        if not self._is_local():
-            self._error(HTTPStatus.FORBIDDEN, "Open the workspace at its loopback address.")
-            return
-        if self.path == "/api/research/compare":
-            self._handle_compare()
-            return
-        if self.path in {"/api/explain-margin-change", "/api/v1/explain-margin-change"}:
-            self._handle_explain_margin_change()
-            return
-        if self.path == "/api/v1/explain-margin-change.xlsx":
-            self._handle_explain_margin_change(as_xlsx=True)
-            return
-        if self.path == "/api/peer-grid":
-            self._handle_peer_grid(as_xlsx=False)
-            return
-        if self.path == "/api/peer-grid.xlsx":
-            self._handle_peer_grid(as_xlsx=True)
-            return
-        if self.path == "/api/comparisons":
-            self._handle_create_comparison()
-            return
-        if self.path.startswith("/api/comparisons/") and self.path.endswith("/select-issuer"):
-            self._handle_select_comparison_issuer()
-            return
-        if self.path == "/api/evaluation/scorecard":
-            self._handle_evaluation_scorecard(as_html=False)
-            return
-        if self.path == "/evaluation":
-            self._handle_evaluation_scorecard(as_html=True)
-            return
-        if self.path == "/api/watchlists":
-            self._handle_save_watchlist()
-            return
-        if self.path == "/api/watchlists/poll":
-            self._handle_poll_watchlists()
-            return
-        if self.path == "/api/evidence/read":
-            self._handle_read_evidence()
-            return
-        if self.path == "/api/scenarios":
-            self._handle_scenarios(as_xlsx=False)
-            return
-        if self.path == "/api/scenarios.xlsx":
-            self._handle_scenarios(as_xlsx=True)
-            return
-        if self.path == "/api/forecast":
-            self._handle_forecast()
-            return
-        if self.path == "/api/filing-diff":
-            self._handle_filing_diff()
-            return
-        if self.path == "/api/alerts/rules/evaluate":
-            self._handle_alert_rules_evaluate()
-            return
-        if self.path == "/api/export/one-pager":
-            self._handle_export_one_pager()
-            return
-        if self.path == "/api/shock-radar/analyze":
-            self._handle_shock_radar()
-            return
-        if self.path == "/api/metadata/search":
-            self._handle_metadata_search()
-            return
-        if self.path == "/api/vn/upload":
-            self._handle_vn_upload()
-            return
-        if self.path == "/api/vn/fetch":
-            self._handle_vn_fetch()
-            return
-        if self.path == "/api/vn/compare-versions":
-            self._handle_vn_compare_versions()
-            return
-        if self.path == "/api/vn/export-xlsx":
-            self._handle_vn_export_xlsx()
-            return
-        if self.path == "/api/cross-market/compare":
-            self._handle_cross_market_compare(as_xlsx=False)
-            return
-        if self.path == "/api/cross-market/compare.xlsx":
-            self._handle_cross_market_compare(as_xlsx=True)
-            return
-        if self.path == "/api/variance/explain":
-            self._handle_variance_explain()
-            return
-        if self.path != "/api/research":
-            self._error(HTTPStatus.NOT_FOUND, "Page not found.")
-            return
-        inputs = self._request_input()
-        if inputs is None:
-            return
+    async def research(self: Handler, payload: ResearchInput) -> Response:
         if not self.server.research_lock.acquire(blocking=False):
-            self._error(HTTPStatus.CONFLICT, "Another question is running. Try again when it finishes.")
-            return
-        try:
-            self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
-            question, mode, language, source_mode, knowledge_as_of, selected_source_id = inputs
+            return error_response(409, "Another question is running. Try again when it finishes.")
+
+        # The graph is synchronous. Hand progress to the ASGI loop as it happens
+        # and keep the slot until the worker actually exits, even on disconnect.
+        self._loop = asyncio.get_running_loop()
+        self._events: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self._disconnected = Event()
+
+        def produce() -> None:
             try:
-                if source_mode == "vn_filings":
-                    vn_prov = self.server.vn_provider
-                    if vn_prov is None:
-                        self._event({
-                            "type": "error",
-                            "message": "Vietnam filings mode is not enabled in this session.",
-                        })
-                        return
-                    vn_payload = vn_prov.answer_question(
-                        question,
-                        knowledge_as_of=knowledge_as_of,
-                        language=language,
-                        selected_source_id=selected_source_id,
-                    )
-                    vn_payload.setdefault("source_mode", "vn_filings")
-                    vn_payload.setdefault("route", "vn_vas_provider")
-                    result = {"type": "result", "result": vn_payload}
-                elif source_mode == "live_sec":
-                    live_svc = self.server.live_sec_service
-                    if live_svc is None:
-                        self._event({
-                            "type": "error",
-                            "message": "Live SEC mode is not enabled in this session. Start with .\\demo.ps1 -LiveSEC.",
-                        })
-                        return
-                    live_payload = live_svc.answer_live_question(
-                        question,
-                        knowledge_as_of=knowledge_as_of,
-                        language=language,
-                        on_progress=self._progress,
-                    )
-                    result = {"type": "result", "result": live_payload}
-                else:
-                    provider = getattr(self.server.graph, "provider_writer", None)
-                    prior_calls = provider.usage.attempted_calls if provider else 0
-                    translation_before = getattr(self.server.translator, "usage", None)
-                    execution = answer_question(
-                        self.server.filing_runtime or self.server.graph,
-                        question,
-                        language=language,
-                        mode=mode,
-                        translator=self.server.translator,
-                        pinned_document=selected_source_id,
-                        published_by=date.fromisoformat(knowledge_as_of) if knowledge_as_of else None,
-                        on_progress=self._progress,
-                        on_stage_trace=self._log_stage if self.server.stage_traces else None,
-                    )
-                    if provider and provider.usage.attempted_calls != prior_calls:
-                        usage = provider.usage
-                        LOGGER.info("Provider %s attempts=%d responses=%d observed_input=%d observed_output=%d "
-                                    "reported_cost_usd=%s reserved_cost_usd=%s missing_usage=%d budget_breached=%s",
-                                    getattr(provider.generator, "model_id", "injected"), usage.attempted_calls, usage.responses,
-                                    usage.observed_input_tokens, usage.observed_output_tokens, usage.reported_cost_usd,
-                                    usage.cost_upper_bound_usd, usage.missing_usage_responses, usage.budget_breached)
-                    translation_after = getattr(self.server.translator, "usage", None)
-                    if translation_after and translation_before and (
-                        translation_after.attempted_calls != translation_before.attempted_calls
-                    ):
-                        LOGGER.info("Translation %s attempts=%d responses=%d input=%d output=%d estimated_cost_usd=%s",
-                                    getattr(self.server.translator, "model_id", "local"),
-                                    translation_after.attempted_calls - translation_before.attempted_calls,
-                                    translation_after.responses - translation_before.responses,
-                                    translation_after.prompt_tokens - translation_before.prompt_tokens,
-                                    translation_after.completion_tokens - translation_before.completion_tokens,
-                                    translation_after.estimated_cost_usd - translation_before.estimated_cost_usd)
-                    pub = self._source_links(public_result(execution))
-                    pub.setdefault("source_mode", "frozen")
-                    pub.setdefault("freshness_outcome", "frozen_bundle")
-                    pub.setdefault("knowledge_as_of", knowledge_as_of or getattr(self.server.filing_runtime, "cutoff", None))
-                    result = {"type": "result", "result": pub}
-            except _ClientDisconnectedError:
-                return
-            except Exception as error:
-                LOGGER.error("Local research failed (%s)", type(error).__name__)
-                try:
-                    self._event({"type": "error", "message": "Research could not finish. Retry the question."})
-                except (ConnectionError, TimeoutError):
-                    return
-            else:
-                try:
-                    self._event(result)
-                except (ConnectionError, TimeoutError):
-                    return
-        finally:
-            self.server.research_lock.release()
+                self._run_research(payload)
+            finally:
+                self.server.research_lock.release()
+                self._loop.call_soon_threadsafe(self._events.put_nowait, None)
 
-    def _handle_compare(self) -> None:
-        inputs = self._compare_input()
-        if inputs is None:
-            return
-        if not self.server.research_lock.acquire(blocking=False):
-            self._error(HTTPStatus.CONFLICT, "Another question is running. Try again when it finishes.")
-            return
         try:
-            question, mode, language, challenger = inputs
+            worker = self._loop.run_in_executor(None, produce)
+        except BaseException:
+            self.server.research_lock.release()
+            raise
+
+        async def events():
+            try:
+                while (event := await self._events.get()) is not None:
+                    yield event
+                await worker
+            finally:
+                self._disconnected.set()
+
+        return StreamingResponse(events(), media_type="application/x-ndjson; charset=utf-8")
+
+    def _run_research(self, payload: ResearchInput) -> None:
+        question, mode, language = payload.question, payload.mode, payload.language
+        source_mode = payload.source_mode
+        knowledge_as_of, selected_source_id = payload.knowledge_as_of, payload.selected_source_id
+        try:
+            if source_mode == "vn_filings":
+                vn_prov = self.server.vn_provider
+                if vn_prov is None:
+                    self._event({
+                        "type": "error",
+                        "message": "Vietnam filings mode is not enabled in this session.",
+                    })
+                    return
+                vn_payload = vn_prov.answer_question(
+                    question,
+                    knowledge_as_of=knowledge_as_of,
+                    language=language,
+                    selected_source_id=selected_source_id,
+                )
+                vn_payload.setdefault("source_mode", "vn_filings")
+                vn_payload.setdefault("route", "vn_vas_provider")
+                result = {"type": "result", "result": vn_payload}
+            elif source_mode == "live_sec":
+                live_svc = self.server.live_sec_service
+                if live_svc is None:
+                    self._event({
+                        "type": "error",
+                        "message": "Live SEC mode is not enabled in this session. Start with .\\demo.ps1 -LiveSEC.",
+                    })
+                    return
+                live_payload = live_svc.answer_live_question(
+                    question,
+                    knowledge_as_of=knowledge_as_of,
+                    language=language,
+                    on_progress=self._progress,
+                )
+                result = {"type": "result", "result": live_payload}
+            else:
+                provider = getattr(self.server.graph, "provider_writer", None)
+                prior_calls = provider.usage.attempted_calls if provider else 0
+                translation_before = getattr(self.server.translator, "usage", None)
+                execution = answer_question(
+                    self.server.filing_runtime or self.server.graph,
+                    question,
+                    language=language,
+                    mode=mode,
+                    translator=self.server.translator,
+                    pinned_document=selected_source_id,
+                    published_by=date.fromisoformat(knowledge_as_of) if knowledge_as_of else None,
+                    on_progress=self._progress,
+                    on_stage_trace=self._log_stage if self.server.stage_traces else None,
+                )
+                if provider and provider.usage.attempted_calls != prior_calls:
+                    usage = provider.usage
+                    LOGGER.info("Provider %s attempts=%d responses=%d observed_input=%d observed_output=%d "
+                                "reported_cost_usd=%s reserved_cost_usd=%s missing_usage=%d budget_breached=%s",
+                                getattr(provider.generator, "model_id", "injected"), usage.attempted_calls, usage.responses,
+                                usage.observed_input_tokens, usage.observed_output_tokens, usage.reported_cost_usd,
+                                usage.cost_upper_bound_usd, usage.missing_usage_responses, usage.budget_breached)
+                translation_after = getattr(self.server.translator, "usage", None)
+                if translation_after and translation_before and (
+                    translation_after.attempted_calls != translation_before.attempted_calls
+                ):
+                    LOGGER.info("Translation %s attempts=%d responses=%d input=%d output=%d estimated_cost_usd=%s",
+                                getattr(self.server.translator, "model_id", "local"),
+                                translation_after.attempted_calls - translation_before.attempted_calls,
+                                translation_after.responses - translation_before.responses,
+                                translation_after.prompt_tokens - translation_before.prompt_tokens,
+                                translation_after.completion_tokens - translation_before.completion_tokens,
+                                translation_after.estimated_cost_usd - translation_before.estimated_cost_usd)
+                pub = self._source_links(public_result(execution))
+                pub.setdefault("source_mode", "frozen")
+                pub.setdefault("freshness_outcome", "frozen_bundle")
+                pub.setdefault("knowledge_as_of", knowledge_as_of or getattr(self.server.filing_runtime, "cutoff", None))
+                result = {"type": "result", "result": pub}
+        except _ClientDisconnectedError:
+            return
+        except Exception as error:
+            LOGGER.error("Local research failed (%s)", type(error).__name__)
+            try:
+                self._event({"type": "error", "message": "Research could not finish. Retry the question."})
+            except (ConnectionError, TimeoutError):
+                return
+        else:
+            try:
+                self._event(result)
+            except (ConnectionError, TimeoutError):
+                return
+
+    def compare(self: Handler, payload: ComparisonInput) -> Response:
+        if not self.server.research_lock.acquire(blocking=False):
+            return error_response(HTTPStatus.CONFLICT, "Another question is running. Try again when it finishes.")
+        try:
+            question, mode, language, challenger = payload.question, payload.mode, payload.language, payload.challenger
             try:
                 comparison = compare_policies(
                     question=question,
@@ -622,15 +411,12 @@ class ResearchHandler(BaseHTTPRequestHandler):
                     source_links_fn=self._source_links,
                 )
             except ValueError as error:
-                self._error(HTTPStatus.BAD_REQUEST, str(error))
-                return
+                return error_response(HTTPStatus.BAD_REQUEST, str(error))
             except Exception as error:
                 LOGGER.error("Policy comparison failed (%s)", type(error).__name__)
-                self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Comparison could not finish. Retry the question.")
-                return
+                return error_response(HTTPStatus.INTERNAL_SERVER_ERROR, "Comparison could not finish. Retry the question.")
             body = json.dumps(comparison, ensure_ascii=False, allow_nan=False).encode("utf-8")
-            self._headers(HTTPStatus.OK, "application/json; charset=utf-8", len(body))
-            self.wfile.write(body)
+            return Response(body, media_type="application/json; charset=utf-8")
         finally:
             self.server.research_lock.release()
 
@@ -644,36 +430,11 @@ class ResearchHandler(BaseHTTPRequestHandler):
     def _log_stage(trace: StageTrace) -> None:
         LOGGER.info("stage_trace %s", trace.model_dump_json())
 
-    def _read_json_body(self) -> dict[str, Any] | None:
-        if self.headers.get_content_type() != "application/json":
-            self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Send the request as JSON.")
-            return None
-        try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 <= size <= MAX_REQUEST_BYTES:
-                raise ValueError
-            raw = self.rfile.read(size) if size > 0 else b"{}"
-            data = json.loads(raw)
-            if not isinstance(data, dict):
-                raise ValueError
-            return data
-        except (ValueError, RecursionError, TimeoutError):
-            self._error(HTTPStatus.BAD_REQUEST, "Invalid JSON request body.")
-            return None
-
-    def _send_json(self, payload: Any, status: HTTPStatus = HTTPStatus.OK) -> None:
-        content = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
-        self._headers(status, "application/json; charset=utf-8", len(content))
-        self.wfile.write(content)
-
-    def _handle_explain_margin_change(self, *, as_xlsx: bool = False) -> None:
+    def explain_margin_change(self: Handler, data: dict[str, Any]) -> Response:
+        as_xlsx = self.request.url.path.endswith(".xlsx")
         live_svc = self.server.live_sec_service
         if live_svc is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session. Start with .\\demo.ps1 -LiveSEC.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session. Start with .\\demo.ps1 -LiveSEC.")
         try:
             payload = live_svc.explain_margin_change(
                 question=data.get("question"),
@@ -695,42 +456,32 @@ class ResearchHandler(BaseHTTPRequestHandler):
                     raise ValueError("An evidence-verified explanation is required for export.")
                 expected = data.get("evidence_fingerprint")
                 if expected and expected != payload["evidence_fingerprint"]:
-                    self._error(HTTPStatus.CONFLICT, "Evidence changed. Refresh the explanation before exporting.")
-                    return
+                    return error_response(HTTPStatus.CONFLICT, "Evidence changed. Refresh the explanation before exporting.")
                 workbook = export_peer_grid_xlsx({
                     "knowledge_as_of": payload["knowledge_as_of"],
                     "evidence_fingerprint": payload["evidence_fingerprint"],
                     "cells": [], "sources": [],
                 }, margin_bridge=payload)
-                self._headers(
-                    HTTPStatus.OK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    len(workbook), disposition='attachment; filename="margin-bridge.xlsx"',
-                )
-                self.wfile.write(workbook)
+                return self._file(workbook, XLSX, 'attachment; filename="margin-bridge.xlsx"')
             else:
-                self._send_json(payload)
+                return JSONResponse(payload)
         except ValueError as exc:
-            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return error_response(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:
             LOGGER.error("Margin bridge explanation failed (%s)", type(exc).__name__)
-            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Margin bridge explanation failed.")
+            return error_response(HTTPStatus.INTERNAL_SERVER_ERROR, "Margin bridge explanation failed.")
 
-    def _handle_peer_grid(self, *, as_xlsx: bool) -> None:
+    def peer_grid(self: Handler, data: dict[str, Any]) -> Response:
+        as_xlsx = self.request.url.path.endswith(".xlsx")
         live_svc = self.server.live_sec_service
         if live_svc is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
         issuers = data.get("issuers")
         if not isinstance(issuers, list) or not issuers or not all(isinstance(x, str) and x.strip() for x in issuers):
-            self._error(HTTPStatus.BAD_REQUEST, "Provide a non-empty list of issuer tickers or CIKs.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide a non-empty list of issuer tickers or CIKs.")
         kpis = data.get("kpis")
         if kpis is not None and (not isinstance(kpis, list) or not all(isinstance(x, str) for x in kpis)):
-            self._error(HTTPStatus.BAD_REQUEST, "kpis must be a list of KPI names.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "kpis must be a list of KPI names.")
         try:
             from src.runtime.market_provider import UnsupportedMarketError
             from src.runtime.scenarios import build_peer_trend_series
@@ -747,87 +498,68 @@ class ResearchHandler(BaseHTTPRequestHandler):
             )
             if as_xlsx:
                 xlsx_bytes = live_svc.export_peer_grid_xlsx(grid)
-                self._headers(
-                    HTTPStatus.OK,
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    len(xlsx_bytes),
-                    disposition='attachment; filename="fisco-peer-grid.xlsx"',
-                )
-                self.wfile.write(xlsx_bytes)
-                return
+                return self._file(xlsx_bytes, XLSX, 'attachment; filename="fisco-peer-grid.xlsx"')
             trend_metrics = tuple(k for k in (grid.get("kpis") or ()) if k in {"yoy_revenue_growth", "operating_margin", "gross_margin"})
             if not trend_metrics:
                 trend_metrics = ("yoy_revenue_growth", "operating_margin")
             grid["trends"] = build_peer_trend_series(grid, metrics=trend_metrics)
-            self._send_json(grid)
+            return JSONResponse(grid)
         except UnsupportedMarketError as exc:
-            self._send_json(exc.to_error_payload(), status=HTTPStatus.BAD_REQUEST)
+            return JSONResponse(exc.to_error_payload(), status_code=HTTPStatus.BAD_REQUEST)
         except ValueError as exc:
-            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return error_response(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:
             LOGGER.error("Peer grid generation failed (%s)", type(exc).__name__)
-            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Peer grid generation failed.")
+            return error_response(HTTPStatus.INTERNAL_SERVER_ERROR, "Peer grid generation failed.")
 
-    def _handle_list_watchlists(self) -> None:
+    def list_watchlists(self: Handler) -> Response:
         live_svc = self.server.live_sec_service
         if live_svc is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
-            return
-        self._send_json({"watchlists": live_svc.watchlist_monitor().list_watchlists()})
+            return error_response(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
+        return JSONResponse({"watchlists": live_svc.watchlist_monitor().list_watchlists()})
 
-    def _handle_save_watchlist(self) -> None:
+    def save_watchlist(self: Handler, data: dict[str, Any]) -> Response:
         live_svc = self.server.live_sec_service
         if live_svc is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
         name = data.get("name")
         issuers = data.get("issuers")
         if not isinstance(name, str) or not name.strip() or not isinstance(issuers, list) or not issuers:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide watchlist name and a non-empty list of issuers.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide watchlist name and a non-empty list of issuers.")
         try:
             wl = live_svc.watchlist_monitor().save_watchlist(name, [str(x) for x in issuers])
-            self._send_json(wl)
+            return JSONResponse(wl)
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return error_response(HTTPStatus.BAD_REQUEST, str(exc))
 
-    def _handle_poll_watchlists(self) -> None:
+    def poll_watchlists(self: Handler, data: dict[str, Any]) -> Response:
         live_svc = self.server.live_sec_service
         if live_svc is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
         try:
             res = live_svc.watchlist_monitor().poll_watchlists(
                 knowledge_as_of=data.get("knowledge_as_of"),
                 force=bool(data.get("force", False)),
             )
-            self._send_json(res)
+            return JSONResponse(res)
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return error_response(HTTPStatus.BAD_REQUEST, str(exc))
 
-    def _handle_watchlist_brief(self) -> None:
+    def watchlist_brief(self: Handler, wid: str) -> Response:
         live_svc = self.server.live_sec_service
         if live_svc is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
-            return
-        wid = unquote(self.path.removeprefix("/api/watchlists/").removesuffix("/brief")).strip("/")
+            return error_response(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
         try:
             brief = live_svc.watchlist_monitor().build_evidence_brief(wid)
-            self._send_json(brief)
+            return JSONResponse(brief)
         except KeyError:
-            self._error(HTTPStatus.NOT_FOUND, f"Watchlist not found: {wid}")
+            return error_response(HTTPStatus.NOT_FOUND, f"Watchlist not found: {wid}")
 
-    def _handle_issuer_suggest(self) -> None:
-        from urllib.parse import parse_qs, urlsplit
+    def issuer_suggest(self: Handler) -> Response:
+        from urllib.parse import parse_qs
         from src.runtime.end_user_tools import search_issuers_autocomplete
 
-        qs = parse_qs(urlsplit(self.path).query)
+        qs = parse_qs(self.request.url.query)
         query = (qs.get("q") or [""])[0]
         try:
             limit = int((qs.get("limit") or ["8"])[0])
@@ -841,21 +573,16 @@ class ResearchHandler(BaseHTTPRequestHandler):
             except Exception:
                 ticker_map = None
         matches = search_issuers_autocomplete(query, ticker_map_payload=ticker_map, limit=limit)
-        self._send_json({"suggestions": matches})
+        return JSONResponse({"suggestions": matches})
 
-    def _handle_read_evidence(self) -> None:
+    def read_evidence(self: Handler, data: dict[str, Any]) -> Response:
         live_svc = self.server.live_sec_service
         if live_svc is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
         issuer = str(data.get("issuer") or "").strip()
         accession = str(data.get("accession") or "").strip()
         if not issuer or not accession:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide issuer and accession.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide issuer and accession.")
         try:
             res = live_svc.read_evidence(
                 issuer,
@@ -865,11 +592,12 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 max_blocks=int(data.get("max_blocks", 8)),
                 knowledge_as_of=data.get("knowledge_as_of"),
             )
-            self._send_json(res)
+            return JSONResponse(res)
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return error_response(HTTPStatus.BAD_REQUEST, str(exc))
 
-    def _handle_scenarios(self, *, as_xlsx: bool = False) -> None:
+    def scenarios(self: Handler, data: dict[str, Any]) -> Response:
+        as_xlsx = self.request.url.path.endswith(".xlsx")
         from decimal import Decimal
         from src.runtime.end_user_tools import build_scenario_sensitivity_matrix
         from src.runtime.peer_grid_export import export_peer_grid_xlsx
@@ -877,15 +605,10 @@ class ResearchHandler(BaseHTTPRequestHandler):
 
         live_svc = self.server.live_sec_service
         if live_svc is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
         issuer = str(data.get("issuer") or "").strip()
         if not issuer:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide an issuer ticker or CIK.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide an issuer ticker or CIK.")
         try:
             rev_g = Decimal(str(data.get("revenue_growth_assumption", "0.08")))
             cost_g = Decimal(str(data.get("operating_cost_growth_assumption", "0.05")))
@@ -903,8 +626,7 @@ class ResearchHandler(BaseHTTPRequestHandler):
             if base_period:
                 paired = [c for c in paired if str(c.get("fiscal_period") or "") == str(base_period)]
             if not paired:
-                self._error(HTTPStatus.NOT_FOUND, "No verified revenue and operating income base period found for this issuer.")
-                return
+                return error_response(HTTPStatus.NOT_FOUND, "No verified revenue and operating income base period found for this issuer.")
             paired.sort(key=lambda c: str(c.get("period_end") or ""))
             rev_cell = paired[-1]
             oi_cell = oi_by_fp[str(rev_cell["fiscal_period"])]
@@ -925,14 +647,7 @@ class ResearchHandler(BaseHTTPRequestHandler):
             )
             if as_xlsx:
                 xlsx_bytes = export_peer_grid_xlsx(grid, scenario=scenario)
-                self._headers(
-                    HTTPStatus.OK,
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    len(xlsx_bytes),
-                    disposition='attachment; filename="fisco-scenario.xlsx"',
-                )
-                self.wfile.write(xlsx_bytes)
-                return
+                return self._file(xlsx_bytes, XLSX, 'attachment; filename="fisco-scenario.xlsx"')
             sensitivity = build_scenario_sensitivity_matrix(
                 issuer=str(rev_cell.get("ticker") or issuer),
                 base_period=str(rev_cell["fiscal_period"]),
@@ -944,26 +659,21 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 market=str(grid.get("market") or "US_SEC"),
                 base_filing_id=(rev_cell.get("operand_accessions") or [None])[0],
             )
-            self._send_json({"scenario": scenario, "sensitivity": sensitivity})
+            return JSONResponse({"scenario": scenario, "sensitivity": sensitivity})
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return error_response(HTTPStatus.BAD_REQUEST, str(exc))
 
-    def _handle_forecast(self) -> None:
+    def forecast(self: Handler, data: dict[str, Any]) -> Response:
         from decimal import Decimal
         from src.runtime.forecasting import QuarterRevenuePoint, forecast_next_quarter_revenue_growth
         from src.runtime.live_sec import parse_cutoff_date
 
         live_svc = self.server.live_sec_service
         if live_svc is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
         issuer = str(data.get("issuer") or "").strip()
         if not issuer:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide an issuer ticker or CIK.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide an issuer ticker or CIK.")
         try:
             cutoff = parse_cutoff_date(data.get("knowledge_as_of"))
             grid = live_svc.build_peer_grid(
@@ -1017,26 +727,21 @@ class ResearchHandler(BaseHTTPRequestHandler):
                         "filing_id": pt.filing_id,
                     })
             fc["historical_yoy"] = hist_yoy
-            self._send_json(fc)
+            return JSONResponse(fc)
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return error_response(HTTPStatus.BAD_REQUEST, str(exc))
 
-    def _handle_filing_diff(self) -> None:
+    def filing_diff(self: Handler, data: dict[str, Any]) -> Response:
         from decimal import Decimal
         from src.ingestion.sec_corpus import MAX_ARCHIVE_BYTES
         from src.runtime.end_user_tools import compute_filing_diff
 
         live_svc = self.server.live_sec_service
         if live_svc is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
         issuer = str(data.get("issuer") or "").strip()
         if not issuer:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide an issuer ticker or CIK.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide an issuer ticker or CIK.")
         try:
             found = live_svc.find_filings(
                 issuer,
@@ -1046,8 +751,7 @@ class ResearchHandler(BaseHTTPRequestHandler):
             )
             filings = found.get("filings") or []
             if len(filings) < 2:
-                self._error(HTTPStatus.NOT_FOUND, "At least two periodic SEC filings are required to run a diff.")
-                return
+                return error_response(HTTPStatus.NOT_FOUND, "At least two periodic SEC filings are required to run a diff.")
             left_acc = data.get("left_accession")
             right_acc = data.get("right_accession")
             if left_acc and right_acc:
@@ -1062,8 +766,7 @@ class ResearchHandler(BaseHTTPRequestHandler):
                     filings[1],
                 )
             if left_f is None or right_f is None:
-                self._error(HTTPStatus.NOT_FOUND, "Requested filing accessions not found on or before cutoff.")
-                return
+                return error_response(HTTPStatus.NOT_FOUND, "Requested filing accessions not found on or before cutoff.")
             l_path, l_rec = live_svc.cache.source(str(left_f["official_url"]), max_bytes=MAX_ARCHIVE_BYTES)
             r_path, r_rec = live_svc.cache.source(str(right_f["official_url"]), max_bytes=MAX_ARCHIVE_BYTES)
             left_f_with_sha = {**left_f, "content_sha256": l_rec.get("sha256")}
@@ -1101,25 +804,20 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 left_metrics=left_metrics,
                 right_metrics=right_metrics,
             )
-            self._send_json(diff)
+            return JSONResponse(diff)
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return error_response(HTTPStatus.BAD_REQUEST, str(exc))
 
-    def _handle_alert_rules_evaluate(self) -> None:
+    def alert_rules_evaluate(self: Handler, data: dict[str, Any]) -> Response:
         from src.runtime.end_user_tools import evaluate_kpi_threshold_rules
 
         live_svc = self.server.live_sec_service
         if live_svc is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
         issuers = data.get("issuers")
         rules = data.get("rules")
         if not isinstance(issuers, list) or not issuers or not isinstance(rules, list) or not rules:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide non-empty issuers and rules lists.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide non-empty issuers and rules lists.")
         try:
             kpis = tuple(dict.fromkeys([str(r.get("metric_id")) for r in rules if r.get("metric_id")]))
             grid = live_svc.build_peer_grid(
@@ -1129,7 +827,7 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 knowledge_as_of=data.get("knowledge_as_of"),
             )
             alerts = evaluate_kpi_threshold_rules(grid, rules)
-            self._send_json({
+            return JSONResponse({
                 "status": "OK",
                 "knowledge_as_of": grid.get("knowledge_as_of"),
                 "evaluated_rules": len(rules),
@@ -1137,9 +835,10 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 "alerts": alerts,
             })
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return error_response(HTTPStatus.BAD_REQUEST, str(exc))
 
-    def _handle_evaluation_scorecard(self, *, as_html: bool = False) -> None:
+    def evaluation_scorecard(self: Handler) -> Response:
+        as_html = self.request.url.path == "/evaluation"
         from scripts.build_eval_scorecard import (
             DEFAULT_AUDIT,
             DEFAULT_FORECAST,
@@ -1162,17 +861,12 @@ class ResearchHandler(BaseHTTPRequestHandler):
         )
         if as_html:
             body = render_scorecard_dashboard_html(scorecard).encode("utf-8")
-            self._headers(HTTPStatus.OK, "text/html; charset=utf-8", len(body))
-            self.wfile.write(body)
-            return
-        self._send_json(scorecard)
+            return Response(body, media_type="text/html; charset=utf-8")
+        return JSONResponse(scorecard)
 
-    def _handle_export_one_pager(self) -> None:
+    def export_one_pager(self: Handler, data: dict[str, Any]) -> Response:
         from src.runtime.end_user_tools import render_executive_one_pager_html
 
-        data = self._read_json_body()
-        if data is None:
-            return
         html_doc = render_executive_one_pager_html(
             title=str(data.get("title") or "FiSco Financial Research Brief"),
             language=str(data.get("language") or "en"),
@@ -1183,21 +877,15 @@ class ResearchHandler(BaseHTTPRequestHandler):
             sources=data.get("sources") or (),
         )
         body = html_doc.encode("utf-8")
-        self._headers(HTTPStatus.OK, "text/html; charset=utf-8", len(body))
-        self.wfile.write(body)
+        return Response(body, media_type="text/html; charset=utf-8")
 
-    def _handle_create_comparison(self) -> None:
+    def create_comparison(self: Handler, data: dict[str, Any]) -> Response:
         live_svc = self.server.live_sec_service
         if live_svc is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
         issuers = data.get("issuers")
         if not isinstance(issuers, list) or not issuers:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide a non-empty list of companies (up to 10).")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide a non-empty list of companies (up to 10).")
         try:
             from src.runtime.sec_fact_engine import PEER_GRID_KPIS
 
@@ -1213,50 +901,37 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 requested_period=data.get("requested_period"),
                 language=str(data.get("language") or "en"),
             )
-            self._send_json(rev, status=HTTPStatus.CREATED)
+            return JSONResponse(rev, status_code=HTTPStatus.CREATED)
         except ValueError as exc:
-            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return error_response(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:
             LOGGER.error("On-demand comparison failed (%s)", type(exc).__name__)
-            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "On-demand comparison failed.")
+            return error_response(HTTPStatus.INTERNAL_SERVER_ERROR, "On-demand comparison failed.")
 
-    def _handle_get_comparison(self) -> None:
-        path_only = urlsplit(self.path).path.removeprefix("/api/comparisons/").strip("/")
-        parts = [p for p in path_only.split("/") if p]
-        if not parts:
-            self._error(HTTPStatus.NOT_FOUND, "Comparison not found.")
-            return
-        cid = unquote(parts[0])
-        rev_num: int | None = None
-        if len(parts) == 3 and parts[1] == "revisions":
-            try:
-                rev_num = int(parts[2])
-            except ValueError:
-                self._error(HTTPStatus.BAD_REQUEST, "Invalid revision number.")
-                return
-        elif len(parts) != 1:
-            self._error(HTTPStatus.NOT_FOUND, "Comparison path not found.")
-            return
+    def get_comparison(self: Handler, cid: str) -> Response:
+        return self._comparison(cid, None)
+
+    def comparison_revision(self: Handler, cid: str, revision: str) -> Response:
+        try:
+            number = int(revision)
+        except ValueError:
+            return error_response(400, "Invalid revision number.")
+        return self._comparison(cid, number)
+
+    def _comparison(self, cid: str, rev_num: int | None) -> Response:
         rec = self.server.comparison_store.get_comparison(cid, revision_number=rev_num)
         if rec is None:
-            self._error(HTTPStatus.NOT_FOUND, f"Comparison not found: {cid}")
-            return
-        self._send_json(rec)
+            return error_response(HTTPStatus.NOT_FOUND, f"Comparison not found: {cid}")
+        return JSONResponse(rec)
 
-    def _handle_select_comparison_issuer(self) -> None:
+    def select_comparison_issuer(self: Handler, cid: str, data: dict[str, Any]) -> Response:
         live_svc = self.server.live_sec_service
         if live_svc is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
-            return
-        cid = unquote(self.path.removeprefix("/api/comparisons/").removesuffix("/select-issuer")).strip("/")
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Live SEC mode is not enabled in this session.")
         query = str(data.get("query") or "").strip()
         selected_cik = str(data.get("selected_cik") or "").strip()
         if not query or not selected_cik:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide both query and selected_cik.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide both query and selected_cik.")
         try:
             rev = self.server.comparison_store.select_issuer(
                 live_svc,
@@ -1264,31 +939,26 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 query=query,
                 selected_cik=selected_cik,
             )
-            self._send_json(rev, status=HTTPStatus.CREATED)
+            return JSONResponse(rev, status_code=HTTPStatus.CREATED)
         except KeyError:
-            self._error(HTTPStatus.NOT_FOUND, f"Comparison not found: {cid}")
+            return error_response(HTTPStatus.NOT_FOUND, f"Comparison not found: {cid}")
         except ValueError as exc:
-            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return error_response(HTTPStatus.BAD_REQUEST, str(exc))
 
-    def _handle_shock_radar(self) -> None:
+    def shock_radar(self: Handler, data: dict[str, Any]) -> Response:
         from src.runtime.shock_radar import evaluate_external_shock_events
 
-        data = self._read_json_body()
-        if data is None:
-            return
         items = data.get("items")
         if not isinstance(items, list):
-            self._error(HTTPStatus.BAD_REQUEST, "Provide a list of external news items under 'items'.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide a list of external news items under 'items'.")
         min_sources = int(data.get("min_corroborating_sources", 2))
         result = evaluate_external_shock_events(items, min_corroborating_sources=max(1, min_sources))
-        self._send_json(result)
+        return JSONResponse(result)
 
-    def _handle_vn_sources(self) -> None:
+    def vn_sources(self: Handler) -> Response:
         vn_prov = self.server.vn_provider
         if vn_prov is None:
-            self._send_json({"enabled": False, "sources": []})
-            return
+            return JSONResponse({"enabled": False, "sources": []})
         items = []
         for ver in vn_prov.cache.versions:
             ev = vn_prov.cache.get_event(ver.event_id)
@@ -1311,69 +981,57 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 "local_pdf_url": f"/api/vn/pdf/{ver.source_id}.pdf" if local_path is not None else None,
                 "official_url": ver.pdf_url,
             })
-        self._send_json({"enabled": True, "sources": items})
+        return JSONResponse({"enabled": True, "sources": items})
 
-    def _handle_vn_top50(self) -> None:
+    def vn_top50(self: Handler) -> Response:
         vn_prov = self.server.vn_provider
         if vn_prov is None:
-            self._send_json({"enabled": False, "companies": []})
-            return
-        self._send_json({"enabled": True, "companies": vn_prov.list_top50_catalog()})
+            return JSONResponse({"enabled": False, "companies": []})
+        return JSONResponse({"enabled": True, "companies": vn_prov.list_top50_catalog()})
 
-    def _handle_vn_hose_filings(self) -> None:
+    def vn_hose_filings(self: Handler) -> Response:
         from urllib.parse import parse_qs
 
         vn_prov = self.server.vn_provider
         if vn_prov is None:
-            self._send_json({"enabled": False, "filings": []})
-            return
-        qs = parse_qs(urlsplit(self.path).query)
+            return JSONResponse({"enabled": False, "filings": []})
+        qs = parse_qs(self.request.url.query)
         ticker = (qs.get("ticker") or [""])[0].strip().upper()
         if not ticker:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide ?ticker=FPT query parameter.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide ?ticker=FPT query parameter.")
         try:
             filings = vn_prov.list_hose_filings(ticker, allow_network=True)
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, f"Could not list HOSE filings for {ticker}: {exc}")
-            return
-        self._send_json({"enabled": True, "ticker": ticker, "filings": filings})
+            return error_response(HTTPStatus.BAD_REQUEST, f"Could not list HOSE filings for {ticker}: {exc}")
+        return JSONResponse({"enabled": True, "ticker": ticker, "filings": filings})
 
-    def _handle_vn_fetch(self) -> None:
+    def vn_fetch(self: Handler, data: dict[str, Any]) -> Response:
         vn_prov = self.server.vn_provider
         if vn_prov is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
         target = str(data.get("source_id") or data.get("ticker") or "").strip()
         if not target:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide 'ticker' or 'source_id' from the Top-50 Vietnam catalog.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide 'ticker' or 'source_id' from the Top-50 Vietnam catalog.")
         fy_raw = data.get("fiscal_year")
         fy = int(fy_raw) if fy_raw not in (None, "") else None
         try:
             ev, ver, _ = vn_prov.fetch_top50_filing(target, fiscal_year=fy)
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, f"Could not fetch official HOSE filing: {exc}")
-            return
-        self._send_json(
+            return error_response(HTTPStatus.BAD_REQUEST, f"Could not fetch official HOSE filing: {exc}")
+        return JSONResponse(
             {
                 "event": ev.to_dict(),
                 "version": ver.to_dict(),
                 "local_pdf_url": f"/api/vn/pdf/{ver.source_id}.pdf",
             },
-            status=HTTPStatus.OK,
+            status_code=HTTPStatus.OK,
         )
 
-    def _handle_vn_pdf(self) -> None:
+    def vn_pdf(self: Handler, source_id: str) -> Response:
         vn_prov = self.server.vn_provider
         if vn_prov is None:
-            self._error(HTTPStatus.NOT_FOUND, "Vietnam filings mode is not enabled.")
-            return
-        parsed = urlsplit(self.path)
-        source_id = unquote(parsed.path.removeprefix("/api/vn/pdf/").removesuffix(".pdf"))
+            return error_response(HTTPStatus.NOT_FOUND, "Vietnam filings mode is not enabled.")
+        source_id = source_id.removesuffix(".pdf")
         ver = vn_prov.cache.get_version_by_source_id(source_id) or vn_prov.cache.get_version(source_id)
         if ver is not None:
             local_path, expected_sha = vn_prov.cache.cached_pdf_path(ver), ver.content_sha256
@@ -1382,47 +1040,33 @@ class ResearchHandler(BaseHTTPRequestHandler):
             companion = resolve(source_id) if callable(resolve) else None
             local_path, expected_sha = companion if companion else (None, None)
         if ver is None and local_path is None:
-            self._error(HTTPStatus.NOT_FOUND, f"Vietnam PDF not found: {source_id}")
-            return
+            return error_response(HTTPStatus.NOT_FOUND, f"Vietnam PDF not found: {source_id}")
         if local_path is None or not local_path.is_file():
-            self._error(HTTPStatus.NOT_FOUND, f"PDF not cached locally yet for {source_id}.")
-            return
+            return error_response(HTTPStatus.NOT_FOUND, f"PDF not cached locally yet for {source_id}.")
         content = local_path.read_bytes()
         if expected_sha and hashlib.sha256(content).hexdigest() != expected_sha:
-            self._error(HTTPStatus.CONFLICT, "Cached Vietnam PDF hash mismatch.")
-            return
-        self._headers(
-            HTTPStatus.OK,
-            "application/pdf",
-            len(content),
-            disposition=f'inline; filename="{source_id}.pdf"',
-        )
-        self.wfile.write(content)
+            return error_response(HTTPStatus.CONFLICT, "Cached Vietnam PDF hash mismatch.")
+        return self._file(content, "application/pdf", f'inline; filename="{source_id}.pdf"')
 
-    def _handle_vn_crop(self) -> None:
+    def vn_crop(self: Handler) -> Response:
         from urllib.parse import parse_qs
         from src.ingestion.vn_pdf_parser import render_pdf_cell_crop_png
 
         vn_prov = self.server.vn_provider
         if vn_prov is None:
-            self._error(HTTPStatus.NOT_FOUND, "Vietnam filings mode is not enabled.")
-            return
-        parsed = urlsplit(self.path)
-        qs = parse_qs(parsed.query)
+            return error_response(HTTPStatus.NOT_FOUND, "Vietnam filings mode is not enabled.")
+        qs = parse_qs(self.request.url.query)
         source_id = (qs.get("source_id") or [""])[0].strip()
         page_raw = (qs.get("page") or ["1"])[0].strip()
         bbox_raw = (qs.get("bbox") or [""])[0].strip()
         if not source_id or not bbox_raw:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide source_id, page, and bbox query parameters.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide source_id, page, and bbox query parameters.")
         ver = vn_prov.cache.get_version_by_source_id(source_id) or vn_prov.cache.get_version(source_id)
         if ver is None:
-            self._error(HTTPStatus.NOT_FOUND, f"Vietnam PDF not found: {source_id}")
-            return
+            return error_response(HTTPStatus.NOT_FOUND, f"Vietnam PDF not found: {source_id}")
         local_path = vn_prov.cache.cached_pdf_path(ver)
         if local_path is None or not local_path.is_file():
-            self._error(HTTPStatus.NOT_FOUND, f"PDF not cached locally yet for {source_id}.")
-            return
+            return error_response(HTTPStatus.NOT_FOUND, f"PDF not cached locally yet for {source_id}.")
         try:
             page_1based = int(page_raw)
             coords = [float(v) for v in bbox_raw.split(",")]
@@ -1434,19 +1078,16 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 bbox_pdf=(coords[0], coords[1], coords[2], coords[3]),
             )
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, f"Could not render cell crop: {exc}")
-            return
-        self._headers(HTTPStatus.OK, "image/png", len(png_bytes))
-        self.wfile.write(png_bytes)
+            return error_response(HTTPStatus.BAD_REQUEST, f"Could not render cell crop: {exc}")
+        return Response(png_bytes, media_type="image/png")
 
-    def _handle_metadata_filings(self) -> None:
+    def metadata_filings(self: Handler) -> Response:
         from urllib.parse import parse_qs
 
         store = self.server.metadata_store
         if store is None:
-            self._send_json({"backend": "local", "filings": []})
-            return
-        qs = parse_qs(urlsplit(self.path).query)
+            return JSONResponse({"backend": "local", "filings": []})
+        qs = parse_qs(self.request.url.query)
         filings = store.list_filings(
             market=(qs.get("market") or [None])[0] or None,
             issuer_id=(qs.get("issuer_id") or [None])[0] or None,
@@ -1454,47 +1095,38 @@ class ResearchHandler(BaseHTTPRequestHandler):
             reporting_scope=(qs.get("reporting_scope") or [None])[0] or None,
             published_by=(qs.get("published_by") or [None])[0] or None,
         )
-        self._send_json({
+        return JSONResponse({
             "backend": store.backend_name,
             "count": len(filings),
             "filings": [f.model_dump(mode="json") for f in filings],
         })
 
-    def _handle_metadata_citation(self) -> None:
+    def metadata_citation(self: Handler) -> Response:
         from urllib.parse import parse_qs
 
         store = self.server.metadata_store
         if store is None:
-            self._error(HTTPStatus.NOT_FOUND, "Metadata store is not configured.")
-            return
-        qs = parse_qs(urlsplit(self.path).query)
+            return error_response(HTTPStatus.NOT_FOUND, "Metadata store is not configured.")
+        qs = parse_qs(self.request.url.query)
         chunk_id = ((qs.get("chunk_id") or [""])[0]).strip()
         if not chunk_id:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide ?chunk_id=... query parameter.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide ?chunk_id=... query parameter.")
         prov = store.get_citation_provenance(chunk_id)
         if prov is None:
-            self._error(HTTPStatus.NOT_FOUND, f"Citation provenance not found: {chunk_id}")
-            return
-        self._send_json({"backend": store.backend_name, "provenance": prov.model_dump(mode="json")})
+            return error_response(HTTPStatus.NOT_FOUND, f"Citation provenance not found: {chunk_id}")
+        return JSONResponse({"backend": store.backend_name, "provenance": prov.model_dump(mode="json")})
 
-    def _handle_metadata_search(self) -> None:
+    def metadata_search(self: Handler, data: dict[str, Any]) -> Response:
         retriever = self.server.postgres_retriever
         if retriever is None:
-            self._error(HTTPStatus.BAD_REQUEST, "PostgreSQL hybrid retriever is not enabled on this server.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "PostgreSQL hybrid retriever is not enabled on this server.")
         query = str(data.get("query") or "").strip()
         if not query:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide a non-empty 'query' string.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide a non-empty 'query' string.")
         top_k = min(20, max(1, int(data.get("top_k") or 5)))
         mode = str(data.get("mode") or "hybrid").strip().lower()
         if mode not in {"hybrid", "dense", "fts"}:
-            self._error(HTTPStatus.BAD_REQUEST, "mode must be 'hybrid', 'dense', or 'fts'.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "mode must be 'hybrid', 'dense', or 'fts'.")
         hits = retriever.retrieve(
             query,
             top_k=top_k,
@@ -1504,7 +1136,7 @@ class ResearchHandler(BaseHTTPRequestHandler):
             reporting_scope=data.get("reporting_scope") or None,
             mode=mode,
         )
-        self._send_json({
+        return JSONResponse({
             "backend": "postgres",
             "mode": mode,
             "pgvector_enabled": retriever.pgvector_enabled,
@@ -1512,18 +1144,13 @@ class ResearchHandler(BaseHTTPRequestHandler):
             "hits": hits,
         })
 
-    def _handle_vn_upload(self) -> None:
+    def vn_upload(self: Handler, data: dict[str, Any]) -> Response:
         import base64
 
         vn_prov = self.server.vn_provider
         if vn_prov is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
         try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 40 * 1024 * 1024:
-                raise ValueError("Upload payload too large or empty")
-            data = json.loads(self.rfile.read(size))
             pdf_b64 = str(data.get("pdf_base64") or "").strip()
             pdf_bytes = base64.b64decode(pdf_b64, validate=True)
             issuer = str(data.get("issuer") or "UPLOAD").strip()
@@ -1571,25 +1198,20 @@ class ResearchHandler(BaseHTTPRequestHandler):
                     )
                 ])
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, f"Invalid Vietnam PDF upload: {exc}")
-            return
-        self._send_json(
+            return error_response(HTTPStatus.BAD_REQUEST, f"Invalid Vietnam PDF upload: {exc}")
+        return JSONResponse(
             {
                 "event": ev.to_dict(),
                 "version": ver.to_dict(),
                 "local_pdf_url": f"/api/vn/pdf/{ver.source_id}.pdf",
             },
-            status=HTTPStatus.CREATED,
+            status_code=HTTPStatus.CREATED,
         )
 
-    def _handle_vn_compare_versions(self) -> None:
+    def vn_compare_versions(self: Handler, data: dict[str, Any]) -> Response:
         vn_prov = self.server.vn_provider
         if vn_prov is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
         try:
             diff = vn_prov.compare_versions(
                 str(data["issuer"]),
@@ -1600,23 +1222,17 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 scope=str(data.get("scope") or "consolidated"),
             )
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, str(exc))
-            return
-        self._send_json(diff)
+            return error_response(HTTPStatus.BAD_REQUEST, str(exc))
+        return JSONResponse(diff)
 
-    def _handle_vn_export_xlsx(self) -> None:
+    def vn_export_xlsx(self: Handler, data: dict[str, Any]) -> Response:
         vn_prov = self.server.vn_provider
         if vn_prov is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
         issuers = data.get("issuers")
         selected_source_id = str(data.get("selected_source_id") or "").strip() or None
         if (not isinstance(issuers, list) or not issuers) and not selected_source_id:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide a non-empty 'issuers' list or 'selected_source_id'.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide a non-empty 'issuers' list or 'selected_source_id'.")
         try:
             kpis = tuple(data.get("kpis") or ("revenue", "gross_margin", "operating_income", "operating_margin", "net_income"))
             xlsx_bytes = vn_prov.export_xlsx(
@@ -1627,31 +1243,20 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 selected_source_id=selected_source_id,
             )
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, str(exc))
-            return
-        self._headers(
-            HTTPStatus.OK,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            len(xlsx_bytes),
-            disposition='attachment; filename="fisco-vn-filings.xlsx"',
-        )
-        self.wfile.write(xlsx_bytes)
+            return error_response(HTTPStatus.BAD_REQUEST, str(exc))
+        return self._file(xlsx_bytes, XLSX, 'attachment; filename="fisco-vn-filings.xlsx"')
 
-    def _handle_cross_market_compare(self, *, as_xlsx: bool = False) -> None:
+    def cross_market_compare(self: Handler, data: dict[str, Any]) -> Response:
+        as_xlsx = self.request.url.path.endswith(".xlsx")
         from src.runtime.cross_market import compare_cross_market, export_cross_market_xlsx
 
         vn_prov = self.server.vn_provider
         if vn_prov is None:
-            self._error(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
-            return
-        data = self._read_json_body()
-        if data is None:
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
         vn_issuers = data.get("vn_issuers") or []
         us_issuers = data.get("us_issuers") or []
         if not isinstance(vn_issuers, list) or not isinstance(us_issuers, list) or (not vn_issuers and not us_issuers):
-            self._error(HTTPStatus.BAD_REQUEST, "Provide non-empty 'vn_issuers' and/or 'us_issuers' lists.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide non-empty 'vn_issuers' and/or 'us_issuers' lists.")
         metrics = tuple(str(m) for m in (data.get("metrics") or ("gross_margin", "revenue", "net_income")))
         period = str(data.get("period") or "FY2024")
         scope = str(data.get("scope") or "consolidated")
@@ -1671,30 +1276,18 @@ class ResearchHandler(BaseHTTPRequestHandler):
             )
             if as_xlsx:
                 xlsx_bytes = export_cross_market_xlsx(result)
-                self._headers(
-                    HTTPStatus.OK,
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    len(xlsx_bytes),
-                    disposition='attachment; filename="fisco-cross-market.xlsx"',
-                )
-                self.wfile.write(xlsx_bytes)
-                return
+                return self._file(xlsx_bytes, XLSX, 'attachment; filename="fisco-cross-market.xlsx"')
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, f"Cross-market comparison failed: {exc}")
-            return
-        self._send_json(result)
+            return error_response(HTTPStatus.BAD_REQUEST, f"Cross-market comparison failed: {exc}")
+        return JSONResponse(result)
 
-    def _handle_variance_explain(self) -> None:
+    def variance_explain(self: Handler, data: dict[str, Any]) -> Response:
         from src.runtime.variance_explainer import explain_metric_change
 
-        data = self._read_json_body()
-        if data is None:
-            return
         ticker = str(data.get("ticker") or "").strip().upper()
         metric_id = str(data.get("metric_id") or "").strip().lower()
         if not ticker or not metric_id:
-            self._error(HTTPStatus.BAD_REQUEST, "Provide 'ticker' and 'metric_id'.")
-            return
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide 'ticker' and 'metric_id'.")
         try:
             res = explain_metric_change(
                 ticker=ticker,
@@ -1713,14 +1306,90 @@ class ResearchHandler(BaseHTTPRequestHandler):
                 use_reranker=bool(data.get("use_reranker", False)),
             )
         except Exception as exc:
-            self._error(HTTPStatus.BAD_REQUEST, f"Variance explanation failed: {exc}")
-            return
-        self._send_json(res)
+            return error_response(HTTPStatus.BAD_REQUEST, f"Variance explanation failed: {exc}")
+        return JSONResponse(res)
 
     def _event(self, record: dict[str, Any]) -> None:
         body = json.dumps(record, ensure_ascii=False, allow_nan=False).encode("utf-8")
-        self.wfile.write(body + b"\n")
-        self.wfile.flush()
+        if self._disconnected.is_set():
+            raise ConnectionResetError("Research stream closed")
+        self._loop.call_soon_threadsafe(self._events.put_nowait, body + b"\n")
+
+
+# FastAPI constructs a fresh handler per request and runs synchronous routes
+# in its thread pool. The workspace, indexes and research lock live on the app.
+Handler = Annotated[ResearchHandler, Depends(ResearchHandler)]
+
+
+def create_local_app(server: LocalResearchServer) -> FastAPI:
+    app = workspace_app(server.url, {
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    })
+    app.state.workspace = server
+
+    def asset(request: Request) -> Response:
+        filename, content_type = ASSETS[request.url.path]
+        return Response((ASSET_DIR / filename).read_bytes(), media_type=content_type)
+
+    for path in ASSETS:
+        app.add_api_route(path, asset, methods=["GET"], include_in_schema=False)
+
+    app.post("/api/research", response_class=StreamingResponse, responses={
+        200: {"content": {"application/x-ndjson": {}}, "description": "Progress events and a terminal result or error"},
+        400: {"description": "Invalid question or search mode"},
+        409: {"description": "Another research request is running"},
+    })(ResearchHandler.research)
+    app.post("/api/research/compare")(ResearchHandler.compare)
+    app.get("/api/workspace")(ResearchHandler.workspace)
+    app.get("/api/issuers/suggest")(ResearchHandler.issuer_suggest)
+    app.get("/api/evaluation/scorecard")(ResearchHandler.evaluation_scorecard)
+    app.post("/api/evaluation/scorecard")(ResearchHandler.evaluation_scorecard)
+    app.get("/evaluation", include_in_schema=False)(ResearchHandler.evaluation_scorecard)
+    app.post("/evaluation", include_in_schema=False)(ResearchHandler.evaluation_scorecard)
+    app.get("/api/filings/{document}.pdf", response_class=Response)(ResearchHandler.filing_pdf)
+    app.get("/api/metadata/filings")(ResearchHandler.metadata_filings)
+    app.get("/api/metadata/citation")(ResearchHandler.metadata_citation)
+    app.post("/api/metadata/search")(ResearchHandler.metadata_search)
+
+    app.get("/api/watchlists")(ResearchHandler.list_watchlists)
+    app.post("/api/watchlists")(ResearchHandler.save_watchlist)
+    app.post("/api/watchlists/poll")(ResearchHandler.poll_watchlists)
+    app.get("/api/watchlists/{wid}/brief")(ResearchHandler.watchlist_brief)
+    app.post("/api/comparisons")(ResearchHandler.create_comparison)
+    app.get("/api/comparisons/{cid}")(ResearchHandler.get_comparison)
+    app.get("/api/comparisons/{cid}/revisions/{revision}")(ResearchHandler.comparison_revision)
+    app.post("/api/comparisons/{cid}/select-issuer")(ResearchHandler.select_comparison_issuer)
+
+    app.get("/api/vn/sources")(ResearchHandler.vn_sources)
+    app.get("/api/vn/top50")(ResearchHandler.vn_top50)
+    app.get("/api/vn/hose/filings")(ResearchHandler.vn_hose_filings)
+    app.get("/api/vn/pdf/{source_id:path}", response_class=Response)(ResearchHandler.vn_pdf)
+    app.get("/api/vn/crop", response_class=Response)(ResearchHandler.vn_crop)
+    app.post("/api/vn/upload", status_code=201)(ResearchHandler.vn_upload)
+    app.post("/api/vn/fetch")(ResearchHandler.vn_fetch)
+    app.post("/api/vn/compare-versions")(ResearchHandler.vn_compare_versions)
+    app.post("/api/vn/export-xlsx", response_class=Response)(ResearchHandler.vn_export_xlsx)
+
+    app.post("/api/explain-margin-change")(ResearchHandler.explain_margin_change)
+    app.post("/api/v1/explain-margin-change")(ResearchHandler.explain_margin_change)
+    app.post("/api/v1/explain-margin-change.xlsx", response_class=Response)(ResearchHandler.explain_margin_change)
+    app.post("/api/peer-grid")(ResearchHandler.peer_grid)
+    app.post("/api/peer-grid.xlsx", response_class=Response)(ResearchHandler.peer_grid)
+    app.post("/api/evidence/read")(ResearchHandler.read_evidence)
+    app.post("/api/scenarios")(ResearchHandler.scenarios)
+    app.post("/api/scenarios.xlsx", response_class=Response)(ResearchHandler.scenarios)
+    app.post("/api/forecast")(ResearchHandler.forecast)
+    app.post("/api/filing-diff")(ResearchHandler.filing_diff)
+    app.post("/api/alerts/rules/evaluate")(ResearchHandler.alert_rules_evaluate)
+    app.post("/api/export/one-pager", response_class=HTMLResponse)(ResearchHandler.export_one_pager)
+    app.post("/api/shock-radar/analyze")(ResearchHandler.shock_radar)
+    app.post("/api/cross-market/compare")(ResearchHandler.cross_market_compare)
+    app.post("/api/cross-market/compare.xlsx", response_class=Response)(ResearchHandler.cross_market_compare)
+    app.post("/api/variance/explain")(ResearchHandler.variance_explain)
+    return app
 
 
 def main() -> None:
