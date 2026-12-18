@@ -11,15 +11,28 @@
 Trace each calculation to the figures, reporting periods and disclosures behind it.</p>
 
 <p>
-  <a href="#why-agentic-rag"><img alt="LangGraph" src="https://img.shields.io/badge/LangGraph-Agentic_RAG-106555?style=flat-square"></a>
-  <a href="docs/ARCHITECTURE.md#hybrid-retrieval"><img alt="PostgreSQL and pgvector" src="https://img.shields.io/badge/PostgreSQL-pgvector-305780?style=flat-square"></a>
-  <a href="#technology-stack"><img alt="Groq" src="https://img.shields.io/badge/Groq-LLM-b44520?style=flat-square"></a>
-  <a href="deploy/docker-compose.yml"><img alt="Docker Compose" src="https://img.shields.io/badge/Docker-Compose-205d93?style=flat-square"></a>
-  <a href=".github/workflows/backend.yml"><img alt="GitHub Actions CI" src="https://img.shields.io/badge/GitHub_Actions-CI-205d93?style=flat-square"></a>
+  <a href="#langgraph-routing"><img alt="LangGraph · Agentic RAG" src="https://img.shields.io/badge/LangGraph-Agentic_RAG-106555?style=flat-square&amp;logo=langgraph&amp;logoColor=white"></a>
+  <a href="#hybrid-retrieval"><img alt="Hybrid Retrieval · RRF" src="https://img.shields.io/badge/Hybrid_Retrieval-RRF-156985?style=flat-square"></a>
+  <a href="#hybrid-retrieval"><img alt="Reranking · Cross Encoder" src="https://img.shields.io/badge/Reranking-Cross_Encoder-5b4896?style=flat-square"></a>
+  <a href="#technology-stack"><img alt="Groq · LLM" src="https://img.shields.io/badge/Groq-LLM-b44520?style=flat-square"></a>
+  <a href="#technology-stack"><img alt="Hugging Face · Models" src="https://img.shields.io/badge/Hugging_Face-Models-8a5b11?style=flat-square&amp;logo=huggingface&amp;logoColor=white"></a>
+  <br>
+  <a href="#hybrid-retrieval"><img alt="PostgreSQL 17 · pgvector" src="https://img.shields.io/badge/PostgreSQL_17-pgvector-305780?style=flat-square&amp;logo=postgresql&amp;logoColor=white"></a>
+  <a href="#document-processing"><img alt="SQLite · FTS5" src="https://img.shields.io/badge/SQLite-FTS5-305780?style=flat-square&amp;logo=sqlite&amp;logoColor=white"></a>
+  <a href="#document-processing"><img alt="SEC · XBRL" src="https://img.shields.io/badge/SEC-XBRL-14665e?style=flat-square"></a>
+  <a href="#document-processing"><img alt="Vietnam · PaddleOCR" src="https://img.shields.io/badge/Vietnam-PaddleOCR-71409b?style=flat-square"></a>
+  <a href="#financial-calculations"><img alt="Excel · openpyxl" src="https://img.shields.io/badge/Excel-openpyxl-106555?style=flat-square"></a>
+  <br>
+  <a href="pyproject.toml"><img alt="Python · 3.12" src="https://img.shields.io/badge/Python-3.12-305780?style=flat-square&amp;logo=python&amp;logoColor=white"></a>
+  <a href="pyproject.toml"><img alt="Pydantic · v2" src="https://img.shields.io/badge/Pydantic-v2-923967?style=flat-square&amp;logo=pydantic&amp;logoColor=white"></a>
+  <a href="src/enterprise/pilot_api.py"><img alt="Starlette · Uvicorn" src="https://img.shields.io/badge/Starlette-Uvicorn-394b66?style=flat-square"></a>
+  <a href="docs/MCP_SERVER.md"><img alt="MCP · stdio" src="https://img.shields.io/badge/MCP-stdio-394b66?style=flat-square"></a>
+  <a href="deploy/docker-compose.yml"><img alt="Docker · Compose" src="https://img.shields.io/badge/Docker-Compose-205d93?style=flat-square&amp;logo=docker&amp;logoColor=white"></a>
+  <a href=".github/workflows/backend.yml"><img alt="GitHub Actions · CI" src="https://img.shields.io/badge/GitHub_Actions-CI-205d93?style=flat-square&amp;logo=githubactions&amp;logoColor=white"></a>
 </p>
 
 <a href="#worked-examples">Examples</a> ·
-<a href="#system-architecture">Architecture</a> ·
+<a href="#system-architecture">Architecture (6 diagrams)</a> ·
 <a href="#technology-stack">Tech stack</a> ·
 <a href="#evaluation-and-benchmarks">Results</a> ·
 <a href="#getting-started">Run locally</a>
@@ -61,7 +74,7 @@ A search for “capital expenditure” can miss a row called *Acquisition of pro
 | Acquisition of property and equipment | (1,410) |
 | **Free cash flow, calculated** | **12,767** |
 
-The [financial engine](src/runtime/financial_operation_engine.py) subtracts the magnitude of the outflow once. **14,177 − 1,410 = 12,767**. Both input rows remain attached to the [calculation trace](docs/ARCHITECTURE.md#financial-calculation-and-verification).
+The [financial engine](src/runtime/financial_operation_engine.py) subtracts the magnitude of the outflow once. **14,177 − 1,410 = 12,767**. Both input rows remain attached to the [calculation trace](#financial-calculations).
 
 ### So sánh lợi nhuận trước thuế năm 2024 giữa VCB và TCB
 
@@ -71,9 +84,13 @@ The [financial engine](src/runtime/financial_operation_engine.py) subtracts the 
 
 A simple retrieval-augmented generation (RAG) workflow retrieves passages once and asks a language model to answer from them. This works well when one passage contains everything needed. A cash flow calculation needs two specific figures from the same period. Finding only one is a signal to keep looking or stop short of a number.
 
-FiSco makes that choice explicit. The frozen SEC workflow can answer a direct lookup from structured data without ranked search or a model call. For more involved questions, it can plan several searches, check missing inputs and compute the result in Python. A configured language model can help interpret or write an answer. The evidence determines what FiSco can release. [Compare the execution paths](docs/ARCHITECTURE.md#single-pass-and-agentic-retrieval).
+FiSco makes that choice explicit. The frozen SEC workflow can answer a direct lookup from structured data without ranked search or a model call. For more involved questions, it can plan several searches, check missing inputs and compute the result in Python. A configured language model can help interpret or write an answer. The evidence determines what FiSco can release. [Compare the execution paths](#single-pass-and-agentic-rag).
 
 ## System architecture
+
+[Overview](#end-to-end-workflow) · [Ingestion](#document-processing) · [Agentic RAG](#single-pass-and-agentic-rag) · [LangGraph](#langgraph-routing) · [Hybrid search](#hybrid-retrieval) · [Calculation](#financial-calculations)
+
+### End-to-end workflow
 
 ![The local API routes frozen SEC requests to LangGraph, live requests to EDGAR and Vietnam requests to a versioned PDF reader. Each path checks evidence before release.](docs/assets/excalidraw/system.svg)
 
@@ -85,7 +102,37 @@ The local workspace selects a provider through `source_mode`. The three provider
 | `live_sec` · opt-in | Discover eligible EDGAR filings at request time. Resolve facts and disclosures against official sources. [Replay a change in Cisco's reported assets](docs/DEMO_COMPARISON_REPLAY.md). |
 | `vn_filings` | Select a Vietnamese report version. Read structured cells, notes and PDF passages, distinguishing separate from consolidated statements. |
 
-[Document processing](docs/ARCHITECTURE.md#document-processing) · [LangGraph routing](docs/ARCHITECTURE.md#agentic-financial-reasoning) · [Hybrid retrieval](docs/ARCHITECTURE.md#hybrid-retrieval) · [Editable diagrams](docs/assets/excalidraw/)
+### Document processing
+
+The frozen SEC index is built ahead of time. Live SEC fetches eligible filings on demand. Vietnamese reports enter through HOSE or PDF upload, with optional OCR for scanned pages. The dotted arrows show which records are imported into PostgreSQL.
+
+![Processing and storage paths for SEC snapshots, live EDGAR filings and Vietnamese reports.](docs/assets/excalidraw/ingestion.svg)
+
+### Single-pass and agentic RAG
+
+If a search finds operating cash flow but misses capital spending, FiSco can request more evidence where the policy allows it. If an input remains missing, the calculation stops.
+
+![Single-pass generation alongside a financial plan that checks inputs and can retry a search within budget.](docs/assets/excalidraw/comparison.svg)
+
+### LangGraph routing
+
+In frozen SEC mode, `ComplexityRouter` assigns a route and a budget. LangGraph can send filing tasks to parallel workers, while a simple lookup can go straight to structured evidence.
+
+![FAST, RESEARCH and UNSUPPORTED routes with LangGraph Send, evidence checks, financial reasoning and claim verification.](docs/assets/excalidraw/routing.svg)
+
+### Hybrid retrieval
+
+PostgreSQL runs both vector search and keyword search. Reciprocal rank fusion (RRF) combines their rankings by chunk ID. An optional cross-encoder rescores up to 12 leading candidates.
+
+![pgvector HNSW and PostgreSQL full-text search with GIN, rank fusion and optional reranking.](docs/assets/excalidraw/retrieval.svg)
+
+### Financial calculations
+
+For the [Cisco example](#worked-examples), both inputs must come from the same fiscal column. The calculation preserves the source rows and treats the parenthesized amount as a cash outflow.
+
+![Cisco FY2026 free cash flow from two cited statement rows through unit checks and Decimal arithmetic.](docs/assets/excalidraw/calculation.svg)
+
+[Implementation details and verification rules](docs/ARCHITECTURE.md) · [Edit the six Excalidraw diagrams](docs/assets/excalidraw/)
 
 ## Technology stack
 
