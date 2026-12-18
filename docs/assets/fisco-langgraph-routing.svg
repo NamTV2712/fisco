@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="918"
+ viewBox="0 0 1120 918" role="img" aria-labelledby="title description">
+<title id="title">LangGraph routing and orchestration</title><desc id="description">Frozen SEC   /   Agentic RAG</desc>
+<defs>
+  <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#11283a"/><stop offset="1" stop-color="#08131f"/></linearGradient>
+  <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#88c6e9" opacity=".11"/></pattern>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#7494ae"/></marker>
+</defs>
+<rect width="1120" height="918" rx="22" fill="url(#bg)"/>
+<rect width="1120" height="918" rx="22" fill="url(#dots)"/>
+<g font-family="Segoe UI, Arial, sans-serif">
+<text x="36" y="42" font-size="17" font-weight="700" fill="#58e4bf" text-anchor="start" font-family="Consolas, monospace" letter-spacing="1">FISCO   /   03</text>
+<text x="1084" y="42" font-size="16" font-weight="600" fill="#bdd0e2" text-anchor="end" font-family="Consolas, monospace" letter-spacing="1">FROZEN SEC   /   AGENTIC RAG</text>
+<text x="34" y="91" font-size="36" font-weight="700" fill="#f4f8ff" text-anchor="start">LangGraph routing and orchestration</text>
+<rect x="36" y="122" width="668" height="114" fill="#112436" stroke="#58e4bf" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(55 139)" d="M3 11H10V18H3Z M18 3H25V10H18Z M18 18H25V25H18Z M10 14H14V6H18 M14 14V21H18" fill="none" stroke="#58e4bf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="95" y="161" font-size="22" font-weight="650" fill="#58e4bf" text-anchor="start">ComplexityRouter  ·  StateGraph</text>
+<text x="56" y="190" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Rules check issuers, metrics, periods and filing coverage.</text>
+<text x="56" y="216" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Conditional edges select a path with its own RouteBudget.</text>
+<path d="M704 179H737" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="740" y="122" width="344" height="114" fill="#112436" stroke="#ffc579" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="760" y="161" font-size="22" font-weight="650" fill="#ffc579" text-anchor="start">UNSUPPORTED</text>
+<text x="760" y="190" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">No tools on this graph route</text>
+<text x="760" y="216" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Return the coverage gap</text>
+<path d="M370 236V257H292V285" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M370 236V257H828V285" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="36" y="288" width="512" height="140" fill="#112436" stroke="#7cc5ff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="56" y="327" font-size="22" font-weight="650" fill="#7cc5ff" text-anchor="start">FAST  /  Direct lookup</text>
+<text x="56" y="356" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Up to 4 steps and 2 retrieval calls</text>
+<text x="56" y="382" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Check XBRL facts or statement cells.</text>
+<text x="56" y="408" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Search the filing if a required input is missing.</text>
+<rect x="572" y="288" width="512" height="140" fill="#112436" stroke="#c1abff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="592" y="327" font-size="22" font-weight="650" fill="#c1abff" text-anchor="start">RESEARCH  /  Supervisor + Send</text>
+<text x="592" y="356" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Up to 8 steps and 6 retrieval calls</text>
+<text x="592" y="382" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Dispatch filing tasks to parallel workers.</text>
+<text x="592" y="408" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Merge results with structured facts and tables.</text>
+<path d="M292 428V466" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M828 428V466" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="36" y="469" width="1048" height="96" fill="#112436" stroke="#58e4bf" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(57 501)" d="M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3 M19 19L26 26" fill="none" stroke="#58e4bf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="103" y="508" font-size="23" font-weight="650" fill="#58e4bf" text-anchor="start">EvidenceAnalyst</text>
+<text x="103" y="537" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Check required inputs, periods and conflicts.</text>
+<text x="614" y="508" font-size="23" font-weight="650" fill="#f4f8ff" text-anchor="start">EvidenceLedger</text>
+<text x="614" y="537" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Track sources and calculations per request.</text>
+<path d="M236 565V606" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="36" y="609" width="314" height="114" fill="#112436" stroke="#7cc5ff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(55 626)" d="M4 3H24V25H4Z M8 8H20 M8 15H12 M10 13V17 M16 15H20 M8 21H12 M16 21H20" fill="none" stroke="#7cc5ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="95" y="648" font-size="22" font-weight="650" fill="#7cc5ff" text-anchor="start">FinancialReasoner</text>
+<text x="56" y="677" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Compute supported</text>
+<text x="56" y="703" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">formulas with Decimal.</text>
+<path d="M350 666H392" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="395" y="609" width="330" height="114" fill="#112436" stroke="#c1abff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="415" y="648" font-size="22" font-weight="650" fill="#c1abff" text-anchor="start">Report writer</text>
+<text x="415" y="677" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Use approved evidence.</text>
+<text x="415" y="703" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Groq is optional and capped.</text>
+<path d="M725 666H767" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="770" y="609" width="314" height="114" fill="#112436" stroke="#58e4bf" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(789 626)" d="M14 2L24 6V13Q24 21 14 26Q4 21 4 13V6Z M9 13L13 17L20 10" fill="none" stroke="#58e4bf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="829" y="648" font-size="22" font-weight="650" fill="#58e4bf" text-anchor="start">Claim verifier</text>
+<text x="790" y="677" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Check the cited claims</text>
+<text x="790" y="703" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">and recompute numbers.</text>
+<path d="M927 723V765" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="36" y="768" width="1048" height="83" fill="#112436" stroke="#58e4bf" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="60" y="802" font-size="22" font-weight="650" fill="#f4f8ff" text-anchor="start">Release policy</text>
+<text x="60" y="831" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">At most one correction and recheck</text>
+<text x="1060" y="817" font-size="17" font-weight="650" fill="#58e4bf" text-anchor="end" font-family="Consolas, monospace" letter-spacing="1">VERIFIED   /   PARTIAL   /   ABSTAIN   /   REJECTED</text>
+<text x="560" y="891" font-size="17" font-weight="400" fill="#bdd0e2" text-anchor="middle">FAST can skip calculation. Send uses up to three concurrent workers with a compatible retriever.</text>
+</g></svg>

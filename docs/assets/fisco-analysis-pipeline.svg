@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="650"
+ viewBox="0 0 1120 650" role="img" aria-labelledby="title description">
+<title id="title">From financial question to cited answer</title><desc id="description">System architecture</desc>
+<defs>
+  <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#11283a"/><stop offset="1" stop-color="#08131f"/></linearGradient>
+  <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#88c6e9" opacity=".11"/></pattern>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#7494ae"/></marker>
+</defs>
+<rect width="1120" height="650" rx="22" fill="url(#bg)"/>
+<rect width="1120" height="650" rx="22" fill="url(#dots)"/>
+<g font-family="Segoe UI, Arial, sans-serif">
+<text x="36" y="42" font-size="17" font-weight="700" fill="#58e4bf" text-anchor="start" font-family="Consolas, monospace" letter-spacing="1">FISCO   /   01</text>
+<text x="1084" y="42" font-size="16" font-weight="600" fill="#bdd0e2" text-anchor="end" font-family="Consolas, monospace" letter-spacing="1">SYSTEM ARCHITECTURE</text>
+<text x="34" y="91" font-size="36" font-weight="700" fill="#f4f8ff" text-anchor="start">From financial question to cited answer</text>
+<rect x="36" y="122" width="1048" height="76" fill="#112436" stroke="#58e4bf" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(57 146)" d="M3 11H10V18H3Z M18 3H25V10H18Z M18 18H25V25H18Z M10 14H14V6H18 M14 14V21H18" fill="none" stroke="#58e4bf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="100" y="154" font-size="22" font-weight="650" fill="#f4f8ff" text-anchor="start">Local API</text>
+<text x="100" y="179" font-size="16" font-weight="600" fill="#58e4bf" text-anchor="start" font-family="Consolas, monospace" letter-spacing="1">POST /api/research</text>
+<text x="378" y="154" font-size="22" font-weight="650" fill="#f4f8ff" text-anchor="start">Choose the evidence source</text>
+<text x="378" y="179" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Question  +  source_mode  +  optional publication cutoff</text>
+<path d="M560 198V220H202Q192 220 192 230V247" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M560 198V247" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M560 198V220H918Q928 220 928 230V247" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="36" y="250" width="328" height="140" fill="#112436" stroke="#58e4bf" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(55 267)" d="M6 2H16L22 8V26H6Z M16 2V9H22 M10 14H18 M10 19H16" fill="none" stroke="#58e4bf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="95" y="289" font-size="22" font-weight="650" fill="#58e4bf" text-anchor="start">Frozen SEC</text>
+<text x="56" y="318" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">LangGraph · ComplexityRouter</text>
+<text x="56" y="344" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Agentic RAG · Hybrid retrieval</text>
+<text x="56" y="370" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Company Facts and PDF cells</text>
+<rect x="396" y="250" width="328" height="140" fill="#112436" stroke="#7cc5ff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(415 267)" d="M14 3A11 11 0 1 0 14 25A11 11 0 1 0 14 3 M3 14H25 M14 3C7 10 7 18 14 25C21 18 21 10 14 3" fill="none" stroke="#7cc5ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="455" y="289" font-size="22" font-weight="650" fill="#7cc5ff" text-anchor="start">Live SEC</text>
+<text x="416" y="318" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">EDGAR · LiveSecService</text>
+<text x="416" y="344" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Filings available by cutoff</text>
+<text x="416" y="370" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">XBRL facts and HTML quotes</text>
+<rect x="756" y="250" width="328" height="140" fill="#112436" stroke="#c1abff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(775 267)" d="M3 4H25V24H3Z M3 11H25 M3 17H25 M11 11V24" fill="none" stroke="#c1abff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="815" y="289" font-size="22" font-weight="650" fill="#c1abff" text-anchor="start">Vietnam VAS</text>
+<text x="776" y="318" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">HOSE or uploaded reports</text>
+<text x="776" y="344" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Versioned PDFs and OCR</text>
+<text x="776" y="370" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Statement cells and notes</text>
+<path d="M192 390V406Q192 416 202 416H540Q560 416 560 436V442" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M560 390V442" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M928 390V406Q928 416 918 416H580Q560 416 560 436V442" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="36" y="445" width="1048" height="88" fill="#112436" stroke="#ffc579" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(57 473)" d="M14 2L24 6V13Q24 21 14 26Q4 21 4 13V6Z M9 13L13 17L20 10" fill="none" stroke="#ffc579" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="104" y="481" font-size="23" font-weight="650" fill="#ffc579" text-anchor="start">Each path checks its own evidence</text>
+<text x="104" y="510" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Match the issuer, period and scope. Calculate with Decimal. Check the cited source.</text>
+<path d="M200 533V563" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M560 533V563" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M920 533V563" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="200" y="592" font-size="21" font-weight="650" fill="#f4f8ff" text-anchor="middle">Result</text>
+<text x="200" y="619" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="middle">Answer or reason to abstain</text>
+<text x="560" y="592" font-size="21" font-weight="650" fill="#f4f8ff" text-anchor="middle">Evidence</text>
+<text x="560" y="619" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="middle">Page, cell or filing location</text>
+<text x="920" y="592" font-size="21" font-weight="650" fill="#f4f8ff" text-anchor="middle">Delivery</text>
+<text x="920" y="619" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="middle">NDJSON to the workspace</text>
+</g></svg>

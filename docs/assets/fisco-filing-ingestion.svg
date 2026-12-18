@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="754"
+ viewBox="0 0 1120 754" role="img" aria-labelledby="title description">
+<title id="title">How new filings become usable evidence</title><desc id="description">Ingestion and indexing</desc>
+<defs>
+  <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#11283a"/><stop offset="1" stop-color="#08131f"/></linearGradient>
+  <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#88c6e9" opacity=".11"/></pattern>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#7494ae"/></marker>
+</defs>
+<rect width="1120" height="754" rx="22" fill="url(#bg)"/>
+<rect width="1120" height="754" rx="22" fill="url(#dots)"/>
+<g font-family="Segoe UI, Arial, sans-serif">
+<text x="36" y="42" font-size="17" font-weight="700" fill="#58e4bf" text-anchor="start" font-family="Consolas, monospace" letter-spacing="1">FISCO   /   02</text>
+<text x="1084" y="42" font-size="16" font-weight="600" fill="#bdd0e2" text-anchor="end" font-family="Consolas, monospace" letter-spacing="1">INGESTION AND INDEXING</text>
+<text x="34" y="91" font-size="36" font-weight="700" fill="#f4f8ff" text-anchor="start">How new filings become usable evidence</text>
+<text x="39" y="140" font-size="16" font-weight="600" fill="#58e4bf" text-anchor="start" font-family="Consolas, monospace" letter-spacing="1">01   PREBUILT</text>
+<rect x="36" y="160" width="328" height="114" fill="#112436" stroke="#58e4bf" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(55 177)" d="M6 2H16L22 8V26H6Z M16 2V9H22 M10 14H18 M10 19H16" fill="none" stroke="#58e4bf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="95" y="199" font-size="22" font-weight="650" fill="#58e4bf" text-anchor="start">SEC snapshot</text>
+<text x="56" y="228" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Annual report PDFs</text>
+<text x="56" y="254" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Company Facts at cutoff</text>
+<path d="M200 274v36" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="36" y="313" width="328" height="114" fill="#112436" stroke="#58e4bf" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="56" y="352" font-size="22" font-weight="650" fill="#58e4bf" text-anchor="start">Prepare</text>
+<text x="56" y="381" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Verify SHA-256 and extract</text>
+<text x="56" y="407" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">physical pages and chunks</text>
+<path d="M200 427v36" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="36" y="466" width="328" height="114" fill="#112436" stroke="#58e4bf" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="56" y="505" font-size="22" font-weight="650" fill="#58e4bf" text-anchor="start">Store</text>
+<text x="56" y="534" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Pin facts, text and Nomic</text>
+<text x="56" y="560" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">vectors in a new generation</text>
+<text x="399" y="140" font-size="16" font-weight="600" fill="#7cc5ff" text-anchor="start" font-family="Consolas, monospace" letter-spacing="1">02   ON REQUEST</text>
+<rect x="396" y="160" width="328" height="114" fill="#112436" stroke="#7cc5ff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(415 177)" d="M14 3A11 11 0 1 0 14 25A11 11 0 1 0 14 3 M3 14H25 M14 3C7 10 7 18 14 25C21 18 21 10 14 3" fill="none" stroke="#7cc5ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="455" y="199" font-size="22" font-weight="650" fill="#7cc5ff" text-anchor="start">EDGAR filings</text>
+<text x="416" y="228" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Ticker map and submissions</text>
+<text x="416" y="254" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">10-K, 10-Q, 8-K, amendments</text>
+<path d="M560 274v36" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="396" y="313" width="328" height="114" fill="#112436" stroke="#7cc5ff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="416" y="352" font-size="22" font-weight="650" fill="#7cc5ff" text-anchor="start">Prepare</text>
+<text x="416" y="381" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Resolve CIK and accession</text>
+<text x="416" y="407" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Read eligible HTML and XBRL</text>
+<path d="M560 427v36" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="396" y="466" width="328" height="114" fill="#112436" stroke="#7cc5ff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="416" y="505" font-size="22" font-weight="650" fill="#7cc5ff" text-anchor="start">Store</text>
+<text x="416" y="534" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Cache original source bytes</text>
+<text x="416" y="560" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">and SHA-256 receipts</text>
+<text x="759" y="140" font-size="16" font-weight="600" fill="#c1abff" text-anchor="start" font-family="Consolas, monospace" letter-spacing="1">03   ON REQUEST</text>
+<rect x="756" y="160" width="328" height="114" fill="#112436" stroke="#c1abff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(775 177)" d="M3 4H25V24H3Z M3 11H25 M3 17H25 M11 11V24" fill="none" stroke="#c1abff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="815" y="199" font-size="22" font-weight="650" fill="#c1abff" text-anchor="start">Vietnam reports</text>
+<text x="776" y="228" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">HOSE catalog or file upload</text>
+<text x="776" y="254" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">PDF version and release date</text>
+<path d="M920 274v36" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="756" y="313" width="328" height="114" fill="#112436" stroke="#c1abff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="776" y="352" font-size="22" font-weight="650" fill="#c1abff" text-anchor="start">Prepare</text>
+<text x="776" y="381" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Read native text or PaddleOCR</text>
+<text x="776" y="407" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Normalize units and verify cells</text>
+<path d="M920 427v36" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="756" y="466" width="328" height="114" fill="#112436" stroke="#c1abff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="776" y="505" font-size="22" font-weight="650" fill="#c1abff" text-anchor="start">Store</text>
+<text x="776" y="534" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Keep PDF and cell locations</text>
+<text x="776" y="560" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Build the narrative index locally</text>
+<path d="M200 580V622" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)" stroke-dasharray="6 5"/>
+<path d="M920 580V622" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)" stroke-dasharray="6 5"/>
+<text x="560" y="611" font-size="17" font-weight="400" fill="#bdd0e2" text-anchor="middle">Imports at bootstrap or explicit backfill</text>
+<rect x="36" y="625" width="1048" height="96" fill="#112436" stroke="#58e4bf" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(57 656)" d="M3 7C3 1 25 1 25 7S3 13 3 7V21C3 27 25 27 25 21V7 M3 14C3 20 25 20 25 14" fill="none" stroke="#58e4bf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="101" y="663" font-size="22" font-weight="650" fill="#58e4bf" text-anchor="start">PostgreSQL 17</text>
+<text x="101" y="693" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">pgvector + GIN</text>
+<text x="350" y="663" font-size="20" font-weight="600" fill="#f4f8ff" text-anchor="start">SEC chunks and embeddings  ·  Vietnam filing and cell metadata</text>
+<text x="350" y="693" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Raw PDFs and the live EDGAR cache remain on disk.</text>
+</g></svg>

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="701"
+ viewBox="0 0 1120 701" role="img" aria-labelledby="title description">
+<title id="title">Hybrid retrieval in PostgreSQL</title><desc id="description">Frozen SEC   /   Ranked search</desc>
+<defs>
+  <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#11283a"/><stop offset="1" stop-color="#08131f"/></linearGradient>
+  <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#88c6e9" opacity=".11"/></pattern>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#7494ae"/></marker>
+</defs>
+<rect width="1120" height="701" rx="22" fill="url(#bg)"/>
+<rect width="1120" height="701" rx="22" fill="url(#dots)"/>
+<g font-family="Segoe UI, Arial, sans-serif">
+<text x="36" y="42" font-size="17" font-weight="700" fill="#58e4bf" text-anchor="start" font-family="Consolas, monospace" letter-spacing="1">FISCO   /   04</text>
+<text x="1084" y="42" font-size="16" font-weight="600" fill="#bdd0e2" text-anchor="end" font-family="Consolas, monospace" letter-spacing="1">FROZEN SEC   /   RANKED SEARCH</text>
+<text x="34" y="91" font-size="36" font-weight="700" fill="#f4f8ff" text-anchor="start">Hybrid retrieval in PostgreSQL</text>
+<rect x="36" y="125" width="1048" height="68" fill="#112436" stroke="#7cc5ff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(57 145)" d="M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3 M19 19L26 26" fill="none" stroke="#7cc5ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="104" y="166" font-size="22" font-weight="650" fill="#7cc5ff" text-anchor="start">Scoped query</text>
+<text x="310" y="166" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Apply the supplied document, market, publication and reporting filters.</text>
+<path d="M560 193V217H290V241" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M560 193V217H830V241" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="36" y="244" width="508" height="114" fill="#112436" stroke="#7cc5ff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="56" y="283" font-size="22" font-weight="650" fill="#7cc5ff" text-anchor="start">Dense  /  Semantic similarity</text>
+<text x="56" y="312" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Nomic Embed Text v1.5  ·  768 dimensions</text>
+<text x="56" y="338" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">pgvector cosine distance  ·  HNSW index</text>
+<rect x="576" y="244" width="508" height="114" fill="#112436" stroke="#58e4bf" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="596" y="283" font-size="22" font-weight="650" fill="#58e4bf" text-anchor="start">Sparse  /  Keyword matches</text>
+<text x="596" y="312" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">PostgreSQL full-text search  ·  tsvector</text>
+<text x="596" y="338" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">GIN index  ·  ts_rank_cd scoring</text>
+<path d="M290 358V380H180V412" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M830 358V380H390V412" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="65" y="415" width="440" height="114" fill="#112436" stroke="#c1abff" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="85" y="454" font-size="22" font-weight="650" fill="#c1abff" text-anchor="start">Reciprocal rank fusion</text>
+<text x="85" y="483" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Group matches by chunk ID.</text>
+<text x="85" y="509" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Add 1 / (60 + rank) from each list.</text>
+<path d="M505 472H612" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="615" y="415" width="469" height="114" fill="#112436" stroke="#ffc579" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<text x="635" y="454" font-size="22" font-weight="650" fill="#ffc579" text-anchor="start">Optional cross-encoder</text>
+<text x="635" y="483" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Rerank up to 12 leading candidates.</text>
+<text x="635" y="509" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Keep the remaining hits in rank order.</text>
+<path d="M850 529V575" fill="none" stroke="#7494ae" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="36" y="578" width="1048" height="90" fill="#112436" stroke="#58e4bf" stroke-opacity=".52" stroke-width="1.5" rx="14"/>
+<path transform="translate(57 607)" d="M6 2H16L22 8V26H6Z M16 2V9H22 M10 14H18 M10 19H16" fill="none" stroke="#58e4bf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="104" y="615" font-size="22" font-weight="650" fill="#58e4bf" text-anchor="start">Top-k evidence</text>
+<text x="104" y="643" font-size="18" font-weight="400" fill="#bdd0e2" text-anchor="start">Return text, scores and source locations to the caller for coverage and citation checks.</text>
+</g></svg>
