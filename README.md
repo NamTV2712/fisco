@@ -6,9 +6,9 @@
   <img alt="FiSco — Financial Scope" src="docs/assets/fisco-logo-light.svg" width="194">
 </picture>
 
-<h2>Agentic RAG for Financial Research and Analysis</h2>
-<p>Ask questions about U.S. SEC filings and Vietnamese financial statements.<br>
-Trace each calculation to the figures, reporting periods and disclosures behind it.</p>
+<h2>From Financial Filings to Verifiable Answers</h2>
+<p>An Agentic RAG platform that combines adaptive retrieval, financial reasoning,<br>
+and deterministic computation across U.S. and Vietnamese markets.</p>
 
 <p>
   <a href="#langgraph-routing"><img alt="LangGraph · Agentic RAG" src="https://img.shields.io/badge/LangGraph-Agentic_RAG-106555?style=flat-square&amp;logo=langgraph&amp;logoColor=white"></a>
@@ -41,7 +41,13 @@ Trace each calculation to the figures, reporting periods and disclosures behind 
 
 ## Overview
 
-FiSco (Financial Scope) helps analysts and developers investigate company filings in English and Vietnamese. You can look up a reported figure, calculate a financial metric, compare companies or check what was public on a particular date. The answer includes a verification status and, when available, the source records and calculation steps.
+FiSco (Financial Scope) is an Agentic RAG platform for analyzing U.S. SEC filings and Vietnamese financial statements.
+
+Financial research involves more than retrieving relevant information. It requires interpreting complex financial tables, identifying the correct reporting periods, combining evidence across documents, performing precise calculations, and verifying results against original disclosures.
+
+FiSco addresses these challenges by combining structured financial data extraction, adaptive retrieval, agent orchestration, deterministic computation, and claim-level verification.
+
+Users can investigate financial disclosures, calculate financial metrics, compare companies across reporting periods, and trace results back to their supporting evidence. The system adapts its execution strategy to the complexity of each question and withholds unsupported answers when sufficient evidence cannot be established.
 
 ### Why financial questions need more than a text match
 
@@ -56,7 +62,7 @@ A search for “capital expenditure” can miss a row called *Acquisition of pro
 
 ## What you can do
 
-- **Read financial statements.** Look up assets, revenue and cash flow, or calculate supported metrics such as free cash flow, working capital, EBITDA margin, revenue growth and cash conversion cycle.
+- **Ask in English or Vietnamese.** Look up assets, revenue and cash flow, or calculate supported metrics such as free cash flow, working capital, EBITDA margin, revenue growth and cash conversion cycle.
 - **Compare companies and periods.** Check the fiscal period, currency and reporting scope behind a comparison. Supported Excel exports include source references and live formulas for calculated cells.
 - **Follow SEC filings.** Enable live discovery to find eligible 10-K, 10-Q and 8-K filings and amendments. Open the official filing or inspect the XBRL fact behind a result.
 - **Analyze Vietnamese reports.** Select an available HOSE report or upload a PDF. Inspect statement cells, accounting notes or quoted passages. Scans can use optional OCR.
