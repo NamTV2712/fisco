@@ -4,6 +4,8 @@ This page documents the frozen evaluation results for **FinanceBench SEC (150 qu
 
 All predictions were generated fresh for every case, frozen, and SHA-256 hashed prior to scoring. Gold answers and grader feedback were excluded from inference.
 
+These runs predate the current PostgreSQL retrieval backend and subsequent changes to financial cell selection. They describe the recorded configurations. The two suites have not been rerun to measure the current architecture. The public FinanceBench questions and the internal VN80 questions use different graders, so the percentages cannot rank one market against the other.
+
 ---
 
 ## 1. Evaluation Setup & Frozen Graders
@@ -48,7 +50,8 @@ All predictions were generated fresh for every case, frozen, and SHA-256 hashed 
 - **Task Completion (`task_complete`):** **147 / 150 (98.00%)**; **Zero tool/runtime errors:** **150 / 150 (100.0%)**.
 
 ### Evidence, Retrieval & Operations (SEC 150)
-- **PDF Citation Reopening:** **488 / 488 (100.0%)** raw spans reopened (`cases_with_citation_failures = 1/150`).
+- **PDF citation reopening.** All 488 raw spans that reached the check reopened. One additional reference could not be resolved, so one of the 150 cases still had a citation failure.
+- **Integrity checks.** Three cases carried flags. Two had incomplete answers, including the unresolved citation case, and one had an incomplete ranking universe. A completed runtime call can still leave a question unresolved.
 - **Cited Gold-Page Coverage (separate from ranked retrieval):** `any_gold_page_in_citations = 148/150 (98.67%)`, `all_gold_pages_in_citations = 146/150 (97.33%)`.
 - **Ranked Retrieval (`any_gold@k` / `all_gold@k`):** Measured strictly on the **53 / 150** cases that invoked `retriever.retrieve()` (`any_gold@5 = 6/53`, `@10 = 13/53`, `@20 = 21/53`; `all_gold@5 = 4/53`, `@10 = 12/53`, `@20 = 19/53`). The **97 / 150** direct-path cases (resolved via `FinancialCellIndex`, `statement_columns`, or `financial_note_readers`) are **UNMEASURED** (`citations` are never substituted for ranked retrieval).
 - **Local Deterministic Resolution:** **131 / 150 (87.33%)** answered with `0` LLM calls.
@@ -59,6 +62,16 @@ All predictions were generated fresh for every case, frozen, and SHA-256 hashed 
 - **Cost per Query:** **$0.000668 / query** across all 150 cases (**$0.005277 / query** across the 19 Groq-assisted cases).
 
 ---
+
+### Worked check on the cash conversion cycle
+
+FinanceBench case `financebench_id_04103` specifies a purchases-based denominator for General Mills' FY2019 days payable outstanding (DPO). The [10-K](https://d18rn0p25nwr6d.cloudfront.net/CIK-0000040704/0fd13703-8eed-4b60-b46c-b2b3199887dc.pdf) shows cost of sales on PDF page 53 and the balance sheet inputs on page 55. All amounts below are USD millions.
+
+- Average accounts payable = (2,746.2 + 2,854.1) / 2 = 2,800.15.
+- Estimated purchases = cost of sales + closing inventory − opening inventory = 11,108.4 + 1,559.3 − 1,642.2 = 11,025.5.
+- DPO = 365 × 2,800.15 / 11,025.5 = **92.70 days**.
+
+The frozen answer reports 52.60 inventory days and 36.40 receivable days. The cash conversion cycle is **−3.70 days** after subtracting DPO. Using cost of sales alone would change the definition requested in this case.
 
 ## 3. Vietnam Filings VN80 (80 Questions)
 
@@ -91,7 +104,7 @@ All predictions were generated fresh for every case, frozen, and SHA-256 hashed 
   - `answer_coverage`: **68 / 80 (85.00%)** (12 negative traps)
   - `correct_abstention`: **12 / 12 (100.0%)**; `false_abstention`: **0 / 68 (0.00%)**
   - `incorrect_or_unsupported_release_risk`: **2 / 68 (2.94%)** (both are frozen `visible_vn.py` formatting/quote-regex mismatches on `CORP_FPT_HR24` and `BANK_VCB_HR24`, where the underlying extracted values `54,687` and `38M VND/month` and PDF citations are exact)
-- **Ranked Retrieval (`any_gold@k` / `all_gold@k`):** **UNMEASURED (`0/80`)** — the `/api/research` `vn_filings` route does not expose ranked retrieval chunks.
+- **Ranked retrieval** was unmeasured for all 80 cases because the endpoint did not expose ranked chunks. No top-k score is available.
 - **Latency & Cost:** All 80 cases executed locally (`0` Groq calls, **`$0.00 / query`**) with `p50 = 2.27 ms` and `p95 = 519.25 ms`.
 
 ---

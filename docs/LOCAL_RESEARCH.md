@@ -1,4 +1,8 @@
-# M15 local research workspace
+# Local financial workspace
+
+For the current Cisco and Procter & Gamble demo, follow [Getting started](../README.md#getting-started). Use `.\demo.ps1 -ResearchLab -LocalOnly` for the file-backed [policy comparison](DEMO_COMPARISON_REPLAY.md). It compares two policies on one frozen generation. The default PostgreSQL backend has separate [ranking diagnostics](ARCHITECTURE.md#hybrid-retrieval).
+
+## Historical M15 workspace
 
 For current Windows demo startup, restart, error handling and operator limits,
 see the [operator runbook](OPERATOR_RUNBOOK.md). This page describes the
@@ -14,7 +18,7 @@ execution timeline.
 
 Install the repository requirements and prepare the pinned P1 corpus,
 embedding manifest, embedded chunks and cached Nomic model using the
-[FinanceBench setup](../README.md#financebench-retrieval-evaluation).
+[artifact preparation guide](POST_M15_REPRODUCIBILITY.md#prepare-local-artifacts).
 Prepare the nine SEC snapshots with the acquisition command in the
 [M13 reproduction instructions](ABLATION_STUDY.md#reproduce-m13).
 The launch command uses those artifact locations by default. Supply
@@ -23,7 +27,7 @@ The launch command uses those artifact locations by default. Supply
 ```powershell
 $env:HF_HUB_OFFLINE = '1'
 $env:TRANSFORMERS_OFFLINE = '1'
-uv run --offline python -m scripts.run_local_research
+uv run --offline python -m scripts.run_local_research --metadata-backend local --retrieval-backend local
 ```
 
 Open [the local workspace](http://127.0.0.1:8765). Automatic uses the

@@ -1,24 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="360" height="84" viewBox="0 0 360 84" fill="none">
-  <defs>
-    <linearGradient id="fiscoGrad" x1="8" y1="12" x2="72" y2="72" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#22D3EE"/>
-      <stop offset="55%" stop-color="#10B981"/>
-      <stop offset="100%" stop-color="#34D399"/>
-    </linearGradient>
-    <linearGradient id="fiscoAccent" x1="20" y1="22" x2="60" y2="62" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#67E8F9"/>
-      <stop offset="100%" stop-color="#34D399"/>
-    </linearGradient>
-  </defs>
-  <!-- Geometric Financial Scope Emblem -->
-  <rect x="8" y="12" width="60" height="60" rx="15" fill="#0F172A" stroke="url(#fiscoGrad)" stroke-width="2.5"/>
-  <!-- Stylized rising bars + scope crosshair -->
-  <rect x="21" y="44" width="7" height="15" rx="2" fill="#22D3EE" opacity="0.85"/>
-  <rect x="33" y="34" width="7" height="25" rx="2" fill="#10B981"/>
-  <rect x="45" y="24" width="7" height="35" rx="2" fill="url(#fiscoAccent)"/>
-  <path d="M18 30 L28 22 L38 28 L55 18" stroke="#E0F2FE" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="55" cy="18" r="3" fill="#67E8F9"/>
-  <!-- Wordmark (Light text for GitHub Dark Mode) -->
-  <text x="86" y="55" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="44" font-weight="800" letter-spacing="-1.2" fill="#F8FAFC">FiSco</text>
-  <text x="224" y="53" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" letter-spacing="1.6" fill="#34D399">FINANCIAL SCOPE</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="112" height="40" viewBox="0 0 112 40" fill="none" role="img" aria-label="FiSco">
+  <rect x="2" y="2" width="36" height="36" rx="8" fill="#0D181B" />
+  <rect x="2.5" y="2.5" width="35" height="35" rx="7.5" stroke="rgba(145,215,190,0.28)" />
+  <path d="M12 10.5H26.5V14.8H16.4V18.8H24.6V22.9H16.4V29.5H12V10.5Z" fill="#FFFFFF" />
+  <rect x="23" y="25.8" width="5" height="3.7" rx="0.8" fill="#68D3B4" />
+  <path d="M26.5 10.5L30.2 14.2V14.8H26.5V10.5Z" fill="#68D3B4" />
+  <text x="45" y="29" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="700" letter-spacing="-0.7" fill="#F0F6FC">FiSco</text>
 </svg>

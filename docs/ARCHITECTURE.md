@@ -1,117 +1,116 @@
-# FiSco — System Architecture
+# FiSco architecture
 
-This document describes the current implemented architecture of **FiSco** (Financial Scope) based on direct inspection of the codebase, SQL migrations (`deploy/postgres/001`–`007`), runtime configuration (`configs/settings.py`), and deployment manifests (`deploy/docker-compose.yml`, `.github/workflows/backend.yml`).
+[Project overview](../README.md) · [Execution](#agentic-financial-reasoning) · [Search](#hybrid-retrieval) · [Ingestion](#document-processing) · [Calculation](#financial-calculation-and-verification) · [Interfaces](#interfaces-and-deployment)
 
-Historical milestone design notes (P0–P5 and M1–M15) remain preserved in [`MILESTONE_HISTORY.md`](MILESTONE_HISTORY.md) and the individual milestone documents under `docs/`.
+## System architecture
 
----
+![The workspace chooses a frozen SEC, live SEC or Vietnamese filing provider. Each reads its own evidence and checks the result.](assets/excalidraw/system.svg)
 
-## 1. End-to-End System Overview
+The [local server](../scripts/run_local_research.py) accepts `POST /api/research`. A request supplies a question, language and source mode, with optional date or filing constraints. The server streams progress followed by a result or error as newline-delimited JSON. The mode selects the provider. The provider decides which evidence and calculations are available.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/fisco-system-architecture-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="assets/fisco-system-architecture-light.svg">
-  <img alt="FiSco End-to-End System Architecture" src="assets/fisco-system-architecture-light.svg" width="100%">
-</picture>
-
-*Vector source: [`docs/assets/render_architecture.py`](assets/render_architecture.py).*
-
-FiSco separates **evidence acquisition and research** from **deterministic computation, provenance tracking, and fail-closed claim verification**. Rather than delegating extraction, arithmetic, and citation generation simultaneously to an LLM, FiSco resolves structured financial statements deterministically whenever possible and invokes hosted LLM inference (`openai/gpt-oss-120b` via Groq) only as a bounded, budget-capped fallback for unresolved extraction or narrative synthesis.
-
----
-
-## 2. Subsystem Inventory & Component Status
-
-| Subsystem | Primary Code Paths | Status | Role |
-|---|---|---|---|
-| **Local Research UI & HTTP/NDJSON API** | `src/research_ui/`, `scripts/run_local_research.py` | Implemented (Default) | Loopback research server (`127.0.0.1:8765`), NDJSON stage streaming, PDF evidence drawer, Research Lab policy comparison, VN PDF upload, and `/api/metadata/*` endpoints. |
-| **Enterprise Pilot API & Worker** | `src/enterprise/pilot_api.py`, `pilot_worker.py`, `auth_rbac.py`, `job_queue.py` | Opt-in (`--extra enterprise`) | Multi-user Starlette + Uvicorn ASGI service with OIDC/RBAC (`authlib`), watchlists, comparisons, briefs, audit logs, and lease-based background EDGAR job queue. |
-| **MCP `stdio` Server** | `src/mcp/sec_server.py` | Optional (`--extra mcp`) | Exposes 10 JSON-RPC/MCP tools (`sec_find_filings`, `sec_search_evidence`, `sec_read_evidence`, `sec_answer_question`, `sec_peer_grid`, `sec_explain_margin_change`, `vn_find_filings`, `vn_answer_question`, `compare_cross_market`, `explain_metric_change`). |
-| **Live-Formula Excel & Reporting** | `src/runtime/peer_grid_export.py`, `credit_review_memo.py`, `xlsx_recalc.py` | Implemented | Generates auditable `.xlsx` workbooks (`openpyxl`) with live Excel formulas verified via headless LibreOffice recalculation in CI. |
-| **Agent Orchestration & Routing** | `src/runtime/application.py`, `src/agent/complexity_router.py`, `specialist_graph.py`, `specialists.py`, `adaptive_retrieval.py` | Implemented | Shared `answer_question()` entry, `ComplexityRouter` (`FAST` / `RESEARCH` / `UNSUPPORTED` + `RouteBudget`), LangGraph `StateGraph` with bounded `Send` parallel fan-out, and bounded follow-up retrieval. |
-| **Planning & Financial Semantics** | `src/decision/financial_question_plan.py`, `requirement_extractor.py`, `financial_formula_compiler.py`, `statement_columns.py`, `policy.py` | Implemented | Compiles typed question plans, metric/period/scope requirements, formula DAGs, multi-column financial statement parsing, and `EvidenceDecisionLayer` (`ANSWER` / `RETRIEVE_MORE` / `ABSTAIN`). |
-| **Deterministic Financial Engine** | `src/runtime/financial_operation_engine.py`, `sec_capability_ops.py`, `sec_disclosure_reader.py`, `financial_note_readers.py`, `vietnam_provider.py` | Implemented | Python `Decimal` execution of ratios, YoY/CAGR growth, Cash Conversion Cycle, Free Cash Flow, peer grids, margin bridges, and Vietnam VAS (`TT200 / TT49 / TT210`) computations. |
-| **Retrieval & Metadata (PostgreSQL 17)** | `src/storage/metadata_store.py`, `src/retrieval/postgres_retriever.py`, `scripts/backfill_postgres_metadata.py` | **Primary (Default)** | PostgreSQL 17 + `pgvector` HNSW cosine search (`vector(768)`) + `tsvector` GIN FTS + RRF (`k=60`) with single-query SQL pushdown (`document_ids`, `market`, `published_on <= cutoff`, `reporting_scope`), auto first-boot backfill, and `embedding_json` fallback. |
-| **Retrieval & Indexing (Local Fallback)** | `src/retrieval/frozen_dense.py`, `sparse_fts5.py`, `financial_cell_index.py`, `pdf_page_cache.py` | Reversible Fallback (`local`) | Direct cell/table lookup (`FinancialCellIndex`), `.npz` dense cosine retrieval, SQLite FTS5 BM25 sidecar, and conditional `cross-encoder/ms-marco-MiniLM-L-6-v2` reranking for offline CI and no-DB runs. |
-| **Qdrant Vector Store** | `src/retrieval/vector_store.py`, `hybrid_retriever.py` | Legacy / Standalone | Local/cloud Qdrant vector store retained for the standalone ingestion/ablation pipeline; superseded by `.npz` frozen bundles locally and `pgvector` in the PostgreSQL backend. |
-| **Evidence Ledger & Verification** | `src/ledger/evidence_ledger.py`, `src/verification/atomic_claim_verifier.py`, `claim_verifier.py`, `response_policy.py` | Implemented | Request-scoped immutable provenance snapshots, cited-chunk-only claim verification, `Decimal` recomputation, max-1 bounded arithmetic correction pass, and fail-closed `VERIFIED` / `PARTIAL` / `ABSTAIN` / `REJECTED` release policy. |
-| **Conditional LLM Fallback** | `src/runtime/evidence_gated_llm_reader.py`, `src/generation/grounded_writer.py`, `groq_translation.py`, `src/runtime/llm_disk_cache.py` | Conditional | Groq `openai/gpt-oss-120b` invoked only for unresolved complex extraction/narrative synthesis or EN/VI translation, governed by `LLMBudgetTracker` call/token/USD hard caps and content-hashed disk caching. |
-| **Document Ingestion & OCR** | `src/ingestion/sec_client.py`, `inline_xbrl.py`, `pdf_layout_tables.py`, `vn_hose_client.py`, `vn_ocr_paddle.py`, `vn_table_extractor.py`, `chunker.py` | Implemented (iXBRL / OCR optional extras) | SEC EDGAR HTML/iXBRL (`Arelle`), layout-aware PDF tables (`pypdf`, `pypdfium2`), Vietnam HOSE downloads & scanned-PDF OCR (`PaddleOCR`), structure-aware chunking, and pinned CPU embeddings (`nomic-embed-text-v1.5`, 768-d). |
-| **Evaluation Harness** | `src/evaluation/`, `scripts/qualify_product.py` | Implemented (Isolated) | Frozen Grounded V2, M6 Strict, VN80 Rubric, `SharedProviderLedger` SQLite spend tracker, and SHA-256 prediction freezing. Strictly separated from runtime inference. |
-
----
-
-## 3. Runtime Execution, Conditional Fallback & Verification Flow
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/fisco-runtime-verification-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="assets/fisco-runtime-verification-light.svg">
-  <img alt="FiSco Runtime Execution, Conditional Fallback and Verification Flow" src="assets/fisco-runtime-verification-light.svg" width="100%">
-</picture>
-
-### Execution Stages
-
-1. **Scope Authorization & Question Compilation (`src/runtime/application.py`, `src/decision/financial_question_plan.py`)**
-   - Normalizes bilingual (EN/VI) calendar dates and binds any point-in-time constraint (`knowledge_as_of` / `published_by`) before retrieval begins.
-   - Extracts requested entities, canonical financial metrics, explicit fiscal periods, reporting scope (`consolidated` vs `parent`), and arithmetic operations into a typed `FinancialQuestionPlan`.
-   - Checks `CorpusMap` availability and authorizes document access through `FilingScope`.
-
-2. **Finite Complexity Routing (`src/agent/complexity_router.py`)**
-   - Routes every query deterministically to one of three branches with an explicit `RouteBudget` (graph steps, tool calls, retrieval calls, candidate chunks, context tokens, LLM calls, concurrency, wall time):
-     - `FAST`: 4-node direct lookup, analysis, deterministic writing, and claim verification.
-     - `RESEARCH`: 8-node specialist graph with LangGraph `Send` parallel filing fan-out across `FilingResearchWorker`, `StructuredFinancialDataWorker`, `TableEvidenceWorker`, `EvidenceAnalyst`, and `FinancialReasoner`.
-     - `UNSUPPORTED`: zero downstream tool/LLM budget; returns an explicit insufficiency response immediately.
-
-3. **Evidence Coverage & Bounded Follow-Up (`src/decision/policy.py`, `src/agent/adaptive_retrieval.py`)**
-   - `EvidenceDecisionLayer` inspects only retrieved/structured evidence (never LLM confidence or raw retrieval scores) to verify operand presence, currency/scale compatibility, period alignment, and conflict-free provenance.
-   - When a specific slot or operation operand is missing and budget remains, `adaptive_retrieval.py` issues a targeted follow-up query deduplicated by query fingerprint and terminates on no-progress or budget exhaustion.
-   - A request-scoped `retrieval_cache` eliminates duplicate retrieval calls within the same question execution.
-
-4. **Deterministic Computation & Conditional LLM Fallback (`src/runtime/financial_operation_engine.py`, `evidence_gated_llm_reader.py`)**
-   - Standard financial ratios, multi-period comparisons, YoY/CAGR growth, Cash Conversion Cycle (`DIO + DSO - DPO`), Free Cash Flow, peer spreads, and margin bridges execute in Python `Decimal` and record ordered operand lineage (`DERIVED_FACT`) into the `EvidenceLedger`.
-   - If structured paths cannot satisfy a narrative or complex note disclosure request and a hosted provider is enabled, `evidence_gated_llm_reader.py` / `OptionalProviderWriter` invokes Groq (`openai/gpt-oss-120b`) within `LLMBudgetTracker` hard limits.
-
-5. **Claim Verification & Fail-Closed Release (`src/ledger/`, `src/verification/`)**
-   - `EvidenceLedger` maintains immutable, request-scoped records linking every generated claim to canonical `[Source N]` citations with physical PDF page numbers, character spans, bounding boxes, and document SHA-256 hashes. Raw source text is kept out of public graph state.
-   - `AtomicClaimVerifier` and `ClaimLevelVerifier` inspect **only** the chunks explicitly cited by each claim, verify entity/metric/period/unit alignment, and recompute numerical claims in `Decimal`.
-   - `verify_and_release()` (`src/verification/response_policy.py`) permits at most one deterministic arithmetic/sign correction pass before full re-verification, then emits a final disposition (`VERIFIED`, `PARTIAL`, `ABSTAIN`, or `REJECTED`). Missing operands or cutoff violations fail closed (`ABSTAIN`).
-
----
-
-## 4. Data Ingestion & PostgreSQL 17 Migration Topology
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/fisco-storage-migration-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="assets/fisco-storage-migration-light.svg">
-  <img alt="FiSco Data Ingestion, Indexing and PostgreSQL 17 Migration Topology" src="assets/fisco-storage-migration-light.svg" width="100%">
-</picture>
-
-### Current PostgreSQL Primary Storage Architecture
-
-FiSco uses **PostgreSQL 17 (`pgvector/pgvector:pg17`)** as its primary metadata and hybrid retrieval backend (`METADATA_BACKEND=postgres`, `RETRIEVAL_BACKEND=postgres` in [`configs/settings.py`](../configs/settings.py)), while retaining a reversible `local` file-backed fallback for offline CI and frozen benchmark replay:
-
-| Migration File | Schema Scope | Status |
+| Mode | Execution owner | What can change between requests |
 |---|---|---|
-| `001_enterprise_schema.sql` | `workspaces`, `watchlists`, `filing_events`, `alerts`, `briefs`, `brief_revisions`, `jobs`, `audit_log` | Active (Pilot API & CI) |
-| `002_pilot_runtime.sql` | `workspace_members`, `pilot_sessions`, lease-based job columns, `pilot_poll_cursors`, `pilot_grid_snapshots`, `pilot_edgar_rate` | Active (Pilot API & CI) |
-| `003_unified_postgres_and_market.sql` | Multi-market columns (`market`, `provider`), `evidence_ledgers`, `filing_chunks` (`search_tsv` GIN + conditional `vector(768)`), `mda_embedding_cache`, `scenario_runs`, `forecast_runs` | Active (Pilot API & CI) |
-| `004_comparison_revisions.sql` | `comparisons`, `comparison_revisions` | Active (Pilot API & CI) |
-| `005_chunk_visibility.sql` | `filing_chunk_grants` (workspace-level chunk access control) | Active (Pilot API & CI) |
-| `006_filing_chunk_metadata.sql` | Canonical `filing_metadata` & `chunk_metadata` (stable IDs, `US_SEC`/`VN_VAS`, issuer, period, reporting scope, `published_on` cutoff, SHA-256, page/span/bbox locators) | **Primary Default** (`METADATA_BACKEND=postgres`) |
-| `007_pgvector_hybrid_retrieval.sql` | `chunk_text`, `embedding_model_revision`, `embedding_dim`, `embedding_json`, generated `search_tsv` GIN index (`idx_chunk_metadata_fts_gin`), and native `pgvector` `embedding vector(768)` + HNSW cosine index (`idx_chunk_metadata_embedding_hnsw`) | **Primary Default** (`RETRIEVAL_BACKEND=postgres`) |
+| `frozen` | [Application adapter](../src/runtime/application.py) and [specialist graph](../src/agent/specialist_graph.py) | The loaded bundle stays fixed. A new generation requires promotion and restart. |
+| `live_sec` | [LiveSecService](../src/runtime/live_sec.py) | New EDGAR filings may be eligible at a later publication cutoff. |
+| `vn_filings` | [VietnamVasProvider](../src/runtime/vietnam_provider.py) | A fetched report, revision or selected upload can change the available evidence. |
 
-### Key Storage Boundaries
+**Reading the diagrams.** The shared output in this view describes a contract. The providers implement their own checks. LangGraph owns the frozen path. The live and Vietnam providers do not run every question through that graph. All six diagrams have [editable Excalidraw sources](assets/excalidraw/). Open a `.excalidraw` file in Excalidraw and export its matching SVG with the background and fonts included.
 
-- **Raw PDFs remain on filesystem / volume storage:** PDF binaries are never stored as database BLOBs. Both PostgreSQL and local fallback stores reference immutable PDFs via `local_pdf_path` and `content_sha256`. In `deploy/docker-compose.yml`, the API container mounts `sec_volume` read-only while `edgar-worker` holds write access.
-- **Primary `postgres` with reversible `local` fallback:** `METADATA_BACKEND` and `RETRIEVAL_BACKEND` default to `"postgres"`. Empty PostgreSQL databases automatically bootstrap idempotently from the active local bundle/VN cache on first startup (`--no-auto-backfill` to disable). Setting `METADATA_BACKEND=local` and `RETRIEVAL_BACKEND=local` (or `.\demo.ps1 -LocalOnly`) switches back to offline file-backed indexes without modifying or deleting local files.
-- **Native `pgvector` + JSON fallback:** Both `deploy/docker-compose.yml` and `.github/workflows/backend.yml` (`staging-pilot`) run `pgvector/pgvector:pg17` (enabling native HNSW `<=>` cosine search). Against plain PostgreSQL hosts without the `vector` extension, migration `007` skips the HNSW column safely and `PostgresHybridRetriever` falls back to cosine scoring over `embedding_json` alongside native GIN full-text search.
-- **Verified parity & idempotency:** `scripts/backfill_postgres_metadata.py --include-embeddings --verify-idempotency` has been verified against `pgvector/pgvector:pg17` across 21 real SEC + VN filings and 1,096 chunks/cells (including 672 real 768-d Nomic SEC embeddings), passing double-run idempotency, 10/10 citation provenance parity, dense top-K overlap parity (`>= 0.95`), and rollback to `local`.
+## Single-pass and agentic retrieval
 
----
+![One retrieval followed by generation compared with a financial plan that can check for missing inputs.](assets/excalidraw/comparison.svg)
 
-## 5. Deployment, Security & Evaluation Boundaries
+A one-pass design can answer a self-contained disclosure question. Computing free cash flow requires two inputs. A relevant operating cash flow paragraph alone cannot establish capital spending.
 
-- **Self-Hosted Deployment (`deploy/docker-compose.yml`):** Three-service stack (`postgres` on `pgvector/pgvector:pg17`, `api` running Starlette/Uvicorn behind OIDC + RBAC, and `edgar-worker` consuming leased jobs from PostgreSQL).
-- **Local Security Defaults (`scripts/run_local_research.py`):** Binds strictly to `127.0.0.1`, validates `Host`/`Origin` headers, sets strict `Content-Security-Policy` and `Cache-Control: no-store`, and keeps research questions out of server logs.
-- **Evaluation Isolation (`src/evaluation/`):** Benchmark labels (`FinanceBench` gold answers, `VN80` rubrics, and sealed `VN Test30`) live strictly outside runtime inference. Predictions are written, frozen, and SHA-256 hashed prior to independent scoring.
-- **CI Pipeline (`.github/workflows/backend.yml`):** Three jobs on `ubuntu-24.04` with `HF_HUB_OFFLINE=1` — (1) `checks`: tracked-secret scan, `compileall`, `ruff`, `mypy`, offline test suite (`195` test files across the repo), MCP SDK parity, Inline XBRL fixtures, and headless LibreOffice `.xlsx` formula recalculation; (2) `staging-pilot`: live `postgres:17-alpine` integration and staging qualification; (3) `vn-ocr-real`: real `PaddleOCR` + `pypdfium2` Vietnamese PDF extraction verification.
+FiSco separates **which inputs are needed** from **how to find them**. A structured answer can finish immediately. A plan can also request evidence from several statements. The dashed arrow represents a conditional extra search where the selected policy supports it. The default PostgreSQL retriever runs one hybrid search per call. [Adaptive local policies](../src/retrieval/frozen_dense.py) can escalate when coverage is incomplete. The [standalone adaptive controller](../src/agent/adaptive_retrieval.py) is a separate bounded evaluation path.
+
+## Agentic financial reasoning
+
+![Frozen SEC LangGraph routes, specialist workers, evidence ledger, conditional reasoning and release decisions.](assets/excalidraw/routing.svg)
+
+### Planning and routing
+
+[FinancialQuestionPlan](../src/decision/financial_question_plan.py) represents the operation, periods, expected outputs and inputs. [FilingScope](../src/research/filing_scope.py) restricts eligible documents. When scope and verified cells suffice, the [operation engine](../src/runtime/financial_operation_engine.py) can answer a supported calculation before the general worker flow.
+
+[ComplexityRouter](../src/agent/complexity_router.py) uses deterministic rules over [requirements](../src/decision/requirement_extractor.py) and filing coverage. Conditional edges in a LangGraph `StateGraph` assign an execution route and a `RouteBudget`. The defaults below are ceilings, not observed usage.
+
+| Route | Graph steps | Retrieval calls | Tool calls | Model calls | Concurrency |
+|---|---:|---:|---:|---:|---:|
+| `FAST` | 4 | 2 | 3 | 1 | 1 |
+| `RESEARCH` | 8 | 6 | 10 | 3 | 3 |
+| `UNSUPPORTED` | 2 | 0 | 0 | 0 | 0 |
+
+### Workers and stopping conditions
+
+1. **Direct sources.** A supported lookup can read SEC Company Facts or a statement cell. A complete lookup needs neither ranked passages nor generated prose.
+2. **Specialist orchestration.** A second `StateGraph`, [SpecialistResearchGraph](../src/agent/specialist_graph.py), coordinates filing searches, structured data and tables. The supervisor can use LangGraph `Send` to fan out filing tasks with a compatible retriever. Workers reuse evidence within the request.
+3. **Coverage and arithmetic.** The evidence analyst looks for required inputs and conflicts. The research route can invoke a financial reasoner. The direct route can proceed to the writer. The [ledger](../src/ledger/evidence_ledger.py) relates evidence records, derived numbers and claims.
+4. **Verification.** The [claim verifier](../src/verification/claim_verifier.py) and [response policy](../src/verification/response_policy.py) check citations and calculations. The graph allows at most one arithmetic correction and recheck. The result can be verified, partial, withheld or rejected. An unsupported route stops without tool calls.
+
+**Optional recovery.** The [single-pass offline recovery](../src/runtime/offline_recovery.py) is disabled by default. When enabled, its candidate must pass acceptance checks. A configured [evidence-gated reader](../src/runtime/evidence_gated_llm_reader.py) can propose an answer for eligible unresolved cases. Unsupported claims can still be rejected. These are bounded alternatives to returning an incomplete answer.
+
+**Language models.** The [configured model](../configs/end_to_end.py) is `openai/gpt-oss-120b` via Groq. The [grounded writer](../src/generation/grounded_writer.py) and [translation adapter](../src/generation/groq_translation.py) have different jobs. Translation can consume a model call even when retrieval is skipped. For live SEC and Vietnam, [structured intent fallback](../src/runtime/neuro_symbolic.py) can propose an interpretation when rules are inconclusive. Each provider still has to locate the evidence.
+
+## Hybrid retrieval
+
+![PostgreSQL scope filters, vector and keyword ranking, reciprocal rank fusion, optional cross-encoder and top-k selection.](assets/excalidraw/retrieval.svg)
+
+The [PostgreSQL retriever](../src/retrieval/postgres_retriever.py) accepts document, market, publication and reporting-scope filters. In hybrid mode it queries two indexes over the same chunk identity.
+
+- **Dense.** For 768-dimensional Nomic embeddings, pgvector orders by cosine distance using `<=>`. [Migration 007](../deploy/postgres/007_pgvector_hybrid_retrieval.sql) defines an HNSW index when the extension is available. Without pgvector, the retriever can compute cosine similarity over stored `embedding_json`. Hybrid search can still use keyword matches if there is no query vector.
+- **Lexical.** PostgreSQL full-text search uses `websearch_to_tsquery('simple', ...)`, a GIN-indexed `tsvector` and `ts_rank_cd` for ranking. BM25 belongs to the local SQLite FTS5 path.
+- **Fusion.** Each list contributes `1 / (60 + rank)` per chunk. A configured cross-encoder rescores up to the first 12 candidates. Lower-ranked candidates stay available if the caller requests more. The caller must still check whether a hit supports the claim.
+
+`POST /api/metadata/search` exposes `dense`, `fts` and `hybrid` diagnostics when the PostgreSQL retriever is enabled. For a file-backed comparison, run `.\demo.ps1 -ResearchLab -LocalOnly`. The [comparison service](../src/runtime/policy_compare.py) needs a frozen dense retriever. It runs two policies sequentially via `POST /api/research/compare`. The default local statement policy can prioritize matching statement pages. Other policies use a verified SQLite FTS5 sidecar, adaptive escalation or MiniLM reranking. [Replay results](DEMO_COMPARISON_REPLAY.md) show why a changed ranking need not change the answer.
+
+## Document processing
+
+![Frozen PDFs and Company Facts, live EDGAR accessions, and versioned Vietnam PDFs follow different ingestion and storage paths.](assets/excalidraw/ingestion.svg)
+
+### Frozen SEC
+
+[Acquisition](../scripts/prepare_acceptance_2026.py) checks pinned PDFs against SHA-256 and captures Company Facts through the bundle cutoff. The [index builder](../scripts/prepare_independent_corpus.py) writes physical pages, chunks, embeddings and manifests. [Promotion](../src/runtime/demo_bundle.py) validates a generation without loading questions or labels and atomically updates `.local/filingscope/active.json`.
+
+On startup, the [bundle loader](../src/runtime/filing_bundle.py) validates the PDFs and index artifacts. It combines validated chunk metadata with cover and statement evidence. This matters when an annual report cover omits the SEC form. The [cell index](../src/retrieval/financial_cell_index.py) binds labels to fiscal columns and can retry ambiguous layouts with PDFium. The bundle remains necessary when PostgreSQL serves ranked passages.
+
+### Live SEC
+
+[LiveSecService](../src/runtime/live_sec.py) resolves a ticker or company to a CIK and [plans the request](../src/runtime/live_sec_planner.py). EDGAR submissions establish the filing accession, form and publication date. Supported requests include 10-K, 10-Q, 8-K and amendments. Event search checks full-text candidates against submissions. [SourceCache](../src/ingestion/sec_corpus.py) keeps the downloaded bytes and hash receipts in `.local/filingscope/live-sec/`.
+
+For metrics, the service checks Company Facts against the selected period and accession, then identifies an [HTML cell or XBRL locator](../src/ingestion/sec_html_live.py). For disclosures, the [narrative reader](../src/runtime/narrative_qa.py) ranks HTML evidence and verifies quoted clauses. The publication cutoff controls eligibility independently of the reporting period. In the [Cisco replay](DEMO_COMPARISON_REPLAY.md), changing the cutoff from September 2 to November 24, 2026 made a November 17 filing eligible without changing the frozen bundle.
+
+### Vietnam
+
+The [provider](../src/runtime/vietnam_provider.py) accepts available catalog reports via `POST /api/vn/fetch`, supports [HOSE discovery](../src/ingestion/vn_hose_client.py) and registers uploads via `POST /api/vn/upload`. [VnPilotCache](../src/ingestion/vn_pdf_store.py) keeps the PDF by content hash and records versions in `.local/vn-pilot/registry.json`. A fact lookup needs an explicit `selected_source_id` for an undated upload. A pin still has to match the issuer and any known publication date must meet the cutoff.
+
+- The [table extractor](../src/ingestion/vn_table_extractor.py) reads native text and coordinates first. Scanned pages can use PaddleOCR with the optional package and verified model assets. Numeric conversion accounts for local separators, scale and row identity.
+- Statement and [note table](../src/ingestion/vn_note_table_parser.py) readers preserve source pages. A consolidated statement and a parent-only statement are different scopes. A standalone quarter and a year-to-date period may share the same end date.
+- [Narrative search](../src/ingestion/vn_narrative_index.py) uses local SQLite FTS5/BM25 and optional cached multilingual E5 embeddings. It can fuse ranks and rerank candidates. A quotation must match the source. Page and bounding-box information support reopening a PDF or cell crop where available.
+
+### Storage and refresh
+
+[Settings](../configs/settings.py) default both `METADATA_BACKEND` and `RETRIEVAL_BACKEND` to `postgres`. A missing database connection does not automatically enable local mode. Choose `-LocalOnly` explicitly for file-backed operation.
+
+The [startup routine](../scripts/run_local_research.py) migrates the schema and can [import](../src/storage/metadata_store.py) SEC chunks and vectors plus available Vietnam filing and cell records when `chunk_metadata` is empty. Use `--no-auto-backfill` to disable that step. Once rows exist, use the [backfill command](../README.md#refreshing-postgresql) to import a changed bundle or later extractions. Raw PDFs remain on disk. A Vietnam upload can register metadata directly while PDF extraction and narrative retrieval continue to use the local cache.
+
+## Financial calculation and verification
+
+![Cisco free cash flow from operating cash and a signed capital outflow, with period, unit and citation checks.](assets/excalidraw/calculation.svg)
+
+For [Cisco's FY2026 10-K](https://www.sec.gov/Archives/edgar/data/858877/000085887726000132/csco-20260725.htm), the frozen document is `CSCO_FY2026_10K`, accession `0000858877-26-000132`. The annual report PDF uses physical page 78, indexed internally as 77. The cash flow statement lists 2026, 2025 and 2024 side by side. The FY2026 column is the year ended July 25, 2026.
+
+The operation plan requires operating cash flow and capital expenditure from that period. The [engine](../src/runtime/financial_operation_engine.py) reads the two cells, converts amounts to base units and evaluates `operating_cash_flow - abs(capital_expenditures)`. Its calculation node retains both cell IDs and the formula. The direct operation path records the operation and checks the cited answer. Missing a required cell prevents this calculation from succeeding.
+
+The definition matters. An issuer-defined measure may differ from the standard formula. Even a correctly reopened source cannot establish that every interpretation is appropriate. [Worked examples](../README.md#worked-examples) and [benchmark caveats](BENCHMARKS.md) illustrate the distinction.
+
+## Interfaces and deployment
+
+| Surface | Availability and boundaries |
+|---|---|
+| Local workspace | [ThreadingHTTPServer](../scripts/run_local_research.py) serves the UI and local API. Inspect `GET /api/workspace` for configured sources. The live service enables watchlist polling, briefs and SEC peer comparisons. |
+| Spreadsheet APIs | `/api/peer-grid.xlsx` requires live SEC. `/api/vn/export-xlsx` uses eligible Vietnam facts. The [exporter](../src/runtime/peer_grid_export.py) compiles supported calculation trees into Excel formulas with operand and source references. Export is a separate request. |
+| Optional MCP | [stdio tools](MCP_SERVER.md) expose service operations to external clients. They can invoke the live SEC service independently of the web server. |
+| Enterprise pilot | [Starlette application](../src/enterprise/pilot_api.py) served by Uvicorn with OIDC, role checks, audit records and PostgreSQL jobs. [Compose](../deploy/docker-compose.yml) separates the API, database and EDGAR worker. |
+| Experiments | [Qdrant](../src/retrieval/vector_store.py) and standalone retrieval experiments remain separate from the default workspace. [Milestone history](MILESTONE_HISTORY.md) records earlier designs. |
+
+The [CI workflow](../.github/workflows/backend.yml) checks code, offline tests, PostgreSQL integration, OCR fixtures, spreadsheet recalculation and container builds. Deployment is separate. Earlier [overview](assets/fisco-architecture-overview-light.svg), [runtime](assets/fisco-runtime-verification-light.svg) and [storage](assets/fisco-storage-migration-light.svg) illustrations are retained as historical references.

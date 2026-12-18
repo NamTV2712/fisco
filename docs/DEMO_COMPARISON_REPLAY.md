@@ -1,6 +1,8 @@
-# PG & Cisco FY2026 Live Retrieval Comparison Replay
+# Procter & Gamble and Cisco FY2026 retrieval replay
 
-This GitHub-readable replay was captured directly from the pinned, label-free **Procter & Gamble + Cisco FY2026** runtime generation (`pgcisco-c355de5f-0f4a5ab04ef813bd`, corpus cutoff `2026-09-02`) without a Groq API key and without `.local/` downloads. The full structured receipt is committed at [`docs/demo_comparison_replay.json`](demo_comparison_replay.json).
+This is a historical comparison of file-backed policies. It predates the PostgreSQL default and changes to the statement parser. In particular, the recorded EBITDA abstention below belongs to that run. The updated loader and parser can resolve the FY2026 cash flow input on the same bundle. See the [current execution paths](ARCHITECTURE.md).
+
+The [recorded comparison](demo_comparison_replay.json) used the pinned, label-free Procter & Gamble and Cisco FY2026 generation (`pgcisco-c355de5f-0f4a5ab04ef813bd`, cutoff `2026-09-02`). The capture ran without a Groq API key. The current Windows launcher requires one, including in local storage mode.
 
 Each comparison runs the serving baseline (`statement` — statement-aware dense retrieval) and an allowlisted challenger sequentially on the exact same filing generation, question, and budgets.
 
@@ -95,9 +97,9 @@ Recorded directly from official SEC EDGAR APIs on **2026-11-24** (`scripts/verif
 
 ```powershell
 # Side-by-side retrieval comparison on pinned PG & Cisco FY2026 bundle
-.\demo.ps1 -ResearchLab
+.\demo.ps1 -ResearchLab -LocalOnly
 
-# Automatic SEC EDGAR discovery (any EDGAR issuer 10-K / 10-Q / 8-K / amendments; PFGC blocked)
+# After stopping the previous server, enable supported filings and amendments
 .\demo.ps1 -LiveSEC
 
 # Verify App == CLI == Local MCP parity (zero Groq API key)
