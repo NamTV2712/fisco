@@ -1,6 +1,6 @@
 # FiSco architecture
 
-[Project overview](../README.md) · [Execution](#agentic-financial-reasoning) · [Search](#hybrid-retrieval) · [Ingestion](#document-processing) · [Calculation](#financial-calculation-and-verification) · [Interfaces](#interfaces-and-deployment)
+[Project overview](../README.md) · [Project structure](#project-structure) · [Execution](#agentic-financial-reasoning) · [Search](#hybrid-retrieval) · [Ingestion](#document-processing) · [Calculation](#financial-calculation-and-verification) · [Interfaces](#interfaces-and-deployment)
 
 ## System architecture
 
@@ -91,7 +91,7 @@ The [provider](../src/runtime/vietnam_provider.py) accepts available catalog rep
 
 [Settings](../configs/settings.py) default both `METADATA_BACKEND` and `RETRIEVAL_BACKEND` to `postgres`. A missing database connection does not automatically enable local mode. Choose `-LocalOnly` explicitly for file-backed operation.
 
-The [startup routine](../scripts/run_local_research.py) migrates the schema and can [import](../src/storage/metadata_store.py) SEC chunks and vectors plus available Vietnam filing and cell records when `chunk_metadata` is empty. Use `--no-auto-backfill` to disable that step. Once rows exist, use the [backfill command](../README.md#refreshing-postgresql) to import a changed bundle or later extractions. Raw PDFs remain on disk. A Vietnam upload can register metadata directly while PDF extraction and narrative retrieval continue to use the local cache.
+The [startup routine](../scripts/run_local_research.py) migrates the schema and can [import](../src/storage/metadata_store.py) SEC chunks and vectors plus available Vietnam filing and cell records when `chunk_metadata` is empty. Use `--no-auto-backfill` to disable that step. Once rows exist, use the [backfill command](OPERATOR_RUNBOOK.md#refreshing-postgresql) to import a changed bundle or later extractions. Raw PDFs remain on disk. A Vietnam upload can register metadata directly while PDF extraction and narrative retrieval continue to use the local cache.
 
 ## Financial calculation and verification
 
@@ -114,3 +114,14 @@ The definition matters. An issuer-defined measure may differ from the standard f
 | Experiments | [Qdrant](../src/retrieval/vector_store.py) and standalone retrieval experiments remain separate from the default workspace. [Milestone history](MILESTONE_HISTORY.md) records earlier designs. |
 
 The [CI workflow](../.github/workflows/backend.yml) checks code, offline tests, PostgreSQL integration, OCR fixtures, spreadsheet recalculation and container builds. Deployment is separate. Earlier [overview](assets/fisco-architecture-overview-light.svg), [runtime](assets/fisco-runtime-verification-light.svg) and [storage](assets/fisco-storage-migration-light.svg) illustrations are retained as historical references.
+
+## Project structure
+
+| Directory | Contents |
+|---|---|
+| [`configs/`](../configs/) and [`scripts/`](../scripts/) | Settings, corpus definitions, launchers, import and evaluation commands |
+| [`src/ingestion/`](../src/ingestion/), [`src/storage/`](../src/storage/) and [`src/retrieval/`](../src/retrieval/) | Source clients, PDF and HTML readers, metadata stores, indexes and rankers |
+| [`src/agent/`](../src/agent/), [`src/decision/`](../src/decision/) and [`src/research/`](../src/research/) | Task budgets, financial plans, filing scope and specialist workers |
+| [`src/runtime/`](../src/runtime/), [`src/ledger/`](../src/ledger/) and [`src/verification/`](../src/verification/) | Market-specific execution, calculations, evidence and claim checks |
+| [`src/research_ui/`](../src/research_ui/), [`src/mcp/`](../src/mcp/) and [`src/enterprise/`](../src/enterprise/) | Local workspace, MCP tools and opt-in pilot |
+| [`deploy/postgres/`](../deploy/postgres/) and [`tests/`](../tests/) | Database migrations and test suites |

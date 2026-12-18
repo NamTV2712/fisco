@@ -35,7 +35,7 @@ Trace each calculation to the figures, reporting periods and disclosures behind 
 <a href="#system-architecture">Architecture (6 diagrams)</a> ·
 <a href="#technology-stack">Tech stack</a> ·
 <a href="#evaluation-and-benchmarks">Results</a> ·
-<a href="#getting-started">Run locally</a>
+<a href="docs/OPERATOR_RUNBOOK.md#getting-started">Run locally</a>
 
 </div>
 
@@ -174,100 +174,11 @@ The [M38 pilot handoff](docs/scorecards/m38_pilot_candidate_handoff.md) separate
 
 </details>
 
-## Getting Started
-
-### Run the Windows demo
-
-Use PowerShell from the repository root with Python 3.12 and [uv](https://docs.astral.sh/uv/) 0.11.28 or newer. To inspect results without installing anything, open the [recorded retrieval replay](docs/DEMO_COMPARISON_REPLAY.md).
-
-```powershell
-if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
-```
-
-Set `GROQ_API_KEY` in `.env`. The [launcher](demo.ps1) checks it in every mode, including `-LocalOnly`, and enables a hosted writer with a USD 20 process budget. Set `SEC_USER_AGENT` to a project name and real contact email for the first SEC download and for `-LiveSEC`. Initial setup can download packages, model weights and filings.
-
-**Without PostgreSQL**, run the following command. `-LocalOnly` switches storage and retrieval to files. Hosted generation, translation and on-demand filing downloads can still use the network.
-
-```powershell
-.\demo.ps1 -LocalOnly
-```
-
-**With PostgreSQL**, use an existing PostgreSQL 17 database with pgvector and set `METADATA_POSTGRES_DSN`, or start a local database with Docker. This example matches the development credentials in [`.env.example`](.env.example) and binds the port to loopback.
-
-```powershell
-docker run -d --name fisco-postgres -p 127.0.0.1:5432:5432 `
-  -e POSTGRES_USER=filingscope -e POSTGRES_DB=filingscope `
-  -e POSTGRES_PASSWORD=filingscope -v fisco-pgdata:/var/lib/postgresql/data `
-  pgvector/pgvector:pg17
-
-docker exec fisco-postgres pg_isready -U filingscope -d filingscope
-```
-
-Once `pg_isready` reports that the database accepts connections, launch the workspace. On later starts, use `docker start fisco-postgres` if the container has stopped.
-
-```powershell
-.\demo.ps1
-```
-
-Open [the workspace](http://127.0.0.1:8765) and ask *What were The Procter & Gamble Company's total assets in FY2026?* Check [`/api/workspace`](http://127.0.0.1:8765/api/workspace) for the active backends and enabled sources. Use `Ctrl+C` before switching modes.
-
-| Launcher option | Effect |
-|---|---|
-| `.\demo.ps1 -LiveSEC` | Enable EDGAR discovery alongside the frozen and Vietnam modes. |
-| `.\demo.ps1 -ResearchLab -LocalOnly` | Compare retrieval policies on the same frozen generation. |
-| `.\demo.ps1 -Rollback` | Revalidate and restore a previous demo generation if one exists. |
-
-### Replay an existing bundle without Groq
-
-If the Python environment, model cache and active demo generation are already present, start the local server directly. Use English for frozen questions because the demo's Vietnamese translation requires Groq.
-
-```powershell
-.\.venv\Scripts\python.exe -m scripts.run_local_research `
-  --active-pointer .local/filingscope/active.json `
-  --metadata-backend local --retrieval-backend local --no-llm-nlu
-```
-
-### Refreshing PostgreSQL
-
-After the demo index exists, use the [backfill CLI](scripts/backfill_postgres_metadata.py) to import an updated bundle or newly extracted Vietnam cells. Set `METADATA_POSTGRES_DSN` in the **shell** for this CLI. The example uses the local Docker database above.
-
-```powershell
-$env:METADATA_POSTGRES_DSN = "postgresql://filingscope:filingscope@127.0.0.1:5432/filingscope"
-uv run --locked --extra enterprise python -m scripts.backfill_postgres_metadata `
-  --sec-chunks data/acceptance-2026-v2/index/corpus_chunks.jsonl `
-  --vn-cache-dir .local/vn-pilot `
-  --include-embeddings --verify-idempotency
-```
-
-The command imports existing text and embeddings, runs the upsert twice, compares row counts and reports metadata parity. Point `--sec-chunks` at the matching index if you use another generation.
-
-### Offline checks
-
-Install dependencies first. The [offline runner](scripts/run_offline_checks.py) guards outbound sockets and skips live-network tests. It does not need a Groq key.
-
-```powershell
-uv sync --locked --python 3.12
-$env:METADATA_BACKEND = "local"
-$env:RETRIEVAL_BACKEND = "local"
-.\.venv\Scripts\python.exe -m scripts.run_offline_checks
-```
-
-## Project Structure
-
-| Directory | Contents |
-|---|---|
-| [`configs/`](configs/) and [`scripts/`](scripts/) | Settings, corpus definitions, launchers, import and evaluation commands |
-| [`src/ingestion/`](src/ingestion/), [`src/storage/`](src/storage/) and [`src/retrieval/`](src/retrieval/) | Source clients, PDF and HTML readers, metadata stores, indexes and rankers |
-| [`src/agent/`](src/agent/), [`src/decision/`](src/decision/) and [`src/research/`](src/research/) | Task budgets, financial plans, filing scope and specialist workers |
-| [`src/runtime/`](src/runtime/), [`src/ledger/`](src/ledger/) and [`src/verification/`](src/verification/) | Market-specific execution, calculations, evidence and claim checks |
-| [`src/research_ui/`](src/research_ui/), [`src/mcp/`](src/mcp/) and [`src/enterprise/`](src/enterprise/) | Local workspace, MCP tools and opt-in pilot |
-| [`deploy/postgres/`](deploy/postgres/) and [`tests/`](tests/) | Database migrations and test suites |
-
 ## Documentation
 
 - [Editable Excalidraw diagrams](docs/assets/excalidraw/) and [earlier SVG sources](docs/assets/render_pipeline.py)
 - [System components and PostgreSQL migrations](docs/ARCHITECTURE.md)
-- [Windows setup, bundle promotion and rollback](docs/OPERATOR_RUNBOOK.md)
+- [Getting started and local setup](docs/OPERATOR_RUNBOOK.md#getting-started) · [Project structure](docs/ARCHITECTURE.md#project-structure)
 - [Recorded retrieval comparisons and live SEC examples](docs/DEMO_COMPARISON_REPLAY.md)
 - [MCP tools and configuration](docs/MCP_SERVER.md)
 - [Historical M15 workspace and retrieval comparisons](docs/LOCAL_RESEARCH.md)

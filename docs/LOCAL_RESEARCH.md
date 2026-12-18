@@ -1,6 +1,6 @@
 # Local financial workspace
 
-For the current Cisco and Procter & Gamble demo, follow [Getting started](../README.md#getting-started). Use `.\demo.ps1 -ResearchLab -LocalOnly` for the file-backed [policy comparison](DEMO_COMPARISON_REPLAY.md). It compares two policies on one frozen generation. The default PostgreSQL backend has separate [ranking diagnostics](ARCHITECTURE.md#hybrid-retrieval).
+For the current Cisco and Procter & Gamble demo, follow [Getting started](OPERATOR_RUNBOOK.md#getting-started). Use `.\demo.ps1 -ResearchLab -LocalOnly` for the file-backed [policy comparison](DEMO_COMPARISON_REPLAY.md). It compares two policies on one frozen generation. The default PostgreSQL backend has separate [ranking diagnostics](ARCHITECTURE.md#hybrid-retrieval).
 
 ## Historical M15 workspace
 
