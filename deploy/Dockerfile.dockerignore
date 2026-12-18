@@ -7,6 +7,9 @@
 !scripts/**
 !src/
 !src/**
+!docs/examples/vn_pilot_sources.csv
+!docs/examples/vn_companion_disclosures.json
+!docs/examples/vn_top50_catalog.json
 !deploy/
 !deploy/postgres/
 !deploy/postgres/*.sql

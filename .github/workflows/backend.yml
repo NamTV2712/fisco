@@ -35,7 +35,7 @@ jobs:
           TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/filingscope-tokenizer
         run: |
           python -m pip install uv==0.11.28
-          uv sync --locked --python 3.12
+          uv sync --locked --python 3.12 --extra enterprise
           uv pip check
           uv run --offline --locked python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
       - name: Check tracked files, syntax, lint and static types
@@ -43,7 +43,7 @@ jobs:
           uv run --offline --locked python -m scripts.check_tracked_secrets
           uv run --offline --locked python -m compileall -q configs scripts src tests
           uv run --offline --locked ruff check configs scripts src tests
-          uv run --offline --locked mypy
+          uv run --offline --locked --extra enterprise mypy
       - name: Run offline unit, regression and lightweight evaluation checks
         env:
           TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/filingscope-tokenizer
