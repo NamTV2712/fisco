@@ -2,7 +2,7 @@
 
 This is a historical comparison of file-backed policies. It predates the PostgreSQL default and changes to the statement parser. In particular, the recorded EBITDA abstention below belongs to that run. The updated loader and parser can resolve the FY2026 cash flow input on the same bundle. See the [current execution paths](ARCHITECTURE.md).
 
-The [recorded comparison](demo_comparison_replay.json) used the pinned, label-free Procter & Gamble and Cisco FY2026 generation (`pgcisco-c355de5f-0f4a5ab04ef813bd`, cutoff `2026-09-02`). The capture ran without a Groq API key. The current Windows launcher requires one, including in local storage mode.
+The [recorded comparison](demo_comparison_replay.json) used the pinned, label-free Procter & Gamble and Cisco FY2026 generation (`pgcisco-c355de5f-0f4a5ab04ef813bd`, recorded cutoff `2026-11-22`). The capture ran without a Groq API key. The current Windows launcher requires one, including in local storage mode.
 
 Each comparison runs the serving baseline (`statement` — statement-aware dense retrieval) and an allowlisted challenger sequentially on the exact same filing generation, question, and budgets.
 
@@ -11,7 +11,7 @@ Each comparison runs the serving baseline (`statement` — statement-aware dense
 ## 1. Rankings changed, verified answer stayed identical (`statement` vs `hybrid_statement_rerank`)
 
 **Question:** *"What geographic segments does Cisco Systems, Inc. disclose in its FY2026 10-K?"*  
-**Route:** `RESEARCH` · `COMPOSITE` (both arms invoked retrieval — FTS5 + MiniLM executed)
+**Route:** `RESEARCH` · `COMPOSITE` (two searches per arm, FTS5 and MiniLM on the challenger)
 
 | Metric | Baseline (`statement`) | Challenger (`hybrid_statement_rerank`) |
 |---|---|---|
@@ -23,7 +23,7 @@ Each comparison runs the serving baseline (`statement` — statement-aware dense
 **Verified answer (both arms):**
 > Cisco Systems, Inc reports three geographic segments: "Americas", "Europe, Middle East, and Africa (EMEA)" and "Asia Pacific, Japan, and China (APJC)". [Source 1]
 
-**Takeaway:** Hybrid FTS5 + MiniLM substantially reordered the top-10 candidate pages (`p.56` moved from `#1` to `#3`, while `p.6` and `p.115` entered the top-2), adding ~1.22 s of CPU reranking latency while producing the exact same grounded answer.
+In `cases.csco_geo_segments`, the supervisor dispatched a parallel filing worker. The structured worker found no fact and the table search returned no matching table. The analyst and reasoner passed the available evidence to the writer and verifier. The released claim cites **PDF page 80**, a different location from the first ranked page. Request wall times were 178.457 ms and 1,400.274 ms. The extra retrieval time includes both lexical search and reranking.
 
 ---
 
@@ -42,7 +42,7 @@ Each comparison runs the serving baseline (`statement` — statement-aware dense
 **Released text (both arms):**
 > I could not find sufficient information in the available documents to answer this question with confidence.
 
-**Takeaway:** Even though `operating_income` and `revenue` were found and verified, the required cash-flow `depreciation_and_amortization` operand was missing. Rather than substituting operating income alone (an unverified over-release), the release policy withheld the answer and reported the exact missing operand.
+The release policy withheld the margin because the retrieved figures did not establish cash-flow depreciation and amortization.
 
 ---
 
@@ -57,7 +57,7 @@ Each comparison runs the serving baseline (`statement` — statement-aware dense
 | Retrieval invoked | `False` (`0` calls, `0.0 ms`) | `False` (`0` calls, `0.0 ms`) |
 | Final answer | `The Procter & Gamble Company reported total assets of USD 126,521,000,000 for FY2026. [Source 2]` | Identical |
 
-**Takeaway:** Plain single-metric SEC lookups bypass dense/FTS5 retrieval via `DIRECT_XBRL`, keeping latency minimal and making skipped retrieval explicit in the comparison view.
+In `cases.pg_assets_direct`, the direct node checked Company Facts and a statement table. The evidence analyst, writer and claim verifier ran without a ranked search. Citation 2 is the `Assets` fact dated June 30, 2026, accession `0000080424-26-000103`. Request wall times were 24.621 ms and 22.701 ms. Zero retrieval time applies only to the skipped search.
 
 ---
 
@@ -73,7 +73,7 @@ Each comparison runs the serving baseline (`statement` — statement-aware dense
 
 Recorded directly from official SEC EDGAR APIs on **2026-11-24** (`scripts/verify_live_sec_parity.py` & `LiveSecService`, zero Groq API key required, replayed offline byte-identically from `SourceCache`):
 
-### 5a. Cisco Systems latest reported total assets — Sep 2 bundle vs Nov 24 Live SEC
+### 5a. Cisco Systems latest reported total assets — September 2 cutoff vs November 24 live SEC
 **Question (EN / VI):** *"What were Cisco's latest reported total assets?"* / *"Tổng tài sản báo cáo gần nhất của Cisco là bao nhiêu?"*
 
 | Mode / Cutoff | Disposition | Official SEC Filing Selected | Verified Result | Source SHA-256 (prefix) |
@@ -81,7 +81,7 @@ Recorded directly from official SEC EDGAR APIs on **2026-11-24** (`scripts/verif
 | **Pinned bundle / `knowledge_as_of = 2026-09-02`** | `VERIFIED` | `10-K` filed `2026-09-02` (`0000858877-26-000132`) | **USD 129,637 million** (as of July 25, 2026) | `sha256:cd590eef023d...` |
 | **Live SEC / `knowledge_as_of = 2026-11-24`** | `VERIFIED` | `10-Q` filed `2026-11-17` (`0000858877-26-000185`) | **USD 129,458 million** (as of October 24, 2026) | `sha256:184dbb1f0f15...` |
 
-**Takeaway:** Starting from the September 2 bundle, Live SEC automatically discovers Cisco's November 17 `10-Q`, verifies `USD 129,458 million` with explicit SEC HTML/XBRL provenance, and produces identical results across the Web UI (`/api/research`), CLI, and local stdio MCP server (`docs/MCP_SERVER.md`). Setting `knowledge_as_of = 2026-09-02` cleanly reverts to the September `10-K` (`USD 129,637 million`) with zero look-ahead leakage.
+**Takeaway:** Using the September 2 cutoff as a reference, Live SEC automatically discovers Cisco's November 17 `10-Q`, verifies `USD 129,458 million` with explicit SEC HTML/XBRL provenance, and produces identical results across the Web UI (`/api/research`), CLI, and local stdio MCP server (`docs/MCP_SERVER.md`). Setting `knowledge_as_of = 2026-09-02` cleanly reverts to the September `10-K` (`USD 129,637 million`) with zero look-ahead leakage.
 
 ### 5b. PepsiCo May 26, 2023 `8-K` credit facility increase + cutoff exclusion guard
 **Question:** *"By how much did PepsiCo increase its unsecured five-year revolving credit agreement on May 26, 2023?"*
