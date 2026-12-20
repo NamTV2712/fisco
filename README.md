@@ -198,7 +198,19 @@ FiSco used PostgreSQL 17 for both runs. Each suite has its own grading rules.
 
 FinanceBench scores reflect post-tuning performance on previously seen questions. VN80 covers development and validation cases, including 12 correct abstentions.
 
-[Full results, scoring methods and limitations](docs/BENCHMARKS.md)
+### Retrieval and evidence highlights
+
+FiSco's [custom RAG evaluator](docs/BENCHMARKS.md#rag-evaluation) scored the context supplied for each question, including abstentions. These scores come from the earlier PostgreSQL run at `fe8f2e4`, before the FinanceBench rerun above.
+
+| Benchmark | Context precision | Context recall |
+|---|---:|---:|
+| FinanceBench SEC · 150 questions | 89.03% | 89.53% |
+| Vietnam VN80 · 80 questions | 99.17% | 94.69% |
+| **Combined · 230 questions** | **92.55%** | **91.33%** |
+
+Across 210 released answers, the evaluator reported **83.04% faithfulness** and flagged 17 invalid faithfulness verdicts. On VN80, separate rule-based checks found **96.97% numeric accuracy** (64/66) and **100% citation support precision** (98/98).
+
+[Full scorecards, scoring methods and limitations](docs/BENCHMARKS.md)
 
 ## Limitations
 
