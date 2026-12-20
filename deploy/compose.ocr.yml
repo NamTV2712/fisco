@@ -1,0 +1,39 @@
+services:
+  workspace:
+    build:
+      args:
+        FISCO_VN_OCR: "1"
+    volumes:
+      - type: bind
+        source: ./.local/vn-pilot/models
+        target: /app/.local/vn-pilot/models
+        read_only: true
+        bind: {create_host_path: false}
+  vn-index:
+    profiles: ["index"]
+    image: fisco-workspace:latest
+    command: [".venv/bin/python", "-m", "scripts.sync_vn_filings"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    init: true
+    restart: "on-failure:2"
+    cpus: 2
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    environment:
+      PGHOST: postgres
+      PGUSER: filingscope
+      PGDATABASE: filingscope
+      PGPASSWORD: ${FILINGSCOPE_DB_PASSWORD:?Set FILINGSCOPE_DB_PASSWORD}
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    volumes:
+      - workspace_data:/app/.local
+      - type: bind
+        source: ./.local/vn-pilot/models
+        target: /app/.local/vn-pilot/models
+        read_only: true
+        bind: {create_host_path: false}

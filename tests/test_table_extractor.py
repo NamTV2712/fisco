@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from bs4 import BeautifulSoup
 
+from src.ingestion.sec_html_live import parse_filing_html
 from src.ingestion.table_extractor import (
     extract_table_rows,
     extract_table_unit,
@@ -156,13 +157,42 @@ def test_blank_html_cell_keeps_its_period_column() -> None:
     assert rows[0].values_by_year == {"2025": "120", "2023": "95"}
 
 
+def test_grouped_annual_totals_use_header_spans_and_keep_missing_cells() -> None:
+    soup = parse_filing_html("""
+    <table><tr><th>Capex</th><th colspan="4">2025</th><th colspan="4">2024</th></tr>
+    <tr><th>USD</th><th>US</th><th>Other</th><th colspan="2">Total</th>
+        <th>US</th><th>Other</th><th colspan="2">Total</th></tr>
+    <tr><td>Upstream</td><td>9</td><td>6</td><td>$</td><td>15</td>
+        <td>8</td><td>3</td><td colspan="2">11</td></tr>
+    <tr><td>Downstream</td><td>3</td><td>1</td><td colspan="2">—</td>
+        <td>2</td><td>1</td><td colspan="2">3</td></tr></table>""")
+    rows = extract_table_rows(soup.find("table"))
+    assert rows[0].values_by_year == {"2025": "15", "2024": "11"}
+    assert rows[1].values_by_year == {"2024": "3"}
+
+
+def test_quarter_subheaders_never_become_annual_or_shift_after_blanks() -> None:
+    quarters = "<th>4th Q</th><th>3rd Q</th><th>2nd Q</th><th>1st Q</th>"
+    html = f"""
+    <table><tr><th></th><th colspan="4">2025</th><th colspan="4">2024</th></tr>
+    <tr><th>USD</th>{quarters}{quarters}</tr>
+    <tr><td>Sales</td><td>9</td><td></td><td>6</td><td>4</td>
+        <td>8</td><td>3</td><td>2</td><td>1</td></tr></table>"""
+    rows = extract_table_rows(parse_filing_html(html).find("table"))
+    assert rows[0].values_by_year == {
+        "Q4 FY2025": "9", "Q2 FY2025": "6", "Q1 FY2025": "4",
+        "Q4 FY2024": "8", "Q3 FY2024": "3", "Q2 FY2024": "2", "Q1 FY2024": "1",
+    }
+    ambiguous = html.replace("2nd Q", "1st Q", 1)
+    assert extract_table_rows(parse_filing_html(ambiguous).find("table")) == []
+
+
 def test_aapl_total_net_sales_table() -> None:
     raw_path = Path("data/raw/AAPL/000032019325000079.html")
     if not raw_path.exists():
         pytest.skip("Local raw AAPL filing is not available")
 
-    html = raw_path.read_bytes()
-    soup = BeautifulSoup(html, "lxml")
+    soup = parse_filing_html(raw_path.read_bytes())
     table = find_table_containing_text(soup, "Total net sales")
     rows = extract_table_rows(table)
 
@@ -181,8 +211,7 @@ def test_msft_total_revenue_table_self_consistency() -> None:
     if not raw_path.exists():
         pytest.skip("Local raw MSFT filing is not available")
 
-    html = raw_path.read_bytes()
-    soup = BeautifulSoup(html, "lxml")
+    soup = parse_filing_html(raw_path.read_bytes())
     table = find_table_containing_text(soup, "Total revenue")
     rows = extract_table_rows(table)
 

@@ -50,6 +50,7 @@ class PostgresHybridRetriever:
         pdf_pages: Any | None = None,
         filing_inventory: Any | None = None,
         trusted_statement_documents: frozenset[str] = frozenset(),
+        allowed_documents: frozenset[str] | None = None,
         default_market: str | None = None,
         default_published_by: str | None = None,
     ) -> None:
@@ -60,6 +61,7 @@ class PostgresHybridRetriever:
         self.pdf_pages = pdf_pages
         self.filing_inventory = filing_inventory
         self.trusted_statement_documents = trusted_statement_documents
+        self.allowed_documents = allowed_documents
         self.default_market = default_market
         self.default_published_by = default_published_by
         self._cell_index: Any = None
@@ -105,7 +107,7 @@ class PostgresHybridRetriever:
         published_by: str | None = None,
         reporting_scope: str | None = None,
     ) -> tuple[list[str], list[Any]]:
-        clauses: list[str] = []
+        clauses: list[str] = ["COALESCE(c.metadata_json->>'verification_status', 'VERIFIED') = 'VERIFIED'"]
         params: list[Any] = []
         if document_ids:
             clauses.append("c.filing_id = ANY(%s)")
@@ -289,6 +291,13 @@ class PostgresHybridRetriever:
     ) -> list[dict[str, Any]]:
         if top_k <= 0:
             return []
+        if self.allowed_documents is not None:
+            selected = self.allowed_documents
+            if document_ids is not None:
+                selected = selected.intersection(document_ids)
+            if not selected:
+                return []
+            document_ids = sorted(selected)
         active_mode = mode or self.retrieval_mode
         eff_market = market or self.default_market
         eff_cutoff = published_by or self.default_published_by
@@ -366,6 +375,8 @@ class PostgresHybridRetriever:
         return "\n".join(c.get("text", "") for c in chunks if c.get("text"))
 
     def get_page_chunks(self, document: str, page_number: int) -> list[dict[str, Any]]:
+        if self.allowed_documents is not None and document not in self.allowed_documents:
+            return []
         with self.store._conn() as db:
             rows = db.execute(
                 """SELECT

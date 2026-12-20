@@ -348,20 +348,27 @@ def test_local_server_end_user_endpoints_and_ui_shell(tmp_path: Path) -> None:
         thread.start()
         port = server.server_port
         try:
-            # 1. HTML shell exposes all Group 1-3 containers
+            # The SPA renders feature panels after startup. Check the actual entry
+            # points over HTTP while preserving coverage for the static shell.
             st, html_bytes, _ = _http_req(port, "GET", "/")
             assert st == 200
             html_str = html_bytes.decode("utf-8")
-            for marker in (
-                'id="evidence-drawer"',
-                'id="history-card"',
-                'id="studio-pane-scenarios"',
-                'id="studio-pane-forecast"',
-                'id="studio-pane-diff"',
-                'id="studio-pane-alerts"',
-                'id="prompt-templates"',
-            ):
-                assert marker in html_str
+            if 'id="app"' in html_str:
+                for asset in ("/research.js", "/research.css"):
+                    assert f'"{asset}"' in html_str
+                    status, content, _ = _http_req(port, "GET", asset)
+                    assert status == 200 and content
+            else:
+                for marker in (
+                    'id="evidence-drawer"',
+                    'id="history-card"',
+                    'id="studio-pane-scenarios"',
+                    'id="studio-pane-forecast"',
+                    'id="studio-pane-diff"',
+                    'id="studio-pane-alerts"',
+                    'id="prompt-templates"',
+                ):
+                    assert marker in html_str
 
             # 2. Autocomplete (PFGC excluded)
             st, body, _ = _http_req(port, "GET", "/api/issuers/suggest?q=csco")

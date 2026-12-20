@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import secrets
 import uuid
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
@@ -134,13 +135,26 @@ class PilotStore:
     def enqueue(self, workspace: str, kind: str, payload: dict[str, Any], key: str) -> dict[str, Any]:
         digest = content_key({"kind": kind, "payload": payload})
         with self.connection() as db:
-            db.execute(
+            inserted = db.execute(
                 """INSERT INTO jobs (job_id, workspace_id, job_type, idempotency_key, payload_json,
                                      request_sha256, status)
                    VALUES (%s, %s, %s, %s, %s, %s, 'QUEUED')
                    ON CONFLICT (workspace_id, idempotency_key) DO NOTHING""",
                 (uuid.uuid4().hex, workspace, kind, key, Jsonb(payload), digest),
             )
+            # Validate new choices only. Replaying a completed selection must
+            # still return its original job even after the ambiguity is gone.
+            if inserted.rowcount and kind == "comparison_select_issuer":
+                from src.runtime.comparison_service import selected_comparison_issuers
+
+                previous = db.execute(
+                    """SELECT issuer_statuses_json FROM comparison_revisions
+                       WHERE workspace_id=%s AND comparison_id=%s ORDER BY revision_number DESC LIMIT 1""",
+                    (workspace, payload["comparison_id"]),
+                ).fetchone()
+                if not previous:
+                    raise KeyError("Unknown comparison")
+                selected_comparison_issuers(previous["issuer_statuses_json"], payload["query"], payload["selected_cik"])
             row = db.execute(
                 "SELECT * FROM jobs WHERE workspace_id = %s AND idempotency_key = %s", (workspace, key),
             ).fetchone()
@@ -193,6 +207,17 @@ class PilotStore:
         effect: Callable[[Connection], None] | None = None,
     ) -> None:
         with self.connection() as db:
+            if effect is not None:
+                owned = db.execute(
+                    """SELECT 1 FROM jobs WHERE job_id = %s AND lease_token = %s
+                       AND status = 'RUNNING' AND lease_expires_at > clock_timestamp() FOR UPDATE""",
+                    (job["job_id"], job["lease_token"]),
+                ).fetchone()
+                if not owned:
+                    raise LostLease(job["job_id"])
+                # Persist effects and generated revision IDs before serializing
+                # the result. A lease expiring during the write rolls back both.
+                effect(db)
             cursor = db.execute(
                 """UPDATE jobs SET status = 'COMPLETED', result_json = %s, trace_json = %s,
                        error_text = NULL, lease_token = NULL, lease_expires_at = NULL,
@@ -203,8 +228,6 @@ class PilotStore:
             )
             if cursor.rowcount != 1:
                 raise LostLease(job["job_id"])
-            if effect is not None:
-                effect(db)
 
     def fail(self, job: dict[str, Any], reason: str, *, retry: bool) -> bool:
         wait_seconds = 2 ** min(job["attempts"], 6)
@@ -662,7 +685,7 @@ class PilotStore:
         principal: EnterprisePrincipal,
         *,
         comparison_id: str,
-        title: str,
+        title: str | None,
         knowledge_as_of: str,
         requested_issuers: list[str],
         kpis: list[str],
@@ -672,13 +695,14 @@ class PilotStore:
         result_payload: dict[str, Any],
         chart_spec: dict[str, Any],
         market: str = "US_SEC",
+        connection: Connection | None = None,
     ) -> dict[str, Any]:
         """Atomically persist the comparison revision AND immutable evidence ledger in one PostgreSQL transaction."""
         workspace = principal.workspace_id
         ledger_id = f"ledger-{uuid.uuid4().hex[:16]}"
         revision_id = f"rev-{uuid.uuid4().hex[:12]}"
-        resolved_count = sum(1 for item in issuer_statuses if item.get("status") == "verified")
-        with self.connection() as db:
+        resolved_count = sum(item.get("status") in {"verified", "partial"} for item in issuer_statuses)
+        with (self.connection() if connection is None else nullcontext(connection)) as db:
             db.execute(
                 """INSERT INTO comparisons
                    (comparison_id, workspace_id, market, title, knowledge_as_of,
@@ -692,7 +716,7 @@ class PilotStore:
                     comparison_id,
                     workspace,
                     market,
-                    title,
+                    (title or "").strip() or " vs ".join(requested_issuers)[:160] or "Comparison",
                     knowledge_as_of,
                     Jsonb(requested_issuers),
                     Jsonb(kpis),

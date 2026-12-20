@@ -902,10 +902,99 @@ def _fold_narrative_query(question: str) -> str:
         (r"\bauditor(?:'s|s')?\s+opinion\b|\baudit opinion\b", "y kien kiem toan"),
         (r"\bcircular\s+99\b", "thong tu 99"),
         (r"\bbonds?\b", "trai phieu"),
+        (r"\bdesign capacity\b", "cong suat thiet ke"),
+        (r"\b(?:project |construction )?progress\b", "tien do"),
         (r"\brelated part(?:y|ies)\b", "ben lien quan"),
     ):
         folded = re.sub(pattern, equivalent, folded)
     return folded
+
+
+_NUMBERED_NAME = re.compile(
+    r"\b([^\W\d_]{2,})\s+([^\W\d_]{2,})\s+(\d{1,3})\b(?![.,/]\d)"
+)
+_MILESTONE = re.compile(
+    r"\bquy\s+(?:[iv]+|\d)(?:/|\s+nam\s+)20\d{2}\b|\b(?:dau|cuoi) nam 20\d{2}\b"
+)
+_CAPACITY = re.compile(r"\bcong suat\b[^.!?]{0,48}\d")
+
+
+def _is_title(match: re.Match[str]) -> bool:
+    return match[1].istitle() and match[2].istitle()
+
+
+def _has_named_sibling(stem: str, chunks: Sequence[VnNarrativeChunk]) -> bool:
+    """Allow lowercase questions if the report uses the proper name with a number."""
+    for chunk in chunks:
+        if stem not in chunk.text_folded:
+            continue
+        for mention in _NUMBERED_NAME.finditer(chunk.text_orig):
+            if (
+                _is_title(mention)
+                and _fold_narrative_query(f"{mention[1]} {mention[2]}") == stem
+            ):
+                return True
+    return False
+
+
+def _numbered_name(
+    question: str, chunks: Sequence[VnNarrativeChunk] = ()
+) -> str | None:
+    """Disambiguate numbered projects with the same name, without treating years as IDs."""
+    names = set()
+    for match in _NUMBERED_NAME.finditer(question):
+        name = _fold_narrative_query(match[0])
+        if _is_title(match) or _has_named_sibling(name.rsplit(" ", 1)[0], chunks):
+            names.add(name)
+    return next(iter(names)) if len(names) == 1 else None
+
+
+def _project_detail_score(query: str, passage: str, name: str) -> float:
+    """Reward milestones or measurements attached to this project, not a later subject."""
+    score = 0.0
+    if "tien do" in query and "tien do" in passage:
+        # A timeline is more informative than a single date in a headline.
+        milestones = set(_MILESTONE.findall(passage))
+        score += 0.03 * min(len(milestones), 2)
+    if "cong suat" in query:
+        for sentence in re.split(r"(?<=[.!?])\s+", passage):
+            if name in sentence and _CAPACITY.search(sentence):
+                score += 0.04
+                break
+    return score
+
+
+def _named_passage(text: str, name: str) -> str | None:
+    """Keep the heading and nearby milestones together, stopping at a sibling project."""
+    parts = list(re.finditer(r"\S+", text))
+    folded = " ".join(strip_vietnamese_diacritics(p[0]).casefold() for p in parts)
+    stem, number = name.rsplit(" ", 1)
+    matches = list(re.finditer(rf"\b{re.escape(stem)} (\d+)\b", folded))
+    first = next((m for m in matches if m[1] == number), None)
+    if not first:
+        return None
+    i = folded.count(" ", 0, first.start())
+    left = parts[i].start()
+    # Include nearby context unless a different numbered site precedes this mention.
+    if first == matches[0]:
+        left = parts[max(0, i - 12)].start()
+        # Do not prepend the tail of an unrelated sentence from the previous section.
+        sentence_start = text.rfind(". ", left, parts[i].start())
+        if sentence_start >= 0:
+            left = sentence_start + 2
+    right = len(text)
+    for m in matches:
+        if m.start() > first.start() and m[1] != number:
+            right = parts[folded.count(" ", 0, m.start())].start()
+            break
+    span = text[left:right].strip()
+    if len(span) <= 520:
+        return span
+    # Prefer a complete sentence, keeping the project name in the quoted evidence.
+    end = span.rfind(". ", 0, 520)
+    if end >= 160 and name in _fold_narrative_query(span[:end]):
+        return span[: end + 1]
+    return span[:517].rsplit(" ", 1)[0] + "..."
 
 
 def _select_best_verbatim_span(
@@ -993,6 +1082,7 @@ def search_and_verify_vn_narrative(
 
     # Hard financial-instrument presence gate (prevents dense similarity hallucinating absent items like "trái phiếu"!)
     q_folded = _fold_narrative_query(question)
+    numbered = _numbered_name(question, chunks)
     required_hard_terms = [ht for ht in _HARD_PRESENCE_TERMS if ht in q_folded]
     for hard_term in required_hard_terms:
         if not any(hard_term in c.text_folded for c in chunks):
@@ -1009,6 +1099,8 @@ def search_and_verify_vn_narrative(
                         if st not in expanded_terms:
                             expanded_terms.append(st)
         fts_query = " OR ".join(f'"{t}"' for t in expanded_terms[:16])
+        if numbered:
+            fts_query = f'"{numbered}"'
         conn = sqlite3.connect(str(db_path))
         try:
             rows = conn.execute(
@@ -1107,13 +1199,24 @@ def search_and_verify_vn_narrative(
             if not (has_audit_word or audit_syn):
                 continue
 
-        span, span_toks, span_phrases = _select_best_verbatim_span(
-            chunk,
-            tokens=tokens,
-            phrases=phrases,
-            query_vec=q_vec,
-            embedder=active_embedder,
-        )
+        bonus = 0.0
+        if numbered:
+            passage = _named_passage(chunk.text_orig, numbered)
+            if not passage:
+                continue
+            span = passage
+            folded = _fold_narrative_query(span)
+            span_toks = tuple(t for t in tokens if re.search(rf"\b{re.escape(t)}\b", folded))
+            span_phrases = [p for p in phrases if p in folded]
+            bonus = 0.01 * len(span_toks) + _project_detail_score(q_folded, folded, numbered)
+        else:
+            span, span_toks, span_phrases = _select_best_verbatim_span(
+                chunk,
+                tokens=tokens,
+                phrases=phrases,
+                query_vec=q_vec,
+                embedder=active_embedder,
+            )
         check_core = span[:-3] if span.endswith("...") else span
         if check_core not in chunk.text_orig:
             continue
@@ -1122,7 +1225,6 @@ def search_and_verify_vn_narrative(
             continue
 
         # Combine RRF with explicit phrase/audit precision boost so exact legal disclosures always rank #1
-        bonus = 0.0
         if span_phrases or matched_phrases:
             bonus += 0.025 * max(len(span_phrases), len(matched_phrases))
         if audit_syn:

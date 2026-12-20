@@ -17,7 +17,9 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from src.runtime.policy_compare import CHALLENGER_POLICIES
 
 MAX_REQUEST_BYTES = 8192
-MAX_UPLOAD_BYTES = 40 * 1024 * 1024
+MAX_UPLOAD_PDF_BYTES = 38 * 1024 * 1024
+# The JSON request carries four base64 characters per three PDF bytes plus metadata.
+MAX_UPLOAD_BYTES = 4 * ((MAX_UPLOAD_PDF_BYTES + 2) // 3) + MAX_REQUEST_BYTES
 MAX_QUESTION_LENGTH = 1000
 
 
@@ -35,7 +37,7 @@ class Question(BaseModel):
 
 
 class ResearchInput(Question):
-    source_mode: Literal["frozen", "live_sec", "vn_filings"] = "frozen"
+    source_mode: Literal["frozen", "live_sec", "vn_filings", "archive"] = "frozen"
     knowledge_as_of: str | None = None
     selected_source_id: str | None = None
 

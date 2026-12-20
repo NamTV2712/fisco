@@ -423,6 +423,8 @@ def verify_vas_six_equations(
         specs.append(("B01_TOTAL_RESOURCES", "B01", "440 = 300 + 400", "440", (("300", 1), ("400", 1))))
     if ("B02", "50") in cells_by_stmt_code and ("B02", "30") in cells_by_stmt_code and ("B02", "40") in cells_by_stmt_code:
         specs.append(("B02_PRETAX_INCOME", "B02", "50 = 30 + 40", "50", (("30", 1), ("40", 1))))
+    if ("B02", "61") in cells_by_stmt_code and ("B02", "62") in cells_by_stmt_code:
+        specs.append(("B02_PROFIT_ATTRIBUTION", "B02", "60 = 61 + 62", "60", (("61", 1), ("62", 1))))
     if ("B02", "60") in cells_by_stmt_code and ("B02", "50") in cells_by_stmt_code and ("B02", "51") in cells_by_stmt_code:
         if ("B02", "52") in cells_by_stmt_code:
             specs.append(("B02_NET_INCOME", "B02", "60 = 50 - 51 - 52", "60", (("50", 1), ("51", -1), ("52", -1))))

@@ -13,7 +13,6 @@ Connects directly to the Ho Chi Minh Stock Exchange public web APIs (`api.hsx.vn
 
 from __future__ import annotations
 
-import io
 import json
 import re
 import time
@@ -34,6 +33,7 @@ from src.ingestion.vn_pdf_store import (
     VnPilotCache,
     _default_vn_regime,
     sha256_hex_file,
+    validated_pdf_page_count,
 )
 
 HOSE_STOCK_LIST_URL = "https://api.hsx.vn/l/api/v1/1/securities/stock"
@@ -369,6 +369,8 @@ class HoseLiveClient:
     ) -> list[HoseFilingEntry]:
         """List official quarterly & annual financial statement PDFs for any HOSE ticker."""
         tk = (ticker or "").strip().upper()
+        if not re.fullmatch(r"[A-Z0-9]{1,12}", tk):
+            raise ValueError("Invalid HOSE ticker")
         cache_file = self.filings_cache_dir / f"{tk}.json"
         if not force_refresh and cache_file.is_file():
             age = time.time() - cache_file.stat().st_mtime
@@ -523,14 +525,8 @@ class HoseLiveClient:
         )
         resp.raise_for_status()
         pdf_bytes = resp.content
+        n_pages = validated_pdf_page_count(pdf_bytes)
         target, actual_sha = cache.store_verified_pdf_bytes(pdf_bytes)
-
-        from pypdf import PdfReader
-
-        try:
-            n_pages = len(PdfReader(io.BytesIO(pdf_bytes)).pages)
-        except Exception:
-            n_pages = 0
 
         now_iso = datetime.now(UTC).isoformat()
         event_id = f"VN_EVT:{entry.source_id}"

@@ -4,7 +4,7 @@
 
 ## System architecture
 
-FiSco exposes two FastAPI applications through Uvicorn. [Docker Compose](../deploy/docker-compose.yml) runs the authenticated job API, a PostgreSQL database and a worker. The diagram shows the separately launched single-user workspace, which also has access to a pinned SEC bundle.
+FiSco exposes two FastAPI applications through Uvicorn. The diagram shows the [single-user workspace](../compose.yaml) with a pinned SEC bundle. The [pilot stack](../deploy/docker-compose.yml) runs the authenticated job API and a separate worker. Both Compose projects include the same [PostgreSQL service definition](../deploy/compose.postgres.yml) with project-specific volumes.
 
 ![The workspace chooses a frozen SEC, live SEC or Vietnamese filing provider. Each reads its own evidence and checks the result.](assets/excalidraw/system.svg)
 
@@ -29,7 +29,9 @@ Each provider owns its checks. Only frozen SEC uses the two LangGraph workflows 
 | [Docker pilot](../src/enterprise/pilot_api.py) | `POST /api/v1/workspaces/{workspace}/research/query` with a session, matching Origin, permission to run the job and an `Idempotency-Key` | HTTP 202 with `job_id` and `status`. Poll `GET /api/v1/workspaces/{workspace}/jobs/{job_id}`. The [worker](../src/enterprise/pilot_worker.py) sends `US_SEC` to live SEC and `VN_HOSE` to Vietnam. |
 | [Single-user demo](../scripts/run_local_research.py) | `POST /api/research` with a [validated question](../src/local_api.py) and optional `source_mode` | The client reads NDJSON progress events and a terminal `result` or `error`. The synchronous research worker runs outside the event loop. An overlapping research request or policy comparison gets HTTP 409. |
 
-The pilot queues jobs in PostgreSQL so work can outlast an HTTP request. The demo keeps one in-memory research slot and sends progress as it happens. Its optional `selected_source_id` pins a frozen document or a Vietnam version. The local live SEC call forwards the date and language, without forwarding that pin. [API contract tests](../tests/test_fastapi_contracts.py) check the stream, overlap handling and pilot access boundary.
+The [workspace assistant](../src/runtime/workspace_assistant.py) selects a read-only action at `POST /api/assistant`. It searches the [bilingual guides and glossary](../src/research_ui/help.json), looks up filings in the catalog or enabled official sources, or returns a research request. The web client carries the issuer, period, reporting scope and metric between turns and submits research to the same `/api/research` stream. Only that result supplies the verification status and evidence. Hosted explanations share the writer budget. They do not count as verified financial results.
+
+The pilot queues jobs in PostgreSQL so work can outlast an HTTP request. The demo keeps one in-memory research slot and sends progress as it happens. Its optional `selected_source_id` pins a frozen document, a Vietnam report version or a live SEC accession. Live SEC requires one issuer, one metric and one explicit fiscal period for a pinned lookup. [API contract tests](../tests/test_fastapi_contracts.py) check the stream, overlap handling and pilot access boundary.
 
 **Reading the paths.** Live SEC resolves the issuer and eligible accessions before checking facts or disclosures. Vietnam selects the report version and reporting basis before using a table, note or passage. Both return their own verification records. The rest of diagram 7 follows frozen SEC. Dashed search is conditional. A direct hit can reach the evidence analyst without scoring passages.
 
@@ -133,7 +135,9 @@ For metrics, the service checks Company Facts against the selected period and ac
 
 ### Vietnam
 
-The [provider](../src/runtime/vietnam_provider.py) accepts available catalog reports via `POST /api/vn/fetch`, supports [HOSE discovery](../src/ingestion/vn_hose_client.py) and registers uploads via `POST /api/vn/upload`. [VnPilotCache](../src/ingestion/vn_pdf_store.py) keeps the PDF by content hash and records versions in `.local/vn-pilot/registry.json`. A fact lookup needs an explicit `selected_source_id` for an undated upload. A pin still has to match the issuer and any known publication date must meet the cutoff.
+The [provider](../src/runtime/vietnam_provider.py) accepts available catalog reports via `POST /api/vn/fetch`, supports [HOSE discovery](../src/ingestion/vn_hose_client.py) and registers uploads via `POST /api/vn/upload`. [VnPilotCache](../src/ingestion/vn_pdf_store.py) keeps the PDF by content hash and records versions in `.local/vn-pilot/registry.json`. Uploads require a valid `period_end` and accept `consolidated` or `parent` scope. A fact lookup needs an explicit `selected_source_id` for an undated upload. A pin still has to match the issuer and any known publication date must meet the cutoff.
+
+For a direct Vietnamese lookup, FiSco can check several reported metrics in one period or one metric across several periods. It links each supported cell to a citation and identifies missing inputs in a `PARTIAL` response. With no supported cells it abstains. The provider does not perform currency conversion.
 
 - The [table extractor](../src/ingestion/vn_table_extractor.py) reads native text and coordinates first. Scanned pages can use PaddleOCR with the optional package and verified model assets. Numeric conversion accounts for local separators, scale and row identity.
 - Statement and [note table](../src/ingestion/vn_note_table_parser.py) readers preserve source pages. A consolidated statement and a parent-only statement are different scopes. A standalone quarter and a year-to-date period may share the same end date.
@@ -159,7 +163,7 @@ The definition matters. An issuer-defined measure may differ from the standard f
 
 | Surface | Availability and boundaries |
 |---|---|
-| Local workspace | [FastAPI on IPv4 loopback](../scripts/run_local_research.py) serves the UI and local API. Inspect `GET /api/workspace` for configured sources. The live service enables watchlist polling, briefs and SEC peer comparisons. |
+| Local workspace | [FastAPI](../scripts/run_local_research.py) on host loopback or a [Compose loopback port](OPERATOR_RUNBOOK.md#run-the-docker-workspace) serves the UI and local API. Inspect `GET /api/workspace` for configured sources. The live service enables watchlist polling, briefs and SEC peer comparisons. |
 | Spreadsheet APIs | `/api/peer-grid.xlsx` requires live SEC. `/api/vn/export-xlsx` uses eligible Vietnam facts. The [exporter](../src/runtime/peer_grid_export.py) compiles supported calculation trees into Excel formulas with operand and source references. Export is a separate request. |
 | Optional MCP | [stdio tools](MCP_SERVER.md) expose service operations to external clients. They can invoke the live SEC service independently of the web server. |
 | Enterprise pilot | [FastAPI application](../src/enterprise/pilot_api.py) served by Uvicorn with OIDC, role checks, audit records and PostgreSQL jobs. [Compose](../deploy/docker-compose.yml) separates the API, database and EDGAR worker. |

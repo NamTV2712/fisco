@@ -46,6 +46,7 @@ _CROSS_REF_RE = re.compile(
 )
 
 _TOPIC_PRIMARY_ANCHORS: dict[str, tuple[str, ...]] = {
+    "gross_margin_drivers": ("gross margin", "gross profit"),
     "tariff_risk": ("tariff", "tariffs", "trade measure", "trade restriction", "import dut", "customs dut"),
     "legal_proceedings": ("litigation", "legal proceeding", "lawsuit", "antitrust", "settlement", "investigation"),
     "supply_chain_risk": ("supply chain", "supplier", "manufacturing", "component shortage", "logistics"),
@@ -55,6 +56,7 @@ _TOPIC_PRIMARY_ANCHORS: dict[str, tuple[str, ...]] = {
 }
 
 _TOPIC_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "gross_margin_drivers": ("gross", "margin", "profit", "cost", "impact", "charges", "revenue"),
     "tariff_risk": (
         "tariff", "tariffs", "trade", "duties", "import", "customs", "retaliatory",
         "export", "revenue", "sales", "margin", "cost", "adversely", "material",
@@ -167,6 +169,11 @@ def _has_primary_topic_anchor(
 ) -> bool:
     anchors = _TOPIC_PRIMARY_ANCHORS.get(topic or "")
     low = text.casefold()
+    if topic == "gross_margin_drivers" and (
+        not re.search(r"\b(?:due to|because|attributable|driven|reflect(?:s|ed|ing)|result(?:ed|ing)|impacted|offset|primarily)\b", low)
+        or re.search(r"\b(?:could|may|might|expect|would)\b", low)
+    ):
+        return False
     if anchors:
         return any(a in low for a in anchors)
     if open_anchors:
@@ -402,6 +409,7 @@ def _render_vietnamese_clause_note(claim: dict[str, Any], topic: str | None) -> 
         "observed_event": "Sự kiện/diễn biến thực tế đã công bố",
     }.get(claim["clause_kind"], "Công bố trong hồ sơ SEC")
     topic_vi = {
+        "gross_margin_drivers": "các yếu tố tác động đến biên lợi nhuận gộp",
         "tariff_risk": "rủi ro thuế quan và biện pháp thương mại",
         "legal_proceedings": "kiện tụng và thủ tục pháp lý",
         "supply_chain_risk": "rủi ro chuỗi cung ứng",
@@ -434,6 +442,7 @@ def answer_narrative_question(
     norm_cik = normalize_cik(issuer.cik)
     sub_payload, _sub_rec, hist_tables, _ = service._load_submissions(
         issuer.cik,
+        start_date=plan.submission_start,
         force_revalidate=False,
         knowledge_as_of=cutoff,
     )
@@ -651,6 +660,8 @@ def answer_narrative_question(
     any_quantified = any(re.search(r"(?:USD\s*|\$)\s*[\d,]+", c["quoted_span_en"], re.I) for c in dedup_claims)
     unanswered_note_en: str | None = None
     unanswered_note_vi: str | None = None
+    if plan.topic == "gross_margin_drivers":
+        topic_display = "các yếu tố tác động đến biên lợi nhuận gộp" if out_lang == "vi" else "gross margin drivers"
     if plan.topic == "tariff_risk" and not any_quantified:
         unanswered_note_en = "The searched filing describes tariff risks qualitatively and does not quantify a dollar revenue impact."
         unanswered_note_vi = "Hồ sơ được tra cứu mô tả rủi ro thuế quan ở mức định tính và không định lượng con số tác động bằng USD lên doanh thu."

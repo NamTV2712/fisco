@@ -60,6 +60,7 @@ ADDITIVE_FLOW_METRICS = frozenset({
     "net_income",
     "gross_profit",
     "capital_expenditures",
+    "dividends_paid",
     "operating_expenses",
     "research_and_development_expense",
     "selling_general_administrative_expense",

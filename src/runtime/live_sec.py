@@ -1240,6 +1240,8 @@ class LiveSecService:
         def _finish(payload: dict[str, Any]) -> dict[str, Any]:
             if nlu_meta is not None:
                 payload["nlu_compiler"] = nlu_meta
+                if isinstance(payload.get("usage"), dict):
+                    payload["usage"]["intent_attempts"] = 1
             return payload
 
         def _emit(stage: ResearchProgress) -> None:
@@ -1267,6 +1269,8 @@ class LiveSecService:
                         and plan.operation != "disclosure_credit_facility"
                     )
                     or plan.operation == "unsupported"
+                    or (plan.operation in {"lookup", "compare"} and any(p.mode == "unspecified" for p in plan.periods)
+                        and bool(re.search(r"\b(?:19|20)\d{2}\b", question)))
                     or (plan.topic == "general_disclosure" and input_vi and not plan.narrative_query)
                 )
             )
@@ -1347,9 +1351,21 @@ class LiveSecService:
                         )
                     )
                 if compiled.status == "compiled":
-                    plan, resolved_by_ticker, ambiguous_resolutions, plan_meta = (
-                        self._build_plan_from_compiled_intent(compiled, cutoff=cutoff, question=question)
-                    )
+                    from src.runtime.live_sec_planner import intent_conflicts
+
+                    candidate = self._build_plan_from_compiled_intent(compiled, cutoff=cutoff, question=question)
+                    conflicts = intent_conflicts(plan, candidate[0])
+                    if conflicts and "reserved" not in candidate[3]:
+                        nlu_meta.update(status="conflict", reason=",".join(conflicts))
+                        return _finish(self._abstain_result(
+                            question=question, status="ABSTAIN", cutoff=cutoff,
+                            freshness_outcome="intent_conflict", reason_codes=("intent_conflict", *conflicts),
+                            message_en="The interpretation conflicts with your question. Please clarify the issuer, metric and reporting period.",
+                            message_vi="Cách diễn giải chưa khớp với câu hỏi. Vui lòng xác nhận doanh nghiệp, chỉ tiêu và kỳ báo cáo.",
+                            elapsed_ms=int((time.perf_counter() - started) * 1000), out_lang=out_lang,
+                            plan=plan.to_canonical_dict(),
+                        ))
+                    plan, resolved_by_ticker, ambiguous_resolutions, plan_meta = candidate
         except SecUnavailableWithCacheError as exc:
             return self._unavailable_result(
                 question=question,
@@ -1444,13 +1460,10 @@ class LiveSecService:
             )
 
         # PR2: Route explicit two-period single-issuer variance questions BEFORE single-period lookup!
-        if selected_source_id is None and len(resolved_by_ticker) == 1 and plan.operation not in {
-            "margin_bridge",
-            "filing_diff",
-            "peer_grid",
-            "disclosure_credit_facility",
-            "topic_brief",
-        }:
+        if (selected_source_id is None and not plan.aggregation and not plan.topic and not plan.dimensions
+                and len(plan.metrics) <= 1 and len(plan.periods) <= 2 and len(plan.entities) == 1
+                and plan.operation in {"lookup", "compare"} and not plan.requested_currency
+                and not plan.requested_form and plan.question_fully_accounted):
             from src.runtime.variance_explainer import (
                 VarianceRequest,
                 execute_variance_analysis,
@@ -1486,6 +1499,28 @@ class LiveSecService:
                 reason_codes=(reason,), message_en=en, message_vi=vi,
                 elapsed_ms=int((time.perf_counter() - started) * 1000), out_lang=out_lang, plan=plan.to_canonical_dict(),
             )
+
+        if plan.aggregation == "cagr":
+            from src.runtime.live_sec_planner import DERIVED_METRICS
+            if (len(plan.entities) != 1 or len(plan.metrics) != 1 or plan.metrics[0] in DERIVED_METRICS
+                    or len(plan.periods) != 2 or len(plan.required_cells) != 2
+                    or any(p.mode != "explicit" or p.quarter or p.year_to_date for p in plan.periods)):
+                return _finish(withheld("cagr_endpoints_required",
+                    "Specify one reported amount for one issuer and two distinct fiscal years.",
+                    "Cần một chỉ tiêu tiền tệ của một doanh nghiệp và hai năm tài chính khác nhau để tính CAGR."))
+
+        # A strategy keyword match cannot substantiate the rationale behind numeric differences.
+        if plan.topic == "business_strategy" and plan.metrics and not plan.dimensions:
+            if (plan.aggregation or plan.accounting_basis != "GAAP" or plan.window_quarters != 1
+                    or plan.definition_basis != "standardized"
+                    or set(plan.unaccounted_clauses) - {"narrative_topic:business_strategy"}):
+                return _finish(withheld("mixed_plan_incomplete", "Please separate the financial and strategy questions.",
+                                        "Vui lòng tách câu hỏi về chỉ tiêu tài chính và chiến lược."))
+            result = self._execute_metric_plan(
+                question=question, plan=plan, resolved_by_ticker=resolved_by_ticker,
+                cutoff=cutoff, out_lang=out_lang, started=started, emit=_emit, strategy_requested=True,
+            )
+            return _finish(self._attach_chart(result, out_lang))
 
         specialized = plan.topic or plan.dimensions or plan.operation == "disclosure_credit_facility"
         if specialized:
@@ -2079,6 +2114,7 @@ class LiveSecService:
         started: float,
         emit: Callable[[ResearchProgress], None],
         pinned_accession: str | None = None,
+        strategy_requested: bool = False,
     ) -> dict[str, Any]:
         emit(ResearchProgress.CHECKING_SEC)
         force_revalidate = any(p.mode == "latest" for p in plan.periods)
@@ -2090,6 +2126,7 @@ class LiveSecService:
             try:
                 sub_payload, sub_rec, hist_tables, _ = self._load_submissions(
                     issuer.cik,
+                    start_date=plan.submission_start,
                     force_revalidate=force_revalidate,
                     knowledge_as_of=cutoff,
                 )
@@ -2251,6 +2288,10 @@ class LiveSecService:
                 )
             resolved_cells.append(cell)
 
+        if plan.aggregation == "cagr":
+            from src.runtime.concept_discovery import build_cagr_cell
+            first, last = sorted(resolved_cells, key=lambda c: c.fiscal_period or "")
+            resolved_cells = [build_cagr_cell(first, last)]
         if plan.aggregation == "mean_of_ratios":
             from src.runtime.concept_discovery import build_mean_ratio_cell
 
@@ -2326,7 +2367,7 @@ class LiveSecService:
                     "unit": cell.unit,
                     "period": cell.fiscal_period,
                     "status": "VERIFIED",
-                    "rounding": "exact_decimal",
+                    "rounding": "decimal_context" if cell.derivation_method == "cagr" else "exact_decimal",
                     "inputs": [
                         {
                             "value": str(op.value),
@@ -2379,6 +2420,9 @@ class LiveSecService:
                 f"Tạm dừng phát hành câu trả lời ({verified_count}/{len(resolved_cells)} ô đã xác minh). "
                 f"Các ô chưa đủ điều kiện: {'; '.join(missing_parts)}."
             )
+            if "currency_mismatch" in reasons and plan.requested_currency:
+                msg_vi = f"Không xác minh được số liệu báo cáo trực tiếp bằng {plan.requested_currency} cho kỳ yêu cầu. Hệ thống không tự quy đổi tiền tệ."
+                msg_en = f"No amount reported directly in {plan.requested_currency} could be verified for the requested period. No conversion was applied."
             answer_text = msg_vi if out_lang == "vi" else msg_en
             fp = compute_evidence_fingerprint(
                 status="ABSTAIN",
@@ -2460,8 +2504,14 @@ class LiveSecService:
             ranking_suppressed=ranking_suppressed,
             out_lang=out_lang,
         )
+        release = "PARTIAL" if strategy_requested else "VERIFIED"
+        gaps = ("strategy_evidence_missing",) if strategy_requested else ()
+        if strategy_requested:
+            answer_text += ("\nCác số liệu cho thấy mức chi tiêu. Chưa đủ bằng chứng để kết luận về chiến lược của ban lãnh đạo."
+                            if out_lang == "vi" else
+                            "\nThe figures quantify spending. They do not establish management's strategy.")
         fp = compute_evidence_fingerprint(
-            status="VERIFIED",
+            status=release,
             plan=plan.to_canonical_dict(),
             answer=answer_text,
             cells=cell_dicts,
@@ -2475,7 +2525,7 @@ class LiveSecService:
         emit(ResearchProgress.CLAIM_CHECKS_COMPLETE)
         emit(ResearchProgress.FINALIZING_ANSWER)
         return {
-            "status": "VERIFIED",
+            "status": release,
             "route": "live_sec_xbrl",
             "source_mode": "live_sec",
             "knowledge_as_of": cutoff.isoformat(),
@@ -2507,15 +2557,15 @@ class LiveSecService:
                 }
                 for c in cell_dicts
             ],
-            "coverage_sufficient": True,
-            "coverage_issues": (),
+            "coverage_sufficient": not strategy_requested,
+            "coverage_issues": gaps,
             "calculations": calculations,
             "verification": {
-                "disposition": "VERIFIED",
-                "reason_codes": ("all_claims_supported", "numeric_claim_matches_cited_fact"),
+                "disposition": release,
+                "reason_codes": gaps or ("all_claims_supported", "numeric_claim_matches_cited_fact"),
                 "claims": [{
                     "id": f"claim_live_{i}",
-                    "statement": answer_text if len(cell_dicts) == 1 else f"{c['company']} {c['metric_id']} ({c['fiscal_period']}): {c['display_value']}",
+                    "statement": answer_text if len(cell_dicts) == 1 and not strategy_requested else f"{c['company']} {c['metric_id']} ({c['fiscal_period']}): {c['display_value']}",
                     "status": "SUPPORTED",
                     "type": "calculated" if c["derived"] else "numeric",
                     "citation_status": "VALID",
@@ -2576,6 +2626,9 @@ class LiveSecService:
         if len(resolved_cells) == 1:
             cell = resolved_cells[0]
             label_en, label_vi = METRIC_LABELS.get(cell.metric_id, (cell.metric_id, cell.metric_id))
+            if cell.derivation_method == "cagr":
+                label = label_vi if out_lang == "vi" else label_en
+                return f"{cell.company} · CAGR {label} ({cell.fiscal_period}) = {cell.display_value} {_cits(cell)}"
             op = cell.operands[0]
             amend_note_en = ""
             amend_note_vi = ""

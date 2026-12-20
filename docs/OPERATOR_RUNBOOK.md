@@ -1,6 +1,32 @@
 # FiSco operator runbook
 
-[Docker pilot](#run-the-docker-pilot) · [Windows demo](#getting-started) · [Refresh PostgreSQL](#refreshing-postgresql) · [Offline checks](#offline-checks) · [Troubleshooting](#common-startup-errors)
+[Docker workspace](#run-the-docker-workspace) · [Docker pilot](#run-the-docker-pilot) · [Windows demo](#getting-started) · [Refresh PostgreSQL](#refreshing-postgresql) · [Offline checks](#offline-checks) · [Troubleshooting](#common-startup-errors)
+
+## Run the Docker workspace
+
+Use Docker with Compose supporting `include` and `up --wait`. The [root stack](../compose.yaml) runs the UI and streaming API in `workspace` with PostgreSQL 17 and pgvector in `postgres`. This single-user application has no sign-in. Keep the published ports on loopback.
+
+1. From the repository root, create a private `.env` from [the example](../.env.example) if needed. Choose a unique `FILINGSCOPE_DB_PASSWORD` before creating the database. The workspace connects to `postgres:5432` internally. The host DSN is for native clients.
+2. Supply the verified `.local/filingscope/active.json`, its sibling `generations/` directory and the pinned Nomic model in the host Hugging Face Hub cache. Compose mounts all three read-only. Set `FISCO_HF_HUB` to override `~/.cache/huggingface/hub`. On Windows, [first launch](#first-launch) with `-LocalOnly` prepares these files. Stop that process before starting Compose. If the model cache and frozen index already exist, the following command installs the demo generation without hosted inference.
+
+```sh
+uv run --locked python -m scripts.prepare_demo_bundle --source data/acceptance-2026-v2 --pointer .local/filingscope/active.json --generations-root .local/filingscope/generations
+```
+
+Start and inspect the stack. Open [the workspace](http://127.0.0.1:8765) and check [the enabled providers](http://127.0.0.1:8765/api/workspace).
+
+```sh
+docker compose up -d --build --wait
+docker compose ps
+docker compose logs --tail 30 workspace
+```
+
+- Set `FISCO_LIVE_SEC=1` and a real `SEC_USER_AGENT` for EDGAR discovery. Vietnam support can fetch reports on demand. Cached reports and uploads live in the project volume `workspace_data`, separate from the host cache.
+- Leave `GROQ_API_KEY` empty for local guides, filing search and supported research. Use English for frozen SEC questions in this mode. With a key, hosted help can send the current question, recent turns and relevant guides to Groq. Set `FISCO_ASSISTANT_LLM=0` for local help only. The Compose writer and assistant share limits of 100 calls and USD 1 per process, subject to token limits. Translation has separate accounting. Restarting resets in-memory limits.
+- Set `FISCO_LLM_NLU=1` with a Groq key to let Compose send unresolved Live SEC and Vietnam questions for structured interpretation. This is off by default. Both providers share a separate `FISCO_NLU_MAX_CALLS` allowance of 20 model requests per workspace process, including compatibility retries. When exhausted, direct lookups still work. The model proposes a plan. Filing evidence supplies the values.
+- For scanned Vietnam reports, install the verified `PP-OCRv5_mobile_det` and `latin_PP-OCRv5_mobile_rec` directories under `.local/vn-pilot/models/`. Run `docker compose -f compose.yaml -f deploy/compose.ocr.yml up -d --build --wait` and use the same file flags for subsequent operations.
+- If credentials are split across files, use `docker compose --env-file .env --env-file .local/compose.env` before the file flags and subcommand. Keep the original database password for an existing volume.
+- Use `docker compose stop` to stop the stack and preserve data. The pilot uses independent volumes and the same default host ports. Stop one before starting the other or change the workspace ports using `FISCO_WORKSPACE_PORT` and `PGPORT`.
 
 ## Run the Docker pilot
 
@@ -28,6 +54,12 @@ docker compose -f deploy/docker-compose.yml exec api .venv/bin/python -m scripts
 
 Sign in at the configured origin. The [pilot API](ARCHITECTURE.md#end-to-end-query-execution) queues research jobs for the worker. Readiness checks database access. It does not exercise OIDC login, worker completion or live EDGAR access. Compose binds the API and PostgreSQL to loopback by default. Stop the demo before using the same API port. Use a reverse proxy for an external HTTPS origin.
 
+The image caches the tokenizer during the build. The API reads the shared Vietnam cache without creating directories or writing extraction results. The worker owns writes. Use `/research/query` under the workspace API for either market. Watchlists and comparisons require `US_SEC`. The `/vn/` routes require Vietnam filings. Retry a comparison with the same body and `Idempotency-Key` to retrieve its job ID.
+
+For a deployment check, submit a comparison with a quarter such as `Q3 FY2026` in `requested_period`. The SEC peer grid uses fiscal quarters. An annual label such as `FY2026` can produce `period_unavailable`. For an ambiguous company, submit its original query and one of the returned candidate CIKs. A successful selection creates a new revision at the original cutoff.
+
+Check both the job status and `result_json.status`. A `COMPLETED` job can report `UNAVAILABLE` if the offline SEC cache lacks the required files. Populate the cache or enable EDGAR access, then use a **new** idempotency key for a fresh attempt.
+
 ## Getting Started
 
 On Windows, `demo.ps1` starts the single-user research UI on `127.0.0.1:8765`. The current
@@ -35,6 +67,8 @@ starter workspace is the internal PG/Cisco FY2026 regression cohort in
 `data/acceptance-2026-v2`; it is not the independent PFGC final-acceptance
 cohort. The default backend uses PostgreSQL 17 for metadata and ranked search. The frozen bundle supplies the source documents. Groq `openai/gpt-oss-120b` handles eligible narrative answers and translation. Financial
 lookups, calculations, citations and verification run in the application.
+
+The optional workspace assistant shares the configured Groq writer's model and call, token and cost limits. Set `FISCO_ASSISTANT_LLM=0` to disable hosted help. The assistant falls back to local help when the writer is unavailable, its budget is exhausted or `FISCO_ASSISTANT_MODEL` selects a different model.
 
 This demo binds to loopback and accepts one active research request. Do not
 publish the port through a reverse proxy or expose it to a network.
@@ -55,18 +89,14 @@ Set `GROQ_API_KEY` in `.env`. The [launcher](../demo.ps1) checks it in every mod
 .\demo.ps1 -LocalOnly
 ```
 
-**With PostgreSQL**, use an existing PostgreSQL 17 database with pgvector and set `METADATA_POSTGRES_DSN`, or start a local database with Docker. This example matches the development credentials in [`.env.example`](../.env.example) and binds the port to loopback.
+**With PostgreSQL**, use an existing PostgreSQL 17 database with pgvector or start only the Compose database. Set `METADATA_POSTGRES_DSN` to match the host port, user, password and database. URL-encode special characters in the credentials.
 
 ```powershell
-docker run -d --name fisco-postgres -p 127.0.0.1:5432:5432 `
-  -e POSTGRES_USER=filingscope -e POSTGRES_DB=filingscope `
-  -e POSTGRES_PASSWORD=filingscope -v fisco-pgdata:/var/lib/postgresql/data `
-  pgvector/pgvector:pg17
-
-docker exec fisco-postgres pg_isready -U filingscope -d filingscope
+docker compose up -d --wait postgres
+docker compose exec -T postgres pg_isready -U filingscope -d filingscope
 ```
 
-Once `pg_isready` reports that the database accepts connections, launch the workspace. On later starts, use `docker start fisco-postgres` if the container has stopped.
+Once the database accepts connections, launch the native workspace.
 
 ```powershell
 .\demo.ps1
@@ -89,6 +119,30 @@ If the Python environment, model cache and active demo generation are already pr
   --active-pointer .local/filingscope/active.json `
   --metadata-backend local --retrieval-backend local --no-llm-nlu
 ```
+
+### Filing coverage and background indexing
+
+The workspace synchronizes the active SEC index and public Vietnam cache on startup even when PostgreSQL already contains other filings. It keeps original PDFs on the data volume. The Vietnam reader checks PostgreSQL for an extraction with the matching document hash, parser, model and rules version, then checks disk. Missing scans may still require OCR. A PDF count alone says nothing about verified financial cells.
+
+With the OCR override and models configured, run the following after building the workspace. The job resumes from cached public PDFs, checks their hashes, and indexes extracted cells. It uses CPU and does not call Groq.
+
+```powershell
+docker compose -f compose.yaml -f deploy/compose.ocr.yml --profile index up -d vn-index
+docker compose -f compose.yaml -f deploy/compose.ocr.yml --profile index logs --tail 20 vn-index
+```
+
+To revisit unresolved cells, run a one-off job after the indexer finishes. The first command rechecks affected statement pages and reads any loan-quality tables in saved OCR pages. The second also scans up to 12 pending pages in one public PDF. Replace the placeholder with its registered source ID. Repeat the bounded command to advance through a long scanned report.
+
+```powershell
+docker compose -f compose.yaml -f deploy/compose.ocr.yml --profile index run --rm vn-index .venv/bin/python -m scripts.sync_vn_filings --repair
+docker compose -f compose.yaml -f deploy/compose.ocr.yml --profile index run --rm vn-index .venv/bin/python -m scripts.sync_vn_filings --repair --source-id "<source_id>" --notes-pages 12
+```
+
+Repair preserves previously verified records and skips conflicting columns. Compare the before and after counts per filing and check the final failure list. Some cells can still lack corroborating rows or readable numbers. For supported annual bank notes, the reader checks the date and unit, rereads all five loan groups and their total, then requires an exact sum before using groups 3–5 in the NPL ratio. Other layouts may still require review. Back up PostgreSQL and the matching `workspace_data` volume before moving to a new host. An image rebuild alone does not transfer the cached PDFs, disclosure registry or page OCR.
+
+In **Research**, choose **U.S. archive** to query the optional historical collection. Selecting a particular PDF restricts evidence to that document. Leave the selector on automatic to allow the archived Company Facts snapshots through December 2024. Use Live SEC for newer disclosures. The archive and active bundle use separate document lists in PostgreSQL.
+
+To restore an existing archive, mount its label-free files under `.local/filingscope/archive` in the workspace volume. The importer expects `pdfs/<document_id>.pdf`, `pdfs.json` mapping document IDs to bare SHA-256 digests, and the pinned P1 corpus, embedding JSONL files and manifests in `index/`. The reader also needs `pages.jsonl`, a `run_manifest.json` with the page and PDF digests, and the matching SEC snapshots in `sec/`. With a migrated database, run `docker compose exec workspace .venv/bin/python -m scripts.import_filing_archive`, then restart the workspace. Check `/api/workspace` for the enabled collection and per-market counts. These steps do not import predictions or grading data.
 
 ### Refreshing PostgreSQL
 

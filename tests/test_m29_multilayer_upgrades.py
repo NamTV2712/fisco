@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 
@@ -12,6 +12,7 @@ from src.ingestion.vn_pdf_parser import VnOcrBox, VnOcrCellHypothesis, VnOcrPage
 from src.ingestion.vn_table_extractor import (
     _crop_agrees_with_full,
     _infer_scanned_column_headers,
+    _verify_balance_sheet_cells,
     parse_and_verify_scanned_balance_sheet_page,
 )
 from src.ledger.evidence_ledger import EvidenceLedger
@@ -306,3 +307,48 @@ def test_vn_middle_column_b01_and_year_header_fallback() -> None:
     assert len(ver_270) == 2
     assert {r.period_label: r.decimal_value for r in ver_270} == {"FY2024": "50000000000", "FY2023": "40000000000"}
     assert any(eq.lhs_code == "270" and eq.passed for eq in eqs)
+
+    # A continued statement has row 100 on the first page and 200/270 on the next.
+    pages = []
+    for number, rows in ((5, boxes[:7]), (6, boxes[:3] + boxes[7:])):
+        part, _ = parse_and_verify_scanned_balance_sheet_page(
+            replace(pg_res, page_1based=number, boxes=rows), full_pil_img=None,
+            ocr_engine=_FakeOcr(), content_sha256="b" * 64,
+        )
+        assert part and all(cell.verification_status == "ABSTAIN" for cell in part)
+        pages.extend(part)
+    checked, equations = _verify_balance_sheet_cells(pages)
+    assert len(checked) == 6 and all(c.verification_status == "VERIFIED" for c in checked)
+    assert len(equations) == 2 and all(eq.passed for eq in equations)
+    assert {c.page_1based for c in checked if c.line_code == "270"} == {6}
+
+    # A missing, ambiguous or untrusted operand cannot support the total.
+    current = [c for c in pages if c.period_label == "FY2024"]
+    first, *rest = current
+    assert first.line_code == "100"
+    for other in (
+        [], [first, first], [replace(first, scope="parent")], [replace(first, unit_multiplier="1000")],
+        [replace(first, period_end="2023-12-31")], [replace(first, table_col=1)],
+        [replace(first, content_sha256="a" * 64)], [replace(first, reocr_checked=False)],
+        [replace(first, checks=("ocr_low_confidence:0.53",))], [replace(first, decimal_value="1")],
+    ):
+        rejected, _ = _verify_balance_sheet_cells(other + rest)
+        assert all(c.verification_status == "ABSTAIN" for c in rejected)
+
+    # A contradictory balance (270 != 300 + 400) invalidates the whole
+    # reporting column even when both subtotals add up independently.
+    liabilities = [replace(first, line_code=code, decimal_value=value) for code, value in (
+        ("300", "10000000000"), ("400", "20000000000"), ("440", "30000000000"),
+    )]
+    disputed, identities = _verify_balance_sheet_cells(current + liabilities)
+    assert any(eq.passed is False for eq in identities)
+    assert all(c.verification_status == "ABSTAIN" for c in disputed)
+
+
+def test_ocr_probe_detects_watermark_and_broken_text_but_preserves_tables():
+    from src.ingestion.vn_table_extractor import _sparse_or_garbled_layer
+
+    assert _sparse_or_garbled_layer("Văn bản này được xác thực tại https://example.org/document/abc")
+    assert _sparse_or_garbled_layer("T6ng Cong ty Rm;m - Nuo'c Giai Khat " * 10)
+    assert not _sparse_or_garbled_layer("Tổng tài sản 270 1.234.567.890")
+    assert not _sparse_or_garbled_layer("Báo cáo tài chính hợp nhất " * 20)

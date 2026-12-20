@@ -527,6 +527,28 @@ class OptionalProviderWriter:
         prompt_tokens = estimate_prompt_tokens(build_generation_messages(question, chunks))
         if prompt_tokens > min(max_context_tokens, GENERATOR_MAX_INPUT_TOKENS) or not can_attempt():
             return None
+        generated = self._budgeted_call(prompt_tokens, lambda: self.generator.generate(question, chunks), start_attempt)
+        if generated is None or not report.provider_driver_answer_is_verbatim(generated.answer):
+            return None
+        return generated
+
+    def assist(self, messages: list[dict[str, str]]) -> AnswerGenerationResult | None:
+        """Charge workspace help to the same provider budget without treating it as evidence."""
+        generator = self.generator
+        if not isinstance(generator, GroqAnswerGenerator) or self.limits is None:
+            return None
+        # The hosted chat template adds framing even for a very short prompt.
+        # Reserve this before applying the shared margin and budget checks.
+        framing_tokens = 64 + 8 * len(messages)
+        tokens = estimate_prompt_tokens(messages) + framing_tokens
+        if tokens > GENERATOR_MAX_INPUT_TOKENS:
+            return None
+        return self._budgeted_call(tokens, lambda: generator.generate_messages(messages))
+
+    def _budgeted_call(
+        self, prompt_tokens: int, generate: Callable[[], AnswerGenerationResult],
+        start_attempt: Callable[[int], None] | None = None,
+    ) -> AnswerGenerationResult | None:
         reserved_input = estimate_prompt_tokens_with_margin(prompt_tokens)
         reserved_output = getattr(self.generator, "max_output_tokens", GENERATOR_MAX_OUTPUT_TOKENS)
         cost = estimate_max_cost_usd(prompt_tokens=prompt_tokens, max_output_tokens=reserved_output)
@@ -543,9 +565,10 @@ class OptionalProviderWriter:
                                  reserved_input_tokens=used.reserved_input_tokens + reserved_input,
                                  reserved_output_tokens=used.reserved_output_tokens + reserved_output,
                                  cost_upper_bound_usd=used.cost_upper_bound_usd + cost)
-        start_attempt(prompt_tokens)
+        if start_attempt:
+            start_attempt(prompt_tokens)
         try:
-            generated = self.generator.generate(question, chunks)
+            generated = generate()
         except Exception:
             return None
         if not isinstance(generated, AnswerGenerationResult):
@@ -568,7 +591,6 @@ class OptionalProviderWriter:
                     generated.prompt_tokens is None or generated.completion_tokens is None or not cost_valid),
                 budget_breached=used.budget_breached or breached,
             )
-        if (not generated.answer.strip() or breached
-                or not report.provider_driver_answer_is_verbatim(generated.answer)):
+        if not generated.answer.strip() or breached:
             return None
         return generated

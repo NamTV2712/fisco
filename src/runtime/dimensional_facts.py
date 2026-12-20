@@ -348,7 +348,7 @@ def resolve_dimensional_metric_question(
         )
 
     sub_payload, _sub_rec, hist_tables, _ = service._load_submissions(
-        issuer.cik, force_revalidate=False, knowledge_as_of=cutoff,
+        issuer.cik, force_revalidate=False, knowledge_as_of=cutoff, start_date=plan.submission_start,
     )
     facts_payload, _ = service._load_company_facts(issuer.cik, force_revalidate=False)
     periodic_filings = discover_filings(

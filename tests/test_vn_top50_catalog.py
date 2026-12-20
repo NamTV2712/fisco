@@ -150,6 +150,13 @@ def test_top50_issuer_resolution_and_currency_city_guards(tmp_path: Path) -> Non
     assert [i.ticker for i in issuers_hsc] == ["HCM"]
 
 
+def test_top50_rejects_unreadable_download_before_cache_write(tmp_path: Path) -> None:
+    provider = VietnamVasProvider(root=tmp_path, enable_pdf_extraction=False)
+    with pytest.raises(ValueError, match="PDF could not be read"):
+        provider.fetch_top50_filing("HPG", fiscal_year=2024, session=_FakeHttpSession(b"%PDF-1.7 broken"))
+    assert not list(provider.cache.raw_dir.glob("*.pdf"))
+
+
 def test_top50_on_demand_fetch_atomic_sha256_cache(tmp_path: Path) -> None:
     cache = VnPilotCache(root=tmp_path / "vn_cache")
     prov = VietnamVasProvider(cache=cache, enable_pdf_extraction=False)
@@ -269,6 +276,39 @@ def test_real_cached_v1_five_companies_verified_exact_vnd() -> None:
         assert r_ni["status"] == "VERIFIED" and r_ni["cells"][0]["value"] == exp_ni
         assert r_rev["sources"][0]["bbox"] is not None
         assert r_ni["cells"][0]["unit"] == "VND"
+
+
+def test_bank_label_variants_and_incomplete_cache_retry():
+    from src.ingestion.vn_sector_ocr_extractors import _classify_bank_b03_label, _fold
+    from src.ingestion.vn_table_extractor import OCR_PROBE_REVISION, needs_ocr_refresh
+
+    for label, expected in (
+        ("Chi phí lãi và các khoản chi phí tương tự", "INT_EXP"),
+        ("IX. Li nhun thun tr hot đng kinh doanh trưe chi phí d phòng ri ro tín dng", "B03_IX"),
+        ("X. Chi phí d phng ri ro tín đng", "B03_X"),
+    ):
+        assert _classify_bank_b03_label(_fold(label))[0] == expected
+    assert _classify_bank_b03_label(_fold("Lợi nhuận trước trích lập chi phí dự phòng rủi ro")) is None
+    payload = {"cells": [{"statement_kind": "B03_TCTD", "checks": ["eq_incomplete_operands"]}]}
+    assert needs_ocr_refresh(payload)
+    assert not needs_ocr_refresh(dict(payload, discovery={"empty_probe": OCR_PROBE_REVISION}))
+    assert not needs_ocr_refresh({"cells": [*payload["cells"], {"verification_status": "VERIFIED"}]})
+
+
+def test_ocr_missing_vowels_in_titles_and_year_columns():
+    from src.ingestion.vn_sector_ocr_extractors import _detect_two_year_columns
+    from src.ingestion.vn_table_extractor import _detect_statement_kind_from_header as detect
+
+    assert detect("Bng cân đi k toán hp nht") == "B01"
+    assert detect("Báo cáo kt qu ht đng kinh dnh hp nht") == "B02"
+    assert detect("Thuyết minh báo cáo tài chính Bng cân đi k toán") is None
+    assert detect("B02/TCTD-HN Kết quả hoạt động kinh doanh") is None
+    boxes = [
+        VnOcrBox("Nām 2022", (400, 110, 440, 122), (400, 110, 440, 122), 0.99),
+        VnOcrBox("Năm 2021", (490, 110, 530, 122), (490, 110, 530, 122), 0.99),
+    ]
+    cols = _detect_two_year_columns(boxes, w_pt=595, h_pt=842, header_text="")
+    assert [c[3] for c in cols] == ["FY2022", "FY2021"]
 
 
 def test_scanned_banking_b03_and_securities_b02_unit_verification() -> None:

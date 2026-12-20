@@ -47,6 +47,44 @@ def _base_company_alias(value: str) -> str:
     return " ".join(tokens)
 
 
+def filing_aliases(issuers: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """Only use unambiguous short names derived from the current filing inventory."""
+    owners: dict[str, set[str]] = defaultdict(set)
+    for name, ticker in issuers:
+        if not ticker or not name:
+            continue
+        owners[ticker.casefold()].add(ticker)
+        owners[name.casefold()].add(ticker)
+        base = _base_company_alias(name).removeprefix("the ")
+        if len(base) >= 4:
+            owners[base].add(ticker)
+        short = base.removesuffix(" systems")
+        if len(short) >= 4:
+            owners[short].add(ticker)
+        if "&" in name and len(base.split()) == 2:
+            left, right = base.split()
+            owners[f"{left} & {right}"].add(ticker)
+            owners[f"{left} and {right}"].add(ticker)
+            if left[0] + right[0] == ticker.casefold():
+                owners[f"{left[0]}&{right[0]}"].add(ticker)
+    return {alias: next(iter(ids)) for alias, ids in owners.items() if len(ids) == 1}
+
+
+def expand_frozen_aliases(question: str, issuers: Iterable[tuple[str, str]]) -> str:
+    """Match longest first and preserve full legal names and literal tickers."""
+    rows = list(issuers)
+    aliases = filing_aliases(rows)
+    if not aliases:
+        return question
+    literals = {value.casefold() for row in rows for value in row if value}
+    terms = "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
+    return re.sub(
+        rf"(?<!\w)(?:{terms})(?!\w)",
+        lambda m: m[0] if m[0].casefold() in literals else aliases[m[0].casefold()],
+        question, flags=re.I,
+    )
+
+
 @dataclass(frozen=True)
 class CompanyMatch:
     entity_id: str

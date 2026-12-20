@@ -20,7 +20,7 @@ from typing import Any
 from src.ingestion.company_facts import CompanyFactsResolver, INSTANT_METRICS, normalize_cik
 from src.ingestion.sec_client import FilingMetadata, IssuerMatch
 from src.ingestion.sec_corpus import discover_filings
-from src.runtime.calc_tree import LeafNode, MeanNode, RollingSumNode, evaluate_calc_tree, operand_key_for
+from src.runtime.calc_tree import GrowthNode, LeafNode, MeanNode, RollingSumNode, evaluate_calc_tree, operand_key_for
 from src.runtime.live_sec_planner import LiveSecPlan, compute_evidence_fingerprint
 from src.runtime.sec_fact_engine import ResolvedCell, compute_duration_days, format_kpi_value
 
@@ -174,6 +174,37 @@ def build_four_quarter_rolling_sum_cell(
         calc_tree=tree,
         accounting_basis=last.accounting_basis,
         reporting_scope=last.reporting_scope,
+    )
+
+
+def build_cagr_cell(first: ResolvedCell, last: ResolvedCell) -> ResolvedCell:
+    """Annualize comparable positive monetary facts over elapsed fiscal years."""
+    base = dict(cell_id="cagr", issuer_query=last.issuer_query, cik=last.cik, ticker=last.ticker,
+                company=last.company, metric_id=last.metric_id,
+                fiscal_period=f"{first.fiscal_period}–{last.fiscal_period}")
+    for cell in (first, last):
+        if cell.status != "verified" or not cell.operands or cell.calc_tree is None or cell.value is None:
+            return ResolvedCell(**base, status="missing", reason=cell.reason or "missing_cagr_endpoint")
+        if (cell.value <= 0 or cell.derived or not cell.cik or not cell.period_end
+                or not re.fullmatch(r"FY\d{4}", cell.fiscal_period or "")
+                or not re.fullmatch("[A-Z]{3}", cell.unit or "")
+                or (cell.period_start and not 350 <= (cell.duration_days or 0) <= 378)):
+            return ResolvedCell(**base, status="incomparable", reason="invalid_cagr_endpoint")
+    years = int(last.fiscal_period[-4:]) - int(first.fiscal_period[-4:])
+    if (years <= 0 or first.period_end >= last.period_end or first.cik != last.cik
+            or first.unit != last.unit or first.metric_id != last.metric_id
+            or first.accounting_basis != last.accounting_basis or first.reporting_scope != last.reporting_scope):
+        return ResolvedCell(**base, status="incomparable", reason="incompatible_cagr_endpoints")
+    tree = GrowthNode(current=last.calc_tree, prior=first.calc_tree, annualization_years=years)
+    value = evaluate_calc_tree(tree)
+    return ResolvedCell(
+        **base, status="verified", value=value, unit="percent",
+        display_value=format_kpi_value(last.metric_id, value, "percent"),
+        period_start=first.period_end, period_end=last.period_end,
+        derived=True, derivation_method="cagr", formula_version="cagr_v1",
+        formula_expression=f"({last.value} / {first.value}) ^ (1 / {years}) - 1",
+        operands=first.operands + last.operands, calc_tree=tree,
+        reporting_scope=last.reporting_scope, accounting_basis=last.accounting_basis,
     )
 
 
@@ -462,7 +493,7 @@ def resolve_discovered_concept_question(
         return None
 
     sub_payload, _, hist_tables, _ = service._load_submissions(
-        issuer.cik, force_revalidate=False, knowledge_as_of=cutoff,
+        issuer.cik, force_revalidate=False, knowledge_as_of=cutoff, start_date=plan.submission_start,
     )
     facts_payload, _ = service._load_company_facts(issuer.cik, force_revalidate=False)
     discovery = discover_issuer_concepts(facts_payload, phrase, top_k=5, cutoff=cutoff)

@@ -10,8 +10,20 @@ RUN apt-get update \
     && install -d -o filingscope -g filingscope /var/lib/filingscope/live-sec
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --extra enterprise --no-dev
+# Cache the tokenizer at build time so importing the API and worker needs no network.
+ENV TIKTOKEN_CACHE_DIR=/opt/fisco/tiktoken
+RUN uv sync --locked --extra enterprise --no-dev \
+    && .venv/bin/python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')" \
+    && chmod -R a+rX /opt/fisco/tiktoken
 
+# Enable CPU OCR only for deployments that mount verified Vietnamese model weights.
+ARG FISCO_VN_OCR=0
+RUN if [ "$FISCO_VN_OCR" = "1" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libgomp1 \
+      && rm -rf /var/lib/apt/lists/* \
+      && uv sync --locked --extra enterprise --extra vn-ocr --no-dev; \
+    fi
+RUN install -d -o filingscope -g filingscope /var/lib/filingscope /var/lib/filingscope/huggingface /app/.local /app/.local/filingscope
 COPY configs ./configs
 COPY src ./src
 COPY scripts ./scripts

@@ -121,7 +121,13 @@ class PilotWorker:
         payload = job["payload_json"]
         kind = job["job_type"]
         workspace = job["workspace_id"]
-        if kind == "research_query" and payload["market"] == "US_SEC":
+        market = payload.get("market", "VN_HOSE" if kind == "vn_query" else "US_SEC")
+        if kind == "research_query":
+            if payload.get("market") not in {"VN_HOSE", "US_SEC"}:
+                raise ValueError("Unsupported research market")
+        elif market != ("VN_HOSE" if kind == "vn_query" else "US_SEC"):
+            raise ValueError("Job type does not support the requested market")
+        if kind == "research_query" and market == "US_SEC":
             res = self.service.answer_live_question(
                 payload["question"], knowledge_as_of=payload["cutoff"], language=payload["language"],
                 market=payload["market"], selected_source_id=payload.get("selected_source_id"),
@@ -174,135 +180,60 @@ class PilotWorker:
             poll = monitor.poll_watchlists(knowledge_as_of=payload.get("cutoff"), force=payload.get("force", True))
             new = set(poll["newly_observed_accessions"])
             return poll, lambda db: self.store.save_poll(db, workspace, monitor.state, new)
-        if kind == "comparison":
+        if kind in {"comparison", "comparison_select_issuer"}:
             from src.enterprise.auth_rbac import EnterprisePrincipal
-            from src.runtime.comparison_service import execute_on_demand_comparison
+            from src.runtime.comparison_service import execute_on_demand_comparison, selected_comparison_issuers
             from src.runtime.sec_fact_engine import PEER_GRID_KPIS
 
-            comp_id = str(payload.get("comparison_id") or ("cmp-" + uuid.uuid4().hex[:16]))
-            kpis = tuple(payload.get("kpis") or PEER_GRID_KPIS)
+            if kind == "comparison":
+                comp_id = payload.get("comparison_id") or "cmp-" + job["job_id"]
+                issuers = payload["issuers"]
+                cutoff = payload["cutoff"]
+                options = payload
+            else:
+                comp_id = payload["comparison_id"]
+                previous = self.store.get_comparison_revision(workspace, comp_id)
+                # Another selection may have completed while this job waited.
+                issuers = selected_comparison_issuers(
+                    previous["issuer_statuses"], payload["query"], payload["selected_cik"],
+                )
+                cutoff = previous["knowledge_as_of"]
+                grid = previous.get("result") or {}
+                options = {**grid, **(grid.get("comparison_request_meta") or {})}
+
+            kpis = tuple(options.get("kpis") or PEER_GRID_KPIS)
             comp = execute_on_demand_comparison(
-                self.service,
-                payload["issuers"],
-                kpis=kpis,
-                knowledge_as_of=payload["cutoff"],
-                display_quarters=int(payload.get("display_quarters", 8)),
-                revision_policy=str(payload.get("revision_policy") or "latest_known_by_cutoff"),
-                requested_currency="USD",
-                requested_period=payload.get("requested_period"),
-                language=str(payload.get("language") or "en"),
+                self.service, issuers, kpis=kpis, knowledge_as_of=cutoff,
+                display_quarters=int(options.get("display_quarters") or 8),
+                revision_policy=options.get("revision_policy") or "latest_known_by_cutoff",
+                requested_currency=options.get("requested_currency") or "USD",
+                requested_period=options.get("requested_period"),
+                language=options.get("language") or "en",
             )
-            principal_obj = EnterprisePrincipal(
+            principal = EnterprisePrincipal(
                 subject=str(payload.get("actor") or "worker"),
                 email=str(payload.get("actor") or "worker"),
                 workspace_id=workspace,
                 role=str(payload.get("role") or "analyst"),
                 issuer="pilot",
             )
-            result_to_store = {
-                **(comp.get("grid") or {}),
-                "comparison_request_meta": {
-                    "requested_period": comp.get("requested_period"),
-                    "language": comp.get("language") or "en",
-                    "display_quarters": comp.get("display_quarters", 8),
-                    "revision_policy": comp.get("revision_policy") or "latest_known_by_cutoff",
-                    "requested_currency": comp.get("requested_currency") or "USD",
-                    "kpis": list(kpis),
-                    "verified_cells": comp.get("verified_cells", 0),
-                    "requested_cells": comp.get("requested_cells", 0),
-                    "cell_fraction": comp.get("cell_fraction"),
-                    "status_label": comp.get("status_label"),
-                },
-            }
-            saved = self.store.save_comparison_revision(
-                principal=principal_obj,
-                comparison_id=comp_id,
-                title=payload.get("title"),
-                knowledge_as_of=comp["knowledge_as_of"],
-                requested_issuers=comp["requested_issuers"],
-                kpis=list(kpis),
-                status=comp["status"],
-                evidence_fingerprint=comp["evidence_fingerprint"],
-                issuer_statuses=comp["issuer_statuses"],
-                result_payload=result_to_store,
-                chart_spec=comp.get("chart_spec") or {},
-            )
-            return {**comp, "comparison_id": comp_id, "revision_id": saved["revision_id"], "revision_number": saved["revision_number"]}, None
-        if kind == "comparison_select_issuer":
-            from src.enterprise.auth_rbac import EnterprisePrincipal
-            from src.runtime.comparison_service import execute_on_demand_comparison
-            from src.runtime.sec_fact_engine import PEER_GRID_KPIS
+            result = {**comp, "comparison_id": comp_id}
 
-            comp_id = str(payload["comparison_id"])
-            prev = self.store.get_comparison_revision(workspace, comp_id)
-            prev_issuers = [str(s.get("query") or s.get("cik") or "") for s in (prev.get("issuer_statuses") or []) if s]
-            target_norm = str(payload["query"]).strip().casefold()
-            clean_cik = str(payload["selected_cik"]).strip().zfill(10)
-            replaced = False
-            updated_issuers: list[str] = []
-            for item in prev_issuers:
-                if not replaced and item.strip().casefold() == target_norm:
-                    updated_issuers.append(clean_cik)
-                    replaced = True
-                else:
-                    updated_issuers.append(item)
-            if not replaced:
-                updated_issuers.append(clean_cik)
-            prev_result = prev.get("result") or {}
-            req_meta = prev_result.get("comparison_request_meta") or {}
-            kpis = tuple(req_meta.get("kpis") or prev_result.get("kpis") or PEER_GRID_KPIS)
-            prev_period = req_meta.get("requested_period")
-            prev_lang = str(req_meta.get("language") or (prev.get("chart_spec") or {}).get("language") or "en")
-            prev_dq = int(req_meta.get("display_quarters") or prev_result.get("display_quarters") or 8)
-            prev_rev_pol = str(req_meta.get("revision_policy") or prev_result.get("revision_policy") or "latest_known_by_cutoff")
-            prev_ccy = req_meta.get("requested_currency") or "USD"
-            comp = execute_on_demand_comparison(
-                self.service,
-                updated_issuers,
-                kpis=kpis,
-                knowledge_as_of=prev["knowledge_as_of"],
-                display_quarters=prev_dq,
-                revision_policy=prev_rev_pol,
-                requested_currency=prev_ccy,
-                requested_period=prev_period,
-                language=prev_lang,
-            )
-            principal_obj = EnterprisePrincipal(
-                subject=str(payload.get("actor") or "worker"),
-                email=str(payload.get("actor") or "worker"),
-                workspace_id=workspace,
-                role=str(payload.get("role") or "analyst"),
-                issuer="pilot",
-            )
-            result_to_store = {
-                **(comp.get("grid") or {}),
-                "comparison_request_meta": {
-                    "requested_period": prev_period,
-                    "language": prev_lang,
-                    "display_quarters": prev_dq,
-                    "revision_policy": prev_rev_pol,
-                    "requested_currency": prev_ccy,
-                    "kpis": list(kpis),
-                    "verified_cells": comp.get("verified_cells", 0),
-                    "requested_cells": comp.get("requested_cells", 0),
-                    "cell_fraction": comp.get("cell_fraction"),
-                    "status_label": comp.get("status_label"),
-                },
-            }
-            saved = self.store.save_comparison_revision(
-                principal=principal_obj,
-                comparison_id=comp_id,
-                title=None,
-                knowledge_as_of=prev["knowledge_as_of"],
-                requested_issuers=comp["requested_issuers"],
-                kpis=list(kpis),
-                status=comp["status"],
-                evidence_fingerprint=comp["evidence_fingerprint"],
-                issuer_statuses=comp["issuer_statuses"],
-                result_payload=result_to_store,
-                chart_spec=comp.get("chart_spec") or {},
-            )
-            return {**comp, "comparison_id": comp_id, "revision_id": saved["revision_id"], "revision_number": saved["revision_number"]}, None
+            def persist_comparison(db: Connection) -> None:
+                meta = {key: comp[key] for key in (
+                    "requested_period", "language", "display_quarters", "revision_policy", "requested_currency",
+                    "kpis", "verified_cells", "requested_cells", "cell_fraction", "status_label",
+                )}
+                saved = self.store.save_comparison_revision(
+                    principal=principal, connection=db, comparison_id=comp_id, title=payload.get("title"),
+                    knowledge_as_of=comp["knowledge_as_of"], requested_issuers=comp["requested_issuers"],
+                    kpis=list(kpis), status=comp["status"], evidence_fingerprint=comp["evidence_fingerprint"],
+                    issuer_statuses=comp["issuer_statuses"], chart_spec=comp.get("chart_spec") or {},
+                    result_payload={**(comp.get("grid") or {}), "comparison_request_meta": meta},
+                )
+                result.update(revision_id=saved["revision_id"], revision_number=saved["revision_number"])
+
+            return result, persist_comparison
         watchlist = payload["watchlist"]
         cutoff = payload["cutoff"]
         if kind == "explanation":
@@ -367,13 +298,16 @@ class PilotWorker:
         thread = threading.Thread(target=heartbeat, daemon=True)
         thread.start()
         started = time.perf_counter()
+        is_vn = job["job_type"] == "vn_query" or job["payload_json"].get("market") == "VN_HOSE"
         before = self.service.client.request_count if self.service.client is not None else 0
         try:
             result, effect = self.process(job)
             after = self.service.client.request_count if self.service.client is not None else 0
             trace = {
                 "trace_id": job["job_id"], "attempt": job["attempts"], "sec_requests": after - before,
-                "source_mode": "live_sec" if self.service.client is not None else "offline_replay",
+                "source_mode": "vn_filings" if is_vn else (
+                    "live_sec" if self.service.client is not None else "offline_replay"
+                ),
                 "queue_ms": max(0, (datetime.now(UTC) - job["created_at"]).total_seconds() * 1000
                                 - (time.perf_counter() - started) * 1000),
                 "worker_ms": (time.perf_counter() - started) * 1000,
@@ -385,7 +319,8 @@ class PilotWorker:
             self.store.fail(job, str(exc), retry=False)
         except (EdgarClientError, OSError):
             LOGGER.exception("Source unavailable for pilot job %s", job["job_id"])
-            self.store.fail(job, "SEC source temporarily unavailable", retry=True)
+            source = "Vietnam" if is_vn else "SEC"
+            self.store.fail(job, f"{source} source temporarily unavailable", retry=True)
         except Exception:
             LOGGER.exception("Pilot job %s failed", job["job_id"])
             self.store.fail(job, "Job processing failed", retry=True)

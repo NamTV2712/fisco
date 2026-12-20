@@ -9,6 +9,8 @@ from typing import Any
 
 from bs4 import BeautifulSoup, Tag
 
+from src.ingestion.sec_html_live import parse_filing_html
+
 from src.ingestion.table_extractor import extract_table_rows
 
 _COMPANION_LABEL = re.compile(r"annual report to (?:stockholders|security holders)", re.I)
@@ -28,14 +30,14 @@ def _positions(soup: BeautifulSoup) -> dict[int, int]:
 
 
 def extract_companion_page_range(primary_html: Path) -> tuple[int, int] | None:
-    text = _normalize(BeautifulSoup(primary_html.read_bytes(), "lxml").get_text(" ", strip=True))
+    text = _normalize(parse_filing_html(primary_html.read_bytes()).get_text(" ", strip=True))
     match = _PAGE_RANGE.search(text)
     return (int(match.group(1)), int(match.group(2))) if match else None
 
 
 def discover_companion_candidates(primary_html: Path) -> list[dict[str, Any]]:
     """Discover locally available relative links incorporated by the primary filing."""
-    soup = BeautifulSoup(primary_html.read_bytes(), "lxml")
+    soup = parse_filing_html(primary_html.read_bytes())
     candidates: dict[tuple[str, str], dict[str, Any]] = {}
     for link in soup.find_all("a", href=True):
         label = _normalize(link.get_text(" ", strip=True))
@@ -92,7 +94,7 @@ def discover_companion_tables(primary_html: Path, companion_html: Path) -> list[
     page_range = extract_companion_page_range(primary_html)
     if page_range is None:
         return []
-    soup = BeautifulSoup(companion_html.read_bytes(), "lxml")
+    soup = parse_filing_html(companion_html.read_bytes())
     interval = _resolve_interval(soup, page_range)
     if interval is None:
         return []

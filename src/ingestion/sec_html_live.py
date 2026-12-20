@@ -78,6 +78,13 @@ def _clean_text(text: str) -> str:
     return _WS_RE.sub(" ", text.replace("\xa0", " ")).strip()
 
 
+def parse_filing_html(document: str | bytes) -> BeautifulSoup:
+    """SEC inline XBRL can declare XML while using HTML tables and links."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+        return BeautifulSoup(document, "lxml")
+
+
 def parse_sec_html_blocks(
     html_bytes: bytes,
     *,
@@ -92,9 +99,7 @@ def parse_sec_html_blocks(
 ) -> tuple[HtmlEvidenceBlock, ...]:
     """Parse an official SEC HTML filing or exhibit into explicit section-located blocks and tables."""
     html_text = html_bytes.decode("utf-8", errors="replace")
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
-        soup = BeautifulSoup(html_text, "lxml")
+    soup = parse_filing_html(html_text)
     for junk in soup.find_all(["script", "style", "noscript"]):
         junk.decompose()
     for hidden in soup.find_all(re.compile(r"hidden$", re.I)):
@@ -709,9 +714,7 @@ def _find_preceding_heading(table_tag: Tag, *, default: str) -> str:
 @lru_cache(maxsize=14)
 def _fact_binding_index(html_bytes: bytes):
     """Build a read-only index reused by every fact binding for these exact bytes."""
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
-        soup = BeautifulSoup(html_bytes.decode("utf-8", errors="replace"), "lxml")
+    soup = parse_filing_html(html_bytes.decode("utf-8", errors="replace"))
     contexts, units = _parse_ixbrl_contexts_and_units(soup)
     for junk in soup.find_all(["script", "style", "noscript"]):
         junk.decompose()

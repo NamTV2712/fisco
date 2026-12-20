@@ -362,6 +362,15 @@ def test_init_postgres_backends_auto_bootstraps_empty_db(
     assert counts["filings_total"] == 1
     assert counts["chunks_total"] == 6
 
+    # A non-empty database can still be incomplete after an interrupted import.
+    with store._conn() as db:
+        db.execute("DELETE FROM chunk_metadata WHERE chunk_id = %s", (rows[-1]["chunk_id"],))
+    _init_postgres_backends(
+        metadata_backend="postgres", retrieval_backend="postgres", dsn=pg_store.dsn,
+        graph=_MinimalGraph(None), bundle_path=tmp_path,
+    )
+    assert store.counts() == counts
+
     # Verify pgvector HNSW parity against NumPy cosine & live HTTP API + rollback (always runs in CI)
     vecs = {r["chunk_id"]: r["embedding"] for r in emb_rows}
     cids = sorted(vecs.keys())
@@ -544,3 +553,39 @@ def test_real_sec_pgvector_parity_and_http_api(pg_store: PostgresMetadataStore) 
         finally:
             local_server.shutdown()
             thread.join(timeout=5)
+
+
+def test_graph_cannot_escape_its_database_document_scope(monkeypatch):
+    retriever = PostgresHybridRetriever(store=object(), allowed_documents=frozenset({"archive-doc"}))
+    calls = []
+    monkeypatch.setattr(retriever, "_search_fts", lambda *a, **kw: calls.append(kw["document_ids"]) or [])
+    for ids in (None, ["archive-doc", "other"], [], ["other"]):
+        assert retriever.retrieve("assets", document_ids=ids, mode="fts") == []
+    assert calls == [["archive-doc"], ["archive-doc"]]
+
+
+def test_postgres_reuses_public_extraction_and_excludes_abstentions(pg_store, tmp_path):
+    from src.ingestion.vn_table_extractor import compute_extraction_cache_key
+    from src.storage.metadata_store import sync_vn_cache
+
+    sha = "a" * 64
+    key = compute_extraction_cache_key(sha)
+    registry = {
+        "events": [{"event_id": "e", "source_type": "hose_portal", "period_end": "2024-12-31"},
+                   {"event_id": "u", "source_type": "user_upload"}],
+        "versions": [{"source_id": "TEST", "issuer": "TEST", "content_sha256": sha, "event_id": "e"},
+                     {"source_id": "PRIVATE", "issuer": "TEST", "event_id": "u"}],
+    }
+    doc = {"content_sha256": sha, "cache_key": key, "cells": [
+        {"record_id": state, "raw_text": "revenue", "verification_status": state}
+        for state in ("ABSTAIN", "VERIFIED")
+    ]}
+    (tmp_path / "registry.json").write_text(json.dumps(registry))
+    (tmp_path / "extracted").mkdir()
+    (tmp_path / "extracted" / (key + ".json")).write_text(json.dumps(doc))
+    for _ in range(2):
+        assert sync_vn_cache(pg_store, tmp_path) == {"filings": 1, "chunks": 2}
+    assert pg_store.load_vn_extraction(key) == doc
+    assert pg_store.get_filing("PRIVATE") is None
+    hits = PostgresHybridRetriever(pg_store).retrieve("revenue", mode="fts", market="VN_VAS")
+    assert [hit["chunk_id"] for hit in hits] == ["VERIFIED"]

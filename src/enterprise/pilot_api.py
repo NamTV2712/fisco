@@ -20,7 +20,7 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Redire
 
 from src.enterprise.auth_rbac import EnterprisePrincipal, ROLE_PERMISSIONS, enforce_workspace_permission
 from src.enterprise.pilot_worker import grid_key
-from src.enterprise.postgres import Conflict, PilotStore
+from src.enterprise.postgres import Conflict, PilotStore, content_key
 from src.retrieval.canonical_json import sha256_file
 from src.runtime.live_sec import parse_cutoff_date
 from src.runtime.market_provider import DEFAULT_MARKET, UnsupportedMarketError, normalize_market_code
@@ -172,6 +172,13 @@ def _require_pilot_market(market: str | None) -> str:
     return code
 
 
+def _route_market(market: str | None, expected: str = "US_SEC") -> str:
+    actual = _require_pilot_market(market or expected)
+    if actual != expected:
+        raise HTTPException(400, f"This endpoint only supports {expected}.")
+    return actual
+
+
 def _cutoff(value: str | date | None) -> str:
     result = parse_cutoff_date(value)
     if result > datetime.now(UTC).date():
@@ -238,7 +245,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
             from src.runtime.vietnam_provider import VietnamVasProvider
 
             vn_root = config.vn_cache_root if config.vn_cache_root is not None else (config.cache_root / "vn-pilot")
-            vn_provider = VietnamVasProvider(cache=VnPilotCache.public_view(vn_root), auto_fetch_top50=False, auto_fetch_hose=False)
+            vn_provider = VietnamVasProvider(cache=VnPilotCache.public_view(vn_root, read_only=True), auto_fetch_top50=False, auto_fetch_hose=False)
         return vn_provider
 
     oauth = OAuth()
@@ -332,7 +339,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         if request.method != "POST":
             return JSONResponse(await run_in_threadpool(store.watchlists, user.workspace_id))
         payload = await _body(request, WatchlistInput)
-        market = _require_pilot_market(payload.market)
+        market = _route_market(payload.market)
         row = await run_in_threadpool(
             store.enqueue, user.workspace_id, "watchlist",
             {**payload.model_dump(exclude={"market"}), "market": market, "actor": user.email, "role": user.role}, _key(request),
@@ -343,6 +350,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
     async def poll(request: Request, workspace: str) -> Response:
         user = await principal(request, "watchlist:write")
         payload = await _body(request, CutoffInput)
+        _route_market(payload.market)
         row = await run_in_threadpool(
             store.enqueue, user.workspace_id, "poll",
             {"force": True, "cutoff": _cutoff(payload.knowledge_as_of)}, _key(request),
@@ -361,13 +369,13 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         user, wl = await scoped_watchlist(request, "grid:run" if request.method == "POST" else "grid:read")
         if request.method == "POST":
             payload = await _body(request, CutoffInput)
-            _require_pilot_market(payload.market)
+            _route_market(payload.market)
             row = await run_in_threadpool(
                 store.enqueue, user.workspace_id, "grid",
                 {"watchlist": wl, "cutoff": _cutoff(payload.knowledge_as_of)}, _key(request),
             )
             return _job_reply(row)
-        _require_pilot_market(request.query_params.get("market"))
+        _route_market(request.query_params.get("market"))
         cutoff = _cutoff(request.query_params.get("knowledge_as_of"))
         version = await run_in_threadpool(store.grid_version, wl["ciks"], cutoff)
         result = await run_in_threadpool(store.grid, user.workspace_id, grid_key(wl, cutoff), version)
@@ -381,7 +389,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
         from src.runtime.chart_spec import build_declarative_chart_spec
 
         user, wl = await scoped_watchlist(request, "grid:read")
-        _require_pilot_market(request.query_params.get("market"))
+        _route_market(request.query_params.get("market"))
         cutoff = _cutoff(request.query_params.get("knowledge_as_of"))
         version = await run_in_threadpool(store.grid_version, wl["ciks"], cutoff)
         result = await run_in_threadpool(store.grid, user.workspace_id, grid_key(wl, cutoff), version)
@@ -395,10 +403,10 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
     async def comparisons(request: Request, workspace: str) -> Response:
         user = await principal(request, "grid:run")
         payload = await _body(request, ComparisonInput)
-        market = _require_pilot_market(payload.market)
-        import uuid as _uuid
-
-        comparison_id = "cmp-" + _uuid.uuid4().hex[:16]
+        market = _route_market(payload.market)
+        key = _key(request)
+        # The comparison ID is part of the queue digest, so it must survive retries.
+        comparison_id = "cmp-" + content_key([user.workspace_id, key])[:32]
         row = await run_in_threadpool(
             store.enqueue,
             user.workspace_id,
@@ -417,7 +425,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
                 "actor": user.email,
                 "role": user.role,
             },
-            _key(request),
+            key,
         )
         return _job_reply(row)
 
@@ -475,7 +483,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
     @app.head(watch + "/timeline", include_in_schema=False)
     async def timeline(request: Request, workspace: str, watchlist_id: str) -> Response:
         user, wl = await scoped_watchlist(request, "watchlist:read")
-        _require_pilot_market(request.query_params.get("market"))
+        _route_market(request.query_params.get("market"))
         raw_alerts = await run_in_threadpool(store.alerts, user.workspace_id)
         tickers = {str(i.get("ticker") or "").upper() for i in (wl.get("issuers") or [])}
         ciks = set(wl.get("ciks") or [])
@@ -492,7 +500,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
     async def scenarios(request: Request, workspace: str, watchlist_id: str) -> Response:
         user, wl = await scoped_watchlist(request, "grid:read")
         payload = await _body(request, ScenarioInput)
-        _require_pilot_market(payload.market)
+        _route_market(payload.market)
         cutoff = _cutoff(payload.knowledge_as_of)
         version = await run_in_threadpool(store.grid_version, wl["ciks"], cutoff)
         grid_payload = await run_in_threadpool(store.grid, user.workspace_id, grid_key(wl, cutoff), version)
@@ -543,6 +551,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
     async def explain(request: Request, workspace: str, watchlist_id: str) -> Response:
         user, wl = await scoped_watchlist(request, "grid:run")
         payload = await _body(request, MarginInput)
+        _route_market(payload.market)
         row = await run_in_threadpool(
             store.enqueue, user.workspace_id, "explanation",
             {"watchlist": wl, "cutoff": _cutoff(payload.knowledge_as_of),
@@ -554,6 +563,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
     async def new_brief(request: Request, workspace: str, watchlist_id: str) -> Response:
         user, wl = await scoped_watchlist(request, "brief:create_draft")
         payload = await _body(request, BriefInput)
+        _route_market(payload.market)
         row = await run_in_threadpool(
             store.enqueue, user.workspace_id, "brief",
             {"watchlist": wl, "cutoff": _cutoff(payload.knowledge_as_of), "title": payload.title,
@@ -709,7 +719,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
     async def vn_query(request: Request, workspace: str) -> Response:
         user = await principal(request, "grid:run")
         payload = await _body(request, VnQueryInput)
-        market = _require_pilot_market(payload.market or "VN_HOSE")
+        market = _route_market(payload.market, "VN_HOSE")
         row = await run_in_threadpool(
             store.enqueue,
             user.workspace_id,
@@ -750,7 +760,7 @@ def create_app(config: PilotConfig, store: PilotStore, *, vn_provider: Any | Non
     async def vn_export(request: Request, workspace: str) -> Response:
         user = await principal(request, "export:draft")
         payload = await _body(request, VnExportInput)
-        _require_pilot_market(payload.market or "VN_HOSE")
+        _route_market(payload.market, "VN_HOSE")
         prov = _get_vn_provider()
         kpis = tuple(payload.kpis or ("revenue", "gross_margin", "operating_income", "operating_margin", "net_income"))
         data = await run_in_threadpool(

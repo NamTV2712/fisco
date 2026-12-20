@@ -6,9 +6,9 @@ Purpose: Convert HTML filing into clean text and extract the 4 sections containi
 import logging
 import re
 from dataclasses import dataclass, field
-from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
-import warnings
-warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+from bs4 import BeautifulSoup
+
+from src.ingestion.sec_html_live import parse_filing_html
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +75,7 @@ class ExtractionResult:
 
 
 def html_to_text(html_content: bytes) -> str:
-    soup = BeautifulSoup(html_content, "lxml")
+    soup = parse_filing_html(html_content)
     return _soup_to_text(soup)
 
 
@@ -328,7 +328,7 @@ def _heading_sections(soup: BeautifulSoup) -> dict[str, str]:
 
 def extract_sections_from_html(html_content: bytes) -> ExtractionResult:
     """Use Item boundaries first, then same-document annual-report anchors."""
-    soup = BeautifulSoup(html_content, "lxml")
+    soup = parse_filing_html(html_content)
     text = _soup_to_text(soup)
     result = extract_sections(text)
     anchored = _anchor_sections(soup)

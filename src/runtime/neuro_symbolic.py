@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from threading import Lock
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -35,6 +36,7 @@ SUPPORTED_NARRATIVE_TOPICS: frozenset[str] = frozenset(
         "risk_factors",
         "management_outlook",
         "business_strategy",
+        "gross_margin_drivers",
         "open_topic",
     }
 )
@@ -42,7 +44,7 @@ SUPPORTED_DIMENSION_SCOPES: frozenset[str] = frozenset({"product_category", "seg
 SUPPORTED_CURRENCIES: frozenset[str] = frozenset(
     {"USD", "EUR", "GBP", "JPY", "CNY", "CAD", "CHF", "AUD", "KRW", "TWD", "HKD", "SGD", "VND"}
 )
-SUPPORTED_AGGREGATIONS: frozenset[str] = frozenset({"rolling_4q_sum", "mean_of_ratios"})
+SUPPORTED_AGGREGATIONS: frozenset[str] = frozenset({"rolling_4q_sum", "mean_of_ratios", "cagr"})
 SUPPORTED_FORMS: frozenset[str] = frozenset({"10-K", "10-Q", "8-K", "10-K/A", "10-Q/A", "8-K/A"})
 
 # Type alias for any pluggable LLM callable: (system_prompt, user_prompt) -> raw JSON/text response
@@ -62,6 +64,7 @@ def build_groq_intent_llm(
     max_tokens: int = 1536,
     timeout: float = 20.0,
     reasoning_effort: str | None = None,
+    max_calls: int | None = None,
 ) -> LLMCompletionFn:
     """Build a bounded, deterministic (temperature=0) Groq JSON completion callable for NLU compilation.
 
@@ -71,6 +74,17 @@ def build_groq_intent_llm(
 
     resolved_model = (model_id or os.getenv("FISCO_INTENT_MODEL") or GENERATOR_MODEL_ID).strip()
     state: dict[str, Any] = {"client": client}
+
+    remaining = max_calls
+    budget_lock = Lock()
+
+    def _reserve() -> None:
+        nonlocal remaining
+        with budget_lock:
+            if remaining is not None:
+                if remaining <= 0:
+                    raise RuntimeError("intent_call_limit_reached")
+                remaining -= 1
 
     def _get_client() -> Any:
         if state["client"] is not None:
@@ -101,9 +115,11 @@ def build_groq_intent_llm(
         }
         if reasoning_effort:
             kwargs["reasoning_effort"] = reasoning_effort
+        _reserve()
         try:
             resp = cli.chat.completions.create(response_format={"type": "json_object"}, **kwargs)
-        except Exception:
+        except (TypeError, ValueError):
+            _reserve()
             kwargs.pop("reasoning_effort", None)
             # Some hosted/mock clients do not accept response_format; retry once without it.
             resp = cli.chat.completions.create(**kwargs)
@@ -136,7 +152,8 @@ def build_env_intent_llm(*, offline: bool = False, model_id: str | None = None) 
     key = settings.groq_api_key.get_secret_value().strip() or os.getenv("GROQ_API_KEY", "").strip()
     if not key:
         return None
-    return build_groq_intent_llm(api_key=key, model_id=model_id)
+    limit = os.getenv("FISCO_NLU_MAX_CALLS")
+    return build_groq_intent_llm(api_key=key, model_id=model_id, max_calls=int(limit) if limit else None)
 
 
 def _extract_json_payload(raw_text: str) -> Any:
@@ -407,14 +424,14 @@ _STRUCTURED_INTENT_COMPILER_PROMPT = (
     "  \"concept_query\": \"<English GAAP line-item phrase if the question asks for a financial line item NOT in the canonical list, else null>\",\n"
     "  \"dimensions\": [{\"scope\": \"product_category\" | \"segment\" | \"geography\", \"label\": \"<English official segment/product/geography name>\"}],\n"
     "  \"periods\": [{\"mode\": \"explicit\" | \"latest\", \"quarter\": \"Q1\"|\"Q2\"|\"Q3\"|\"Q4\"|null, \"year\": 2025|null, \"year_to_date\": false}],\n"
-    "  \"aggregation\": null | \"rolling_4q_sum\" | \"mean_of_ratios\",\n"
+    "  \"aggregation\": null | \"rolling_4q_sum\" | \"mean_of_ratios\" | \"cagr\",\n"
     "  \"window_quarters\": 1,\n"
     "  \"currency\": null | \"USD\" | \"EUR\" | \"GBP\" | \"JPY\" | \"CNY\" | \"CAD\",\n"
     "  \"definition_basis\": \"standardized\" | \"issuer_defined\",\n"
     "  \"reporting_basis\": \"latest_known_by_cutoff\" | \"as_originally_reported\",\n"
     "  \"accounting_basis\": \"GAAP\" | \"Non-GAAP\",\n"
     "  \"requested_form\": null | \"10-K\" | \"10-Q\" | \"8-K\",\n"
-    "  \"narrative_topic\": null | \"tariff_risk\" | \"legal_proceedings\" | \"supply_chain_risk\" | \"risk_factors\" | \"management_outlook\" | \"business_strategy\" | \"open_topic\",\n"
+    "  \"narrative_topic\": null | \"tariff_risk\" | \"legal_proceedings\" | \"supply_chain_risk\" | \"risk_factors\" | \"management_outlook\" | \"business_strategy\" | \"gross_margin_drivers\" | \"open_topic\",\n"
     "  \"narrative_query_en\": \"<concise English SEC filing search keywords if intent_type is narrative_qa, else null>\"\n"
     "}\n"
     f"Allowed canonical metrics: {', '.join(sorted(ALL_SUPPORTED_METRICS))}.\n"
@@ -425,7 +442,7 @@ _STRUCTURED_INTENT_COMPILER_PROMPT = (
     "2. Translate colloquial Vietnamese/English nicknames to official SEC tickers (e.g. 'Táo'/'nhà Táo' -> 'AAPL', 'AMEX' -> 'AXP', '3M' -> 'MMM', "
     "'biên lãi ròng' -> 'net_margin', 'biên lợi nhuận gộp' -> 'gross_margin', 'biên lợi nhuận hoạt động' -> 'operating_margin', "
     "'dòng tiền tự do' -> 'free_cash_flow', 'hệ số thanh toán nhanh' -> 'quick_ratio', 'quý cuối 2025' -> Q4 2025, 'cả năm 2024' -> FY2024, 'quý gần nhất'/'quý vừa rồi' -> mode='latest').\n"
-    "3. If the user asks for an unmapped GAAP line item (e.g. 'chi phí bán hàng và quản lý', 'hàng tồn kho', 'doanh thu chưa thực hiện', 'chi phí R&D', "
+    "3. If the user asks for an unmapped GAAP line item (e.g. 'chi phí bán hàng và quản lý', 'hàng tồn kho', 'doanh thu chưa thực hiện', "
     "'deferred revenue', 'stock-based compensation'), put [] in metrics and put the clean English GAAP name in concept_query. "
     "NEVER substitute a partial sub-metric for a composite formula (e.g. NEVER map EBITDA, EBITDA margin, EBITDA less capex, or Inventory Turnover to bare 'operating_income' or 'cost_of_revenue'; leave metrics=[] and put the exact requested formula in concept_query). "
     "NEVER map 'debt' / 'total debt' / 'long-term debt' / 'nợ vay' to 'total_liabilities' (Total Liabilities != Debt); leave metrics=[] and put 'total debt' or 'long term debt' in concept_query.\n"
@@ -433,6 +450,10 @@ _STRUCTURED_INTENT_COMPILER_PROMPT = (
     "set intent_type='narrative_qa', narrative_topic to the closest canonical topic or 'open_topic', and narrative_query_en to 3-8 focused English search terms.\n"
     "5. For trailing four-quarter / TTM free cash flow, set metrics=['ttm_free_cash_flow'], aggregation='rolling_4q_sum', window_quarters=4.\n"
     "6. For multi-year average margin/ratio (e.g. '3-year average operating margin ending FY2024'), expand ALL explicit years in periods and set aggregation='mean_of_ratios'.\n"
+    "For compound annual growth use cagr with the two endpoint fiscal years and the base metric. "
+    "For spending intensity identify the expense and its ratio to revenue when supported. "
+    "For mixed strategy and financial questions preserve quantitative metrics as well as narrative_topic. "
+    "For causes of gross margin movements use gross_margin_drivers. Never infer a cause from a ratio.\n"
     "7. If the user asks for stock price predictions, buy/sell investment advice, or non-SEC opinions, return "
     "{\"intent_type\": \"unsupported\", \"issuers\": [\"<any mentioned tickers or company names so FiSco can show verified historical SEC filings for self-evaluation>\"]}."
 )
@@ -607,6 +628,10 @@ def compile_structured_live_intent(
             model_id=model_id,
         )
 
+    for slot, limit in (("issuers", 6), ("periods", 8), ("metrics", len(ALL_SUPPORTED_METRICS)), ("dimensions", 8)):
+        values = parsed.get(slot) or []
+        if not isinstance(values, list) or len(values) > limit:
+            return CompiledLiveIntent(status="incomplete", reason=f"invalid_{slot}", operation="unsupported", model_id=model_id)
     raw_issuers = [
         re.sub(r"\s+", " ", str(x)).strip()
         for x in (parsed.get("issuers") or [])
@@ -646,7 +671,12 @@ def compile_structured_live_intent(
     periods = _parse_proposed_periods(parsed.get("periods"))
 
     agg_raw = str(parsed.get("aggregation") or "").strip().lower()
-    aggregation = agg_raw if agg_raw in SUPPORTED_AGGREGATIONS else None
+    if (agg_raw and agg_raw not in SUPPORTED_AGGREGATIONS
+            or any(_parse_single_proposed_period(item) is None for item in parsed.get("periods") or [])
+            or any(str(m).strip().lower() not in ALL_SUPPORTED_METRICS for m in parsed.get("metrics") or [])
+            or len(dimensions) < len(parsed.get("dimensions") or [])):
+        return CompiledLiveIntent(status="incomplete", reason="invalid_financial_plan", operation="unsupported", model_id=model_id)
+    aggregation = agg_raw or None
 
     try:
         window_quarters = int(parsed.get("window_quarters") or 1)
@@ -754,7 +784,7 @@ _VN_INTENT_SYSTEM_PROMPT = (
     '"issuers": [str], "metric_id": str|null, "period": str|null, "scope": "consolidated"|"parent"|null, '
     '"note_query": str|null, "narrative_query": str|null}\n'
     "Allowed metric_id values: revenue, cost_of_revenue, gross_profit, gross_margin, operating_income, "
-    "operating_margin, pretax_income, net_income, net_margin, total_assets, total_liabilities, total_equity, "
+    "operating_margin, pretax_income, net_income, net_income_parent (profit attributable to owners of the parent on consolidated statements), net_margin, total_assets, total_liabilities, total_equity, "
     "total_liabilities_and_equity, net_interest_income, total_operating_income, operating_expenses_bank, "
     "cir, nim, casa_ratio, npl_ratio, llr, fvtpl_assets, margin_loans, brokerage_revenue, headcount, avg_monthly_income.\n"
     "Period examples: 'FY2024', 'FY2023', 'H1 FY2024', '6M FY2024', null.\n"
@@ -770,6 +800,7 @@ VN_ALLOWED_METRICS: frozenset[str] = frozenset({
     "operating_margin",
     "pretax_income",
     "net_income",
+    "net_income_parent",
     "net_margin",
     "total_assets",
     "total_liabilities",
@@ -806,7 +837,7 @@ def propose_vn_intent_fallback(
         raw = llm_fn(
             _VN_INTENT_SYSTEM_PROMPT,
             json.dumps(
-                {"question": question, "known_tickers": sorted(set(t.upper() for t in known_tickers))[:30]},
+                {"question": question, "known_tickers": sorted(set(t.upper() for t in known_tickers))},
                 ensure_ascii=False,
             ),
         )
@@ -821,16 +852,25 @@ def propose_vn_intent_fallback(
     if intent_type not in {"direct_metric", "peer_compare", "version_diff", "note_table", "narrative_qa"}:
         return {"status": "unsupported", "intent_type": "unsupported", "reason": "vn_nlu_classified_unsupported"}
 
-    raw_issuers = [str(x).strip().upper() for x in (parsed.get("issuers") or []) if str(x).strip()]
+    issuers = parsed.get("issuers") or []
+    if not isinstance(issuers, list):
+        return {"status": "invalid", "reason": "invalid_vn_issuers"}
+    raw_issuers = [str(x).strip().upper() for x in issuers if str(x).strip()]
+    if known_tickers and set(raw_issuers) - {t.upper() for t in known_tickers}:
+        return {"status": "invalid", "reason": "unknown_vn_issuer"}
     metric_id_raw = parsed.get("metric_id")
     metric_id = str(metric_id_raw).strip() if metric_id_raw else None
     if metric_id and metric_id not in VN_ALLOWED_METRICS:
         metric_id = None
 
     scope_raw = parsed.get("scope")
-    scope = str(scope_raw).strip().lower() if scope_raw in {"consolidated", "parent"} else None
+    if scope_raw is not None and str(scope_raw) not in {"consolidated", "parent"}:
+        return {"status": "invalid", "reason": "invalid_vn_scope"}
+    scope = str(scope_raw) if scope_raw else None
     period_raw = parsed.get("period")
     period = str(period_raw).strip() if period_raw else None
+    if period and not re.fullmatch(r"(?:(?:Q[1-4]|H1|6M|9M) )?FY20\d{2}", period):
+        return {"status": "invalid", "reason": "invalid_vn_period"}
 
     return {
         "status": "compiled",

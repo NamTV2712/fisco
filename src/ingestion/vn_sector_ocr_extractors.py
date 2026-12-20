@@ -199,7 +199,7 @@ def _detect_two_year_columns(
             if 2015 <= yr <= 2035:
                 hdr_hits.append((b.bbox_pdf[0], b.bbox_pdf[2], txt, yr))
                 continue
-        m_yr = re.fullmatch(r"(?:Năm\s+)?(20\d{2})", txt, re.I)
+        m_yr = re.fullmatch(r"(?:NAM\s+)?(20\d{2})", _fold(txt))
         if m_yr and b.bbox_pdf[1] > h_pt * 0.10:
             yr = int(m_yr.group(1))
             if 2015 <= yr <= 2035:
@@ -213,6 +213,8 @@ def _detect_two_year_columns(
 
     if len(dedup) >= 2:
         c0, c1 = dedup[-2], dedup[-1]
+        if c0[3] == c1[3]:
+            return []
         return [
             (c0[0], c0[1], c0[2], f"FY{c0[3]}", f"{c0[3]}-12-31"),
             (c1[0], c1[1], c1[2], f"FY{c1[3]}", f"{c1[3]}-12-31"),
@@ -234,22 +236,22 @@ def _detect_two_year_columns(
 # --- 1. Scanned Banking B03/TCTD-HN (QĐ16 / TT49 / TT27) ---
 
 _BANK_B03_ROW_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
-    ("INT_INC", "Thu nhập lãi và các khoản thu nhập tương tự", re.compile(r"THU\s+NH.{0,2}P\s+L.{1,2}I\s+V.?\s+C.{0,2}C\s+KHO.{0,2}N", re.I)),
-    ("INT_EXP", "Chi phí lãi và các chi phí tương tự", re.compile(r"CHI\s+PH.?\s+L.{1,2}I\s+V.?\s+C.{0,2}C\s+CHI\s+PH", re.I)),
-    ("B03_I", "Thu nhập lãi thuần", re.compile(r"THU\s+NH.{0,2}P\s+L.{1,2}I\s+THU.{0,2}N", re.I)),
+    ("INT_INC", "Thu nhập lãi và các khoản thu nhập tương tự", re.compile(r"THU\s+NH.{0,2}P\s+L.{0,2}I\s+V.?\s+C.{0,2}C\s+KHO.{0,2}N", re.I)),
+    ("INT_EXP", "Chi phí lãi và các chi phí tương tự", re.compile(r"CHI\s+PH.?\s+L.{0,2}I\s+V.?\s+C.{0,2}C\s+(?:KHO.{0,2}N\s+)?CHI\s+PH", re.I)),
+    ("B03_I", "Thu nhập lãi thuần", re.compile(r"THU\s+NH.{0,2}P\s+L.{0,2}I\s+THU.{0,2}N", re.I)),
     ("FEE_INC", "Thu nhập từ hoạt động dịch vụ", re.compile(r"THU\s+NH.{0,2}P\s+T.?\s+HO.{0,2}T\s+D.{0,2}NG\s+D.{0,2}CH\s+V", re.I)),
     ("FEE_EXP", "Chi phí hoạt động dịch vụ", re.compile(r"CHI\s+PH.?\s+HO.{0,2}T\s+D.{0,2}NG\s+D.{0,2}CH\s+V", re.I)),
-    ("B03_II", "Lãi thuần từ hoạt động dịch vụ", re.compile(r"L.{1,2}I\s+THU.{0,2}N\s+T.?\s+HO.{0,2}T\s+D.{0,2}NG\s+D.{0,2}CH\s+V", re.I)),
+    ("B03_II", "Lãi thuần từ hoạt động dịch vụ", re.compile(r"L.{0,2}I\s+THU.{0,2}N\s+T.?\s+HO.{0,2}T\s+D.{0,2}NG\s+D.{0,2}CH\s+V", re.I)),
     ("B03_III", "Lãi thuần từ hoạt động kinh doanh ngoại hối", re.compile(r"KINH\s+DOANH\s+NGO.{0,2}I\s+H.{0,2}I", re.I)),
     ("B03_IV", "Lãi thuần từ mua bán chứng khoán kinh doanh", re.compile(r"CH.{0,2}NG\s+KHO.{0,2}N\s+KINH\s+DOANH", re.I)),
     ("B03_V", "Lãi thuần từ mua bán chứng khoán đầu tư", re.compile(r"CH.{0,2}NG\s+KHO.{0,2}N\s+D.{0,2}U\s+T", re.I)),
     ("OTH_INC", "Thu nhập từ hoạt động khác", re.compile(r"THU\s+NH.{0,2}P\s+T.?\s+HO.{0,2}T\s+D.{0,2}NG\s+KH.{0,2}C", re.I)),
     ("OTH_EXP", "Chi phí hoạt động khác", re.compile(r"CHI\s+PH.?\s+HO.{0,2}T\s+D.{0,2}NG\s+KH.{0,2}C", re.I)),
-    ("B03_VI", "Lãi thuần từ hoạt động khác", re.compile(r"L.{1,2}I\s+THU.{0,2}N\s+T.?\s+HO.{0,2}T\s+D.{0,2}NG\s+KH.{0,2}C", re.I)),
+    ("B03_VI", "Lãi thuần từ hoạt động khác", re.compile(r"L.{0,2}I\s+THU.{0,2}N\s+T.?\s+HO.{0,2}T\s+D.{0,2}NG\s+KH.{0,2}C", re.I)),
     ("B03_VII", "Thu nhập từ góp vốn, mua cổ phần", re.compile(r"G.{0,2}P\s+V.{0,2}N.*MUA\s+C.?\s+PH.{0,2}N", re.I)),
     ("B03_TOI", "Tổng thu nhập hoạt động", re.compile(r"T.{0,2}NG\s+THU\s+NH.{0,2}P\s+HO.{0,2}T\s+D.{0,2}NG", re.I)),
     ("B03_VIII", "Chi phí hoạt động", re.compile(r"^CHI\s+PH.?\s+HO.{0,2}T\s+D.{0,2}NG$", re.I)),
-    ("B03_IX", "Lợi nhuận thuần từ HĐKD trước chi phí dự phòng RRTD", re.compile(r"TR.{1,3}C\s+CHI\s+PH.?\s+D.?\s+PH.{0,2}NG", re.I)),
+    ("B03_IX", "Lợi nhuận thuần từ HĐKD trước chi phí dự phòng RRTD", re.compile(r"TR.{1,3}[CE]\s+CHI\s+PH.?\s+D.?\s+PH.{0,2}NG", re.I)),
     ("B03_X", "Chi phí dự phòng rủi ro tín dụng", re.compile(r"^CHI\s+PH.?\s+D.?\s+PH.{0,2}NG\s+R.{0,2}I\s+RO\s+T.{0,2}N\s+D.{0,2}NG$", re.I)),
     ("B03_XI", "Tổng lợi nhuận trước thuế", re.compile(r"T.{0,2}NG\s+L.{0,2}I\s+NHU.{0,2}N\s+TR.{1,3}C\s+THU", re.I)),
     ("B03_XIII", "Lợi nhuận sau thuế", re.compile(r"^L.{0,2}I\s+NHU.{0,2}N\s+SAU\s+THU", re.I)),
@@ -265,13 +267,16 @@ def _classify_bank_b03_label(label_folded: str) -> tuple[str, str] | None:
     # Guard against EPS / minority / parent net-income rows
     if any(k in cleaned for k in ("CO DONG", "KHONG KIEM SOAT", "CONG TY ME", "LAI CO BAN", "CO PHIEU")):
         return None
+    # The first line of a wrapped IX may end before the provision label.
+    if re.search(r"L.{0,2}I\s+NHU.{0,2}N\s+THU.{0,2}N.*(?:KINH\s+DOANH|HDKD).*TR.{0,3}C", cleaned):
+        return "B03_IX", "Lợi nhuận thuần từ HĐKD trước chi phí dự phòng RRTD"
     for code, canonical_vi, pat in _BANK_B03_ROW_PATTERNS:
         if pat.search(cleaned):
             return code, canonical_vi
     # Relaxed checks for slightly OCR-garbled short labels
     if re.search(r"CHI\s+PH.?\s+HO.{0,2}T\s+D.{0,2}NG", cleaned) and not re.search(r"D.{0,2}CH\s+V|KH.{0,2}C", cleaned):
         return "B03_VIII", "Chi phí hoạt động"
-    if re.search(r"CHI\s+PH.?\s+D.?\s+PH.{0,2}NG\s+R.{0,2}I\s+RO", cleaned) and "TR" not in cleaned[:8]:
+    if re.search(r"CHI\s+PH.?\s+D.?\s+PH.{0,2}NG\s+R.{0,2}I\s+RO", cleaned) and not re.search(r"\b(?:TR\w*|NHU.{0,2}N)\b", cleaned):
         return "B03_X", "Chi phí dự phòng rủi ro tín dụng"
     if re.search(r"L.{0,2}I\s+NHU.{0,2}N\s+SAU\s+THU", cleaned):
         return "B03_XIII", "Lợi nhuận sau thuế"
@@ -481,8 +486,18 @@ def parse_and_verify_scanned_banking_b03_page(
             ("B03_TCTD_NI", "NI = PBT + Tax", "B03_XIII", ("B03_XI", "B03_XII")),
         ]
         toi_parts = tuple(k for k in ("B03_I", "B03_II", "B03_III", "B03_IV", "B03_V", "B03_VI", "B03_VII") if k in vm)
-        if len(toi_parts) >= 2:
+        # A partial sum of income categories is not a conflicting total.
+        if len(toi_parts) == 7 or (len(toi_parts) >= 2 and "B03_TOI" in vm
+                and sum(vm[k] for k in toi_parts) == vm["B03_TOI"]):
             eq_specs.append(("B03_TCTD_TOI", "TOI = sum(NII + NonInterestIncome)", "B03_TOI", toi_parts))
+
+        if "B03_TOI" not in vm and len(toi_parts) == 7:
+            # Some statements go directly from VII to VIII, without printing total income.
+            # Use every signed income category. Never assume an absent row was zero.
+            eq_specs.append((
+                "B03_TCTD_OP_COMPONENTS", "IX = sum(I through VII) + VIII",
+                "B03_IX", (*toi_parts, "B03_VIII"),
+            ))
 
         for eq_id, formula, lhs_c, rhs_cs in eq_specs:
             if lhs_c not in vm or any(rc not in vm for rc in rhs_cs):

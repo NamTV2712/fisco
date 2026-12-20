@@ -161,7 +161,8 @@ def test_workspace_examples_follow_the_registered_filing_inventory(bundle):
     assert all("Apple" not in row["question"] for row in examples)
     assert any("FY2024" in row["question"] and "total assets" in row["question"] for row in examples)
     assert any("reportable segments" in row["question"] for row in examples)
-    assert any("FY2030" in row["question"] for row in examples)
+    assert all("FY2024" in row["question"] and "Fixture" in row["question"] for row in examples)
+    assert any("operating income" in row["question"] for row in examples)
 
 
 def test_pdf_link_serves_only_the_verified_workspace_document(bundle):

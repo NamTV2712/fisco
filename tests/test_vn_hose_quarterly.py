@@ -200,6 +200,21 @@ def test_four_column_landscape_quarterly_b02a_parser() -> None:
     assert q3_rev.decimal_value == "9500000000" and q3_rev.period_kind == "quarter"
     assert m9_rev.decimal_value == "29000000000" and m9_rev.period_kind == "ytd_9m"
 
+    # A standalone filing must never receive consolidated cells from an explicit /HN header.
+    from dataclasses import replace
+
+    def parse_parent(page):
+        return parse_and_verify_scanned_income_statement_page(
+            page, full_pil_img=None, ocr_engine=_StubCropEngine(boxes),
+            content_sha256="d" * 64, official_scope="parent",
+        )[0]
+
+    assert not parse_parent(page_res)
+    # OCR missed the title and form code. Preserve the scope of the selected report.
+    without_scope = replace(page_res, boxes=tuple([boxes[0], *boxes[3:]]))
+    parent_cells = parse_parent(without_scope)
+    assert len(parent_cells) == 20 and all(c.scope == "parent" for c in parent_cells)
+
 
 def test_real_cached_fpt_q3_2026_and_9m_2026_verified() -> None:
     cache = VnPilotCache(root=DEFAULT_VN_CACHE_ROOT)

@@ -16,6 +16,7 @@ import os
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, Protocol
+from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -393,7 +394,7 @@ def _load_sec_metadata_from_jsonl(
 
 
 def _load_vn_metadata_from_cache(
-    vn_cache_dir: Path,
+    vn_cache_dir: Path, *, source_ids: set[str] | None = None, public_only: bool = False,
 ) -> tuple[list[FilingMetadataRecord], list[ChunkMetadataRecord]]:
     """Read VN filing & extracted cell/span metadata from `.local/vn-pilot` without modifying files."""
     reg_path = vn_cache_dir / "registry.json"
@@ -415,6 +416,10 @@ def _load_vn_metadata_from_cache(
         if not source_id:
             continue
         ev = events_by_id.get(str(ver.get("event_id") or ""), {})
+        if source_ids is not None and source_id not in source_ids:
+            continue
+        if public_only and (not ev or ev.get("owner_workspace") or ev.get("source_type") == "user_upload"):
+            continue
         issuer = str(ver.get("issuer") or ev.get("issuer") or source_id).strip()
         issuer_id = str(ev.get("entity_id") or f"VN:{issuer.upper()}").strip()
         scope = str(ev.get("scope") or "consolidated").strip()
@@ -688,6 +693,25 @@ class PostgresMetadataStore:
 
     def _conn(self) -> Any:
         return self._pilot.connection()
+
+    def load_vn_extraction(self, cache_key: str) -> dict[str, Any] | None:
+        with self._conn() as db:
+            row = db.execute(
+                "SELECT payload FROM vn_extraction_cache WHERE cache_key = %s", (cache_key,),
+            ).fetchone()
+        return row["payload"] if row else None
+
+    def save_vn_extractions(self, records: Sequence[dict[str, Any]]) -> None:
+        if not records:
+            return
+        with self._conn() as db, db.cursor() as cur:
+            cur.executemany(
+                """INSERT INTO vn_extraction_cache(cache_key, content_sha256, payload)
+                   VALUES (%s, %s, %s)
+                   ON CONFLICT(cache_key) DO UPDATE SET payload=EXCLUDED.payload, updated_at=now()
+                   WHERE vn_extraction_cache.payload IS DISTINCT FROM EXCLUDED.payload""",
+                [(r["cache_key"], r["content_sha256"], Jsonb(r)) for r in records],
+            )
 
     def has_pgvector(self) -> bool:
         with self._conn() as db:
@@ -1214,11 +1238,15 @@ def resolve_metadata_postgres_dsn(explicit_dsn: str | None = None) -> str:
     host = os.getenv("PGHOST", "").strip()
     dbname = os.getenv("PGDATABASE", "").strip()
     user = os.getenv("PGUSER", "").strip()
-    password = os.getenv("PGPASSWORD", "").strip()
+    password = os.getenv("PGPASSWORD", "")
     port = os.getenv("PGPORT", "5432").strip() or "5432"
     if host and dbname and user:
-        auth = f"{user}:{password}@" if password else f"{user}@"
-        return f"postgresql://{auth}{host}:{port}/{dbname}"
+        auth = quote(user, safe="")
+        if password:
+            auth += ":" + quote(password, safe="")
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"postgresql://{auth}@{host}:{port}/{quote(dbname, safe='')}"
     return ""
 
 
@@ -1248,6 +1276,31 @@ def build_metadata_store(
         vn_cache_dir=vn_cache_dir,
         sec_manifest_hashes=sec_manifest_hashes,
     )
+
+
+def sync_vn_cache(store: PostgresMetadataStore, root: Path, *, source_ids: set[str] | None = None) -> dict[str, int]:
+    """Refresh public VN filings and searchable cell text without touching SEC vectors."""
+    filings, chunks = _load_vn_metadata_from_cache(root, source_ids=source_ids, public_only=True)
+    if filings:
+        from src.ingestion.vn_table_extractor import compute_extraction_cache_key
+
+        store.upsert_filings(filings)
+        docs = []
+        for filing in filings:
+            key = compute_extraction_cache_key(filing.content_sha256)
+            path = root / "extracted" / (key + ".json")
+            if not path.is_file():
+                continue
+            try:
+                raw = json.loads(path.read_bytes())
+            except (OSError, ValueError):
+                continue
+            if raw.get("cache_key") == key and raw.get("content_sha256") == filing.content_sha256:
+                docs.append(raw)
+        store.save_vn_extractions(docs)
+    if chunks:
+        store.upsert_chunks_with_text_and_embeddings(chunks)
+    return {"filings": len(filings), "chunks": len(chunks)}
 
 
 def backfill_metadata_to_postgres(

@@ -4,7 +4,6 @@ import os
 import secrets
 import subprocess
 import sys
-import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
@@ -17,29 +16,28 @@ def docker(*args: str, env=None) -> str:
 def main() -> int:
     env = dict(os.environ, POSTGRES_PASSWORD=secrets.token_hex(24),
                HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", FILINGSCOPE_SEC_OFFLINE="1")
-    container = docker("run", "--rm", "-d", "-p", "127.0.0.1::5432", "-e", "POSTGRES_PASSWORD",
-                       "-e", "POSTGRES_DB=fisco_test", "postgres:17-alpine", env=env)
+    project = "fisco-test-" + secrets.token_hex(6)
+    compose = ("compose", "-p", project, "-f", "deploy/compose.test.yml")
     try:
-        for _ in range(60):
-            if subprocess.call(["docker", "exec", container, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
-                               stdout=subprocess.DEVNULL) == 0:
-                break
-            time.sleep(1)
-        else:
-            raise RuntimeError("PostgreSQL failed readiness")
+        docker(*compose, "up", "-d", "--wait", "--wait-timeout", "60", env=env)
+        container = docker(*compose, "ps", "-q", "postgres", env=env)
         env["FISCO_DISPOSABLE_CONTAINER"] = container
-        port = int(docker("port", container, "5432/tcp").split(":")[-1])
+        port = int(docker(*compose, "port", "postgres", "5432", env=env).rsplit(":", 1)[1])
         env["FILINGSCOPE_TEST_DATABASE_URL"] = (
             f"postgresql://postgres:{env['POSTGRES_PASSWORD']}@127.0.0.1:{port}/fisco_test"
         )
-        print(docker("exec", container, "postgres", "--version"), flush=True)
+        env["METADATA_POSTGRES_DSN"] = env["FILINGSCOPE_TEST_DATABASE_URL"]
+        print(docker(*compose, "exec", "-T", "postgres", "postgres", "--version", env=env), flush=True)
         with TemporaryDirectory() as folder:
             report = Path(folder) / "results.xml"
             suites = ["tests/test_m13_enterprise_pilot.py", "tests/test_p4_staging_pilot_qualification.py",
                       "tests/test_p4_whole_question_release.py", "tests/test_p4_definitions_and_grader.py",
                       "tests/test_p4_wired_calculations.py"]
+            if "--integration-only" in sys.argv:
+                suites = ["tests/test_m13_enterprise_pilot.py", "tests/test_phase2_postgres_metadata.py",
+                          "tests/test_postgres_hybrid_retrieval.py"]
             if "--browser" in sys.argv:
-                suites.append("tests/test_m13_browser_journey.py")
+                suites.extend(["tests/test_m13_browser_journey.py", "tests/test_workspace_browser.py"])
             result = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rs", "--tb=short",
                                      f"--junitxml={report}", *suites], env=env)
             if result.returncode:
@@ -48,7 +46,7 @@ def main() -> int:
                 raise RuntimeError("Required staging tests skipped")
             return 0
     finally:
-        docker("stop", "-t", "3", container)
+        docker(*compose, "down", "--volumes", "--timeout", "3", env=env)
 
 
 if __name__ == "__main__":

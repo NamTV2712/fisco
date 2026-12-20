@@ -137,6 +137,64 @@ def _extract_data_values(tokens: list[str], *, skip_percent_values: bool) -> lis
     return values
 
 
+def _column_spans(row: Tag) -> list[tuple[int, int, str]]:
+    """Keep physical column offsets, including blank spacers and currency cells."""
+    spans = []
+    left = 0
+    for cell in row.find_all(["td", "th"], recursive=False):
+        raw = str(cell.get("colspan", "1"))
+        if cell.get("rowspan", "1") != "1" or not re.fullmatch(r"[1-9]\d{0,3}", raw):
+            return []
+        right = left + int(raw)
+        spans.append((left, right, cell.get_text(" ", strip=True)))
+        left = right
+    return spans
+
+
+def _grouped_periods(header: Tag, subheader: Tag, years: list[str]) -> list[tuple[int, int, str]] | None:
+    """Recognize explicit annual totals or four named quarters under each year."""
+    if not all(STANDALONE_YEAR_PATTERN.fullmatch(year) for year in years):
+        return None
+    groups = [(a, b, y) for a, b, y in _column_spans(header) if y in years]
+    if [y for _, _, y in groups] != years or not all(b - a > 1 for a, b, _ in groups):
+        return None
+    subs = _column_spans(subheader)
+    columns: list[tuple[int, int, str]] = []
+    widths = set()
+    for left, right, year in groups:
+        cells = [(a, b, text.lower()) for a, b, text in subs if left <= a and b <= right and text]
+        totals = [(a, b, year) for a, b, text in cells if text == "total"]
+        quarters = [(a, b, match[1]) for a, b, text in cells
+                    if (match := re.fullmatch(r"([1-4])(?:st|nd|rd|th)\s+q", text))]
+        previous = len(columns)
+        if len(totals) == 1 and len(cells) > 1 and not quarters:
+            columns.extend(totals)
+        elif len(cells) == 4 and {q for _, _, q in quarters} == set("1234"):
+            columns.extend((a, b, f"Q{q} FY{year}") for a, b, q in quarters)
+        elif totals or quarters:
+            return []
+        widths.add(len(columns) - previous)
+    if not columns:
+        return None
+    # Mixing layouts or dropping a year would make positional fallback unsafe.
+    if len(widths) != 1:
+        return []
+    return columns
+
+
+def _grouped_values(row: Tag, columns: list[tuple[int, int, str]]) -> dict[str, str]:
+    spans = _column_spans(row)
+    result = {}
+    for left, right, period in columns:
+        if any(a < left < b or a < right < b for a, b, text in spans if text):
+            continue
+        tokens = [text for a, b, text in spans if left <= a and b <= right and text]
+        values = _extract_data_values(tokens, skip_percent_values=False)
+        if len(values) == 1:
+            result[period] = values[0]
+    return result
+
+
 def extract_table_rows(table: Tag) -> list[TableRow]:
     """Parse one HTML table into structured metric-to-year values."""
     rows = table.find_all("tr")
@@ -155,9 +213,14 @@ def extract_table_rows(table: Tag) -> list[TableRow]:
     skip_percent_values = any(cell.lower() == "change" for cell in header_cells)
     logger.debug("Header row index=%d, years=%s", header_idx, years)
 
+    if header_idx + 1 >= len(rows):
+        return []
+    grouped = _grouped_periods(rows[header_idx], rows[header_idx + 1], years)
+    if grouped == []:
+        return []
     result: list[TableRow] = []
     current_segment: str | None = None
-    for row in rows[header_idx + 1:]:
+    for row in rows[header_idx + (2 if grouped else 1):]:
         cleaned = _clean_cells(row)
         if not cleaned:
             continue
@@ -174,9 +237,11 @@ def extract_table_rows(table: Tag) -> list[TableRow]:
         if STANDALONE_YEAR_PATTERN.fullmatch(label) or label in ("$", "%") or label.endswith(":"):
             continue
 
-        values = _extract_data_values(cleaned[1:], skip_percent_values=skip_percent_values)
-
-        values_by_year = _map_table_row(rows[header_idx], row, years, values)
+        if grouped:
+            values_by_year = _grouped_values(row, grouped)
+        else:
+            values = _extract_data_values(cleaned[1:], skip_percent_values=skip_percent_values)
+            values_by_year = _map_table_row(rows[header_idx], row, years, values)
 
         if values_by_year:
             full_label = f"{current_segment} - {label}" if current_segment else label

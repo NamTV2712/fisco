@@ -192,6 +192,8 @@ class VectorStore:
 
     def _ensure_payload_indexes(self) -> None:
         """Create keyword payload indexes needed for filtered search in Qdrant Cloud."""
+        if self.mode == "local":
+            return  # Embedded Qdrant scans payloads directly and ignores indexes.
         info = self.client.get_collection(self.collection_name)
         existing_schema = getattr(info, "payload_schema", None) or {}
         for field_name in PAYLOAD_INDEX_FIELDS:

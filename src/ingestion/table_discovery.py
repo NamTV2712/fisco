@@ -9,6 +9,8 @@ from typing import Any
 
 from bs4 import BeautifulSoup, Tag
 
+from src.ingestion.sec_html_live import parse_filing_html
+
 from src.ingestion.financial_section_locator import find_tables_in_financial_section
 from src.ingestion.table_extractor import extract_table_rows
 from src.ingestion.companion_documents import (
@@ -97,7 +99,7 @@ def discover_same_document_interval_tables(html_path: Path) -> list[Tag]:
     whose read-only counterfactual proved a clean same-document route. It does
     not repair section text; it supplies supplemental table chunks only.
     """
-    soup = BeautifulSoup(html_path.read_bytes(), "lxml")
+    soup = parse_filing_html(html_path.read_bytes())
     positions = _node_positions(soup)
     candidates = _same_document_interval_starts(soup, positions)
     if not candidates:
@@ -131,7 +133,7 @@ def _resolve_body_target(soup: BeautifulSoup, target: Tag) -> Tag:
 
 def discover_statement_link_tables(html_path: Path) -> list[Tag]:
     """Follow individual statement TOC links and return unique parseable tables."""
-    soup = BeautifulSoup(html_path.read_bytes(), "lxml")
+    soup = parse_filing_html(html_path.read_bytes())
     tables: list[Tag] = []
     seen: set[str] = set()
     for link in soup.find_all("a", href=True):
@@ -163,7 +165,7 @@ def discover_root_anchor_tables(html_path: Path) -> list[Tag]:
     multi-year rows with statement-like labels, and fingerprints table text to
     avoid duplicate chunks.
     """
-    soup = BeautifulSoup(html_path.read_bytes(), "lxml")
+    soup = parse_filing_html(html_path.read_bytes())
     anchors = [
         link for link in soup.find_all("a", href=True)
         if _ROOT_FINANCIAL_ANCHOR.fullmatch(" ".join(link.get_text(" ", strip=True).split()))

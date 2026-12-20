@@ -169,6 +169,17 @@ METRIC_SPECS: tuple[tuple[str, str, str, re.Pattern[str]], ...] = (
         re.compile(r"\b(?:free\s+cash\s+flow|fcf)\b|(?<!\w)dòng\s+tiền\s+tự\s+do(?!\w)", re.I),
     ),
     (
+        "dividends_paid",
+        "cash dividends paid",
+        "cổ tức đã chi trả",
+        re.compile(
+            r"\b(?:payments?\s+of\s+(?:cash\s+)?dividends?|(?:cash\s+)?dividends?\s+(?:paid|payments?)|"
+            r"(?:pay|paid|pays|paying)\s+(?:out\s+)?(?:in\s+)?(?:cash\s+)?dividends?|"
+            r"cổ\s+tức\s+(?:đã\s+)?(?:chi\s+)?trả|(?:chi\s+)?trả\s+cổ\s+tức)\b",
+            re.I,
+        ),
+    ),
+    (
         "capital_expenditures",
         "capital expenditures",
         "chi phí vốn",
@@ -353,7 +364,12 @@ def extract_requested_scopes(question: str) -> tuple[tuple[str, str], ...]:
     return tuple(sorted(found))
 
 
+_CAGR = re.compile(r"\b(?:cagr|compound(?:ed)? annual growth(?: rate)?|annualized growth|tăng trưởng kép)\b", re.I)
+
+
 def requested_aggregation(question: str, metrics: tuple[str, ...]) -> str | None:
+    if _CAGR.search(question):
+        return "cagr"
     if _MEAN_AGG_RE.search(question) or re.search(r"biên.{0,30}trung bình", question, re.I):
         return "mean_of_ratios" if len(metrics) == 1 and metrics[0] in {"operating_margin", "gross_margin"} else "unsupported_mean"
     if extract_window_quarters(question) == 4 and metrics == ("free_cash_flow",):
@@ -363,6 +379,9 @@ def requested_aggregation(question: str, metrics: tuple[str, ...]) -> str | None
 
 def independent_narrative_metrics(question: str) -> tuple[str, ...]:
     """A topic can mention revenue without requesting a number. Preserve separately requested clauses."""
+    # A financial comparison embedded in a strategy question still needs the numbers.
+    if extract_narrative_topic(question) == "business_strategy" and _COMPARE_RE.search(question):
+        return extract_metrics_from_question(question)
     clauses = re.split(r"\s+(?:and|và)\s+(?=(?:what|how|give|report|compare|doanh thu|cho biết|nêu|.*?nói gì))|[;?]", question, flags=re.I)
     return tuple(sorted({m for clause in clauses if not extract_narrative_topic(clause)
                          for m in extract_metrics_from_question(clause)}))
@@ -370,6 +389,11 @@ def independent_narrative_metrics(question: str) -> tuple[str, ...]:
 
 def extract_narrative_topic(question: str) -> str | None:
     """Return canonical narrative topic ID when the question asks for qualitative/disclosure commentary."""
+    metrics = extract_metrics_from_question(question)
+    if metrics == ("gross_margin",) and re.search(
+        r"\b(?:drivers?|drove|factors?|why|explain|nguyên nhân|giải trình|vì sao|yếu tố|tại sao)\b", question, re.I
+    ):
+        return "gross_margin_drivers"
     if not _NARRATIVE_INTENT_RE.search(question):
         return None
     for topic_id, pat in _NARRATIVE_TOPICS:
@@ -480,7 +504,7 @@ _FY_EN_RE = re.compile(
     re.I,
 )
 _FY_VI_RE = re.compile(
-    r"\bnăm\s+tài\s+chính\s+((?:19|20)\d{2})\b",
+    r"\bnăm\s+(?:tài\s+chính\s+)?((?:19|20)\d{2})\b",
     re.I,
 )
 
@@ -495,7 +519,7 @@ _KNOWN_ISSUER_ALIASES: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 _NON_ISSUER_WORDS = frozenset({
-    "what", "how", "when", "where", "which", "who", "did", "does", "were", "was", "is", "are",
+    "cagr", "what", "how", "when", "where", "which", "who", "did", "does", "were", "was", "is", "are",
     "here", "there", "that", "this", "it", "today", "company", "firm", "issuer",
     "compare", "comparison", "between", "versus", "vs", "and", "or", "for", "of", "in", "on", "to", "from",
     "the", "its", "their", "sec", "edgar", "form", "item", "fy", "q1", "q2", "q3", "q4", "ytd",
@@ -590,6 +614,12 @@ class LiveSecPlan:
     concept_query: str | None = None
     narrative_query: str | None = None
 
+    @property
+    def submission_start(self) -> date | None:
+        # An early fiscal quarter can fall in the calendar year before its FY label.
+        years = [p.year for p in self.periods if p.mode == "explicit" and p.year]
+        return date(min(years) - 1, 1, 1) if years else None
+
     def to_canonical_dict(self) -> dict[str, Any]:
         """Language-independent canonical plan dictionary (EN and VI paraphrases produce identical output)."""
         out: dict[str, Any] = {
@@ -636,11 +666,49 @@ class LiveSecPlan:
         return f"sha256:{hashlib.sha256(canonical_json_bytes(self.to_canonical_dict())).hexdigest()}"
 
 
+def intent_conflicts(original: LiveSecPlan, proposed: LiveSecPlan) -> tuple[str, ...]:
+    """A semantic parse may fill gaps, but cannot discard explicit financial constraints."""
+    conflicts = []
+    issuers = set(original.entities) - set(original.unresolved_entities)
+    if issuers and not issuers.issubset(proposed.entities):
+        conflicts.append("issuer")
+    if ((original.operation == "compare" or "comparison_missing_peer" in original.unaccounted_clauses)
+            and len(proposed.entities) < max(2, len(original.entities))):
+        conflicts.append("peer")
+    explicit = {p for p in original.periods if p.mode == "explicit"}
+    if explicit and not explicit.issubset(proposed.periods):
+        conflicts.append("period")
+    if original.requested_currency and original.requested_currency != proposed.requested_currency:
+        conflicts.append("currency")
+    if original.requested_form and original.requested_form != proposed.requested_form:
+        conflicts.append("form")
+    if original.aggregation and original.aggregation != proposed.aggregation:
+        conflicts.append("aggregation")
+    if (original.window_quarters > proposed.window_quarters or original.accounting_basis != proposed.accounting_basis
+            or original.definition_basis != proposed.definition_basis):
+        conflicts.append("basis")
+    if original.reporting_basis == "as_originally_reported" and original.reporting_basis != proposed.reporting_basis:
+        conflicts.append("revision")
+    if not set(original.dimensions).issubset(proposed.dimensions) or (
+        "unrecognized_segment_scope" in original.unaccounted_clauses and not proposed.dimensions
+    ):
+        conflicts.append("scope")
+    if original.metrics and not set(original.metrics).issubset(proposed.metrics):
+        conflicts.append("metric")
+    return tuple(conflicts)
+
+
 def extract_metrics_from_question(question: str) -> tuple[str, ...]:
     """Extract all requested canonical metric IDs without substring double-matching."""
     masked = question
     found: list[str] = []
     for metric_id, _en, _vi, pat in METRIC_SPECS:
+        if metric_id == "dividends_paid" and re.search(
+            r"\b(?:per[- ]share|yield|declared|received|payout|ratio|preferred|common\s+(?:stock|shares?)|"
+            r"mỗi\s+cổ\s+phiếu|trên\s+(?:mỗi\s+)?cổ\s+phiếu|tỷ\s+(?:lệ|suất)|ưu\s+đãi|đã\s+nhận)\b|%",
+            question, re.I,
+        ):
+            continue
         matches = list(pat.finditer(masked))
         if not matches:
             continue
@@ -652,6 +720,10 @@ def extract_metrics_from_question(question: str) -> tuple[str, ...]:
             for idx in range(m.start(), m.end()):
                 chars[idx] = " "
         masked = "".join(chars)
+    if "research_and_development_expense" in found and re.search(
+        r"\b(?:intensity|mức độ tập trung|cường độ)\b", question, re.I
+    ):
+        found.append("rd_to_revenue")
     return tuple(sorted(dict.fromkeys(found)))
 
 
@@ -660,6 +732,9 @@ def extract_periods_from_question(question: str) -> tuple[LiveSecPeriodSpec, ...
     found: list[LiveSecPeriodSpec] = []
     seen: set[str] = set()
     masked = question
+    for number, (en, vi) in enumerate(zip(("first", "second", "third", "fourth"), ("một", "hai", "ba", "bốn")), 1):
+        masked = re.sub(rf"\bquý\s+(?:thứ\s+)?{vi}\b", f"quý {number}", masked, flags=re.I)
+        masked = re.sub(rf"\b{en}\s+quarter\s+(?:of\s+)?(?:fiscal\s+year\s+)?", f"Q{number} ", masked, flags=re.I)
 
     def _add(quarter: str | None, year: int, ytd: bool) -> None:
         label = f"{quarter} {'YTD ' if ytd else ''}FY{year}" if quarter else f"FY{year}"
@@ -683,7 +758,7 @@ def extract_periods_from_question(question: str) -> tuple[LiveSecPeriodSpec, ...
     annual_range = re.compile(r"\bFY\s*(\d{4})\s*(?:[-–—]|to|through|đến)\s*(?:FY\s*)?(\d{4})\b", re.I)
     for m in annual_range.finditer(masked):
         if 0 <= int(m[2]) - int(m[1]) < 20:
-            for year in range(int(m[1]), int(m[2]) + 1):
+            for year in ((int(m[1]), int(m[2])) if _CAGR.search(question) else range(int(m[1]), int(m[2]) + 1)):
                 _add(None, year, False)
     masked = annual_range.sub(" ", masked)
     for m in _QUARTER_FY_EN_RE.finditer(masked):
@@ -704,6 +779,13 @@ def extract_periods_from_question(question: str) -> tuple[LiveSecPeriodSpec, ...
 
     for m in _FY_VI_RE.finditer(masked):
         _add(None, int(m.group(1)), False)
+
+    for m in re.finditer(r"\b(?:in|for|during)\s+((?:19|20)\d{2})\b(?![-/]\d)", masked, re.I):
+        _add(None, int(m[1]), False)
+    if _CAGR.search(question):
+        for m in re.finditer(r"\b(?:from|between|từ)\s+((?:19|20)\d{2})\s+(?:through|to|and|đến)\s+((?:19|20)\d{2})\b", masked, re.I):
+            for year in m.groups():
+                _add(None, int(year), False)
 
     if found:
         if len(found) == 1 and found[0].mode == "explicit" and found[0].quarter is None and found[0].year is not None:
@@ -752,6 +834,8 @@ def extract_requested_currency(question: str) -> str | None:
 
 def extract_entity_candidates(question: str) -> tuple[str, ...]:
     """Extract ALL candidate issuer mentions in a question (supports multi-issuer comparisons & missing peers)."""
+    # Financial qualifiers in parentheses and management titles are not issuer mentions.
+    question = re.sub(r"\b(?:ban (?:lãnh đạo|điều hành|giám đốc)|hội đồng quản trị)\b", " ", question, flags=re.I)
     candidates: list[str] = []
     matched_spans: list[tuple[int, int]] = []
 
@@ -766,7 +850,7 @@ def extract_entity_candidates(question: str) -> tuple[str, ...]:
     # 2. Parenthesized tickers e.g. (CSCO), (PEP)
     for m in re.finditer(r"\(([A-Z]{1,5})\)", question):
         tok = m.group(1)
-        if tok.casefold() not in _NON_ISSUER_WORDS and normalize_currency(tok) is None:
+        if tok not in _ALL_CAPS_NON_TICKERS and tok.casefold() not in _NON_ISSUER_WORDS and normalize_currency(tok) is None:
             candidates.append(tok)
             matched_spans.append((m.start(), m.end()))
 
@@ -846,7 +930,7 @@ def extract_entity_candidates(question: str) -> tuple[str, ...]:
 _ALL_CAPS_NON_TICKERS = frozenset({
     "SEC", "EDGAR", "GAAP", "IFRS", "YTD", "FY", "Q1", "Q2", "Q3", "Q4",
     "FCF", "EBIT", "EBITDA", "EBITDAR", "EPS", "ROE", "ROA", "ROIC", "COGS", "SG&A", "R&D", "SGA", "OCF", "CAPEX",
-    "DPO", "DSO", "DIO", "CCC", "AGM", "DA", "PL",
+    "CAGR", "DPO", "DSO", "DIO", "CCC", "AGM", "DA", "PL",
     "USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "CNY", "INR", "VND",
     "VS", "AND", "OR", "OF", "IN", "ON", "TO", "FOR", "THE", "TTM", "YOY", "QOQ",
     "EN", "VI", "KPI", "API", "MCP", "LLM", "RAG", "PDF", "HTML", "XBRL", "XLSX", "SQL", "URL", "CIK",

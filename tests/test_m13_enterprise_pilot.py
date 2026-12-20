@@ -151,7 +151,9 @@ def test_research_request_ledger_and_basis(pilot):
             assert result.status_code == 202, result.text
             job = result.json()["job_id"]
             assert worker.run_one()
-            row = client.get(base + "/jobs/" + job).json()["result_json"]
+            receipt = client.get(base + "/jobs/" + job).json()
+            assert receipt["trace_json"]["source_mode"] == ("vn_filings" if market == "VN_HOSE" else "offline_replay")
+            row = receipt["result_json"]
             assert row["request_id"] == job
             assert store.get_evidence_ledger(config.workspace, row["evidence_fingerprint"])["request_id"] == job
             path = base + f"/research/{job}/evidence/1"
@@ -245,3 +247,74 @@ def test_restore_postgres_and_public_filings(pilot, tmp_path, monkeypatch):
     assert (destination / sec.relative_to(root)).read_bytes() == data
     view = VnPilotCache.public_view(destination / "vn-pilot")
     assert view.cached_pdf_path(view.get_version(version.version_id)).read_bytes() == data
+
+
+def test_pilot_market_is_checked_before_enqueue_and_comparison_retries_are_stable(pilot):
+    store, config = pilot
+    base = f"/api/v1/workspaces/{config.workspace}"
+    with _browser(store, config, "analyst") as client:
+        headers = {"Idempotency-Key": "compare-1"}
+        for path, data in (
+            ("/vn/query", {"question": "Revenue?", "market": "US_SEC"}),
+            ("/vn/export.xlsx", {"issuers": ["MSFT"], "market": "US_SEC"}),
+            ("/comparisons", {"issuers": ["FPT", "VCB"], "market": "VN_HOSE"}),
+        ):
+            assert client.post(base + path, json=data, headers=headers).status_code == 400
+        assert client.get(base + "/vn/evidence/unknown").status_code == 404
+        assert not (config.cache_root / "vn-pilot").exists()
+        body = {"market": "US_SEC", "issuers": ["CSCO", "MSFT"]}
+        first = client.post(base + "/comparisons", json=body, headers=headers)
+        retry = client.post(base + "/comparisons", json=body, headers=headers)
+        assert first.status_code == retry.status_code == 202
+        assert first.json()["job_id"] == retry.json()["job_id"]
+        body["issuers"] = ["CSCO", "AAPL"]
+        assert client.post(base + "/comparisons", json=body, headers=headers).status_code == 409
+
+
+def test_comparison_without_title_and_candidate_selection_commit_with_job(pilot):
+    from types import SimpleNamespace
+
+    from src.enterprise.pilot_worker import PilotWorker
+
+    store, config = pilot
+    workspace = config.workspace
+    base = f"/api/v1/workspaces/{workspace}/comparisons"
+    match = SimpleNamespace(cik="123", ticker="ABC", title="ABC Inc")
+
+    def resolve(query, **_):
+        return SimpleNamespace(status="ambiguous", matches=[match], reason_code="multiple") if query == "ABC" else (
+            SimpleNamespace(status="unresolved", reason_code="no_cached_facts")
+        )
+
+    worker = PilotWorker(store, SimpleNamespace(client=None, resolve_issuer=resolve), workspace)
+    with _browser(store, config, "analyst") as client:
+        first = client.post(base, json={"issuers": ["ABC", "XYZ"]}, headers={"Idempotency-Key": "untitled"})
+        assert first.status_code == 202
+        job_id = first.json()["job_id"]
+        assert worker.run_one()
+        job = store.job(workspace, job_id)
+        assert job["status"] == "COMPLETED"
+        result = job["result_json"]
+        cid = result["comparison_id"]
+        assert result["revision_number"] == 1
+        assert store.get_comparison_revision(workspace, cid)["revision_id"] == result["revision_id"]
+        url = f"{base}/{cid}/select-issuer"
+        for i, (query, cik) in enumerate([("ABC", "999"), ("XYZ", "123"), ("Other", "123")]):
+            bad = client.post(url, json={"query": query, "selected_cik": cik}, headers={"Idempotency-Key": f"bad-{i}"})
+            assert bad.status_code == 400
+        data = {"query": "ABC", "selected_cik": "123"}
+        select = client.post(url, json=data, headers={"Idempotency-Key": "select"})
+        assert select.status_code == 202
+        expired = store.claim(workspace, "expired", lease_seconds=0)
+        output, persist = worker.process(expired)
+        with pytest.raises(LostLease):
+            store.finish(expired, output, {}, persist)
+        assert store.get_comparison_revision(workspace, cid)["revision_number"] == 1
+        assert worker.run_one()
+        saved = store.job(workspace, select.json()["job_id"])
+        assert saved["status"] == "COMPLETED"
+        assert saved["result_json"]["requested_issuers"] == ["0000000123", "XYZ"]
+        assert saved["result_json"]["revision_number"] == 2
+        assert store.get_comparison_revision(workspace, cid)["revision_id"] == saved["result_json"]["revision_id"]
+        retry = client.post(url, json=data, headers={"Idempotency-Key": "select"})
+        assert retry.json()["job_id"] == select.json()["job_id"]

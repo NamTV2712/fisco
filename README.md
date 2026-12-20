@@ -27,7 +27,7 @@ Trace a reported figure or a calculated metric back to the disclosure that suppo
   <a href="pyproject.toml"><img alt="Pydantic · v2" src="https://img.shields.io/badge/Pydantic-v2-923967?style=flat-square&amp;logo=pydantic&amp;logoColor=white"></a>
   <a href="src/enterprise/pilot_api.py"><img alt="FastAPI · Uvicorn" src="https://img.shields.io/badge/FastAPI-Uvicorn-08735e?style=flat-square&amp;logo=fastapi&amp;logoColor=white"></a>
   <a href="docs/MCP_SERVER.md"><img alt="MCP · stdio" src="https://img.shields.io/badge/MCP-stdio-394b66?style=flat-square"></a>
-  <a href="deploy/docker-compose.yml"><img alt="Docker · Compose" src="https://img.shields.io/badge/Docker-Compose-205d93?style=flat-square&amp;logo=docker&amp;logoColor=white"></a>
+  <a href="compose.yaml"><img alt="Docker · Compose" src="https://img.shields.io/badge/Docker-Compose-205d93?style=flat-square&amp;logo=docker&amp;logoColor=white"></a>
   <a href=".github/workflows/backend.yml"><img alt="GitHub Actions · CI" src="https://img.shields.io/badge/GitHub_Actions-CI-205d93?style=flat-square&amp;logo=githubactions&amp;logoColor=white"></a>
 </p>
 
@@ -88,7 +88,7 @@ These are single requests using the historical file-backed `statement` policy. B
 
 ### End-to-end workflow
 
-**Docker Compose** runs an authenticated FastAPI service, PostgreSQL and an EDGAR worker. The service queues live SEC and Vietnam research jobs so the browser can poll for results. The **single-user workspace** streams answers directly and also supports frozen filings. The diagram below shows that workspace.
+The [single-user workspace](compose.yaml) streams answers from frozen SEC, live SEC and Vietnam providers. Its assistant can explain a formula, find a filing and pass a follow-up question to the same research pipeline shown below. The [authenticated pilot](deploy/docker-compose.yml) queues live SEC and Vietnam jobs for a separate worker. Both stacks use PostgreSQL.
 
 ![The local API routes frozen SEC requests to LangGraph, live requests to EDGAR and Vietnam requests to a versioned PDF reader. Each path checks evidence before release.](docs/assets/excalidraw/system.svg)
 
@@ -213,7 +213,16 @@ The [M38 pilot handoff](docs/scorecards/m38_pilot_candidate_handoff.md) separate
 
 ## Quick start
 
-**Docker pilot.** Use Docker with Compose. [Configure PostgreSQL, OIDC and SEC access](docs/OPERATOR_RUNBOOK.md#run-the-docker-pilot), then run these commands from the repository root.
+**Docker workspace.** [Prepare the SEC bundle, model cache and database password](docs/OPERATOR_RUNBOOK.md#run-the-docker-workspace), then run the following from the repository root.
+
+```sh
+docker compose up -d --build --wait
+docker compose ps
+```
+
+Open [FiSco](http://127.0.0.1:8765). Try *Find Cisco filings* and then *What about total assets in FY2026?* Groq is optional for this workspace. Keep it on loopback.
+
+**Authenticated pilot.** [Configure PostgreSQL, OIDC and SEC access](docs/OPERATOR_RUNBOOK.md#run-the-docker-pilot), then run these commands from the repository root.
 
 ```sh
 docker compose -f deploy/docker-compose.yml up -d --build --wait
@@ -227,7 +236,7 @@ curl -fsS http://127.0.0.1:8765/health/ready
 <details>
 <summary>Streaming API example for the single-user workspace</summary>
 
-The demo and Docker pilot both default to port 8765. Start only the demo for this example. Run the following command in a POSIX shell.
+Use either the Docker workspace or the Windows demo on port 8765. The authenticated pilot has a separate job API. Run the following command in a POSIX shell.
 
 ```sh
 curl -N http://127.0.0.1:8765/api/research -H 'Content-Type: application/json' -d @- <<'JSON'

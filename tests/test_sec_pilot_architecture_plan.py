@@ -414,6 +414,11 @@ def test_on_demand_comparison_partial_2_of_3_and_disambiguation_preserves_cutoff
     assert len(rev1["pending_disambiguations"]) == 1
     assert rev1["pending_disambiguations"][0]["candidates"][0]["cik"] == "0000027904"
 
+    assert store.get_comparison(rev1["comparison_id"], revision_number=0) is None
+    for query, cik in (("Delta", "123"), ("Other", "0000027904"), ("MSFT", "0000027904")):
+        with pytest.raises(ValueError, match="proposed issuers"):
+            store.select_issuer(svc, rev1["comparison_id"], query=query, selected_cik=cik)
+
     # Selecting candidate creates revision 2 preserving exact original cutoff!
     rev2 = store.select_issuer(
         svc,
@@ -437,6 +442,7 @@ def test_on_demand_comparison_partial_2_of_3_and_disambiguation_preserves_cutoff
     st_by_q = {s["query"]: s["status"] for s in err_comp["issuer_statuses"]}
     assert st_by_q["UNKNOWN_XYZ"] == "identity_unresolved"
     assert st_by_q["OUTAGE"] == "sec_unavailable"
+    assert err_comp["status"] == "UNAVAILABLE"
 
     with pytest.raises(ValueError, match="at most 10"):
         execute_on_demand_comparison(svc, [f"T{i}" for i in range(11)])
@@ -630,3 +636,12 @@ def test_llamaindex_benchmark_scorer_enforces_finqa_and_alce_checks():
 
     delta = paired_issuer_cluster_bootstrap([s_good], [s_wrong_prog])
     assert delta["mean_delta"] == 1.0
+
+
+def test_comparison_missing_offline_cache_reports_source_unavailable(tmp_path):
+    from src.runtime.live_sec import LiveSecService
+
+    result = execute_on_demand_comparison(LiveSecService(root=tmp_path, client=None), ["MSFT", "AAPL"])
+    assert result["status"] == "UNAVAILABLE" and result["verified_cells"] == 0
+    assert all(s["status"] == "sec_unavailable" for s in result["issuer_statuses"])
+    assert all("offline cache" in s["reason"] for s in result["issuer_statuses"])

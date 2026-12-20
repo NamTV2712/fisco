@@ -135,3 +135,16 @@ def test_search_applies_company_period_and_document_type_filters(tmp_path) -> No
         assert [row["chunk_id"] for row in results] == ["apple-2022-10k"]
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("mode", ["local", "cloud"])
+def test_payload_indexes_only_created_for_cloud(mode):
+    from src.retrieval.vector_store import PAYLOAD_INDEX_FIELDS
+
+    store = VectorStore.__new__(VectorStore)
+    store.mode = mode
+    store.client = MagicMock()
+    store.client.get_collection.return_value.payload_schema = {"ticker": object()}
+    store.create_collection()
+    created = [c.kwargs["field_name"] for c in store.client.create_payload_index.call_args_list]
+    assert created == ([] if mode == "local" else [name for name in PAYLOAD_INDEX_FIELDS if name != "ticker"])

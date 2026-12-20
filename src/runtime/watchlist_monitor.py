@@ -10,11 +10,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-from bs4 import BeautifulSoup
-
 from src.ingestion.company_facts import normalize_cik
 from src.ingestion.sec_client import EdgarNotFoundError, FilingMetadata, IssuerMatch, ReservedIssuerError
 from src.ingestion.sec_corpus import FORMS, SourceCache, discover_filings
+from src.ingestion.sec_html_live import parse_filing_html
 from src.retrieval.canonical_json import canonical_json_bytes
 
 DEFAULT_POLL_INTERVAL_SECONDS = 15 * 60  # 15 minutes
@@ -133,7 +132,7 @@ def _earnings_period_evidence(
     service: Any, filing: FilingMetadata, document: bytes, official_url: str,
 ) -> dict[str, str] | None:
     """Read an explicit period from the registered filing's earnings exhibit."""
-    soup = BeautifulSoup(document, "lxml")
+    soup = parse_filing_html(document)
     base = urlsplit(official_url)
     directory = base.path.rsplit("/", 1)[0]
     for anchor in soup.find_all("a", href=True):
@@ -154,7 +153,7 @@ def _earnings_period_evidence(
             exhibit, receipt, url = service._acquire_filing_document(filing, document_name=document_name)
         except (EdgarNotFoundError, FileNotFoundError):
             continue
-        exhibit_soup = BeautifulSoup(exhibit, "lxml")
+        exhibit_soup = parse_filing_html(exhibit)
         # The filing's exhibit description or the exhibit's opening press-release text supplies scope.
         for raw in (row_text, exhibit_soup.get_text(" ", strip=True)[:24000]):
             text = " ".join(raw.split())

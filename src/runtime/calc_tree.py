@@ -173,12 +173,14 @@ class GrowthNode:
     prior: CalcNode
     unit: str = "percent"
     kind: str = "growth"
+    annualization_years: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "kind": self.kind,
             "current": self.current.to_dict(),
             "prior": self.prior.to_dict(),
+            **({"annualization_years": self.annualization_years} if self.annualization_years is not None else {}),
             "unit": self.unit,
         }
 
@@ -305,6 +307,7 @@ def calc_tree_from_dict(data: Mapping[str, Any]) -> CalcNode:
         return GrowthNode(
             current=calc_tree_from_dict(data["current"]),
             prior=calc_tree_from_dict(data["prior"]),
+            annualization_years=data.get("annualization_years"),
             unit=str(data.get("unit") or "percent"),
         )
     if kind == "margin_change_pp":
@@ -348,6 +351,11 @@ def evaluate_calc_tree(node: CalcNode) -> Decimal:
         if prior == Decimal(0):
             raise ZeroDivisionError("zero_denominator")
         cur = evaluate_calc_tree(node.current)
+        years = node.annualization_years
+        if years is not None:
+            if type(years) is not int or years <= 0 or cur <= 0 or prior <= 0:
+                raise ValueError("invalid_cagr_inputs")
+            return (cur / prior) ** (Decimal(1) / Decimal(years)) - 1
         return (cur - prior) / prior
     if isinstance(node, MarginChangePpNode):
         return (evaluate_calc_tree(node.current_margin) - evaluate_calc_tree(node.prior_margin)) * Decimal("100")
@@ -386,6 +394,9 @@ def _compile_expr(
     if isinstance(node, GrowthNode):
         cur = _compile_expr(node.current, row_by_operand_key, sheet=sheet, value_col=value_col)
         pri = _compile_expr(node.prior, row_by_operand_key, sheet=sheet, value_col=value_col)
+        if node.annualization_years is not None:
+            evaluate_calc_tree(node)
+            return f"(({cur}/{pri})^(1/{node.annualization_years})-1)"
         return f"(({cur}-{pri})/{pri})"
     if isinstance(node, MarginChangePpNode):
         cur = _compile_expr(node.current_margin, row_by_operand_key, sheet=sheet, value_col=value_col)

@@ -124,6 +124,14 @@ def answer_question(
             )
         graph_question = translator.translate(_normalize_vietnamese_dates(question), target_language="en")
 
+    inventory = getattr(runtime, "filing_inventory", None)
+    if inventory:
+        from src.decision.company_catalog import expand_frozen_aliases
+
+        graph_question = expand_frozen_aliases(
+            graph_question, ((r.company, r.ticker) for r in inventory.values() if r.ticker),
+        )
+
     bounds = {}
     if pinned_document is not None:
         bounds["pinned_document"] = pinned_document

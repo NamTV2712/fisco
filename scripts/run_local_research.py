@@ -8,7 +8,10 @@ import socket
 import hashlib
 import json
 import logging
+import os
 import re
+import time
+from collections import deque
 from datetime import date
 from decimal import Decimal
 from http import HTTPStatus
@@ -21,10 +24,18 @@ import uvicorn
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
-from src.local_api import ComparisonInput, ResearchInput, error as error_response, workspace_app
+from src.local_api import (
+    MAX_QUESTION_LENGTH,
+    MAX_UPLOAD_PDF_BYTES,
+    ComparisonInput,
+    ResearchInput,
+    error as error_response,
+    workspace_app,
+)
 
 from src.agent.research_progress import ResearchProgress
 from src.agent.specialist_graph import SpecialistResearchGraph
+from src.runtime.workspace_assistant import AssistantInput, answer_assistant
 from src.agent.stage_trace import StageTrace
 from src.generation.grounded_writer import ProviderLimits
 from src.local_research import public_result
@@ -51,12 +62,97 @@ class _ClientDisconnectedError(Exception):
     """The NDJSON peer closed while the handler was sending progress."""
 
 
+def _env_int(name: str, default: int, *, minimum: int = 1, maximum: int = 1000) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = int(raw)
+        return max(minimum, min(maximum, val))
+    except ValueError:
+        return default
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe per-bucket sliding-window anti-spam rate limiter."""
+
+    def __init__(self, limits: dict[str, tuple[int, int]] | None = None) -> None:
+        self._lock = Lock()
+        self._limits: dict[str, tuple[int, int]] = limits or {
+            "research": (_env_int("FISCO_RATE_LIMIT_RESEARCH_RPM", 60), 60),
+            "upload": (_env_int("FISCO_RATE_LIMIT_UPLOAD_RPM", 15), 60),
+            "fetch": (_env_int("FISCO_RATE_LIMIT_FETCH_RPM", 25), 60),
+            "assistant": (_env_int("FISCO_RATE_LIMIT_ASSISTANT_RPM", 45), 60),
+        }
+        self._hits: dict[str, deque[float]] = {k: deque() for k in self._limits}
+
+    def check(self, bucket: str) -> tuple[bool, int, int, int, int]:
+        """Record a request if under quota. Returns (allowed, limit, remaining, window_s, retry_after_s)."""
+        now = time.monotonic()
+        with self._lock:
+            limit, window = self._limits.get(bucket, (60, 60))
+            q = self._hits.setdefault(bucket, deque())
+            cutoff = now - window
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if len(q) >= limit:
+                retry_after = max(1, int(window - (now - q[0])) + 1)
+                return False, limit, 0, window, retry_after
+            q.append(now)
+            remaining = max(0, limit - len(q))
+            return True, limit, remaining, window, 0
+
+    def snapshot(self) -> dict[str, dict[str, int]]:
+        now = time.monotonic()
+        out: dict[str, dict[str, int]] = {}
+        with self._lock:
+            for bucket, (limit, window) in self._limits.items():
+                q = self._hits.setdefault(bucket, deque())
+                cutoff = now - window
+                while q and q[0] <= cutoff:
+                    q.popleft()
+                used = len(q)
+                out[bucket] = {
+                    "limit": limit,
+                    "used": used,
+                    "remaining": max(0, limit - used),
+                    "window_seconds": window,
+                }
+        return out
+
+
+def _filing_summary(row, runtime) -> dict:
+    """Use only the frozen accession for the company profile. No network or generation."""
+    from src.ingestion.company_facts import CompanyFactsResolver
+
+    period = f"FY{row.fiscal_year}"
+    figures = []
+    try:
+        payload = getattr(getattr(runtime, "sec", None), "facts", {}).get(int(row.cik))
+        if payload and row.form == "10-K":
+            resolver = CompanyFactsResolver(payload, expected_cik=row.cik)
+            for metric in ("revenue", "operating_income", "total_assets", "operating_cash_flow"):
+                fact = resolver.resolve(metric, period, currency="USD", form_types=(row.form,),
+                                        allowed_accessions=frozenset({row.accession})).fact
+                if fact and fact.provenance.accession == row.accession:
+                    figures.append({"metric": metric, "amount": str(fact.value), "currency": fact.currency,
+                                    "period_end": fact.provenance.period_end, "tag": fact.provenance.tag})
+    except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+        # A malformed facts snapshot must not take down the entire workspace catalog.
+        LOGGER.warning("Profile facts unavailable for %s (%s)", row.document_id, type(exc).__name__)
+        figures.clear()
+    return {"id": row.document_id, "ticker": row.ticker, "company": row.company,
+            "period": period, "form": row.form, "filed": row.filed.isoformat(),
+            "accession": row.accession, "url": row.source_url, "figures": figures}
+
+
 class LocalResearchServer:
     def __init__(
         self,
         port: int,
         graph: SpecialistResearchGraph,
         *,
+        container_workspace: bool = False,
         stage_traces: bool = False,
         filing_runtime=None,
         translator: GroqTranslator | None = None,
@@ -67,9 +163,11 @@ class LocalResearchServer:
         vn_provider: Any | None = None,
         metadata_store: Any | None = None,
         postgres_retriever: Any | None = None,
+        archive: Any | None = None,
     ):
         self.graph = graph
         self.research_lock = Lock()
+        self.rate_limiter = SlidingWindowRateLimiter()
         self.stage_traces = stage_traces
         self.filing_runtime = filing_runtime
         self.translator = translator
@@ -80,11 +178,16 @@ class LocalResearchServer:
         self.vn_provider = vn_provider
         self.metadata_store = metadata_store
         self.postgres_retriever = postgres_retriever
+        self.archive = archive
         from src.runtime.comparison_service import InMemoryComparisonStore
 
         self.comparison_store = InMemoryComparisonStore()
         # Bind before announcing the URL so port 0 also works in tests and tools.
-        self._socket = socket.create_server(("127.0.0.1", port))
+        self._serving = Lock()
+        # Compose publishes this port exclusively on the host loopback address.
+        if container_workspace and not Path("/.dockerenv").is_file():
+            raise ValueError("Container binding is only available inside Docker.")
+        self._socket = socket.create_server(("0.0.0.0" if container_workspace else "127.0.0.1", port))
         self.server_port = self._socket.getsockname()[1]
         try:
             self.app = create_local_app(self)
@@ -101,7 +204,9 @@ class LocalResearchServer:
         return f"http://127.0.0.1:{self.server_port}"
 
     def serve_forever(self) -> None:
-        self._uvicorn.run(sockets=[self._socket])
+        with self._serving:
+            if not self._uvicorn.should_exit:
+                self._uvicorn.run(sockets=[self._socket])
 
     def shutdown(self) -> None:
         self._uvicorn.should_exit = True
@@ -111,7 +216,9 @@ class LocalResearchServer:
 
     def __exit__(self, *_exc: object) -> None:
         self.shutdown()
-        self._socket.close()
+        # Let Uvicorn cancel pending accepts on its own event loop first (WinError 995).
+        with self._serving:
+            self._socket.close()
 
 
 class ResearchHandler:
@@ -125,8 +232,33 @@ class ResearchHandler:
     def _file(content: bytes, media_type: str, disposition: str) -> Response:
         return Response(content, media_type=media_type, headers={"Content-Disposition": disposition})
 
+    def _enforce_rate_limit(self, bucket: str) -> Response | None:
+        allowed, limit, remaining, window, retry_after = self.server.rate_limiter.check(bucket)
+        if allowed:
+            return None
+        body = json.dumps({
+            "message": f"Rate limit exceeded for {bucket} ({limit} requests/{window}s). Please retry in {retry_after}s.",
+            "bucket": bucket,
+            "limit": limit,
+            "window_seconds": window,
+            "retry_after_seconds": retry_after,
+        }).encode("utf-8")
+        return Response(
+            body,
+            HTTPStatus.TOO_MANY_REQUESTS,
+            media_type="application/json",
+            headers={
+                "Retry-After": str(retry_after),
+                "X-RateLimit-Limit": str(limit),
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Window": str(window),
+            },
+        )
+
     def filing_pdf(self: Handler, document: str) -> Response:
         runtime = self.server.filing_runtime
+        if self.server.archive and document in self.server.archive.documents:
+            runtime = self.server.archive
         if runtime is None or self.request.url.query or document not in runtime.documents:
             return error_response(HTTPStatus.NOT_FOUND, "Filing not found in this workspace.")
         try:
@@ -146,6 +278,7 @@ class ResearchHandler:
         )
         result: dict[str, Any] = {
             "bundle": runtime is not None,
+            "archive_filings": self.server.archive.filings if self.server.archive else [],
             "research_lab": self.server.research_lab,
             "live_sec_enabled": self.server.live_sec_service is not None,
             "vn_enabled": self.server.vn_provider is not None,
@@ -174,6 +307,12 @@ class ResearchHandler:
                 runtime.filing_inventory.values(),
                 key=lambda row: (row.ticker or row.company, row.document_id),
             )
+            from src.decision.company_catalog import filing_aliases
+
+            aliases = filing_aliases((r.company, r.ticker) for r in inventory_rows if r.ticker)
+            result["filings"] = [_filing_summary(row, runtime) for row in inventory_rows]
+            for filing in result["filings"]:
+                filing["aliases"] = [alias for alias, symbol in aliases.items() if symbol == filing["ticker"]]
             first_inventory = next(
                 (row for row in inventory_rows if row.form.casefold() == "10-k"),
                 inventory_rows[0] if inventory_rows else None,
@@ -181,26 +320,18 @@ class ResearchHandler:
             if first_inventory is not None:
                 company = first_inventory.company
                 year = first_inventory.fiscal_year
-                cisco_annual = next(
+                other_annual = next(
                     (row for row in inventory_rows
-                     if row.ticker and row.ticker.casefold() == "csco" and row.form.casefold() == "10-k"),
-                    None,
-                )
-                pg_annual = next(
-                    (row for row in inventory_rows
-                     if row.ticker and row.ticker.casefold() == "pg" and row.form.casefold() == "10-k"),
+                     if row.ticker and row.ticker != first_inventory.ticker and row.form.casefold() == "10-k"),
                     None,
                 )
                 segment_question = (
-                    f"What geographic segments does {cisco_annual.company} disclose in its "
-                    f"FY{cisco_annual.fiscal_year} 10-K?"
-                    if cisco_annual is not None
-                    else f"What reportable segments does {company} disclose in its FY{year} 10-K?"
+                    f"What reportable segments does {company} disclose in its FY{year} {first_inventory.form}?"
                 )
                 compare_question = (
-                    f"What was {pg_annual.company}'s FY{pg_annual.fiscal_year} unadjusted EBITDA "
+                    f"What was {other_annual.company}'s FY{other_annual.fiscal_year} unadjusted EBITDA "
                     f"using operating income and depreciation and amortization from the cash flow statement in USD millions?"
-                    if pg_annual is not None
+                    if other_annual is not None
                     else segment_question
                 )
                 result["examples"] = [
@@ -210,17 +341,17 @@ class ResearchHandler:
                         f"của {company}?"
                     ), "mode": "research"},
                     {"question": segment_question, "mode": "research"},
-                    {"question": f"What were {company}'s total assets in FY2030?", "mode": "auto"},
+                    {"question": f"What was {company}'s operating income in FY{year}?", "mode": "auto"},
                 ]
                 result["comparison_examples"] = [
                     {
-                        "label": "Verified disclosure search (invokes FTS5 + MiniLM, rankings change)",
+                        "label": "Disclosure search",
                         "question": segment_question,
                         "mode": "research",
                         "challenger": "hybrid_statement_rerank",
                     },
                     {
-                        "label": "Missing-operand check (invokes FTS5 + MiniLM, verifier withholds)",
+                        "label": "Financial operand coverage",
                         "question": compare_question,
                         "mode": "research",
                         "challenger": "hybrid_statement_rerank",
@@ -246,8 +377,8 @@ class ResearchHandler:
         content = json.dumps(result).encode("utf-8")
         return Response(content, media_type="application/json; charset=utf-8")
 
-    def _source_links(self, result: dict[str, Any]) -> dict[str, Any]:
-        runtime = self.server.filing_runtime
+    def _source_links(self, result: dict[str, Any], runtime=None) -> dict[str, Any]:
+        runtime = runtime or self.server.filing_runtime
         if runtime is None:
             return result
         for source in result["sources"]:
@@ -271,6 +402,8 @@ class ResearchHandler:
         return result
 
     async def research(self: Handler, payload: ResearchInput) -> Response:
+        if limited := self._enforce_rate_limit("research"):
+            return limited
         if not self.server.research_lock.acquire(blocking=False):
             return error_response(409, "Another question is running. Try again when it finishes.")
 
@@ -295,13 +428,22 @@ class ResearchHandler:
 
         async def events():
             try:
-                while (event := await self._events.get()) is not None:
+                while True:
+                    try:
+                        event = await asyncio.wait_for(self._events.get(), timeout=15)
+                    except TimeoutError:
+                        # Keep the NDJSON stream alive during a long OCR or model call.
+                        yield b'{"type":"heartbeat"}\n'
+                        continue
+                    if event is None:
+                        break
                     yield event
                 await worker
             finally:
                 self._disconnected.set()
 
-        return StreamingResponse(events(), media_type="application/x-ndjson; charset=utf-8")
+        return StreamingResponse(events(), media_type="application/x-ndjson; charset=utf-8",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     def _run_research(self, payload: ResearchInput) -> None:
         question, mode, language = payload.question, payload.mode, payload.language
@@ -316,12 +458,16 @@ class ResearchHandler:
                         "message": "Vietnam filings mode is not enabled in this session.",
                     })
                     return
+                self._event({"type": "progress", "stage": "understanding_question"})
+                self._event({"type": "progress", "stage": "locating_vn_filing"})
+                self._event({"type": "progress", "stage": "extracting_vn_tables"})
                 vn_payload = vn_prov.answer_question(
                     question,
                     knowledge_as_of=knowledge_as_of,
                     language=language,
                     selected_source_id=selected_source_id,
                 )
+                self._event({"type": "progress", "stage": "finalizing_answer"})
                 vn_payload.setdefault("source_mode", "vn_filings")
                 vn_payload.setdefault("route", "vn_vas_provider")
                 result = {"type": "result", "result": vn_payload}
@@ -338,14 +484,21 @@ class ResearchHandler:
                     knowledge_as_of=knowledge_as_of,
                     language=language,
                     on_progress=self._progress,
+                    **({"selected_source_id": selected_source_id} if selected_source_id else {}),
                 )
                 result = {"type": "result", "result": live_payload}
             else:
+                target = self.server.filing_runtime or self.server.graph
+                if source_mode == "archive":
+                    if not self.server.archive:
+                        self._event({"type": "error", "message": "Historical filings are not enabled."})
+                        return
+                    target = self.server.archive
                 provider = getattr(self.server.graph, "provider_writer", None)
                 prior_calls = provider.usage.attempted_calls if provider else 0
                 translation_before = getattr(self.server.translator, "usage", None)
                 execution = answer_question(
-                    self.server.filing_runtime or self.server.graph,
+                    target,
                     question,
                     language=language,
                     mode=mode,
@@ -373,10 +526,12 @@ class ResearchHandler:
                                 translation_after.prompt_tokens - translation_before.prompt_tokens,
                                 translation_after.completion_tokens - translation_before.completion_tokens,
                                 translation_after.estimated_cost_usd - translation_before.estimated_cost_usd)
-                pub = self._source_links(public_result(execution))
-                pub.setdefault("source_mode", "frozen")
+                pub = self._source_links(public_result(execution), target if source_mode == "archive" else None)
+                pub["source_mode"] = source_mode
                 pub.setdefault("freshness_outcome", "frozen_bundle")
-                pub.setdefault("knowledge_as_of", knowledge_as_of or getattr(self.server.filing_runtime, "cutoff", None))
+                pub.setdefault("knowledge_as_of", knowledge_as_of or getattr(target, "cutoff", None))
+                if source_mode == "archive":
+                    pub["freshness_outcome"] = "historical_archive"
                 result = {"type": "result", "result": pub}
         except _ClientDisconnectedError:
             return
@@ -391,6 +546,9 @@ class ResearchHandler:
                 self._event(result)
             except (ConnectionError, TimeoutError):
                 return
+            except (ValueError, TypeError, OverflowError) as error:
+                LOGGER.error("Research result serialization failed (%s)", type(error).__name__)
+                self._event({"type": "error", "message": "Research could not finish. Retry the question."})
 
     def compare(self: Handler, payload: ComparisonInput) -> Response:
         if not self.server.research_lock.acquire(blocking=False):
@@ -990,6 +1148,8 @@ class ResearchHandler:
         return JSONResponse({"enabled": True, "companies": vn_prov.list_top50_catalog()})
 
     def vn_hose_filings(self: Handler) -> Response:
+        if limited := self._enforce_rate_limit("fetch"):
+            return limited
         from urllib.parse import parse_qs
 
         vn_prov = self.server.vn_provider
@@ -1006,16 +1166,23 @@ class ResearchHandler:
         return JSONResponse({"enabled": True, "ticker": ticker, "filings": filings})
 
     def vn_fetch(self: Handler, data: dict[str, Any]) -> Response:
+        if limited := self._enforce_rate_limit("fetch"):
+            return limited
         vn_prov = self.server.vn_provider
         if vn_prov is None:
             return error_response(HTTPStatus.BAD_REQUEST, "Vietnam filings mode is not enabled.")
         target = str(data.get("source_id") or data.get("ticker") or "").strip()
         if not target:
-            return error_response(HTTPStatus.BAD_REQUEST, "Provide 'ticker' or 'source_id' from the Top-50 Vietnam catalog.")
+            return error_response(HTTPStatus.BAD_REQUEST, "Provide a Top-50 ticker or a filing source_id.")
         fy_raw = data.get("fiscal_year")
+        if fy_raw not in (None, "") and not re.fullmatch(r"[0-9]{4}", str(fy_raw)):
+            return error_response(HTTPStatus.BAD_REQUEST, "Expected a four-digit fiscal year.")
         fy = int(fy_raw) if fy_raw not in (None, "") else None
         try:
-            ev, ver, _ = vn_prov.fetch_top50_filing(target, fiscal_year=fy)
+            if data.get("source_id") and target.endswith("_HOSE"):
+                ev, ver, _ = vn_prov.fetch_hose_source(target, fiscal_year=fy)
+            else:
+                ev, ver, _ = vn_prov.fetch_top50_filing(target, fiscal_year=fy)
         except Exception as exc:
             return error_response(HTTPStatus.BAD_REQUEST, f"Could not fetch official HOSE filing: {exc}")
         return JSONResponse(
@@ -1144,7 +1311,41 @@ class ResearchHandler:
             "hits": hits,
         })
 
+    def _assistant_writer(self):
+        from src.generation.answer_generator import GroqAnswerGenerator
+
+        writer = getattr(self.server.graph, "provider_writer", None)
+        if (not writer or not isinstance(writer.generator, GroqAnswerGenerator)
+                or not writer.limits or os.getenv("FISCO_ASSISTANT_LLM", "").strip() == "0"):
+            return None
+        # Never price a different model using the configured writer's tariff.
+        model = os.getenv("FISCO_ASSISTANT_MODEL", "").strip()
+        return writer if not model or model == writer.generator.model_id else None
+
+    def quota(self: Handler) -> Response:
+        return JSONResponse({
+            "buckets": self.server.rate_limiter.snapshot(),
+            "security": {
+                "loopback_only": True,
+                "origin_host_lock": True,
+                "csp_enforced": True,
+                "x_frame_options": "DENY",
+                "permissions_policy": "camera=(), microphone=(), geolocation=(), payment=()",
+                "pdf_magic_validation": True,
+                "max_upload_mb": MAX_UPLOAD_PDF_BYTES // (1024 * 1024),
+                "fail_closed_gate": True,
+                "assistant_llm_configured": self._assistant_writer() is not None,
+            },
+        })
+
+    def assistant(self: Handler, data: AssistantInput) -> Response:
+        if limited := self._enforce_rate_limit("assistant"):
+            return limited
+        return JSONResponse(answer_assistant(data, self.server, self._assistant_writer()))
+
     def vn_upload(self: Handler, data: dict[str, Any]) -> Response:
+        if limited := self._enforce_rate_limit("upload"):
+            return limited
         import base64
 
         vn_prov = self.server.vn_provider
@@ -1153,25 +1354,23 @@ class ResearchHandler:
         try:
             pdf_b64 = str(data.get("pdf_base64") or "").strip()
             pdf_bytes = base64.b64decode(pdf_b64, validate=True)
+            if len(pdf_bytes) > MAX_UPLOAD_PDF_BYTES:
+                return error_response(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "PDF exceeds the workspace upload limit.")
+            if not pdf_bytes.startswith(b"%PDF-"):
+                raise ValueError("Uploaded file is not a valid PDF document (%PDF- header missing).")
             issuer = str(data.get("issuer") or "UPLOAD").strip()
-            period_end = str(data.get("period_end") or "2024-12-31").strip()
+            period_end = str(data.get("period_end") or "").strip()
             filename = str(data.get("filename") or f"{issuer}.pdf").strip()
             scope = str(data.get("scope") or "consolidated").strip()
             doc_kind = str(data.get("document_kind") or "financial_statements").strip()
             published_on_vn = data.get("published_on_vn")
-            ev, ver, _ = vn_prov.cache.register_user_upload(
-                pdf_bytes,
-                filename=filename,
-                issuer=issuer,
-                period_end=period_end,
-                scope=scope,
-                document_kind=doc_kind,
-                published_on_vn=str(published_on_vn).strip() if published_on_vn else None,
-            )
-            if self.server.metadata_store is not None and hasattr(self.server.metadata_store, "upsert_filings"):
+
+            def persist_metadata(ev, ver):
+                if not hasattr(self.server.metadata_store, "upsert_filings"):
+                    return
                 from src.storage.metadata_store import FilingMetadataRecord, _derive_vn_period
 
-                self.server.metadata_store.upsert_filings([
+                records = [
                     FilingMetadataRecord(
                         filing_id=ver.source_id,
                         market="VN_VAS",
@@ -1196,9 +1395,27 @@ class ResearchHandler:
                         source_url=ver.pdf_url,
                         metadata={"event_id": ev.event_id, "filename": ev.filename},
                     )
-                ])
-        except Exception as exc:
+                ]
+                try:
+                    self.server.metadata_store.upsert_filings(records)
+                except Exception as exc:
+                    raise RuntimeError("Metadata store unavailable") from exc
+
+            ev, ver, _ = vn_prov.cache.register_user_upload(
+                pdf_bytes,
+                filename=filename,
+                issuer=issuer,
+                period_end=period_end,
+                scope=scope,
+                document_kind=doc_kind,
+                published_on_vn=str(published_on_vn).strip() if published_on_vn else None,
+                persist_metadata=persist_metadata,
+            )
+        except ValueError as exc:
             return error_response(HTTPStatus.BAD_REQUEST, f"Invalid Vietnam PDF upload: {exc}")
+        except Exception:
+            LOGGER.exception("Unable to persist Vietnam upload")
+            return error_response(HTTPStatus.SERVICE_UNAVAILABLE, "Upload could not be saved. Please retry.")
         return JSONResponse(
             {
                 "event": ev.to_dict(),
@@ -1325,6 +1542,10 @@ def create_local_app(server: LocalResearchServer) -> FastAPI:
     app = workspace_app(server.url, {
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Resource-Policy": "same-origin",
         "Referrer-Policy": "no-referrer",
         "Content-Security-Policy": "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
     })
@@ -1343,6 +1564,8 @@ def create_local_app(server: LocalResearchServer) -> FastAPI:
         409: {"description": "Another research request is running"},
     })(ResearchHandler.research)
     app.post("/api/research/compare")(ResearchHandler.compare)
+    app.get("/api/quota")(ResearchHandler.quota)
+    app.post("/api/assistant")(ResearchHandler.assistant)
     app.get("/api/workspace")(ResearchHandler.workspace)
     app.get("/api/issuers/suggest")(ResearchHandler.issuer_suggest)
     app.get("/api/evaluation/scorecard")(ResearchHandler.evaluation_scorecard)
@@ -1401,6 +1624,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--container-workspace", action="store_true", help="Bind inside the private Compose network")
     bundle_source = parser.add_mutually_exclusive_group()
     bundle_source.add_argument(
         "--bundle", type=Path,
@@ -1457,7 +1681,7 @@ def main() -> None:
     parser.add_argument(
         "--no-auto-backfill",
         action="store_true",
-        help="Disable automatic first-boot backfill when PostgreSQL chunk_metadata is empty",
+        help="Disable synchronization of the active bundle and public VN cache on startup",
     )
     args = parser.parse_args()
     if not 1 <= args.threads <= 16 or not 0 <= args.port <= 65535:
@@ -1605,18 +1829,16 @@ def main() -> None:
     from src.runtime.neuro_symbolic import build_env_intent_llm
     from src.runtime.vietnam_provider import VietnamVasProvider
 
-    vn_intent_llm = None if args.no_llm_nlu else build_env_intent_llm(offline=False)
-    vn_provider = VietnamVasProvider(intent_fallback_llm=vn_intent_llm, auto_fetch_top50=True, auto_fetch_hose=True)
+    intent_llm = None if args.no_llm_nlu else build_env_intent_llm(offline=False)
+    vn_provider = VietnamVasProvider(intent_fallback_llm=intent_llm, auto_fetch_top50=True, auto_fetch_hose=True)
     live_sec_service = None
     if args.live_sec:
         from configs.settings import settings
         from src.ingestion.sec_client import SECEdgarClient
-        from src.runtime.neuro_symbolic import build_env_intent_llm
 
         ua = settings.sec_user_agent.strip()
         if "@" not in ua:
             parser.error("--live-sec requires SEC_USER_AGENT with a real contact email in the environment or .env")
-        intent_llm = None if args.no_llm_nlu else build_env_intent_llm(offline=False)
         live_sec_service = LiveSecService(
             root=args.live_sec_dir,
             client=SECEdgarClient(ua),
@@ -1632,11 +1854,26 @@ def main() -> None:
         vn_provider=vn_provider,
         auto_backfill=not args.no_auto_backfill,
     )
+    archive = None
     if postgres_retriever is not None:
-        graph.retriever = postgres_retriever
+        from copy import copy
+
+        # Search API spans the database. Each graph sees only its own index generation.
+        graph.retriever = copy(postgres_retriever)
+        graph.retriever.allowed_documents = frozenset(d.document_id for d in graph.router.corpus_map.documents)
+        root = Path(".local/filingscope/archive")
+        if filing_runtime and (root / "run_manifest.json").is_file():
+            from src.runtime.filing_archive import load_archive
+
+            try:
+                archive = load_archive(root, postgres_retriever)
+            except Exception:
+                LOGGER.exception("Historical archive unavailable, keeping the active bundle")
+
     with LocalResearchServer(
         args.port,
         graph,
+        container_workspace=args.container_workspace,
         stage_traces=args.stage_traces,
         filing_runtime=filing_runtime,
         translator=translator,
@@ -1647,6 +1884,7 @@ def main() -> None:
         vn_provider=vn_provider,
         metadata_store=metadata_store,
         postgres_retriever=postgres_retriever,
+        archive=archive,
     ) as server:
         print(f"FiSco is ready at {server.url}", flush=True)
         try:
@@ -1689,8 +1927,8 @@ def _init_postgres_backends(
     store = PostgresMetadataStore(resolved_dsn)
     store.migrate()
 
-    # Auto-bootstrap an empty PostgreSQL database from the active local bundle + VN cache on first boot
-    if auto_backfill and store.counts().get("chunks_total", 0) == 0:
+    # Existing rows may belong to another generation or market.
+    if auto_backfill:
         sec_paths: list[Path] = []
         if bundle_path is not None:
             cand = bundle_path / "index" / "corpus_chunks.jsonl"
@@ -1701,10 +1939,13 @@ def _init_postgres_backends(
             cand_vn = Path(getattr(vn_provider.cache, "root", ""))
             if cand_vn.is_dir() and (cand_vn / "registry.json").is_file():
                 vn_dir = cand_vn
-        if sec_paths or vn_dir is not None:
+        if vn_dir is not None:
+            from src.storage.metadata_store import sync_vn_cache
+
+            sync_vn_cache(store, vn_dir)
+        if sec_paths:
             local_seed = LocalMetadataStore.from_local_paths(
                 sec_chunks_paths=tuple(sec_paths),
-                vn_cache_dir=vn_dir,
             )
             store.upsert_filings(local_seed.list_filings())
             texts: dict[str, str] = {}
@@ -1723,11 +1964,30 @@ def _init_postgres_backends(
                 embedding_model_revision=emb_rev,
             )
             LOGGER.info(
-                "Bootstrapped empty PostgreSQL store: filings=%d chunks=%d pgvector_rows=%d",
+                "Synced active SEC generation: filings=%d chunks=%d pgvector_rows=%d",
                 len(local_seed.list_filings()),
                 stats["chunks_upserted"],
                 stats["pgvector_indexed_rows"],
             )
+
+    if vn_provider is not None and hasattr(vn_provider, "cache"):
+        from src.storage.metadata_store import sync_vn_cache
+
+        def read_extraction(key):
+            try:
+                return store.load_vn_extraction(key)
+            except Exception:
+                LOGGER.exception("PostgreSQL lookup failed, using disk extraction")
+                return None
+
+        def sync_source(source_id):
+            try:
+                sync_vn_cache(store, vn_provider.cache.root, source_ids={source_id})
+            except Exception:
+                LOGGER.exception("Public filing sync failed, will retry on startup")
+
+        vn_provider.cache.extraction_reader = read_extraction
+        vn_provider.cache.on_public_change = sync_source
 
     pg_retriever = None
     if eff_ret == "postgres":

@@ -330,3 +330,82 @@ def test_workspace_reports_policy_availability_and_compare_validates_inputs(tmp_
         finally:
             server.shutdown()
             thread.join(timeout=5)
+
+
+def test_rate_limiter_enforces_429_and_security_headers() -> None:
+    from scripts.run_local_research import SlidingWindowRateLimiter
+
+    with LocalResearchServer(0, SpecialistResearchGraph()) as server:
+        server.rate_limiter = SlidingWindowRateLimiter({"research": (2, 60), "assistant": (2, 60), "upload": (2, 60), "fetch": (2, 60)})
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            # Verify /api/quota and hardened security headers
+            conn = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                conn.request("GET", "/api/quota", headers={"Origin": server.url})
+                resp = conn.getresponse()
+                assert resp.status == 200
+                assert resp.getheader("X-Frame-Options") == "DENY"
+                assert "camera=()" in (resp.getheader("Permissions-Policy") or "")
+                assert "default-src 'self'" in (resp.getheader("Content-Security-Policy") or "")
+                qdata = json.loads(resp.read())
+                assert qdata["buckets"]["assistant"]["limit"] == 2
+                assert qdata["security"]["pdf_magic_validation"] is True
+            finally:
+                conn.close()
+
+            # 2 allowed assistant requests, 3rd must return 429 with Retry-After
+            for idx in range(3):
+                conn = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                try:
+                    conn.request(
+                        "POST",
+                        "/api/assistant",
+                        json.dumps({"message": "cách dùng", "route": "/"}),
+                        {"Content-Type": "application/json", "Origin": server.url},
+                    )
+                    resp = conn.getresponse()
+                    payload = json.loads(resp.read())
+                    if idx < 2:
+                        assert resp.status == 200
+                        assert payload["mode"] in {"local_copilot", "groq_copilot"}
+                    else:
+                        assert resp.status == 429
+                        assert int(resp.getheader("Retry-After") or "0") >= 1
+                        assert resp.getheader("X-RateLimit-Remaining") == "0"
+                        assert payload["bucket"] == "assistant"
+                finally:
+                    conn.close()
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+def test_frozen_aliases_stay_within_inventory_and_preserve_legal_name():
+    from src.decision.company_catalog import expand_frozen_aliases
+
+    rows = [('Cisco Systems, Inc.', 'CSCO'), ('The Procter & Gamble Company', 'PG')]
+
+    question = "Compare Cisco and Apple"
+    assert expand_frozen_aliases(question, rows) == "Compare CSCO and Apple"
+    legal = "What were Cisco Systems, Inc.'s total assets in FY2026?"
+    assert expand_frozen_aliases(legal, rows) == legal
+    assert expand_frozen_aliases("P&G and Cisco", rows) == "PG and CSCO"
+    rows.append(("Northstar Systems, Inc.", "NSTR"))
+    assert expand_frozen_aliases("Northstar's assets", rows) == "NSTR's assets"
+    rows.append(("Northstar Holdings", "NSH"))
+    assert expand_frozen_aliases("Northstar's assets", rows) == "Northstar's assets"
+
+
+def test_live_sec_dividends_exclude_per_share_and_ratio_questions():
+    from src.runtime.live_sec_planner import extract_metrics_from_question
+
+    for question in (
+        "Tổng cổ tức chi trả của Apple trong FY2025 là bao nhiêu?",
+        "How much did Apple pay in cash dividends in FY2025?",
+        "What were Apple's total cash dividends paid in FY2025?",
+    ):
+        assert extract_metrics_from_question(question) == ("dividends_paid",)
+    for question in ("Tỷ lệ cổ tức chi trả", "Cổ tức trả trên mỗi cổ phiếu", "Apple dividends paid per share"):
+        assert "dividends_paid" not in extract_metrics_from_question(question)

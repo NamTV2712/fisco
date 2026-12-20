@@ -77,6 +77,9 @@ METRIC_CONCEPTS: dict[str, tuple[str, ...]] = {
         "us-gaap:NetCashProvidedByUsedInOperatingActivities",
         "ifrs-full:CashFlowsFromUsedInOperatingActivities",
     ),
+    # Aggregate cash outflows only. Common-stock-only and per-share facts
+    # cannot establish the total paid across all classes.
+    "dividends_paid": ("us-gaap:PaymentsOfDividends",),
     "capital_expenditures": (
         "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment",
         "us-gaap:PaymentsToAcquireProductiveAssets",

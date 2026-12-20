@@ -126,6 +126,26 @@ def _classify_resolved_issuer_outcome(
     }
 
 
+def selected_comparison_issuers(statuses: list[dict[str, Any]], query: str, selected_cik: str) -> list[str]:
+    """Resolve only an offered choice for the original ambiguous query."""
+    query = query.strip().casefold()
+    cik = selected_cik.strip().zfill(10)
+    issuers = [row["query"] for row in statuses]
+    for index, row in enumerate(statuses):
+        if row["query"].strip().casefold() != query or row["status"] != "ambiguous_issuer":
+            continue
+        if any(c["cik"] == cik for c in row.get("candidates", [])):
+            issuers[index] = cik
+            return issuers
+    raise ValueError("Select one of the proposed issuers for the unresolved company.")
+
+
+def _source_error(exc: EdgarClientError | FileNotFoundError) -> str:
+    if isinstance(exc, FileNotFoundError):
+        return "Required SEC data is absent from the offline cache."
+    return str(exc) or "SEC source temporarily unavailable."
+
+
 def execute_on_demand_comparison(
     service: Any,
     issuers: Sequence[str],
@@ -161,12 +181,12 @@ def execute_on_demand_comparison(
     for query in cleaned:
         try:
             res = service.resolve_issuer(query, force_revalidate=False)
-        except EdgarClientError as exc:
+        except (EdgarClientError, FileNotFoundError) as exc:
             issuer_statuses.append(
                 {
                     "query": query,
                     "status": "sec_unavailable",
-                    "reason": str(exc),
+                    "reason": _source_error(exc),
                     "retry_after_seconds": getattr(exc, "retry_after", None),
                     "next_action": "retry_when_sec_available",
                 }
@@ -248,8 +268,8 @@ def execute_on_demand_comparison(
                 [e["cik"] for e in resolved_entries],
                 **grid_kwargs,
             )
-        except EdgarClientError as exc:
-            sec_error = str(exc)
+        except (EdgarClientError, FileNotFoundError) as exc:
+            sec_error = _source_error(exc)
             grid = None
 
     if grid is not None:
@@ -308,7 +328,7 @@ def execute_on_demand_comparison(
         overall_status = "VERIFIED"
     elif verified_cells_total > 0:
         overall_status = "PARTIAL"
-    elif sec_error:
+    elif sec_error or any(item["status"] == "sec_unavailable" for item in issuer_statuses):
         overall_status = "UNAVAILABLE"
     else:
         overall_status = "ABSTAIN"
@@ -428,7 +448,7 @@ class InMemoryComparisonStore:
                 return None
             if workspace_id is not None and comp["workspace_id"] != workspace_id:
                 return None
-            rev_no = revision_number or comp["latest_revision"]
+            rev_no = comp["latest_revision"] if revision_number is None else revision_number
             rev = comp["revisions"].get(int(rev_no))
             if rev is None:
                 return None
@@ -451,7 +471,7 @@ class InMemoryComparisonStore:
             if workspace_id is not None and comp["workspace_id"] != workspace_id:
                 raise KeyError(comparison_id)
             latest_rev = comp["revisions"][comp["latest_revision"]]
-            current_issuers = list(latest_rev["payload"]["requested_issuers"])
+            updated_issuers = selected_comparison_issuers(latest_rev["payload"]["issuer_statuses"], query, selected_cik)
             original_cutoff = comp["knowledge_as_of"]
             kpis = list(comp["kpis"])
             display_quarters = comp["display_quarters"]
@@ -459,19 +479,6 @@ class InMemoryComparisonStore:
             requested_currency = comp["requested_currency"]
             requested_period = comp["requested_period"]
             language = comp["language"]
-
-        target_norm = query.strip().casefold()
-        clean_cik = str(selected_cik).strip().zfill(10)
-        replaced = False
-        updated_issuers: list[str] = []
-        for item in current_issuers:
-            if not replaced and item.strip().casefold() == target_norm:
-                updated_issuers.append(clean_cik)
-                replaced = True
-            else:
-                updated_issuers.append(item)
-        if not replaced:
-            updated_issuers.append(clean_cik)
 
         # Preserve the EXACT original knowledge_as_of cutoff!
         new_payload = execute_on_demand_comparison(
@@ -487,6 +494,8 @@ class InMemoryComparisonStore:
         )
         with self._lock:
             comp = self._comparisons[comparison_id]
+            if comp["latest_revision"] != latest_rev["revision_number"]:
+                raise ValueError("The comparison changed. Reopen the latest revision before selecting an issuer.")
             new_rev_no = comp["latest_revision"] + 1
             rev_record = {
                 "comparison_id": comparison_id,
@@ -495,7 +504,7 @@ class InMemoryComparisonStore:
                 "knowledge_as_of": original_cutoff,
                 "created_by": actor,
                 "created_at": new_payload["created_at"],
-                "selected_disambiguation": {"query": query, "selected_cik": clean_cik},
+                "selected_disambiguation": {"query": query, "selected_cik": selected_cik.strip().zfill(10)},
                 "payload": copy.deepcopy(new_payload),
             }
             comp["revisions"][new_rev_no] = rev_record

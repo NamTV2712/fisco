@@ -49,6 +49,7 @@ _METRIC_LABELS: dict[str, tuple[str, str]] = {
     "operating_margin": ("Biên lợi nhuận hoạt động", "Operating Margin"),
     "net_margin": ("Biên lợi nhuận ròng", "Net Margin"),
     "net_income": ("Lợi nhuận sau thuế", "Net Income"),
+    "net_income_parent": ("Lợi nhuận sau thuế của cổ đông công ty mẹ", "Net income attributable to parent"),
     "pretax_income": ("Lợi nhuận trước thuế", "Profit Before Tax"),
     "nii": ("Thu nhập lãi thuần", "Net Interest Income"),
     "toi": ("Tổng thu nhập hoạt động", "Total Operating Income"),
@@ -59,6 +60,7 @@ _METRIC_LABELS: dict[str, tuple[str, str]] = {
 _PROVIDER_BASE_METRIC: dict[str, str] = {
     "revenue": "revenue",
     "net_income": "net_income",
+    "net_income_parent": "net_income_parent",
     "pretax_income": "pretax_income",
     "nii": "net_interest_income",
     "toi": "total_operating_income",
@@ -358,6 +360,7 @@ def _extract_ordered_periods(question: str) -> list[str]:
     tokens: list[tuple[int, int, str]] = []
     # Match quarterly, 9M, 6M/H1 first
     patterns: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...] = (
+        (re.compile(r"\bfy\s*(20\d{2})\s*(?:quy|q)\s*([1-4])\b", re.I), lambda m: f"Q{m[2]} FY{m[1]}"),
         (re.compile(r"\b(?:quy|q)\s*([1-4])\s*(?:nam|fy)?\s*(20\d{2})\b", re.I), lambda m: f"Q{m.group(1)} FY{m.group(2)}"),
         (re.compile(r"\b(?:9\s*thang|9m)\s*(?:dau\s*)?(?:nam|fy)?\s*(20\d{2})\b", re.I), lambda m: f"9M FY{m.group(1)}"),
         (re.compile(r"\b(?:6\s*thang|ban\s+nien|h1|6m)\s*(?:dau\s*)?(?:nam|fy)?\s*(20\d{2})\b", re.I), lambda m: f"H1 FY{m.group(1)}"),
@@ -408,6 +411,8 @@ def parse_two_period_variance_question(
                 break
 
     req_scope = "parent" if ("cong ty me" in folded or "bao cao rieng" in folded or "parent only" in folded) else "consolidated"
+    if metric_id == "net_income_parent":
+        req_scope = "consolidated"
     require_explanation = bool(_EXPLAIN_INTENT_RE.search(folded))
     periods = _extract_ordered_periods(question)
 

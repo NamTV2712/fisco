@@ -7,6 +7,8 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup, NavigableString, Tag
 
+from src.ingestion.sec_html_live import parse_filing_html
+
 logger = logging.getLogger(__name__)
 
 
@@ -52,7 +54,7 @@ def find_tables_in_financial_section(
     html_path: Path, sections_json_path: Path
 ) -> list[Tag]:
     """Return tables between the extracted financial section and Item 9."""
-    soup = BeautifulSoup(html_path.read_bytes(), "lxml")
+    soup = parse_filing_html(html_path.read_bytes())
     sections = json.loads(sections_json_path.read_text(encoding="utf-8"))
     financial_statement_text = sections["sections"]["financial_statements"]
     start_node = _find_start_node(soup, financial_statement_text)

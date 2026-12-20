@@ -15,7 +15,6 @@ Design principles aligned with FiSco:
 
 from __future__ import annotations
 
-import io
 import json
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -33,6 +32,7 @@ from src.ingestion.vn_pdf_store import (
     VnPilotCache,
     _default_vn_regime,
     sha256_hex_file,
+    validated_pdf_page_count,
 )
 
 DEFAULT_VN_TOP50_CATALOG_PATH = Path("docs/examples/vn_top50_catalog.json")
@@ -256,14 +256,27 @@ def ensure_top50_filing_cached(
     )
     resp.raise_for_status()
     pdf_bytes = resp.content
-    target, actual_sha = cache.store_verified_pdf_bytes(pdf_bytes)
-
-    from pypdf import PdfReader
-
     try:
-        n_pages = len(PdfReader(io.BytesIO(pdf_bytes)).pages)
-    except Exception:
-        n_pages = 0
+        n_pages = validated_pdf_page_count(pdf_bytes)
+    except ValueError as exc:
+        # Some official annual reports exceed pypdf's page-tree depth.
+        # Keep its limits for uploads and use the extraction reader here only.
+        from pypdf.errors import LimitReachedError
+
+        if not isinstance(exc.__cause__, LimitReachedError):
+            raise
+        import pypdfium2 as pdfium
+
+        try:
+            with pdfium.PdfDocument(pdf_bytes) as document:
+                n_pages = len(document)
+                if n_pages < 1:
+                    raise ValueError("Empty PDF")
+                for page_num in (0, n_pages - 1):
+                    document[page_num].close()
+        except Exception as error:
+            raise ValueError("Official PDF could not be read") from error
+    target, actual_sha = cache.store_verified_pdf_bytes(pdf_bytes)
 
     now_iso = datetime.now(UTC).isoformat()
     filename = Path(urlsplit(entry.pdf_url).path).name or f"{entry.source_id}.pdf"

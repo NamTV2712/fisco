@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Sequence
@@ -45,7 +45,7 @@ PARSER_VERSION = "vn-table-extractor-v1"
 RULES_VERSION = "vas-exact-eq-v1"
 
 # Target VAS codes per statement kind
-B02_TARGET_CODES = ("01", "02", "10", "11", "20", "21", "22", "23", "25", "26", "30", "40", "50", "60")
+B02_TARGET_CODES = ("01", "02", "10", "11", "20", "21", "22", "23", "25", "26", "30", "40", "50", "60", "61", "62")
 B01_TARGET_CODES = ("100", "200", "270", "300", "400", "440")
 
 _FORMATTED_LARGE_NUM_RE = re.compile(r"\(?\s*-?\d{1,3}(?:[.,]\d{3}){2,}\s*\)?")
@@ -183,19 +183,18 @@ def _fold_upper(text: str) -> str:
     return strip_vietnamese_diacritics(normalize_ws(text)).upper()
 
 
-def _detect_scope_from_header(header_text: str) -> str:
+def _detect_scope_from_header(header_text: str, official_scope: str | None = None) -> str | None:
+    """Use filing metadata for missing OCR labels. Never reconcile conflicting scopes by guessing."""
     folded = _fold_upper(header_text)
-    if (
-        "HOP NHAT" in folded
-        or "/HN" in folded
-        or "DN/HN" in folded
-        or "CTCK/HN" in folded
-        or re.search(r"H.?P\s*NH.?T", folded)
-    ):
-        return "consolidated"
-    if "RIENG" in folded or "CONG TY ME" in folded:
-        return "parent"
-    return "consolidated"
+    if "HOP NHAT" in folded or "/HN" in folded or re.search(r"H.?P\s*NH.?T", folded):
+        detected = "consolidated"
+    elif "RIENG" in folded or "CONG TY ME" in folded:
+        detected = "parent"
+    else:
+        return official_scope if official_scope in {"parent", "consolidated"} else "consolidated"
+    if official_scope in {"parent", "consolidated"} and detected != official_scope:
+        return None
+    return detected
 
 
 def _detect_statement_kind_from_header(header_text: str) -> str | None:
@@ -215,7 +214,7 @@ def _detect_statement_kind_from_header(header_text: str) -> str | None:
         re.search(r"\bB\s*[0O]?2[AB]?\s*[-–]?\s*DN", folded)
         or "KET QUA HOAT DONG KINH DOANH" in folded
         or "KET QUA KINH DOANH" in folded
-        or re.search(r"KT\s+QU.?\s+HOT\s+D.?NG\s+KINH\s+DOANH", folded)
+        or re.search(r"\bKE?T\s+QUA?\s+HO?A?T\s+DO?NG\s+KINH\s+DO?A?NH\b", folded)
     ):
         return "B02"
     if (
@@ -223,7 +222,7 @@ def _detect_statement_kind_from_header(header_text: str) -> str | None:
         or "TINH HINH TAI CHINH" in folded
         or "TNH HINH TAI CHINH" in folded
         or "CAN DOI KE TOAN" in folded
-        or re.search(r"CN\s+DI\s+K.?\s+TO.?N", folded)
+        or re.search(r"\bCA?N\s+DO?I\s+KE?\s+TOA?N\b", folded)
     ):
         return "B01"
     return None
@@ -603,6 +602,10 @@ def _crop_agrees_with_full(full_val: Decimal | None, crop_hyp: Any) -> tuple[boo
     # (e.g. '61.823.889.921.880 6' or '8 17.910.675.072.988') or OCR dot/comma confusion in crop text
     raw_crop = str(getattr(crop_hyp, "raw_text", "") or "")
     if raw_crop and not getattr(crop_hyp, "blurred_or_occluded", False):
+        if full_val == full_val.to_integral_value() and _vnd_display(raw_crop) != raw_crop:
+            normalized = parse_vietnamese_number(_vnd_display(raw_crop), convention="vi_dot_thousands")
+            if normalized.value == full_val:
+                return True, "ocr_full_vs_crop_agree_grouping"
         for tok in re.findall(r"\(?-?\d{1,3}(?:[.,]\d{3})+\)?", raw_crop):
             parsed_tok = parse_vietnamese_number(tok, convention="vi_dot_thousands")
             if parsed_tok.value is not None and parsed_tok.value == full_val:
@@ -612,23 +615,131 @@ def _crop_agrees_with_full(full_val: Decimal | None, crop_hyp: Any) -> tuple[boo
     return False, "ocr_unparseable_value"
 
 
+def _verify_balance_sheet_cells(
+    records: list[VnCellOrSpanRecord],
+) -> tuple[list[VnCellOrSpanRecord], list[VasEquationCheck]]:
+    """Check B01 identities across continuation pages without mixing reporting columns."""
+    groups: dict[tuple, list[int]] = {}
+    checked = list(records)
+    equations: list[VasEquationCheck] = []
+    for i, cell in enumerate(records):
+        key = (cell.content_sha256, cell.scope, cell.period_end, cell.period_label, cell.table_col,
+               cell.unit_multiplier, cell.unit_label, cell.model_fingerprint)
+        groups.setdefault(key, []).append(i)
+    for indices in groups.values():
+        first = records[indices[0]]
+        cells = [records[i] for i in indices]
+        codes = [c.line_code for c in cells]
+        # Repeated rows can indicate another table or a second revision.
+        ambiguous = {code for code in codes if codes.count(code) > 1}
+        values = {
+            ("B01", c.line_code): Decimal(c.decimal_value) for c in cells
+            if c.line_code and c.line_code not in ambiguous and c.decimal_value is not None
+            and "ocr_cell_ok" in c.checks and c.reocr_checked
+        }
+        scale = Decimal(first.unit_multiplier)
+        checks = [eq for eq in verify_vas_six_equations(
+            values, display_unit_multiplier=scale, exact_vnd=scale == 1,
+        ) if eq.passed is not None]
+        equations.extend(checks)
+        # A conflicting identity must not let a different total from the
+        # same column become a substitute for the disputed balance.
+        consistent = all(eq.passed for eq in checks)
+        for i in indices:
+            cell = records[i]
+            related = [eq for eq in checks if cell.line_code in (eq.lhs_code, *eq.rhs_codes)]
+            verified = bool(related) and consistent
+            notes = tuple(note for note in cell.checks if not note.startswith("eq_"))
+            notes += tuple(f"eq_{'pass' if eq.passed else 'fail'}:{eq.equation_id}" for eq in related)
+            if not consistent:
+                notes += ("eq_inconsistent_column",)
+            if not related:
+                notes += ("eq_ambiguous_operands" if cell.line_code in ambiguous else "eq_incomplete_operands",)
+            checked[i] = replace(
+                cell, checks=notes, equation_ids=tuple(eq.equation_id for eq in related),
+                extraction_method="re_ocr_verified" if verified else "paddle_ocr",
+                verification_status="VERIFIED" if verified else "ABSTAIN",
+            )
+    return checked, equations
+
+
+def _split_scanned_codes(page: VnOcrPageResult, statement: str) -> list[VnOcrBox]:
+    """Separate left-hand codes merged with row labels only in a repeated, aligned column."""
+    balance = statement == "B01"
+    pattern = (
+        r"^(\d{3})[ _]*(?=(?:\d{1,2}\.|[A-Z]+\.|[^\W\d_]{2}))"
+        if balance
+        else r"^(\d{1,2})[ _]*(?=\d{1,2}\.\s*[^\W\d_])"
+    )
+    anchors = _B01_ANCHOR_CODES if balance else _B02_CORE_ANCHOR_CODES
+    matches = {}
+    for box in page.boxes:
+        x, y, right, _ = box.bbox_pdf
+        if (
+            x > page.page_width_pt * 0.25
+            or y < page.page_height_pt * 0.14
+            or right - x < 35
+        ):
+            continue
+        match = re.match(pattern, box.text.strip())
+        if match:
+            code = match[1].zfill(2)
+            if balance or code in _B02_ALL_VALID_CODES:
+                matches[box] = (code, box.text.strip()[match.end() :])
+    if not matches:
+        return list(page.boxes)
+    xs = sorted(b.bbox_pdf[0] for b in matches)
+    matches = {
+        b: v for b, v in matches.items() if abs(b.bbox_pdf[0] - xs[len(xs) // 2]) <= 9
+    }
+    aligned = {
+        b.text.strip() for b in page.boxes if abs(b.bbox_pdf[0] - xs[len(xs) // 2]) <= 9
+    }
+    if (
+        len(matches) < 3
+        or len(({v[0] for v in matches.values()} | aligned) & anchors) < 2
+    ):
+        return list(page.boxes)
+    out = []
+    for box in page.boxes:
+        if box not in matches:
+            out.append(box)
+            continue
+        code, label = matches[box]
+        x, y, right, bottom = box.bbox_pdf
+        edge = x + len(code) * 5.5
+        out.append(replace(box, text=code, bbox_pdf=(x, y, edge, bottom)))
+        out.append(replace(box, text=label, bbox_pdf=(edge + 3, y, right, bottom)))
+    return out
+
+
+def _vnd_display(text: str) -> str:
+    # Scanned whole-dong amounts often alternate comma and dot group separators.
+    if re.fullmatch(r"\(?-?\d{1,3}(?:[.,]\d{3}){2,}\)?", text.strip()):
+        return text.replace(",", ".")
+    return text
+
+
 def parse_and_verify_scanned_balance_sheet_page(
     page_result: VnOcrPageResult,
     *,
     full_pil_img: Any,
     ocr_engine: Any,
     content_sha256: str,
+    official_scope: str | None = None,
     target_codes: Sequence[str] = ("100", "200", "270", "300", "400", "440"),
     min_confidence: float = 0.90,
 ) -> tuple[list[VnCellOrSpanRecord], list[VasEquationCheck]]:
     """Parse a scanned balance sheet OCR page (left OR middle Mã số column), split merged multi-column boxes, cross-verify every cell via crop re-OCR, and check exact VND equations (`270 = 100 + 200`, `440 = 300 + 400`)."""
-    boxes = page_result.boxes
+    boxes = _split_scanned_codes(page_result, "B01")
     w_pt = page_result.page_width_pt
     h_pt = page_result.page_height_pt
     p1 = page_result.page_1based
 
     header_text = " ".join(b.text for b in boxes if b.bbox_pdf[1] <= h_pt * 0.26)
-    scope = _detect_scope_from_header(header_text)
+    scope = _detect_scope_from_header(header_text, official_scope)
+    if scope is None:
+        return [], []
     unit_mult, unit_label = _detect_unit_from_header(header_text)
     stmt_as_of = _parse_statement_as_of_date(header_text)
 
@@ -679,7 +790,6 @@ def parse_and_verify_scanned_balance_sheet_page(
     code_is_middle = bool(all_code_boxes and (sum((b.bbox_pdf[0] + b.bbox_pdf[2]) / 2.0 for b in all_code_boxes) / len(all_code_boxes)) > w_pt * 0.25)
     target_set = set(target_codes)
     extracted_raw: list[dict[str, Any]] = []
-    cells_by_col: dict[int, dict[tuple[str, str], Decimal]] = {0: {}, 1: {}}
 
     for idx, cb in enumerate(all_code_boxes):
         code = cb.text.strip()
@@ -756,14 +866,16 @@ def parse_and_verify_scanned_balance_sheet_page(
             else:
                 cx = (nb.bbox_pdf[0] + nb.bbox_pdf[2]) / 2.0
                 c_idx = 0 if cx < col_mid_x else 1
-                col_candidates[c_idx] = (nb.text.strip(), nb.bbox_pdf, nb.confidence, False)
+                previous = col_candidates.get(c_idx)
+                if previous is None or abs(sum(nb.bbox_pdf[1::2])-code_y0-code_y1) < abs(sum(previous[1][1::2])-code_y0-code_y1):
+                    col_candidates[c_idx] = (nb.text.strip(), nb.bbox_pdf, nb.confidence, False)
 
         # Now run mandatory single-cell crop cross-verification on EVERY extracted scanned cell
         for c_idx in (0, 1):
             if c_idx not in col_candidates:
                 continue
             full_raw, cell_bbox, full_conf, was_split = col_candidates[c_idx]
-            full_parsed = parse_vietnamese_number(full_raw, convention="vi_dot_thousands")
+            full_parsed = parse_vietnamese_number(_vnd_display(full_raw) if unit_mult == 1 else full_raw, convention="vi_dot_thousands")
 
             crop_hyp = ocr_engine.read_region_from_image(
                 full_pil_img,
@@ -790,8 +902,8 @@ def parse_and_verify_scanned_balance_sheet_page(
                 disagree = True
 
             final_val = (full_parsed.value * unit_mult) if full_parsed.value is not None else None
-            if final_val is not None:
-                cells_by_col[c_idx][("B01", code)] = final_val
+            if not disagree:
+                checks.append("ocr_cell_ok")
 
             extracted_raw.append(
                 {
@@ -805,47 +917,14 @@ def parse_and_verify_scanned_balance_sheet_page(
                     "bbox": cell_bbox,
                     "confidence": min(full_conf, crop_hyp.confidence),
                     "checks": checks,
-                    "cell_ok": not disagree,
                 }
             )
 
-    # Check exact VND equation `440 = 300 + 400` per column independently!
-    all_eqs: list[VasEquationCheck] = []
-    eq_by_col_code: dict[tuple[int, str], list[VasEquationCheck]] = {}
-    for c_idx, col_map in cells_by_col.items():
-        if not col_map:
-            continue
-        eqs = verify_vas_six_equations(
-            col_map,
-            display_unit_multiplier=unit_mult,
-            exact_vnd=(unit_mult == Decimal("1")),
-        )
-        for eq in eqs:
-            if eq.passed is not None:
-                all_eqs.append(eq)
-                for code in (eq.lhs_code, *eq.rhs_codes):
-                    eq_by_col_code.setdefault((c_idx, code), []).append(eq)
-
-    # Also detect column-level poisoning: if ANY operand in a balanced equation had a cell failure
-    # (e.g. two offsetting errors or occluded digit), mark all equation members in that column carefully!
     records: list[VnCellOrSpanRecord] = []
     for item in extracted_raw:
         c_idx = item["col_idx"]
         code = item["code"]
         _, _, col_hdr, period_label, period_end = cols[c_idx]
-        rel_eqs = eq_by_col_code.get((c_idx, code), [])
-        failed_eqs = [eq.equation_id for eq in rel_eqs if eq.passed is False]
-        passed_eqs = [eq.equation_id for eq in rel_eqs if eq.passed is True]
-
-        checks = list(item["checks"])
-        if passed_eqs:
-            checks.extend(f"eq_pass:{eid}" for eid in passed_eqs)
-        if failed_eqs:
-            checks.extend(f"eq_fail:{eid}" for eid in failed_eqs)
-        if not rel_eqs:
-            checks.append("eq_incomplete_operands")
-
-        is_verified = bool(item["cell_ok"] and passed_eqs and not failed_eqs)
         records.append(
             VnCellOrSpanRecord(
                 record_id=f"vn_cell:{content_sha256[:12]}:p{p1}:B01:{code}:{period_end}",
@@ -869,25 +948,24 @@ def parse_and_verify_scanned_balance_sheet_page(
                 period_kind="instant",
                 period_label=period_label,
                 scope=scope,
-                extraction_method="re_ocr_verified" if is_verified else "paddle_ocr",
+                extraction_method="paddle_ocr",
                 confidence=round(float(item["confidence"]), 4),
-                checks=tuple(checks),
+                checks=tuple(item["checks"]),
                 period_end=period_end,
-                verification_status="VERIFIED" if is_verified else "ABSTAIN",
+                verification_status="ABSTAIN",
                 reocr_checked=True,
                 reocr_raw_text=item["reocr_raw_text"],
-                equation_ids=tuple(passed_eqs or failed_eqs),
                 model_fingerprint=page_result.model_fingerprint,
             )
         )
-    return records, all_eqs
+    return _verify_balance_sheet_cells(records)
 
 
 _B02_ALL_VALID_CODES: frozenset[str] = frozenset(
     {"01", "02", "10", "11", "20", "21", "22", "23", "24", "25", "26", "30", "31", "32", "40", "50", "51", "52", "60", "61", "62"}
 )
 _B02_CORE_ANCHOR_CODES: frozenset[str] = frozenset({"01", "02", "10", "11", "20", "30", "50", "60"})
-_B02_SCANNED_TARGET_CODES: tuple[str, ...] = ("01", "02", "10", "11", "20", "30", "40", "50", "51", "52", "60")
+_B02_SCANNED_TARGET_CODES: tuple[str, ...] = ("01", "02", "10", "11", "20", "30", "40", "50", "51", "52", "60", "61", "62")
 
 
 def _infer_quarter_from_header(header_text: str, stmt_date: str | None) -> int | None:
@@ -979,7 +1057,7 @@ def _detect_scanned_b02_columns(
         f = _fold_upper(b.text)
         if re.search(r"NAM\s+NAY|KY\s+NAY|CURRENT\s+YEAR", f):
             rel_hdrs.append((b.bbox_pdf[0], b.bbox_pdf[2], b.text.strip(), 0))
-        elif re.search(r"NAM\s+TR.?C|KY\s+TR.?C|PREVIOUS\s+YEAR|PRIOR\s+YEAR", f):
+        elif re.search(r"(?:NAM|KY)\s+TRU?O?[CE]\b|PREVIOUS\s+YEAR|PRIOR\s+YEAR", f):
             rel_hdrs.append((b.bbox_pdf[0], b.bbox_pdf[2], b.text.strip(), -1))
     rel_hdrs.sort(key=lambda item: item[0])
     dedup_rel: list[tuple[float, float, str, int]] = []
@@ -1025,6 +1103,7 @@ def parse_and_verify_scanned_income_statement_page(
     full_pil_img: Any,
     ocr_engine: Any,
     content_sha256: str,
+    official_scope: str | None = None,
     target_codes: Sequence[str] = _B02_SCANNED_TARGET_CODES,
     min_confidence: float = 0.75,
 ) -> tuple[list[VnCellOrSpanRecord], list[VasEquationCheck]]:
@@ -1033,7 +1112,7 @@ def parse_and_verify_scanned_income_statement_page(
     Handles KPMG/PwC/Deloitte/EY layouts, landscape 4-column interim statements (`Quý X` + `Lũy kế`),
     2-line wrapped labels, merged multi-column boxes, mandatory single-cell crop re-OCR, and exact 0-VND VAS equations.
     """
-    boxes = list(page_result.boxes)
+    boxes = _split_scanned_codes(page_result, "B02")
     w_pt = page_result.page_width_pt
     h_pt = page_result.page_height_pt
     p1 = page_result.page_1based
@@ -1041,7 +1120,9 @@ def parse_and_verify_scanned_income_statement_page(
     hdr_cut_y = h_pt * (0.36 if w_pt > h_pt else 0.25)
     header_boxes = [b for b in boxes if b.bbox_pdf[1] < hdr_cut_y]
     header_text = " ".join(b.text for b in sorted(header_boxes, key=lambda b: (b.bbox_pdf[1], b.bbox_pdf[0])))
-    scope = _detect_scope_from_header(header_text)
+    scope = _detect_scope_from_header(header_text, official_scope)
+    if scope is None:
+        return [], []
     unit_mult, unit_label = _detect_unit_from_header(header_text)
 
     # Dynamically locate the vertical `Mã số` column cluster (left for EY, middle for KPMG/PwC/Deloitte/FPT)
@@ -1193,7 +1274,7 @@ def parse_and_verify_scanned_income_statement_page(
             if c_idx not in col_candidates:
                 continue
             full_raw, cell_bbox, full_conf, was_split = col_candidates[c_idx]
-            full_parsed = parse_vietnamese_number(full_raw, convention="vi_dot_thousands")
+            full_parsed = parse_vietnamese_number(_vnd_display(full_raw) if unit_mult == 1 else full_raw, convention="vi_dot_thousands")
 
             crop_hyp = ocr_engine.read_region_from_image(
                 full_pil_img,
@@ -1311,6 +1392,27 @@ def parse_and_verify_scanned_income_statement_page(
     return records, all_eqs
 
 
+def _sparse_or_garbled_layer(text: str) -> bool:
+    """A short e-signature footer alone does not make a scanned page searchable."""
+    if len(text.strip()) < 180 and not _FORMATTED_LARGE_NUM_RE.search(text):
+        return True
+    return bool(re.search(r"[A-Za-z][~'][A-Za-z]|[A-Za-z]~[a-z]", text))
+
+
+OCR_PROBE_REVISION = 3
+
+
+def needs_ocr_refresh(payload: dict[str, Any]) -> bool:
+    """Retry unsuccessful table discovery once after the OCR header rules change."""
+    if payload.get("discovery", {}).get("empty_probe") == OCR_PROBE_REVISION:
+        return False
+    cells = payload.get("cells", ())
+    return not cells or (
+        not any(cell.get("verification_status") == "VERIFIED" for cell in cells)
+        and any("eq_incomplete_operands" in cell.get("checks", ()) for cell in cells)
+    )
+
+
 def extract_and_verify_pdf_tables(
     pdf_path: Path,
     *,
@@ -1319,6 +1421,7 @@ def extract_and_verify_pdf_tables(
     content_sha256: str | None = None,
     save_debug_overlays: bool = True,
     max_scanned_probe_pages: int = 24,
+    require_attribution: bool = False,
     official_scope: str | None = None,
 ) -> ExtractedTableDocument:
     """Auto-discover financial statement tables in a Vietnam PDF, extract & verify cells, and persist to cache.
@@ -1329,6 +1432,7 @@ def extract_and_verify_pdf_tables(
     import pypdfium2 as pdfium
 
     t0 = time.perf_counter()
+    save_debug_overlays = save_debug_overlays and not cache.read_only
     pdf_sha = content_sha256 or sha256_hex_file(pdf_path)
     model_fp = getattr(ocr_engine, "model_fingerprint", VN_OCR_MODEL_FINGERPRINT)
     cache_key = compute_extraction_cache_key(
@@ -1338,14 +1442,28 @@ def extract_and_verify_pdf_tables(
         rules_version=RULES_VERSION,
     )
 
-    discovery = {"version": 2, "max_probes": max_scanned_probe_pages, "scope": official_scope, "has_ocr": ocr_engine is not None}
+    discovery = {"version": 3, "empty_probe": OCR_PROBE_REVISION, "max_probes": max_scanned_probe_pages, "scope": official_scope, "has_ocr": ocr_engine is not None}
     def reusable(result):
         if result is None:
             return False
         cells = result.get("cells", [])
         if not cells:
             return result.get("discovery") == discovery
+        if (require_attribution and ocr_engine is not None
+                and result.get("scanned_codes") != list(_B02_SCANNED_TARGET_CODES)
+                and any(c["statement_kind"] == "B02" and c.get("reocr_checked") for c in cells)):
+            return False
+        if ocr_engine is not None and needs_ocr_refresh(result):
+            return False
         if result.get("discovery", {}).get("scope", official_scope) != official_scope:
+            return False
+        if ocr_engine is not None and result.get("discovery", {}).get("version") != discovery["version"]:
+            if any(c["statement_kind"] == "B01" and c.get("reocr_checked") for c in cells):
+                return False
+        # Older caches could default an unreadable standalone heading to consolidated.
+        if official_scope in {"parent", "consolidated"} and any(
+            c.get("statement_kind") in {"B01", "B02"} and c.get("scope") != official_scope for c in cells
+        ):
             return False
         has_native_b02 = any(c["statement_kind"] == "B02" and c["extraction_method"].startswith("native") for c in cells)
         return not has_native_b02 or result.get("native_codes") == list(B02_TARGET_CODES)
@@ -1379,6 +1497,7 @@ def extract_and_verify_pdf_tables(
         region_reocrs = 0
         scanned_pages: list[int] = []
         hybrid_statement_pages: list[int] = []
+        unreliable_page_count = 0
 
         try:
             # Pass 1: fast digital native-text scan across all pages (~0.1s even on 213-page annual reports)
@@ -1387,6 +1506,8 @@ def extract_and_verify_pdf_tables(
                 tp = page.get_textpage()
                 raw_txt = tp.get_text_bounded() or ""
                 stripped_len = len(raw_txt.strip())
+                if idx0 < max_scanned_probe_pages and stripped_len >= 40 and _sparse_or_garbled_layer(raw_txt):
+                    unreliable_page_count += 1
 
                 if stripped_len < 40:
                     scanned_pages.append(idx0 + 1)
@@ -1404,7 +1525,9 @@ def extract_and_verify_pdf_tables(
 
                 w_pt, h_pt = page.get_size()
                 rot = int(page.get_rotation())
-                scope = _detect_scope_from_header(raw_txt[:1500])
+                scope = _detect_scope_from_header(raw_txt[:1500], official_scope)
+                if scope is None:
+                    continue
                 unit_mult, unit_label = _detect_unit_from_header(raw_txt[:1500])
                 text_boxes = _extract_pdfium_text_boxes(page)
                 recs, eqs = _extract_digital_statement_from_boxes(
@@ -1439,27 +1562,17 @@ def extract_and_verify_pdf_tables(
         ocr_candidate_pages: list[int] = []
         if hybrid_statement_pages or (n_pages > 0 and len(scanned_pages) / n_pages >= 0.5):
             ocr_candidate_pages = sorted(set(hybrid_statement_pages) | set(scanned_pages))
-        elif not all_records and not ocr_candidate_pages and n_pages > 0:
-            # Check whether first 20 pages contain garbled embedded OCR artifacts (`~` or `'` inside words)
-            garbled_pages: list[int] = []
-            pdf_chk = pdfium.PdfDocument(str(pdf_path))
-            try:
-                for i0 in range(min(n_pages, max_scanned_probe_pages)):
-                    tchk = pdf_chk[i0].get_textpage().get_text_bounded() or ""
-                    if re.search(r"[A-Za-z][~'][A-Za-z]|[A-Za-z]~[a-z]", tchk):
-                        garbled_pages.append(i0 + 1)
-            finally:
-                pdf_chk.close()
-            if len(garbled_pages) >= 3:
-                ocr_candidate_pages = list(range(1, min(n_pages, max_scanned_probe_pages) + 1))
+        # Sparse signatures or broken text may coexist with a few native headers.
+        # Probe the same bounded title window even when those headers matched.
+        if not all_records and unreliable_page_count >= 3:
+            ocr_candidate_pages = list(range(1, min(n_pages, max_scanned_probe_pages) + 1))
 
         if not all_records and ocr_candidate_pages and ocr_engine is not None:
             tel_before_pages = getattr(getattr(ocr_engine, "telemetry", None), "pages_ocred", 0)
             tel_before_reocr = getattr(getattr(ocr_engine, "telemetry", None), "region_reocrs", 0)
 
             probe_candidates = ocr_candidate_pages[:max_scanned_probe_pages]
-            found_b01 = False
-            found_b01_assets = False
+            balance_cells: list[VnCellOrSpanRecord] = []
             found_b02 = False
             found_bank_b03 = False
             ctck_b02_pages: list[tuple[VnOcrPageResult, Any]] = []
@@ -1489,7 +1602,7 @@ def extract_and_verify_pdf_tables(
                     break
 
                 # Stop early once we reach B09 Notes / Cash Flow after finding primary statements
-                if (found_b01 or found_b02 or found_bank_b03) and (
+                if (balance_cells or found_b02 or found_bank_b03) and (
                     "THUYET MINH BAO CAO TAI CHINH" in title_folded
                     or re.search(r"\bB\s*[0O]?9\s*[-–]?\s*(?:DN|CTCK)", title_folded)
                     or re.search(r"\bB\s*[0O]?4\s*[-–/]\s*TCTD", title_folded)
@@ -1553,37 +1666,40 @@ def extract_and_verify_pdf_tables(
                     ctck_b02_pages.append((page_res, full_pil))
                     if len(ctck_b02_pages) >= 2:
                         break
-                elif stmt_kind == "B01" and not (found_b01 and found_b01_assets):
-                    # Stage B: probe y=[14%..36%] band at 115 DPI to check Assets (100/200/270) vs Liabilities/Equity (300/400/440)
-                    pil_probe, w_pt, h_pt, rot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=115.0)
-                    pw, ph = pil_probe.size
-                    band_y0 = int(ph * 0.14)
-                    band_y1 = int(ph * 0.36)
-                    band_crop = pil_probe.crop((0, band_y0, pw, band_y1))
-                    probe_res = ocr_engine.read_pil_image(
-                        band_crop,
-                        page_1based=p1,
-                        page_width_pt=w_pt,
-                        page_height_pt=h_pt,
-                        rotation=rot,
-                        dpi=115.0,
-                        crop_offset_px=(0.0, float(band_y0)),
-                        full_image_size=(pw, ph),
-                        is_header_probe=True,
-                    )
-                    probe_text = f"{title_text} " + " ".join(b.text for b in probe_res.boxes)
-                    if _detect_statement_kind_from_header(probe_text) != "B01":
-                        continue
+                elif stmt_kind == "B01":
+                    # Skip covers mentioning B01. A continuation, however, can
+                    # begin mid-section and put the total below the probe band.
+                    if not balance_cells or balance_cells[-1].page_1based != p1 - 1:
+                        # Stage B: probe y=[14%..36%] band at 115 DPI to check Assets (100/200/270) vs Liabilities/Equity (300/400/440)
+                        pil_probe, w_pt, h_pt, rot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=115.0)
+                        pw, ph = pil_probe.size
+                        band_y0 = int(ph * 0.14)
+                        band_y1 = int(ph * 0.36)
+                        band_crop = pil_probe.crop((0, band_y0, pw, band_y1))
+                        probe_res = ocr_engine.read_pil_image(
+                            band_crop,
+                            page_1based=p1,
+                            page_width_pt=w_pt,
+                            page_height_pt=h_pt,
+                            rotation=rot,
+                            dpi=115.0,
+                            crop_offset_px=(0.0, float(band_y0)),
+                            full_image_size=(pw, ph),
+                            is_header_probe=True,
+                        )
+                        probe_text = f"{title_text} " + " ".join(b.text for b in probe_res.boxes)
+                        if _detect_statement_kind_from_header(probe_text) != "B01":
+                            continue
 
-                    folded_probe = _fold_upper(probe_text)
-                    has_300 = any(b.text.strip() in {"300", "400", "440"} for b in probe_res.boxes) or bool(
-                        re.search(r"N.?\s*PH.?I\s*TR|NGU.?N\s*V.?N", folded_probe)
-                    )
-                    has_100 = any(b.text.strip() in {"100", "200", "270"} for b in probe_res.boxes) or bool(
-                        re.search(r"T.?I\s*S.?N\s*NG.?N\s*H.?N|T.?I\s*S.?N\s*D.?I\s*H.?N|T.?NG\s*C.?NG\s*T.?I\s*S.?N", folded_probe)
-                    )
-                    if not ((has_300 and not found_b01) or (has_100 and not found_b01_assets)):
-                        continue
+                        folded_probe = _fold_upper(probe_text)
+                        has_300 = any(b.text.strip() in {"300", "400", "440"} for b in probe_res.boxes) or bool(
+                            re.search(r"N.?\s*PH.?I\s*TR|NGU.?N\s*V.?N", folded_probe)
+                        )
+                        has_100 = any(b.text.strip() in {"100", "200", "270"} for b in probe_res.boxes) or bool(
+                            re.search(r"T.?I\s*S.?N\s*NG.?N\s*H.?N|T.?I\s*S.?N\s*D.?I\s*H.?N|T.?NG\s*C.?NG\s*T.?I\s*S.?N", folded_probe)
+                        )
+                        if not (has_100 or has_300):
+                            continue
 
                     full_pil, fw_pt, fh_pt, frot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=180.0)
                     overlay_path = (
@@ -1604,22 +1720,15 @@ def extract_and_verify_pdf_tables(
                     if page_res.debug_overlay_path:
                         debug_overlays.append(page_res.debug_overlay_path)
 
-                    recs, eqs = parse_and_verify_scanned_balance_sheet_page(
+                    recs, _ = parse_and_verify_scanned_balance_sheet_page(
                         page_res,
                         full_pil_img=full_pil,
                         ocr_engine=ocr_engine,
+                        official_scope=official_scope,
                         content_sha256=pdf_sha,
-                        target_codes=("100", "200", "270", "300", "400", "440"),
+                        target_codes=B01_TARGET_CODES,
                     )
-                    if recs:
-                        all_records.extend(recs)
-                        all_equations.extend(eq.to_dict() for eq in eqs)
-                        if any(r.line_code in {"300", "400", "440"} for r in recs):
-                            found_b01 = True
-                        if any(r.line_code in {"100", "200", "270"} for r in recs):
-                            found_b01_assets = True
-                        if found_b01 and found_b01_assets and found_b02:
-                            break
+                    balance_cells.extend(recs)
                 elif stmt_kind == "B02" and not found_b02:
                     full_pil, fw_pt, fh_pt, frot = ocr_engine.render_page_image(pdf_path, page_1based=p1, dpi=180.0)
                     overlay_path = (
@@ -1644,14 +1753,22 @@ def extract_and_verify_pdf_tables(
                         page_res,
                         full_pil_img=full_pil,
                         ocr_engine=ocr_engine,
+                        official_scope=official_scope,
                         content_sha256=pdf_sha,
                     )
                     if recs:
                         all_records.extend(recs)
                         all_equations.extend(eq.to_dict() for eq in eqs)
                         found_b02 = True
-                        if found_b01:
+                        # The income statement closes a preceding B01 section.
+                        # Later notes can repeat the title and row codes.
+                        if balance_cells:
                             break
+
+            if balance_cells:
+                verified_balance, identities = _verify_balance_sheet_cells(balance_cells)
+                all_records.extend(verified_balance)
+                all_equations.extend(eq.to_dict() for eq in identities)
 
             if ctck_b02_pages:
                 from src.ingestion.vn_sector_ocr_extractors import parse_and_verify_scanned_securities_b02_pages
@@ -1687,6 +1804,9 @@ def extract_and_verify_pdf_tables(
             debug_overlays=tuple(debug_overlays),
         )
         # Only cache non-empty extractions (or documents that finished without needing an absent OCR engine)
-        if all_records or (not ocr_candidate_pages) or (ocr_engine is not None):
-            cache.save_extracted_cache(cache_key, {**doc.to_dict(), "discovery": discovery, "native_codes": list(B02_TARGET_CODES)})
+        if not cache.read_only and (all_records or not ocr_candidate_pages or ocr_engine is not None):
+            cache.save_extracted_cache(cache_key, {
+                **doc.to_dict(), "discovery": discovery, "native_codes": list(B02_TARGET_CODES),
+                "scanned_codes": list(_B02_SCANNED_TARGET_CODES),
+            })
         return doc

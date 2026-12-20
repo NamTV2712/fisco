@@ -475,5 +475,83 @@ def test_financebench_dev_sweep_regressions_ebitda_fyq_heres_amex_and_open_topic
     )
 
 
+def test_bilingual_annualization_and_period_boundaries() -> None:
+    from src.runtime.live_sec_planner import (
+        extract_entity_candidates, extract_metrics_from_question, extract_periods_from_question,
+        requested_aggregation,
+    )
+
+    for question in (
+        "What was the compound annual growth rate of capital expenditures for Microsoft from 2018 to 2021?",
+        "Tăng trưởng kép (CAGR) của chi phí vốn của Microsoft từ năm 2018 đến năm 2021?",
+    ):
+        assert extract_entity_candidates(question) == ("MSFT",)
+        metrics = extract_metrics_from_question(question)
+        assert metrics == ("capital_expenditures",)
+        assert requested_aggregation(question, metrics) == "cagr"
+        assert [p.fiscal_period for p in extract_periods_from_question(question)] == ["FY2018", "FY2021"]
+    for phrase in ("quý hai năm 2023", "second quarter of 2023", "Q2 FY2023"):
+        assert [p.fiscal_period for p in extract_periods_from_question(phrase)] == ["Q2 FY2023"]
 
 
+def test_growth_tree_roundtrip_and_excel() -> None:
+    from dataclasses import replace
+    from decimal import Decimal
+
+    from src.runtime.calc_tree import (
+        GrowthNode, LeafNode, calc_tree_from_dict, compile_calc_tree_to_excel, evaluate_calc_tree,
+    )
+
+    start = LeafNode("before", "revenue", "FY2018", None, "2018-12-31", "as_reported", "USD", Decimal(100))
+    end = replace(start, operand_key="after", fiscal_period="FY2021", period_end="2021-12-31", value=Decimal(800))
+    growth = GrowthNode(end, start, annualization_years=3)
+    assert evaluate_calc_tree(calc_tree_from_dict(growth.to_dict())) == Decimal(1)
+    assert "^(1/3)" in compile_calc_tree_to_excel(growth, {"before": 1, "after": 2})
+    assert evaluate_calc_tree(GrowthNode(end, start)) == Decimal(7)
+    assert "annualization_years" not in GrowthNode(end, start).to_dict()
+    with pytest.raises(ValueError):
+        evaluate_calc_tree(replace(growth, current=replace(end, value=Decimal(-1))))
+
+
+def test_semantic_plan_cannot_change_explicit_financial_constraints() -> None:
+    from dataclasses import replace
+    from datetime import date
+
+    from src.runtime.live_sec_planner import LiveSecPlan, extract_periods_from_question, intent_conflicts
+
+    original = LiveSecPlan(
+        "compare", ("X", "Y"), ("revenue",), extract_periods_from_question("Q3 FY2019"),
+        "EUR", "as_originally_reported", "2024-01-01", (), dimensions=(("segment", "Retail"),),
+    )
+    assert original.submission_start == date(2018, 1, 1)
+    assert not intent_conflicts(original, original)
+    proposed = replace(original, entities=("X",), periods=extract_periods_from_question("FY2019"),
+                       metrics=("net_income",), requested_currency=None, dimensions=(),
+                       reporting_basis="latest_known_by_cutoff")
+    assert set(intent_conflicts(original, proposed)) == {"issuer", "peer", "period", "metric", "currency", "scope", "revision"}
+
+
+def test_compiler_rejects_incomplete_instead_of_silently_dropping_a_period() -> None:
+    result = compile_structured_live_intent(
+        "Compare quarterly revenue", knowledge_as_of="2025-03-01",
+        llm_fn=lambda *_: json.dumps({
+            "issuers": ["MSFT"], "metrics": ["revenue"],
+            "periods": [{"year": 2024, "quarter": "Q1"}, {"year": 2024, "quarter": "Q9"}],
+        }),
+    )
+    assert result.status == "incomplete"
+
+
+def test_intent_budget_includes_compatibility_retry() -> None:
+    calls = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        raise ValueError("no JSON mode")
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    llm = build_groq_intent_llm(client=client, max_calls=1)
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="intent_call_limit_reached"):
+            llm("", "")
+    assert len(calls) == 1

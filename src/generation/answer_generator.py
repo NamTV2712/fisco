@@ -228,7 +228,10 @@ class GroqAnswerGenerator:
                 completion_tokens=0,
                 estimated_cost_usd=Decimal(0),
             )
-        messages = build_generation_messages(question, evidence_chunks)
+        return self.generate_messages(build_generation_messages(question, evidence_chunks))
+
+    def generate_messages(self, messages: list[dict[str, str]]) -> AnswerGenerationResult:
+        """Use the configured model, output cap and usage accounting for one chat call."""
         prompt_tokens_estimate = estimate_prompt_tokens(messages)
         if prompt_tokens_estimate > GENERATOR_MAX_INPUT_TOKENS:
             raise ValueError(

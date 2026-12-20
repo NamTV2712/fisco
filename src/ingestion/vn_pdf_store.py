@@ -22,14 +22,15 @@ import csv
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
 import uuid
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 import requests
@@ -199,6 +200,24 @@ def sha256_hex_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def validated_pdf_page_count(pdf_bytes: bytes) -> int:
+    """Reject unreadable or empty filings before creating a cache entry."""
+    import io
+
+    from pypdf import PdfReader
+
+    if len(pdf_bytes) > MAX_PDF_BYTES or not pdf_bytes.startswith(b"%PDF-"):
+        raise ValueError("Invalid PDF size or header")
+    try:
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        n_pages = len(reader.pages)
+    except Exception as exc:
+        raise ValueError("PDF could not be read") from exc
+    if not n_pages:
+        raise ValueError("PDF has no pages")
+    return n_pages
+
+
 def _default_vn_regime(issuer: str, period_end: str) -> str:
     ticker = issuer.strip().upper()
     if ticker in {
@@ -327,6 +346,7 @@ class VnPilotCache:
         root: Path = DEFAULT_VN_CACHE_ROOT,
         *,
         manifest_path: Path = DEFAULT_VN_MANIFEST_PATH,
+        read_only: bool = False,
     ) -> None:
         self.root = Path(root)
         self.raw_dir = self.root / "raw"
@@ -336,12 +356,13 @@ class VnPilotCache:
         self.debug_dir = self.root / "debug"
         self.meta_path = self.root / "registry.json"
         self.manifest_path = Path(manifest_path)
-        self.raw_dir.mkdir(parents=True, exist_ok=True)
-        self.uploads_dir.mkdir(parents=True, exist_ok=True)
-        self.extracted_dir.mkdir(parents=True, exist_ok=True)
-        self.models_dir.mkdir(parents=True, exist_ok=True)
-        self.debug_dir.mkdir(parents=True, exist_ok=True)
+        self.read_only = read_only
+        if not read_only:
+            for directory in (self.raw_dir, self.uploads_dir, self.extracted_dir, self.models_dir, self.debug_dir):
+                directory.mkdir(parents=True, exist_ok=True)
 
+        self.extraction_reader: Callable[[str], dict[str, Any] | None] | None = None
+        self.on_public_change: Callable[[str], None] | None = None
         self._lock_guard = threading.Lock()
         self._extraction_locks: dict[str, threading.Lock] = {}
         self._events: dict[str, VnDisclosureEvent] = {}
@@ -349,9 +370,9 @@ class VnPilotCache:
         self._load_manifest_and_registry()
 
     @classmethod
-    def public_view(cls, root: Path) -> VnPilotCache:
+    def public_view(cls, root: Path, *, read_only: bool = False) -> VnPilotCache:
         """Read only public disclosures in the enterprise research workspace."""
-        cache = cls(root)
+        cache = cls(root, read_only=read_only)
         cache._events = {key: event for key, event in cache._events.items()
                          if event.owner_workspace is None and event.source_type != "user_upload"}
         cache._versions = {key: version for key, version in cache._versions.items()
@@ -380,11 +401,14 @@ class VnPilotCache:
             except (OSError, ValueError, TypeError):
                 pass
 
-    def _save_registry(self) -> None:
+    def _save_registry(
+        self, events: dict[str, VnDisclosureEvent] | None = None,
+        versions: dict[str, VnDocumentVersion] | None = None,
+    ) -> None:
         payload = {
             "schema": "fisco-vn-registry-v1",
-            "events": [ev.to_dict() for ev in self._events.values()],
-            "versions": [ver.to_dict() for ver in self._versions.values()],
+            "events": [ev.to_dict() for ev in (self._events if events is None else events).values()],
+            "versions": [ver.to_dict() for ver in (self._versions if versions is None else versions).values()],
         }
         tmp = self.root / f".registry.{uuid.uuid4().hex}.part"
         try:
@@ -489,8 +513,9 @@ class VnPilotCache:
         updated = VnDocumentVersion(
             **{**asdict(ver), "content_sha256": actual_sha, "byte_count": len(resp.content), "local_path": str(target)}
         )
-        self._versions[updated.version_id] = updated
-        self._save_registry()
+        with self._lock_guard:
+            self._versions[updated.version_id] = updated
+            self._save_registry()
         return target
 
     def register_user_upload(
@@ -506,17 +531,23 @@ class VnPilotCache:
         venue: str | None = None,
         published_on_vn: str | None = None,
         owner_workspace: str = "default",
+        persist_metadata: Callable[[VnDisclosureEvent, VnDocumentVersion], None] | None = None,
     ) -> tuple[VnDisclosureEvent, VnDocumentVersion, Path]:
         """Register a user-uploaded PDF (`source_type=user_upload`) with SHA-256 deduplication."""
-        from pypdf import PdfReader
-        import io
-
-        target, actual_sha = self.store_verified_pdf_bytes(pdf_bytes)
-        reader = PdfReader(io.BytesIO(pdf_bytes))
-        n_pages = len(reader.pages)
-
         ticker = issuer.strip().upper()
-        source_id = f"UPLOAD_{ticker}_{period_end.replace('-', '')}_{actual_sha[:8]}"
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{0,63}", ticker):
+            raise ValueError("Invalid issuer ticker")
+        if scope not in {"consolidated", "parent"}:
+            raise ValueError("Expected consolidated or parent scope")
+        for value in (period_end, published_on_vn):
+            if value is not None and date.fromisoformat(value).isoformat() != value:
+                raise ValueError("Expected an ISO date (YYYY-MM-DD)")
+        if published_on_vn and published_on_vn < period_end:
+            raise ValueError("Publication predates the reporting period end")
+        n_pages = validated_pdf_page_count(pdf_bytes)
+        actual_sha = sha256_hex_bytes(pdf_bytes)
+        target = self.raw_dir / f"{actual_sha}.pdf"
+        source_id = f"UPLOAD_{ticker}_{period_end.replace('-', '')}_{scope}_{actual_sha[:16]}"
         event_id = f"VN_EVT:{source_id}"
         version_id = f"VN_DOC:{source_id}"
         now_iso = datetime.now(UTC).isoformat()
@@ -554,9 +585,23 @@ class VnPilotCache:
             local_path=str(target),
             checked_on=now_iso[:10],
         )
-        self._events[ev.event_id] = ev
-        self._versions[ver.version_id] = ver
-        self._save_registry()
+        with self._lock_guard:
+            existed = target.exists()
+            self.store_verified_pdf_bytes(pdf_bytes, expected_sha256=actual_sha)
+            # Publish only after both stores accept the upload. Preserve earlier
+            # registrations and shared content if a duplicate upload fails.
+            events = {**self._events, ev.event_id: ev}
+            versions = {**self._versions, ver.version_id: ver}
+            try:
+                self._save_registry(events, versions)
+                if persist_metadata:
+                    persist_metadata(ev, ver)
+            except Exception:
+                self._save_registry()
+                if not existed and not any(v.content_sha256 == actual_sha for v in self._versions.values()):
+                    target.unlink(missing_ok=True)
+                raise
+            self._events, self._versions = events, versions
         return ev, ver, target
 
     def register_official_version(
@@ -569,6 +614,8 @@ class VnPilotCache:
             self._events[event.event_id] = event
             self._versions[version.version_id] = version
             self._save_registry()
+        if self.on_public_change and event.source_type != "user_upload" and not event.owner_workspace:
+            self.on_public_change(version.source_id)
 
     def extraction_lock(self, cache_key: str) -> threading.Lock:
         """Return a per-document lock so concurrent requests share a single extraction pass."""
@@ -580,6 +627,10 @@ class VnPilotCache:
             return lock
 
     def load_extracted_cache(self, cache_key: str) -> dict[str, Any] | None:
+        if self.extraction_reader:
+            result = self.extraction_reader(cache_key)
+            if result is not None:
+                return result
         path = self.extracted_dir / f"{cache_key}.json"
         if not path.is_file():
             return None
@@ -597,6 +648,12 @@ class VnPilotCache:
         finally:
             if tmp.exists():
                 tmp.unlink(missing_ok=True)
+        if self.on_public_change:
+            for version in self.versions:
+                if version.content_sha256 == payload.get("content_sha256"):
+                    event = self.get_event(version.event_id)
+                    if event and event.source_type != "user_upload" and not event.owner_workspace:
+                        self.on_public_change(version.source_id)
         return target
 
 
