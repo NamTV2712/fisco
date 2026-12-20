@@ -163,19 +163,90 @@ jobs:
 
   docker-build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: fisco-ci
+      FILINGSCOPE_DB_PASSWORD: ci_dummy_password
+      FILINGSCOPE_PUBLIC_ORIGIN: https://fisco.example.com
+      FILINGSCOPE_SESSION_SECRET: ci_dummy_session_secret_32_characters_long
+      FILINGSCOPE_SEC_OFFLINE: '1'
+      OIDC_ISSUER: https://idp.example.com
+      OIDC_CLIENT_ID: fisco-ci
+      OIDC_CLIENT_SECRET: fisco-ci-secret
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Validate Docker Compose configuration
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Type-check and build the frontend for the image
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          test -s ../src/research_ui/research.js
+          test -s ../src/research_ui/research.css
+      - name: Validate Compose and release scripts
+        run: |
+          docker compose -f deploy/docker-compose.yml config --quiet
+          bash -n deploy/rollout.sh
+          bash -n deploy/remote.sh
+      - name: Build the pilot image once
+        run: |
+          docker build -f deploy/Dockerfile -t "fisco-pilot:$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+      - name: Smoke-test the image with PostgreSQL and the worker
+        run: |
+          bash deploy/rollout.sh "fisco-pilot:$GITHUB_SHA"
+          curl -fsS --max-time 10 http://127.0.0.1:8765/health/ready
+      - name: Stop the isolated CI stack
+        if: always()
+        run: docker compose -f deploy/docker-compose.yml down --volumes
+      - name: Save the tested image for publication
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -o pipefail
+          docker save "fisco-pilot:$GITHUB_SHA" | gzip -1 > "$RUNNER_TEMP/pilot.tar.gz"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: pilot-${{ github.sha }}
+          path: ${{ runner.temp }}/pilot.tar.gz
+          overwrite: true
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [checks, staging-pilot, vn-ocr-real, docker-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: pilot-${{ github.sha }}
+      - name: Verify the tested revision and publish its digest to GHCR
         env:
-          FILINGSCOPE_DB_PASSWORD: ci_dummy_password
-          FILINGSCOPE_PUBLIC_ORIGIN: https://fisco.example.com
-          FILINGSCOPE_SESSION_SECRET: ci_dummy_session_secret_32_characters_long
-          OIDC_ISSUER: https://idp.example.com
-          OIDC_CLIENT_ID: fisco-ci
-          OIDC_CLIENT_SECRET: fisco-ci-secret
-        run: docker compose -f deploy/docker-compose.yml config --quiet
-      - name: Build pilot container image
-        run: docker build -f deploy/Dockerfile -t fisco-pilot:ci .
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          docker load -i pilot.tar.gz
+          local_image="fisco-pilot:$GITHUB_SHA"
+          test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$local_image")" = "$GITHUB_SHA"
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          image="$repo:sha-$GITHUB_SHA"
+          docker tag "$local_image" "$image"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker push "$image" | tee push.log
+          digest=$(awk '/digest: sha256:/{print $3}' push.log)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'Published `%s`\n\nFiSco CD digest: `%s`\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"

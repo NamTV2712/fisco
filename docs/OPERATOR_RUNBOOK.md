@@ -30,6 +30,8 @@ docker compose logs --tail 30 workspace
 
 ## Run the Docker pilot
 
+For deployments from GitHub Container Registry, see [Release the Docker pilot](#release-the-docker-pilot).
+
 From the repository root, supply these variables to [Compose](../deploy/docker-compose.yml) through your shell or a private environment file.
 
 | Setting | Value |
@@ -59,6 +61,26 @@ The image caches the tokenizer during the build. The API reads the shared Vietna
 For a deployment check, submit a comparison with a quarter such as `Q3 FY2026` in `requested_period`. The SEC peer grid uses fiscal quarters. An annual label such as `FY2026` can produce `period_unavailable`. For an ambiguous company, submit its original query and one of the returned candidate CIKs. A successful selection creates a new revision at the original cutoff.
 
 Check both the job status and `result_json.status`. A `COMPLETED` job can report `UNAVAILABLE` if the offline SEC cache lacks the required files. Populate the cache or enable EDGAR access, then use a **new** idempotency key for a fresh attempt.
+
+## Release the Docker pilot
+
+[FiSco CI](../.github/workflows/backend.yml) installs the locked frontend dependencies, type-checks and builds the React assets, and builds one Linux amd64 pilot image. It starts the API, PostgreSQL and offline worker and probes readiness, the pilot home page and JavaScript. The pilot serves its authenticated interface. The React workspace uses a [separate launcher](#run-the-docker-workspace).
+
+Only pushes to `main` publish to GHCR, after all four CI jobs pass. The publish job loads the tested image, checks the revision label and pushes `ghcr.io/<owner>/<repository>:sha-<full-commit>`. Copy the **digest** from the job summary. The transfer artifact expires after one day. If it expires before publication, rerun all CI jobs for that push.
+
+### Prepare staging and production
+
+1. Provision separate Linux amd64 hosts with Bash, OpenSSH, `flock`, Docker Engine and Compose v2 supporting `include` and `up --wait`. Give a dedicated deploy account Docker access and write access to `/opt/fisco`. Treat this account as privileged. For a private package, sign in to GHCR on each host as that account with read-only package access.
+2. Place [docker-compose.yml](../deploy/docker-compose.yml) and [compose.postgres.yml](../deploy/compose.postgres.yml) in `/opt/fisco/deploy/`. Keep the [pilot settings](#run-the-docker-pilot) in `/opt/fisco/.env` with mode 600, including a unique, stable `COMPOSE_PROJECT_NAME`. Keep the same project name and volumes when adopting an existing stack. Leave `FISCO_PILOT_IMAGE` unset. The deployment supplies it. Review and install Compose changes on the hosts before deploying a release that needs them.
+3. Create GitHub environments `staging` and `production`, restrict deployments to `main` and require production review. Set environment variables `DEPLOY_HOST` (hostname) and `DEPLOY_USER` (SSH account). Store `SSH_PRIVATE_KEY` and `SSH_KNOWN_HOSTS` as environment secrets. Use a separately verified host key and different credentials per environment. The runner needs SSH access on port 22. Keep the application bound to loopback behind an HTTPS proxy.
+
+### Deploy and recover
+
+Run [FiSco CD](../.github/workflows/deploy.yml) from Actions on `main`. Paste the full `sha256:…` digest. The default runs staging only. Select **production** to promote that same digest after staging passes and the environment approval is granted. CI never starts a deployment automatically.
+
+The [rollout script](../deploy/rollout.sh) pulls the candidate before replacing services and uses Compose with `--no-build`. A failed startup, HTTP probe or worker check triggers a retry with the prior running API image for both application services. The job stays red even if recovery succeeds. On a first deployment there may be no prior image. For manual recovery, dispatch CD with a known healthy digest and inspect `docker compose -f deploy/docker-compose.yml ps` from `/opt/fisco` on the host.
+
+Plan for a short interruption during replacement. Image rollback does not revert database migrations, environment settings or volumes. Back up data before schema changes and check that the previous image can run against the new schema.
 
 ## Getting Started
 

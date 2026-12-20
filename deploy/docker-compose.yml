@@ -13,7 +13,7 @@ include:
 
 services:
   api:
-    image: fisco-pilot:local
+    image: ${FISCO_PILOT_IMAGE:-fisco-pilot:local}
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     build:
@@ -41,7 +41,7 @@ services:
     restart: unless-stopped
 
   edgar-worker:
-    image: fisco-pilot:local
+    image: ${FISCO_PILOT_IMAGE:-fisco-pilot:local}
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     depends_on:
