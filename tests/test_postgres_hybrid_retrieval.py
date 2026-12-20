@@ -229,6 +229,7 @@ def test_pgvector_hybrid_retrieval_filters_and_cutoff(pg_store: PostgresMetadata
         content_sha256="b" * 64,
         published_on="2025-02-25",
         pdf_pages=12,
+        metadata={"reporting_periods": ["2024"]},
     )
     f_vn = FilingMetadataRecord(
         filing_id="FPT_FY2024_AUDITED",
@@ -319,6 +320,9 @@ def test_pgvector_hybrid_retrieval_filters_and_cutoff(pg_store: PostgresMetadata
     assert dense_hits[0]["chunk_id"] == "ACME_FY2024_10K#p01"
     assert dense_hits[0]["retrieval_method"] == "postgres_pgvector"
     assert dense_hits[0]["filing_date"] == "2025-02-25"
+    assert dense_hits[0]["reporting_periods"] == ["2024"]
+    assert retriever.get_page_chunks("ACME_FY2024_10K", 1)[0]["reporting_periods"] == ["2024"]
+    assert retriever.retrieve("increased", mode="fts")[0]["reporting_periods"] == ["2024"]
 
     # 2) Point-in-time cutoff excludes FY2024 (published 2025-02-25) when cutoff is 2024-12-31
     pit_hits = retriever.retrieve(

@@ -27,6 +27,17 @@ from src.storage.metadata_store import PostgresMetadataStore, _norm_iso_date, _v
 
 RRF_K = 60
 
+# All evidence paths need the same fiscal periods for statement and disclosure checks.
+_CHUNK_COLUMNS = """
+    c.chunk_id, c.filing_id, f.market, f.issuer_id, f.issuer_name, f.ticker, f.cik,
+    f.metadata_json->'reporting_periods' AS reporting_periods,
+    f.form_type, f.published_on, COALESCE(c.fiscal_period, f.fiscal_period) AS fiscal_period,
+    COALESCE(c.reporting_scope, f.reporting_scope) AS reporting_scope,
+    c.page_0based, c.page_1based, c.span_start, c.span_end, c.bbox_json,
+    c.section, c.section_path, c.table_id, c.line_code, c.row_label, c.unit_label,
+    c.chunk_text, f.source_url, c.content_sha256, c.metadata_json
+"""
+
 
 def _cosine_sim(a: Sequence[float], b: Sequence[float]) -> float:
     if len(a) != len(b) or not a:
@@ -204,20 +215,12 @@ class PostgresHybridRetriever:
             published_by=published_by,
             reporting_scope=reporting_scope,
         )
-        select_cols = """
-            c.chunk_id, c.filing_id, f.market, f.issuer_id, f.issuer_name, f.ticker, f.cik,
-            f.form_type, f.published_on, COALESCE(c.fiscal_period, f.fiscal_period) AS fiscal_period,
-            COALESCE(c.reporting_scope, f.reporting_scope) AS reporting_scope,
-            c.page_0based, c.page_1based, c.span_start, c.span_end, c.bbox_json,
-            c.section, c.section_path, c.table_id, c.line_code, c.row_label, c.unit_label,
-            c.chunk_text, f.source_url, c.content_sha256, c.metadata_json
-        """
         if self.pgvector_enabled and len(query_vec) == 768:
             vec_lit = _vector_literal(query_vec)
             clauses.append("c.embedding IS NOT NULL")
             where = "WHERE " + " AND ".join(clauses)
             sql = f"""
-                SELECT {select_cols}, (1.0 - (c.embedding <=> %s::vector)) AS dense_score
+                SELECT {_CHUNK_COLUMNS}, (1.0 - (c.embedding <=> %s::vector)) AS dense_score
                 FROM chunk_metadata c
                 JOIN filing_metadata f ON f.filing_id = c.filing_id
                 {where}
@@ -235,7 +238,7 @@ class PostgresHybridRetriever:
         clauses.append("c.embedding_json IS NOT NULL")
         where = "WHERE " + " AND ".join(clauses)
         sql = f"""
-            SELECT {select_cols}, c.embedding_json
+            SELECT {_CHUNK_COLUMNS}, c.embedding_json
             FROM chunk_metadata c
             JOIN filing_metadata f ON f.filing_id = c.filing_id
             {where}
@@ -275,13 +278,7 @@ class PostgresHybridRetriever:
         clauses.append("c.search_tsv @@ websearch_to_tsquery('simple', %s)")
         where = "WHERE " + " AND ".join(clauses)
         sql = f"""
-            SELECT
-                c.chunk_id, c.filing_id, f.market, f.issuer_id, f.issuer_name, f.ticker, f.cik,
-                f.form_type, f.published_on, COALESCE(c.fiscal_period, f.fiscal_period) AS fiscal_period,
-                COALESCE(c.reporting_scope, f.reporting_scope) AS reporting_scope,
-                c.page_0based, c.page_1based, c.span_start, c.span_end, c.bbox_json,
-                c.section, c.section_path, c.table_id, c.line_code, c.row_label, c.unit_label,
-                c.chunk_text, f.source_url, c.content_sha256, c.metadata_json,
+            SELECT {_CHUNK_COLUMNS},
                 ts_rank_cd(c.search_tsv, websearch_to_tsquery('simple', %s)) AS fts_score
             FROM chunk_metadata c
             JOIN filing_metadata f ON f.filing_id = c.filing_id
@@ -416,14 +413,7 @@ class PostgresHybridRetriever:
             params.append(list(pages))
         with self.store._conn() as db:
             rows = db.execute(
-                f"""SELECT
-                       c.chunk_id, c.filing_id, f.market, f.issuer_id, f.issuer_name, f.ticker, f.cik,
-                       f.metadata_json->'reporting_periods' AS reporting_periods,
-                       f.form_type, f.published_on, COALESCE(c.fiscal_period, f.fiscal_period) AS fiscal_period,
-                       COALESCE(c.reporting_scope, f.reporting_scope) AS reporting_scope,
-                       c.page_0based, c.page_1based, c.span_start, c.span_end, c.bbox_json,
-                       c.section, c.section_path, c.table_id, c.line_code, c.row_label, c.unit_label,
-                       c.chunk_text, f.source_url, c.content_sha256, c.metadata_json
+                f"""SELECT {_CHUNK_COLUMNS}
                    FROM chunk_metadata c
                    JOIN filing_metadata f ON f.filing_id = c.filing_id
                    WHERE {' AND '.join(clauses)}
