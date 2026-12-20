@@ -189,16 +189,35 @@ FiSco uses `Decimal` for supported formulas and records the inputs with their so
 
 ## Evaluation and benchmarks
 
-These frozen runs used [`c97344e`](https://github.com/NamTV2712/fisco/commit/c97344e63abb740f416348f5d42a150c5a587de2), before PostgreSQL retrieval and FastAPI. Timings are per question. Model costs exclude infrastructure. These runs do not measure the current Docker deployment.
+The 20 December 2026 evaluation at [`fe8f2e4`](https://github.com/NamTV2712/fisco/commit/fe8f2e469f3214e7b862ed0710a15b99b09886e2) covered **150 public FinanceBench questions** and **80 internal Vietnam questions**. On the same SEC questions, file-backed retrieval passed **19 more cases** than the default PostgreSQL configuration.
 
-| Questions | Post-run grader | Runtime `VERIFIED` | p50 / p95 | Groq calls · total model cost |
-|---|---|---:|---:|---:|
-| Public FinanceBench SEC, all 150 after tuning | Grounded V2 **139/150 (92.7%)** · strict M6 **54/150** | 148/150 | 34.91 / 5,988.79 ms | 21 across 19 cases · $0.100264 |
-| Internal Vietnam VN80, Dev50 + Validation30 | VN80 rubric **78/80 (97.5%)** | 60/80 | 2.27 / 519.25 ms | 0 · $0.00 |
+| Suite and configuration | Grader | Passed | Runtime `VERIFIED` | p50 / p95 | Groq calls · cost |
+|---|---|---:|---:|---:|---:|
+| FinanceBench SEC · PostgreSQL 17 + pgvector | Grounded V2 | **121/150 (80.7%)** | 129/150 | 107 ms / 13.34 s | 46 · $0.1930 |
+| FinanceBench SEC · file-backed | Grounded V2 | **140/150 (93.3%)** | 150/150 | 44 ms / 1.11 s | 7 · $0.0321 |
+| Vietnam VN80 · PostgreSQL 17 | VN80 rubric | **78/80 (97.5%)** | 60/80 | 30 ms / 1.59 s | 0 · $0.00 |
 
-The project graders assess frozen answers independently of the runtime's release decision. A correct abstention can pass. All 150 SEC cases had been exposed during development. The original first-exposure holdout scored **13/45**. Vietnam Test30 remains sealed.
+FiSco's graders score frozen predictions independently of the runtime's `VERIFIED` status. Timings are per question. Costs cover answer generation for each run and exclude evaluation and infrastructure.
 
-**Evidence and ranking.** The SEC grader accepted 92 of 98 numeric cases. Of 53 questions with ranked retrieval, 13 had a reference page in the first ten distinct pages. The other 97 had no ranked calls recorded. VN80 exposed no ranked lists. [Scoring methods, citation checks and performance](docs/BENCHMARKS.md)
+- **FinanceBench.** All questions had been seen during development. The original holdout scored **13/45** on first exposure. On the full post-tuning set, the stricter M6 grader accepted **36/150** with PostgreSQL and **54/150** with file-backed retrieval.
+- **Evidence.** The PostgreSQL run cited a reference page for **140/150** SEC questions. Of the 53 questions with ranked search, **16/53** had a reference page in the first ten distinct pages.
+- **Vietnam.** FiSco answered 68 questions and correctly abstained on all 12 unanswerable cases. **66/68** answers passed, and **106/106** checked PDF spans reopened. VN80 covers Dev50 and Validation30. Test30 remains sealed.
+
+<details>
+<summary>RAG quality across 230 PostgreSQL predictions</summary>
+
+FiSco's [custom evaluator](docs/BENCHMARKS.md#rag-evaluation) measured faithfulness and answer relevancy on released answers, and context precision and recall on all questions.
+
+| Suite | Released / total | Faithfulness | Answer relevancy | Context precision | Context recall |
+|---|---:|---:|---:|---:|---:|
+| FinanceBench | 142/150 | 0.8875 | 0.6979 | 0.8903 | 0.8953 |
+| VN80 | 68/80 | 0.7111 | 0.2015 | 0.9917 | 0.9469 |
+
+The model judge returned 17 invalid faithfulness verdicts. The separate RAGAS library pilot covered only a small sample.
+
+</details>
+
+[Full scorecards](docs/BENCHMARKS.md) · [Retrieval and reranking](docs/BENCHMARKS.md#retrieval-and-reranking) · [Latency and load tests](docs/BENCHMARKS.md#latency-and-load-tests)
 
 ## Limitations
 

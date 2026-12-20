@@ -1,6 +1,6 @@
 # FiSco Milestone & Evaluation History
 
-This document preserves the historical engineering milestones (`P0`–`P5`, `M1`–`M39`, `G0`–`G7`), retrieval research commands, and legacy workspace notes moved from the main landing page. For the latest pinned evaluation results (`c97344e`), see [BENCHMARKS.md](BENCHMARKS.md).
+This document preserves the historical engineering milestones (`P0`–`P5`, `M1`–`M39`, `G0`–`G7`), retrieval research commands, and legacy workspace notes moved from the main landing page. See the [latest pinned evaluation results](BENCHMARKS.md) for current scores.
 
 ---
 
