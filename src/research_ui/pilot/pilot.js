@@ -547,6 +547,18 @@ async function start() {
 byId("watchlist").addEventListener("change", updateIssuerOptions);
 byId("cutoff").addEventListener("change", updateIssuerOptions);
 byId("lang-select").addEventListener("change", (e) => applyLanguage(e.target.value));
+const themeBtn = byId("theme-toggle");
+if (themeBtn) {
+  const savedTheme = localStorage.getItem("fisco_pilot_theme") || "light";
+  document.documentElement.setAttribute("data-theme", savedTheme);
+  themeBtn.textContent = savedTheme === "dark" ? "Light" : "Dark";
+  themeBtn.addEventListener("click", () => {
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem("fisco_pilot_theme", next);
+    themeBtn.textContent = next === "dark" ? "Light" : "Dark";
+  });
+}
 handle(byId("scenario-form"), "submit", async () => {
   const data = Object.fromEntries(new FormData(byId("scenario-form")));
   const body = {

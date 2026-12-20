@@ -1,0 +1,707 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   FiSco Design Language — "Ledger Meridian" (Refined Institutional Edition)
+   Warm Alabaster & Deep Obsidian Graphite · Sovereign Teal · Slate Sapphire · Burnished Brass
+   Verified >= 4.5:1 WCAG 2.2 AA contrast across Light & Dark themes
+   100% CSP default-src 'self' compliant — zero external runtime assets
+   ========================================================================== */
+
+:root {
+  /* Surfaces — warm mineral alabaster for calm, gallery-grade reading */
+  --bg-canvas: #f7f8f6;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eff2f0;
+  --bg-hover: #e6ebe8;
+  --bg-elevated: #ffffff;
+  --bg-scrim: rgba(8, 13, 16, 0.56);
+
+  /* Ink — deep obsidian-slate hierarchy */
+  --ink-primary: #0b1419;
+  --ink-secondary: #31424b;
+  --ink-muted: #50626c;
+  --ink-inverse: #ffffff;
+
+  /* Structural hairlines */
+  --border-default: #dde3df;
+  --border-strong: #c2ccc6;
+  --border-focus: #145c4f;
+
+  /* Brand & interactive accents */
+  --brand-primary: #0d1c22;
+  --brand-primary-hover: #081317;
+  --brand-accent: #145c4f;
+  --brand-accent-hover: #0f4a3f;
+  --accent-sapphire: #1d4ed8;
+  --accent-brass: #8d5c16;
+  --btn-primary-bg: #0d1c22;
+  --btn-primary-hover: #142a33;
+  --btn-accent-bg: #145c4f;
+  --btn-accent-hover: #0f4a3f;
+  --brand-subtle: #eaf4f1;
+  --brand-subtle-ink: #0e463c;
+  --brand-subtle-border: #b6dcd2;
+
+  /* Semantic statuses (strictly reserved for true state) */
+  --positive: #0d684a;
+  --positive-bg: #ecf9f4;
+  --positive-border: #a7e4cf;
+  --hero-italic-accent: #145c4f;
+  --negative: #b42318;
+  --negative-bg: #fef3f2;
+  --negative-border: #fecdca;
+  --warning: #8d4d0e;
+  --warning-bg: #fdf8ec;
+  --warning-border: #efd59a;
+
+  /* Specular edge & luxury elevation */
+  --rim-top: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-resting: 0 1px 2px rgba(11, 20, 25, 0.04);
+  --shadow-lifted: 0 14px 34px -18px rgba(11, 20, 25, 0.18), 0 2px 6px -2px rgba(11, 20, 25, 0.06);
+  --shadow-floating: 0 24px 56px -20px rgba(8, 13, 16, 0.24), 0 4px 14px -4px rgba(8, 13, 16, 0.08);
+
+  /* Motion timing tokens */
+  --ease-luxury: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --dur-fast: 150ms;
+  --dur-standard: 240ms;
+
+  /* Diacritic-safe Vietnamese & English typography (no Windows Georgia) */
+  --font-sans: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: "Cambria", "Times New Roman", "Segoe UI", serif;
+  --font-mono: "IBM Plex Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
+}
+
+:root[data-theme="dark"] {
+  --bg-canvas: #080d10;
+  --bg-surface: #0e151a;
+  --bg-subtle: #141e25;
+  --bg-hover: #1b2831;
+  --bg-elevated: #121b22;
+  --bg-scrim: rgba(4, 7, 10, 0.8);
+
+  --ink-primary: #eef3f5;
+  --ink-secondary: #c2cfd6;
+  --ink-muted: #8ea1ac;
+  --ink-inverse: #ffffff;
+
+  --border-default: #1e2c35;
+  --border-strong: #2f434f;
+  --border-focus: #63d5b7;
+
+  --brand-primary: #166b5b;
+  --brand-primary-hover: #1b7e6b;
+  --brand-accent: #63d5b7;
+  --brand-accent-hover: #8be4cc;
+  --accent-sapphire: #6ea8ff;
+  --accent-brass: #e4b563;
+  --btn-primary-bg: #166b5b;
+  --btn-primary-hover: #1b7e6b;
+  --btn-accent-bg: #1d4ed8;
+  --btn-accent-hover: #2563eb;
+  --brand-subtle: rgba(22, 107, 91, 0.22);
+  --brand-subtle-ink: #b0eedc;
+  --brand-subtle-border: rgba(99, 213, 183, 0.34);
+
+  --positive: #3fd8a2;
+  --positive-bg: rgba(16, 185, 129, 0.14);
+  --positive-border: rgba(63, 216, 162, 0.3);
+  --hero-italic-accent: #7be0c0;
+  --negative: #f87171;
+  --negative-bg: rgba(239, 68, 68, 0.14);
+  --negative-border: rgba(248, 113, 113, 0.32);
+  --warning: #f4be5e;
+  --warning-bg: rgba(234, 179, 8, 0.13);
+  --warning-border: rgba(244, 190, 94, 0.32);
+
+  --rim-top: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-resting: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-lifted: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 18px 42px -18px rgba(0, 0, 0, 0.72);
+  --shadow-floating: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 28px 64px -18px rgba(0, 0, 0, 0.84);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background: var(--bg-canvas);
+    color: var(--ink-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg-canvas);
+    color: var(--ink-primary);
+    min-height: 100vh;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 2px;
+  }
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  padding: 10px 18px;
+  background: var(--brand-primary);
+  color: #ffffff;
+  font-weight: 600;
+  border-radius: 0 0 8px 0;
+}
+.skip-link:focus {
+  left: 12px;
+  top: 12px;
+}
+
+/* Highlight mark for filing quotes */
+.fisco-mark {
+  background: rgba(20, 92, 79, 0.15);
+  color: inherit;
+  border-bottom: 2px solid var(--brand-accent);
+  padding: 0 2px;
+  border-radius: 2px;
+}
+
+[data-theme="dark"] .fisco-mark {
+  background: rgba(99, 213, 183, 0.18);
+}
+
+/* Brushed metallic institutional seal (used sparingly, max 1 per view) */
+.fisco-metallic-seal {
+  background: linear-gradient(112deg, #edf0ee 0%, #fafbfa 28%, #e6ebe8 54%, #f7f9f8 78%, #eaefec 100%);
+  box-shadow: inset 0 0 0 1px rgba(11, 20, 25, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  color: #1c2c34;
+}
+
+[data-theme="dark"] .fisco-metallic-seal {
+  background: linear-gradient(112deg, #162027 0%, #202e37 28%, #131c22 54%, #1d2a33 78%, #151f26 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #e4ecef;
+}
+
+/* Restrained architectural backdrop & hairline horizon rules */
+.fisco-hero-backdrop {
+  position: relative;
+  isolation: isolate;
+}
+
+.fisco-hero-grid {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, rgba(13, 28, 34, 0.12) 1px, transparent 1px);
+  background-size: 26px 26px;
+  -webkit-mask-image: radial-gradient(ellipse 76% 62% at 64% 38%, #000 0%, rgba(0, 0, 0, 0.32) 54%, transparent 82%);
+  mask-image: radial-gradient(ellipse 76% 62% at 64% 38%, #000 0%, rgba(0, 0, 0, 0.32) 54%, transparent 82%);
+}
+
+[data-theme="dark"] .fisco-hero-grid {
+  background-image: radial-gradient(circle, rgba(145, 215, 190, 0.16) 1px, transparent 1px);
+}
+
+.fisco-horizon-rule {
+  height: 1px;
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent 2%,
+    rgba(20, 92, 79, 0.22) 26%,
+    rgba(13, 28, 34, 0.28) 50%,
+    rgba(141, 92, 22, 0.24) 76%,
+    transparent 98%
+  );
+}
+
+[data-theme="dark"] .fisco-horizon-rule {
+  background: linear-gradient(
+    90deg,
+    transparent 2%,
+    rgba(99, 213, 183, 0.28) 26%,
+    rgba(110, 168, 255, 0.26) 50%,
+    rgba(228, 181, 99, 0.26) 76%,
+    transparent 98%
+  );
+}
+
+.fisco-showcase-stage {
+  position: relative;
+  border-radius: 16px;
+  border: 1px solid var(--border-strong);
+  background:
+    radial-gradient(ellipse 80% 60% at 22% 10%, rgba(20, 92, 79, 0.07), transparent 72%),
+    radial-gradient(ellipse 65% 50% at 85% 90%, rgba(141, 92, 22, 0.05), transparent 70%),
+    var(--bg-subtle);
+  box-shadow: var(--shadow-floating);
+  overflow: hidden;
+}
+
+[data-theme="dark"] .fisco-showcase-stage {
+  background:
+    radial-gradient(ellipse 80% 58% at 22% 12%, rgba(22, 107, 91, 0.2), transparent 72%),
+    radial-gradient(ellipse 60% 48% at 86% 88%, rgba(228, 181, 99, 0.08), transparent 70%),
+    linear-gradient(165deg, #0d161b 0%, #080d10 100%);
+  box-shadow: var(--shadow-floating);
+}
+
+.fisco-rim-card {
+  box-shadow: var(--rim-top), var(--shadow-resting);
+}
+
+.fisco-card-lift {
+  transition:
+    transform var(--dur-standard) var(--ease-luxury),
+    border-color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease,
+    box-shadow var(--dur-standard) var(--ease-luxury);
+}
+
+.fisco-card-lift:hover {
+  transform: translateY(-2px);
+  border-color: var(--brand-accent);
+  box-shadow: var(--shadow-lifted);
+}
+
+.fisco-card-lift:active {
+  transform: translateY(0) scale(0.992);
+}
+
+/* Tactile selectable box (gliding border sheen + calm press without shifting neighbors) */
+.fisco-select-box {
+  position: relative;
+  isolation: isolate;
+  transition:
+    border-color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease,
+    box-shadow var(--dur-standard) var(--ease-luxury),
+    transform var(--dur-fast) var(--ease-luxury);
+}
+
+.fisco-select-box::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease;
+  background: radial-gradient(
+    280px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(20, 92, 79, 0.075),
+    rgba(141, 92, 22, 0.03) 48%,
+    transparent 74%
+  );
+}
+
+[data-theme="dark"] .fisco-select-box::before {
+  background: radial-gradient(
+    300px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(99, 213, 183, 0.11),
+    rgba(228, 181, 99, 0.045) 48%,
+    transparent 74%
+  );
+}
+
+.fisco-select-box:hover::before {
+  opacity: 1;
+}
+
+.fisco-select-box:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-lifted);
+}
+
+.fisco-select-box[data-selected="true"] {
+  border-color: var(--brand-accent);
+  background: var(--bg-surface);
+  box-shadow: var(--rim-top), 0 12px 30px -18px rgba(20, 92, 79, 0.28);
+}
+
+[data-theme="dark"] .fisco-select-box[data-selected="true"] {
+  box-shadow: inset 0 1px 0 rgba(99, 213, 183, 0.18), 0 16px 36px -18px rgba(0, 0, 0, 0.78);
+}
+
+.fisco-select-box:active {
+  transform: scale(0.99);
+}
+
+/* Header scroll transition */
+.fisco-header-bar {
+  transition:
+    background-color 220ms var(--ease-luxury),
+    border-color 220ms var(--ease-luxury),
+    box-shadow 220ms var(--ease-luxury);
+}
+
+.fisco-header-bar[data-scrolled="true"] {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: var(--border-strong);
+  box-shadow: 0 8px 24px -18px rgba(11, 20, 25, 0.18);
+}
+
+[data-theme="dark"] .fisco-header-bar[data-scrolled="true"] {
+  background: rgba(10, 16, 20, 0.92);
+  border-color: var(--border-strong);
+  box-shadow: 0 12px 28px -16px rgba(0, 0, 0, 0.75);
+}
+
+.fisco-parallax-layer {
+  transition: transform 240ms var(--ease-luxury);
+  will-change: transform;
+}
+
+@keyframes fisco-flow-dash {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+.fisco-arch-edge-flow {
+  stroke-dasharray: 6 8;
+  animation: fisco-flow-dash 1.2s linear infinite;
+}
+
+/* Refined long-wait & OCR scanning indicators */
+@keyframes fisco-beam-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.fisco-progress-beam {
+  position: relative;
+  overflow: hidden;
+  height: 3px;
+  background: var(--border-default);
+}
+
+.fisco-progress-beam::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, var(--brand-accent), var(--positive), transparent);
+  animation: fisco-beam-sweep 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes fisco-orbital-pulse {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+.fisco-orbital-ring {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fisco-orbital-ring::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 999px;
+  border: 1.5px solid var(--brand-accent);
+  animation: fisco-orbital-pulse 1.9s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+  pointer-events: none;
+}
+
+@keyframes fisco-soft-breathe {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+.fisco-soft-breathe {
+  animation: fisco-soft-breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes fisco-dot-bounce {
+  0%, 80%, 100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2.5px);
+  }
+}
+
+.fisco-typing-dots span {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--brand-accent);
+  animation: fisco-dot-bounce 1.2s ease-in-out infinite;
+}
+
+.fisco-typing-dots span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.fisco-typing-dots span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+/* ==========================================================================
+   Atmospheric Hero Stage & Cursor-Reactive Spotlight Cards
+   Deep Obsidian-Teal stage with restrained champagne-brass light & rim edges
+   ========================================================================== */
+
+.fisco-hero-atmosphere {
+  position: relative;
+  background-image:
+    radial-gradient(ellipse 62% 44% at 14% 8%, rgba(20, 92, 79, 0.085), transparent 68%),
+    radial-gradient(ellipse 50% 40% at 86% 18%, rgba(29, 78, 216, 0.05), transparent 68%),
+    radial-gradient(ellipse 42% 34% at 64% 86%, rgba(141, 92, 22, 0.065), transparent 70%);
+}
+
+[data-theme="dark"] .fisco-hero-atmosphere {
+  background-image:
+    radial-gradient(ellipse 68% 50% at 18% 10%, rgba(22, 107, 91, 0.24), transparent 70%),
+    radial-gradient(ellipse 54% 44% at 84% 16%, rgba(29, 78, 216, 0.14), transparent 68%),
+    radial-gradient(ellipse 46% 36% at 72% 84%, rgba(228, 181, 99, 0.1), transparent 70%);
+}
+
+.fisco-tina-stage {
+  position: relative;
+  contain: layout paint;
+  border-radius: 20px;
+  border: 1px solid rgba(182, 220, 210, 0.16);
+  background:
+    radial-gradient(ellipse 76% 56% at 24% 12%, rgba(20, 92, 79, 0.44), transparent 72%),
+    radial-gradient(ellipse 56% 46% at 86% 14%, rgba(214, 168, 102, 0.19), transparent 70%),
+    radial-gradient(ellipse 56% 46% at 74% 90%, rgba(29, 78, 216, 0.16), transparent 72%),
+    linear-gradient(160deg, #0b161a 0%, #070c10 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 28px 60px -22px rgba(6, 13, 18, 0.54);
+  color: #edf4f2;
+  overflow: hidden;
+}
+
+.fisco-tina-glow {
+  position: absolute;
+  inset: -10% -5% auto -5%;
+  height: 70%;
+  background:
+    radial-gradient(ellipse 46% 52% at 34% 38%, rgba(20, 92, 79, 0.44) 0%, rgba(20, 92, 79, 0.14) 44%, transparent 74%),
+    radial-gradient(ellipse 42% 48% at 68% 36%, rgba(218, 174, 114, 0.22) 0%, rgba(145, 215, 190, 0.1) 42%, transparent 74%);
+  pointer-events: none;
+}
+
+/* 60fps CSS-variable cursor spotlight (zero React re-renders on mousemove) */
+.fisco-spotlight-card {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform var(--dur-standard) var(--ease-luxury),
+    border-color var(--dur-fast) ease,
+    box-shadow var(--dur-standard) var(--ease-luxury);
+}
+
+.fisco-spotlight-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease;
+  background: radial-gradient(
+    340px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(20, 92, 79, 0.08),
+    rgba(141, 92, 22, 0.035) 45%,
+    transparent 74%
+  );
+}
+
+[data-theme="dark"] .fisco-spotlight-card::before {
+  background: radial-gradient(
+    360px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(99, 213, 183, 0.11),
+    rgba(228, 181, 99, 0.045) 45%,
+    transparent 74%
+  );
+}
+
+.fisco-spotlight-card:hover::before {
+  opacity: 1;
+}
+
+.fisco-spotlight-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--brand-accent);
+  box-shadow: var(--shadow-lifted);
+}
+
+@keyframes fisco-beam-travel {
+  0% {
+    stroke-dashoffset: 48;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.fisco-live-beam {
+  stroke-dasharray: 8 16;
+  animation: fisco-beam-travel 1.6s linear infinite;
+}
+
+.fisco-tina-grid {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, rgba(181, 232, 209, 0.16) 1px, transparent 1px);
+  background-size: 24px 24px;
+  -webkit-mask-image: radial-gradient(ellipse 82% 64% at 50% 38%, #000 0%, transparent 80%);
+  mask-image: radial-gradient(ellipse 82% 64% at 50% 38%, #000 0%, transparent 80%);
+  pointer-events: none;
+}
+
+.fisco-tina-card {
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(12, 20, 24, 0.88);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 20px 44px rgba(0, 0, 0, 0.48);
+  color: #edf4f2;
+}
+
+.fisco-tina-prompt {
+  border-radius: 12px;
+  border: 1px solid rgba(145, 215, 190, 0.25);
+  background: rgba(11, 19, 23, 0.94);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 16px 38px rgba(0, 0, 0, 0.52);
+  color: #edf4f2;
+}
+
+@keyframes fisco-shimmer-sweep {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+
+.fisco-text-shimmer {
+  display: inline-block;
+  background-image: linear-gradient(
+    90deg,
+    var(--ink-secondary) 0%,
+    var(--ink-secondary) 36%,
+    var(--brand-accent) 50%,
+    var(--ink-secondary) 64%,
+    var(--ink-secondary) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: fisco-shimmer-sweep 2.1s linear infinite;
+}
+
+@media (forced-colors: active) {
+  .fisco-text-shimmer {
+    background: none;
+    color: CanvasText;
+  }
+}
+
+/* Thin desktop scrollbars */
+aside,
+main,
+.fisco-thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+aside::-webkit-scrollbar,
+main::-webkit-scrollbar,
+.fisco-thin-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+aside::-webkit-scrollbar-track,
+main::-webkit-scrollbar-track,
+.fisco-thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+aside::-webkit-scrollbar-thumb,
+main::-webkit-scrollbar-thumb,
+.fisco-thin-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 999px;
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  .no-print,
+  header,
+  aside {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #0b1419 !important;
+  }
+  main {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+}

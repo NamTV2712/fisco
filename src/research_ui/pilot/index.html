@@ -3,13 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FiSco · Peer research</title>
+  <meta name="color-scheme" content="light dark">
+  <title>FiSco · Enterprise Pilot Workspace</title>
   <link rel="stylesheet" href="/pilot/pilot.css">
   <script src="/pilot/pilot.js" defer></script>
 </head>
 <body>
-  <header>
-    <div><strong>FiSco</strong> <span data-i18n="subtitle">Peer research</span></div>
+  <a class="skip-link" href="#pilot-main">Skip to workspace content</a>
+  <header class="pilot-header">
+    <div class="pilot-brand">
+      <svg class="pilot-mark" viewBox="0 0 40 40" width="28" height="28" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="36" height="36" rx="9" fill="#0F1D3D"/>
+        <path d="M12 10.5H27.5V15H16.5V19H25V23.2H16.5V30H12V10.5Z" fill="#FFFFFF"/>
+        <rect x="23.5" y="26.2" width="4.5" height="3.8" rx="1" fill="#60A5FA"/>
+        <path d="M27.5 10.5L31 14V15H27.5V10.5Z" fill="#60A5FA"/>
+      </svg>
+      <strong>FiSco</strong>
+      <span class="pilot-sub" data-i18n="subtitle">Peer research</span>
+    </div>
     <div class="header-actions">
       <label class="lang-switch">
         <span data-i18n="language">Language</span>
@@ -18,20 +29,21 @@
           <option value="vi">VI</option>
         </select>
       </label>
-      <a id="sign-in" href="/auth/login">Sign in</a>
-      <button id="sign-out" type="button" hidden>Sign out</button>
+      <button id="theme-toggle" type="button" class="btn-ghost" aria-label="Toggle theme">Dark</button>
+      <a id="sign-in" class="btn-primary" href="/auth/login">Sign in</a>
+      <button id="sign-out" type="button" class="btn-ghost" hidden>Sign out</button>
     </div>
   </header>
-  <main>
-    <p id="status" role="status">Checking workspace session…</p>
+  <main id="pilot-main">
+    <p id="status" class="pilot-status" role="status">Checking workspace session…</p>
     <div id="workspace" hidden>
-      <section id="research" hidden>
+      <section id="research" class="pilot-card" hidden>
         <h2 data-i18n="research">Filing research</h2>
         <form id="research-form">
           <label><span data-i18n="market">Market</span>
             <select name="market"><option value="US_SEC">US SEC</option><option value="VN_HOSE">VN HOSE</option></select>
           </label>
-          <label><span data-i18n="question">Financial question</span>
+          <label class="grow"><span data-i18n="question">Financial question</span>
             <input name="question" required minlength="3" maxlength="1000" size="50">
           </label>
           <label id="basis-field" hidden><span data-i18n="basis">Reporting basis</span>
@@ -45,11 +57,12 @@
         </form>
         <div id="research-result" aria-live="polite"></div>
       </section>
-      <section aria-labelledby="watchlist-title">
+
+      <section class="pilot-card" aria-labelledby="watchlist-title">
         <h1 id="watchlist-title">Watchlists</h1>
         <form id="create-watchlist" hidden>
           <label>Name <input name="name" required maxlength="100"></label>
-          <label>Tickers or CIKs <input name="issuers" placeholder="CSCO, PEP" required></label>
+          <label class="grow">Tickers or CIKs <input name="issuers" placeholder="CSCO, PEP" required></label>
           <button type="submit">Save watchlist</button>
         </form>
         <div class="row">
@@ -58,7 +71,7 @@
           <button id="load-grid" type="button">Open grid</button>
           <button id="refresh-grid" type="button" hidden>Refresh grid</button>
           <button id="poll" type="button" hidden>Check filings</button>
-          <a id="grid-export" hidden>Download grid</a>
+          <a id="grid-export" class="btn-link" hidden>Download grid</a>
         </div>
         <div id="grid" class="table-wrap"></div>
         <div id="trends-wrap" hidden>
@@ -67,7 +80,7 @@
         </div>
       </section>
 
-      <section aria-labelledby="scenario-title" id="scenario-section">
+      <section class="pilot-card" aria-labelledby="scenario-title" id="scenario-section">
         <h2 id="scenario-title" data-i18n="scenarioTitle">Editable operating-margin scenario</h2>
         <form id="scenario-form">
           <label><span data-i18n="issuer">Issuer</span> <select name="issuer" required></select></label>
@@ -79,7 +92,7 @@
         <div id="scenario-output"></div>
       </section>
 
-      <section aria-labelledby="explanation-title">
+      <section class="pilot-card" aria-labelledby="explanation-title">
         <h2 id="explanation-title">Explain a margin change</h2>
         <form id="explain" hidden>
           <label>Issuer <select name="issuer" required></select></label>
@@ -95,10 +108,10 @@
         <div id="explanation"></div>
       </section>
 
-      <section aria-labelledby="brief-title">
+      <section class="pilot-card" aria-labelledby="brief-title">
         <h2 id="brief-title">Briefings</h2>
         <form id="create-brief" hidden>
-          <label>Title <input name="title" required maxlength="160"></label>
+          <label class="grow">Title <input name="title" required maxlength="160"></label>
           <button type="submit">Create draft</button>
         </form>
         <div class="row">
@@ -108,7 +121,7 @@
         <div id="brief-content"></div>
       </section>
 
-      <section aria-labelledby="alerts-title">
+      <section class="pilot-card" aria-labelledby="alerts-title">
         <h2 id="alerts-title" data-i18n="alertsTitle">Filing and approval alerts</h2>
         <div id="timeline-wrap">
           <h3 data-i18n="timelineTitle">Filing-event timeline</h3>

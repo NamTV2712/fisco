@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 40" fill="none" role="img" aria-label="FiSco">
+  <rect x="2" y="2" width="36" height="36" rx="9" fill="#0F1D3D"/>
+  <path d="M12 10.5H27.5V15H16.5V19H25V23.2H16.5V30H12V10.5Z" fill="#FFFFFF"/>
+  <path d="M23.5 26.5H28V30H23.5V26.5Z" fill="#60A5FA"/>
+  <path d="M27.5 10.5L31 14V15H27.5V10.5Z" fill="#60A5FA"/>
+  <text x="50" y="27" fill="#0B1220" font-family="Inter, Segoe UI, sans-serif" font-size="22" font-weight="700" letter-spacing="-0.03em">FiSco</text>
+</svg>

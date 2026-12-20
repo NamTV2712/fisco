@@ -18,6 +18,8 @@ dist/
 
 # Private corpus, vectors, model weights and runtime outputs
 data/
+!frontend/src/data/
+!frontend/src/data/**
 models/
 .local/
 .cache/
