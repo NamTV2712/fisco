@@ -1076,7 +1076,8 @@ def run_disclosure_operation(
                 metric_id=match.operation_id,
                 period=p,
                 status=CoverageStatus.FOUND if valid else CoverageStatus.MISSING,
-                evidence_ids=tuple(pr.chunk["chunk_id"] for pr in proposal.get("passages", ())) if valid else (),
+                # Recovered covers have a PDF span and ledger record but no indexed chunk.
+                evidence_ids=tuple(citation_ids),
             )
             for p in (match.periods or ("FY",))
         ),

@@ -11,6 +11,7 @@ from src.decision.capability_registry import CAPABILITY_REGISTRY, TraceStopCateg
 from src.decision.models import QuestionRequirements
 from src.ledger.evidence_ledger import EvidenceLedger
 from src.research.filing_scope import FilingScope
+from src.retrieval.frozen_page_recovery import RecoveredCover
 from src.retrieval.vn_causal_passage import asks_for_cause, extract_dynamic_vn_terms
 from src.runtime.sec_disclosure_reader import _PassageRef, _passages_support_required_text, _securities_cover, run_disclosure_operation
 from src.runtime.variance_explainer import (
@@ -85,6 +86,35 @@ def test_m4_capability_registry_routes_disclosures_and_rejects_forecasts() -> No
 
     # Must NEVER route FiSco forecast / analyst prediction requests to management_guidance_disclosure
     assert not resolve_capability("What will PepsiCo's revenue be in 2026? Please forecast next year's EPS.").supported
+
+
+def test_recovered_cover_uses_ledger_evidence_without_a_chunk_id() -> None:
+    class CoverRetriever(_StubSecRetriever):
+        def get_document_metadata(self, document):
+            return {"document_id": document, "doc_type": "10Q"}
+
+        def get_cover_recovery(self, document, page):
+            return RecoveredCover(
+                "Securities registered pursuant to Section 12(b) of the Act:\n"
+                "Title of each class Trading Symbol(s) Name of each exchange on which registered\n"
+                "Common Stock, Par Value $.01 Per Share MMM New York Stock Exchange\n"
+                "1.500% Notes due 2026 MMM26 New York Stock Exchange\n"
+                "Indicate by check mark whether the registrant...",
+                None, "pdfium_native", "sha256:" + "a" * 64,
+            )
+
+    ctx = _StubContext(retriever=CoverRetriever({}))
+    q = "Which debt securities are registered to trade on a national securities exchange under 3M's name as of Q2 of 2023?"
+    match = resolve_capability(q).match
+    assert match is not None
+    _, ver = run_disclosure_operation(
+        match, question=q, context=ctx, scope=_scope_for(("3M_2023Q2_10Q",)),
+        aliases=("3m",), company_name="3M",
+    )
+    assert ver.disposition == ResponseDisposition.VERIFIED
+    evidence, = ctx.ledger.snapshot().evidence_records
+    assert evidence.chunk_id is None
+    assert ctx.coverage.findings[0].evidence_ids == (evidence.evidence_id,)
 
 
 def test_m4_section_12b_positive_and_blank_cover_negative() -> None:
