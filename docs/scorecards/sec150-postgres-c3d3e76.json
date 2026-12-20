@@ -1,0 +1,452 @@
+{
+  "schema_version": "fisco-sec150-profiled-scorecard-v1",
+  "generated_at": "2026-12-20T15:45:24.929406+00:00",
+  "candidate_sha": "c3d3e763e250076ba1fef3f9ad52d19d5cad4d5c",
+  "predictions_sha256": "c0f6e7d3466f31a94598eadd1c56776a4f43f98cdb79f7f44e98bfd762cce88d",
+  "evaluation_classification": "post_tuning_fresh_full_150",
+  "benchmark": {
+    "combined_150": {
+      "total": 150,
+      "executed": 150,
+      "grounded_v2_passed": 140,
+      "grounded_v2_rate": 0.933333,
+      "m6_strict_passed": 55,
+      "m6_strict_rate": 0.366667,
+      "internal_verified": 150,
+      "internal_verified_rate": 1.0,
+      "task_complete": 149,
+      "groq_called_cases": 7,
+      "llm_calls_total": 7,
+      "input_tokens_total": 80797,
+      "output_tokens_total": 8961,
+      "llm_cost_usd_total": 0.033029
+    },
+    "dev_plus_val_105": {
+      "total": 105,
+      "executed": 105,
+      "grounded_v2_passed": 101,
+      "grounded_v2_rate": 0.961905,
+      "m6_strict_passed": 43,
+      "m6_strict_rate": 0.409524,
+      "internal_verified": 105,
+      "internal_verified_rate": 1.0,
+      "task_complete": 104,
+      "groq_called_cases": 5,
+      "llm_calls_total": 5,
+      "input_tokens_total": 60104,
+      "output_tokens_total": 7416,
+      "llm_cost_usd_total": 0.025103
+    },
+    "dev60": {
+      "total": 60,
+      "executed": 60,
+      "grounded_v2_passed": 58,
+      "grounded_v2_rate": 0.966667,
+      "m6_strict_passed": 29,
+      "m6_strict_rate": 0.483333,
+      "internal_verified": 60,
+      "internal_verified_rate": 1.0,
+      "task_complete": 59,
+      "groq_called_cases": 2,
+      "llm_calls_total": 2,
+      "input_tokens_total": 22909,
+      "output_tokens_total": 3280,
+      "llm_cost_usd_total": 0.00989
+    },
+    "val45": {
+      "total": 45,
+      "executed": 45,
+      "grounded_v2_passed": 43,
+      "grounded_v2_rate": 0.955556,
+      "m6_strict_passed": 14,
+      "m6_strict_rate": 0.311111,
+      "internal_verified": 45,
+      "internal_verified_rate": 1.0,
+      "task_complete": 45,
+      "groq_called_cases": 3,
+      "llm_calls_total": 3,
+      "input_tokens_total": 37195,
+      "output_tokens_total": 4136,
+      "llm_cost_usd_total": 0.015213
+    },
+    "former_holdout_45": {
+      "total": 45,
+      "executed": 45,
+      "grounded_v2_passed": 39,
+      "grounded_v2_rate": 0.866667,
+      "m6_strict_passed": 12,
+      "m6_strict_rate": 0.266667,
+      "internal_verified": 45,
+      "internal_verified_rate": 1.0,
+      "task_complete": 45,
+      "groq_called_cases": 2,
+      "llm_calls_total": 2,
+      "input_tokens_total": 20693,
+      "output_tokens_total": 1545,
+      "llm_cost_usd_total": 0.007926
+    },
+    "verdicts": {
+      "grounded_exact": 74,
+      "grounded_rounding_or_format_equivalent": 19,
+      "grounded_qualitative_verified": 47,
+      "numeric_mismatch": 6,
+      "review_alternate_page": 3,
+      "polarity_mismatch": 1
+    }
+  },
+  "evidence_and_retrieval": {
+    "citation_integrity": {
+      "row_count": 150,
+      "checked": 490,
+      "reopened": 490,
+      "raw_span_reopened": 490,
+      "normalized_valid": 490,
+      "valid_calculation_dependencies": 0,
+      "authorized_question_constants": 0,
+      "unresolved_reference_count": 1,
+      "cases_with_unresolved_references": 1,
+      "cases_with_citation_failures": 1,
+      "reopening_rate": 1.0,
+      "raw_span_reopening_rate": 1.0,
+      "normalized_span_validity_rate": 1.0,
+      "measurement_status": "MEASURED"
+    },
+    "ranked_retrieval_measured_cases": 41,
+    "ranked_retrieval_total_cases": 150,
+    "any_gold@1": {
+      "numerator": 1,
+      "denominator": 41
+    },
+    "any_gold@3": {
+      "numerator": 3,
+      "denominator": 41
+    },
+    "any_gold@5": {
+      "numerator": 4,
+      "denominator": 41
+    },
+    "any_gold@10": {
+      "numerator": 9,
+      "denominator": 41
+    },
+    "any_gold@20": {
+      "numerator": 16,
+      "denominator": 41
+    },
+    "all_gold@1": {
+      "numerator": 1,
+      "denominator": 41
+    },
+    "all_gold@3": {
+      "numerator": 3,
+      "denominator": 41
+    },
+    "all_gold@5": {
+      "numerator": 4,
+      "denominator": 41
+    },
+    "all_gold@10": {
+      "numerator": 9,
+      "denominator": 41
+    },
+    "all_gold@20": {
+      "numerator": 15,
+      "denominator": 41
+    },
+    "unmeasured_direct_path_cases": 109
+  },
+  "operations": {
+    "execution_coverage": {
+      "numerator": 150,
+      "denominator": 150
+    },
+    "llm_error_cases": 0,
+    "runtime_error_cases": 0,
+    "integrity_error_cases": 2,
+    "latency_all_ms": {
+      "count": 150,
+      "mean": 381.07,
+      "p50": 102.45,
+      "p90": 443.8,
+      "p95": 1013.64,
+      "p99": 5671.97,
+      "min": 7.6,
+      "max": 6720.86
+    },
+    "latency_local_only_ms": {
+      "count": 143,
+      "mean": 154.31,
+      "p50": 92.07,
+      "p90": 339.22,
+      "p95": 447.26,
+      "p99": 994.71,
+      "min": 7.6,
+      "max": 1027.86
+    },
+    "latency_groq_assisted_ms": {
+      "count": 7,
+      "mean": 5013.3,
+      "p50": 4658.64,
+      "p90": 6339.92,
+      "p95": 6530.39,
+      "p99": 6682.77,
+      "min": 3725.12,
+      "max": 6720.86
+    },
+    "generation_call_latency_ms": {
+      "count": 7,
+      "mean": 3043.83,
+      "p50": 2632.28,
+      "p90": 4157.31,
+      "p95": 4367.03,
+      "p99": 4534.81,
+      "min": 1986.48,
+      "max": 4576.75
+    },
+    "retrieval_call_latency_ms": {
+      "count": 65,
+      "mean": 88.13,
+      "p50": 68.04,
+      "p90": 167.9,
+      "p95": 198.56,
+      "p99": 209.94,
+      "min": 25.31,
+      "max": 210.91
+    },
+    "postgres_db_query_latency_ms": {
+      "count": 130,
+      "mean": 29.66,
+      "p50": 28.87,
+      "p90": 51.43,
+      "p95": 59.91,
+      "p99": 80.03,
+      "min": 9.16,
+      "max": 94.47
+    },
+    "retrieval_backend": "postgres_pgvector_hybrid",
+    "retrieval_call_success": {
+      "ok": 65,
+      "total": 65
+    },
+    "embed_cache": {
+      "hits": 0,
+      "misses": 0
+    },
+    "stage_latencies_ms": {
+      "capability_executor": {
+        "count": 23,
+        "mean": 207.23,
+        "p50": 200.8,
+        "p90": 351.36,
+        "p95": 472.25,
+        "p99": 529.57,
+        "min": 56.42,
+        "max": 542.09
+      },
+      "claim_verifier": {
+        "count": 26,
+        "mean": 28.42,
+        "p50": 10.19,
+        "p90": 79.31,
+        "p95": 101.04,
+        "p99": 148.97,
+        "min": 0.56,
+        "max": 162.79
+      },
+      "direct_sources": {
+        "count": 13,
+        "mean": 164.92,
+        "p50": 128.97,
+        "p90": 267.07,
+        "p95": 306.1,
+        "p99": 348.2,
+        "min": 59.47,
+        "max": 358.72
+      },
+      "evidence_analyst": {
+        "count": 26,
+        "mean": 59.26,
+        "p50": 6.65,
+        "p90": 148.89,
+        "p95": 331.83,
+        "p99": 570.13,
+        "min": 1.02,
+        "max": 633.43
+      },
+      "evidence_gated_llm_reader": {
+        "count": 2,
+        "mean": 4384.91,
+        "p50": 4384.91,
+        "p90": 4513.28,
+        "p95": 4529.32,
+        "p99": 4542.16,
+        "min": 4224.44,
+        "max": 4545.37
+      },
+      "evidence_grounded_refinement": {
+        "count": 5,
+        "mean": 4802.68,
+        "p50": 4392.65,
+        "p90": 6362.42,
+        "p95": 6526.84,
+        "p99": 6658.38,
+        "min": 3357.37,
+        "max": 6691.26
+      },
+      "filing_worker": {
+        "count": 7,
+        "mean": 106.01,
+        "p50": 69.72,
+        "p90": 185.9,
+        "p95": 253.48,
+        "p99": 307.54,
+        "min": 50.3,
+        "max": 321.05
+      },
+      "financial_operation_engine": {
+        "count": 64,
+        "mean": 96.26,
+        "p50": 10.14,
+        "p90": 295.9,
+        "p95": 319.03,
+        "p99": 594.61,
+        "min": 1.0,
+        "max": 984.52
+      },
+      "financial_reasoner": {
+        "count": 6,
+        "mean": 1.52,
+        "p50": 1.0,
+        "p90": 3.56,
+        "p95": 3.93,
+        "p99": 4.22,
+        "min": 0.0,
+        "max": 4.3
+      },
+      "parallel_filing_worker": {
+        "count": 11,
+        "mean": 111.26,
+        "p50": 96.45,
+        "p90": 211.01,
+        "p95": 211.79,
+        "p99": 212.41,
+        "min": 60.83,
+        "max": 212.57
+      },
+      "report_writer": {
+        "count": 26,
+        "mean": 1.01,
+        "p50": 0.55,
+        "p90": 2.13,
+        "p95": 3.57,
+        "p99": 4.75,
+        "min": 0.0,
+        "max": 5.0
+      },
+      "routing": {
+        "count": 150,
+        "mean": 4.46,
+        "p50": 3.65,
+        "p90": 7.7,
+        "p95": 9.03,
+        "p99": 9.83,
+        "min": 1.0,
+        "max": 23.69
+      },
+      "structured_data_worker": {
+        "count": 6,
+        "mean": 2.54,
+        "p50": 1.77,
+        "p90": 4.84,
+        "p95": 5.27,
+        "p99": 5.62,
+        "min": 0.99,
+        "max": 5.7
+      },
+      "supervisor": {
+        "count": 6,
+        "mean": 0.33,
+        "p50": 0.0,
+        "p90": 0.99,
+        "p95": 1.0,
+        "p99": 1.0,
+        "min": 0.0,
+        "max": 1.0
+      },
+      "table_worker": {
+        "count": 6,
+        "mean": 105.81,
+        "p50": 67.23,
+        "p90": 198.87,
+        "p95": 256.38,
+        "p99": 302.38,
+        "min": 41.03,
+        "max": 313.88
+      }
+    },
+    "stage_statuses": {
+      "capability_executor": {
+        "complete": 23
+      },
+      "claim_verifier": {
+        "complete": 22,
+        "skipped": 4
+      },
+      "direct_sources": {
+        "complete": 13
+      },
+      "evidence_analyst": {
+        "complete": 19,
+        "partial": 7
+      },
+      "evidence_gated_llm_reader": {
+        "complete": 2
+      },
+      "evidence_grounded_refinement": {
+        "complete": 5
+      },
+      "filing_worker": {
+        "complete": 6,
+        "partial": 1
+      },
+      "financial_operation_engine": {
+        "complete": 64
+      },
+      "financial_reasoner": {
+        "complete": 6
+      },
+      "parallel_filing_worker": {
+        "complete": 11
+      },
+      "report_writer": {
+        "complete": 19,
+        "partial": 7
+      },
+      "routing": {
+        "complete": 150
+      },
+      "structured_data_worker": {
+        "complete": 3,
+        "partial": 3
+      },
+      "supervisor": {
+        "complete": 6
+      },
+      "table_worker": {
+        "partial": 6
+      }
+    },
+    "resource_monitor": {
+      "wall_time_s": 94.452,
+      "start_rss_mb": 526.04,
+      "peak_rss_mb": 3162.07,
+      "end_rss_mb": 2570.93,
+      "cpu_user_s": 58.953,
+      "cpu_system_s": 16.188,
+      "cpu_total_s": 75.141,
+      "cpu_avg_single_core_pct": 79.55,
+      "cpu_avg_all_cores_pct": 3.31,
+      "logical_cpus": 24
+    }
+  }
+}

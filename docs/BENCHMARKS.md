@@ -2,6 +2,75 @@
 
 [Back to the README](../README.md#evaluation-and-benchmarks) · [FinanceBench](#financebench-sec) · [Vietnam](#vietnam-vn80) · [Retrieval](#retrieval-and-reranking) · [RAG evaluation](#rag-evaluation) · [Performance](#latency-and-load-tests)
 
+## FinanceBench SEC
+
+The 20 December 2026 rerun at [`c3d3e76`](https://github.com/NamTV2712/fisco/commit/c3d3e763e250076ba1fef3f9ad52d19d5cad4d5c) scored **140/150 (93.33%)** with PostgreSQL 17, pgvector and full-text search. The [aggregate scorecard](scorecards/sec150-postgres-c3d3e76.json) records the candidate commit, frozen prediction hash, grading results and timings. The question roster and both graders match the earlier runs.
+
+**All 150 public questions had been seen during development.** The original holdout scored **13/45 (28.89%)** on first exposure. The following post-tuning results use FiSco's project graders. Grounded V2 checks the answer and its cited evidence. M6 Strict applies tighter formatting and page-matching rules.
+
+| Cohort | Grounded V2 | M6 Strict | Runtime `VERIFIED` | Groq calls |
+|---|---:|---:|---:|---:|
+| Dev60 | 58/60 | 29/60 | 60/60 | 2 |
+| Validation45 | 43/45 | 14/45 | 45/45 | 3 |
+| Former Holdout45 | 39/45 | 12/45 | 45/45 | 2 |
+| **All questions** | **140/150** | **55/150** | **150/150** | **7** |
+
+PostgreSQL now returns physical statement candidates, makes scoped filing chunks available for recovery and preserves reporting periods in ranked results. Recovered PDF covers can cite ledger evidence even when no indexed chunk exists. The rerun retained all 121 previous PostgreSQL passes and recovered 19 more. Its Grounded V2 pass/fail decisions matched the earlier file-backed run on all 150 questions. The answer text matched on 148.
+
+| PostgreSQL measure | Earlier · `fe8f2e4` | Rerun · `c3d3e76` |
+|---|---:|---:|
+| Grounded V2 | 121/150 | 140/150 |
+| M6 Strict | 36/150 | 55/150 |
+| Checked citation spans reopened | 417/467 | 490/490 |
+| Questions with citation failures | 6 | 1 |
+| Groq calls | 46 | 7 |
+| Inference cost | $0.193025 | $0.033029 |
+| Per-question p50 | 107.12 ms | 102.45 ms |
+| Per-question p95 | 13,338.59 ms | 1,013.64 ms |
+
+Grounded V2 accepted 74 exact numeric answers, 19 rounding or formatting equivalents and 47 qualitative answers. Six numeric mismatches, three alternate citation pages and one polarity mismatch account for the ten non-passes. The runtime flagged two integrity issues, an unresolved citation on `04854` and an incomplete ranking universe on `00859`. The unresolved reference was outside the 490 checked spans.
+
+The rerun completed all 65 ranked searches across 41 questions. At least one reference page appeared in the first 5, 10 and 20 distinct pages for **4/41**, **9/41** and **16/41** questions respectively. The other 109 questions had no ranked lists. Benchmark latencies cover individual questions. The separate load and model-judge experiments below remain pinned to the earlier revision.
+
+### Worked check on the cash conversion cycle
+
+FinanceBench case `financebench_id_04103` specifies a purchases-based denominator for General Mills' FY2019 days payable outstanding (DPO). The [10-K](https://d18rn0p25nwr6d.cloudfront.net/CIK-0000040704/0fd13703-8eed-4b60-b46c-b2b3199887dc.pdf) shows cost of sales on PDF page 53 and the balance sheet inputs on page 55. All amounts below are USD millions.
+
+- Average accounts payable = (2,746.2 + 2,854.1) / 2 = 2,800.15.
+- Estimated purchases = cost of sales + closing inventory − opening inventory = 11,108.4 + 1,559.3 − 1,642.2 = 11,025.5.
+- DPO = 365 × 2,800.15 / 11,025.5 = **92.70 days**.
+
+With the recorded inventory and receivable days, the cash conversion cycle is **52.60 + 36.40 − 92.70 = −3.70 days**. Using cost of sales alone would change the definition requested in this case.
+
+## Vietnam VN80
+
+The latest VN80 run used [`fe8f2e4`](https://github.com/NamTV2712/fisco/commit/fe8f2e469f3214e7b862ed0710a15b99b09886e2). The independent VN80 adjudicator (`fisco-independent-adjudicator-v2`) checks the company, metric, period, currency, scale, reporting basis, calculation, PDF evidence and whether the question should be answered. **Test30 remains sealed.**
+
+| Cohort | Passed | `VERIFIED` | `PARTIAL` | `ABSTAIN` or `UNSUPPORTED` |
+|---|---:|---:|---:|---:|
+| Dev50 | 48/50 | 44 | 0 | 6 |
+| Validation30 | 30/30 | 16 | 8 | 6 |
+| **VN80** | **78/80** | **60** | **8** | **12** |
+
+FiSco passed 40/42 numeric questions, 11/11 ratios, 5/5 comparisons, 8/8 variance explanations and 2/2 narrative questions. It correctly abstained on 12/12 unanswerable questions and withheld none of the 68 answerable ones.
+
+| Measure | Result |
+|---|---:|
+| Grounded exact answers | 66/68 |
+| Rule-based claim faithfulness | 66/68 |
+| Incorrect or unsupported releases | 2/68 |
+| Numeric values | 64/66 |
+| Company, metric, period, currency, scale and reporting basis | 66/66 each |
+| Calculations | 24/24 |
+| Expected operands | 10/10 |
+| All reference pages cited | 68/68 |
+| Citation support precision | 98/98 |
+| Checked PDF spans reopened | 106/106 |
+
+The two numeric misses were `CORP_FPT_HR24` and `BANK_VCB_HR24`. Both count as failures under the frozen rubric.
+
+## Earlier retrieval comparison
+
 The 20 December 2026 evaluation used [`fe8f2e4`](https://github.com/NamTV2712/fisco/commit/fe8f2e469f3214e7b862ed0710a15b99b09886e2). Two runs covered the **same 150 public FinanceBench questions**. A third covered **80 internal Vietnam questions**. Each project grader scored frozen predictions. The suites use different rubrics, so their percentages do not support a comparison between markets.
 
 | Run | Primary grader | Passed | Answers released | Runtime `VERIFIED` |
@@ -12,7 +81,7 @@ The 20 December 2026 evaluation used [`fe8f2e4`](https://github.com/NamTV2712/fi
 
 A released answer can be partial. The runtime assigns `VERIFIED` before grading. For example, the file-backed run marked every answer as verified, but Grounded V2 rejected ten. The VN80 rubric also credits correct abstentions.
 
-## FinanceBench SEC
+### Earlier SEC scores
 
 **All 150 questions had been seen during development.** The original holdout scored **13/45 (28.89%)** on first exposure. Both runs below are post-tuning evaluations using FiSco's own graders. Grounded V2 checks the answer against the reference and cited filing evidence. M6 Strict applies tighter formatting and page-matching rules.
 
@@ -55,46 +124,9 @@ Among verdicts classified as numeric, **79/89** passed with PostgreSQL and **93/
 
 Reopening confirms that a cited span can be located. Support checks ask whether the evidence backs the answer. The reopening denominator excludes unresolved references. One question in each run had unresolved references, four with PostgreSQL and one with file-backed retrieval.
 
-### Worked check on the cash conversion cycle
-
-FinanceBench case `financebench_id_04103` specifies a purchases-based denominator for General Mills' FY2019 days payable outstanding (DPO). The [10-K](https://d18rn0p25nwr6d.cloudfront.net/CIK-0000040704/0fd13703-8eed-4b60-b46c-b2b3199887dc.pdf) shows cost of sales on PDF page 53 and the balance sheet inputs on page 55. All amounts below are USD millions.
-
-- Average accounts payable = (2,746.2 + 2,854.1) / 2 = 2,800.15.
-- Estimated purchases = cost of sales + closing inventory − opening inventory = 11,108.4 + 1,559.3 − 1,642.2 = 11,025.5.
-- DPO = 365 × 2,800.15 / 11,025.5 = **92.70 days**.
-
-With the recorded inventory and receivable days, the cash conversion cycle is **52.60 + 36.40 − 92.70 = −3.70 days**. Using cost of sales alone would change the definition requested in this case.
-
-## Vietnam VN80
-
-The independent VN80 adjudicator (`fisco-independent-adjudicator-v2`) checks the company, metric, period, currency, scale, reporting basis, calculation, PDF evidence and whether the question should be answered. **Test30 remains sealed.**
-
-| Cohort | Passed | `VERIFIED` | `PARTIAL` | `ABSTAIN` or `UNSUPPORTED` |
-|---|---:|---:|---:|---:|
-| Dev50 | 48/50 | 44 | 0 | 6 |
-| Validation30 | 30/30 | 16 | 8 | 6 |
-| **VN80** | **78/80** | **60** | **8** | **12** |
-
-FiSco passed 40/42 numeric questions, 11/11 ratios, 5/5 comparisons, 8/8 variance explanations and 2/2 narrative questions. It correctly abstained on 12/12 unanswerable questions and withheld none of the 68 answerable ones.
-
-| Measure | Result |
-|---|---:|
-| Grounded exact answers | 66/68 |
-| Rule-based claim faithfulness | 66/68 |
-| Incorrect or unsupported releases | 2/68 |
-| Numeric values | 64/66 |
-| Company, metric, period, currency, scale and reporting basis | 66/66 each |
-| Calculations | 24/24 |
-| Expected operands | 10/10 |
-| All reference pages cited | 68/68 |
-| Citation support precision | 98/98 |
-| Checked PDF spans reopened | 106/106 |
-
-The two numeric misses were `CORP_FPT_HR24` and `BANK_VCB_HR24`. Both count as failures under the frozen rubric.
-
 ## Retrieval and reranking
 
-Ranked search ran on **53/150** SEC questions with PostgreSQL and **41/150** with file-backed retrieval. The other questions had no ranked lists. The [page scoring procedure](../scripts/run_sec150_fresh_eval.py) keeps the first occurrence of each document and page pair in call order. A hit means at least one reference page appeared in the first *k* distinct pages. Final citations can also come from other readers.
+At `fe8f2e4`, ranked search ran on **53/150** SEC questions with PostgreSQL and **41/150** with file-backed retrieval. The other questions had no ranked lists. The [page scoring procedure](../scripts/run_sec150_fresh_eval.py) keeps the first occurrence of each document and page pair in call order. A hit means at least one reference page appeared in the first *k* distinct pages. Final citations can also come from other readers.
 
 | SEC ranking measure | PostgreSQL · 53 questions | File-backed · 41 questions |
 |---|---:|---:|
@@ -123,7 +155,7 @@ Reranking brought a reference page into the top ten for two more questions in ea
 
 ## RAG evaluation
 
-FiSco's [custom four-metric evaluator](../src/evaluation/ragas_eval.py) used Groq `openai/gpt-oss-120b` with medium reasoning effort and `sentence-transformers/all-MiniLM-L6-v2` on the PostgreSQL predictions. Faithfulness and answer relevancy below use released answers. Context precision and recall use all questions, including abstentions.
+At `fe8f2e4`, FiSco's [custom four-metric evaluator](../src/evaluation/ragas_eval.py) used Groq `openai/gpt-oss-120b` with medium reasoning effort and `sentence-transformers/all-MiniLM-L6-v2` on the PostgreSQL predictions. Faithfulness and answer relevancy below use released answers. Context precision and recall use all questions, including abstentions.
 
 | Suite | Released / total | Faithfulness | Answer relevancy | Context precision | Context recall |
 |---|---:|---:|---:|---:|---:|
@@ -135,7 +167,7 @@ These diagnostic scores use a model judge. The evaluator recorded 17 invalid fai
 
 ## Latency and load tests
 
-The following latencies cover individual benchmark questions. Groq costs cover inference across each run. The custom four-metric evaluation cost an additional $0.527536 for 880 calls.
+The following timings and load tests apply to `fe8f2e4`. See the [newer PostgreSQL run](#financebench-sec) for updated SEC latency. Groq costs cover inference across each run. The custom four-metric evaluation cost an additional $0.527536 for 880 calls.
 
 | Run | p50 | p95 | p99 | Questions using Groq | Calls | Groq cost |
 |---|---:|---:|---:|---:|---:|---:|
@@ -162,7 +194,8 @@ The single-client run measured 35.65 successful requests per second and 47.86 ms
 
 | Artifact | SHA-256 |
 |---|---|
-| SEC predictions · PostgreSQL | `5e3e4e53a167e0953e1e34b1aa4a19ee3048a1c10fef2f4509c6880ca20025af` |
+| SEC predictions · PostgreSQL · `c3d3e76` | `c0f6e7d3466f31a94598eadd1c56776a4f43f98cdb79f7f44e98bfd762cce88d` |
+| SEC predictions · PostgreSQL · `fe8f2e4` | `5e3e4e53a167e0953e1e34b1aa4a19ee3048a1c10fef2f4509c6880ca20025af` |
 | SEC predictions · file-backed | `ff2b998d31b43949bdb714d9b081b9030b451d3a8280ea653485765f04596453` |
 | VN80 predictions · PostgreSQL | `43033814da605bfc8da64f5df864f4c86153115a26983d5161522a6284a81830` |
 | SEC question roster | `e1ef761b675e3b7d955f5fb6d814e6d8f02e58223c1437e1671089b01c4b1924` |
