@@ -13,10 +13,15 @@ from __future__ import annotations
 import math
 import threading
 from collections.abc import Sequence
+from functools import cached_property
 from typing import Any, Literal
 
 import numpy as np
 
+from src.decision.requirement_extractor import EvidenceRequirementExtractor
+from src.decision.statement_columns import issuer_names_balance_sheet, issuer_names_statement, item8_statement_date
+from src.ingestion.period_identity import PeriodKind
+from src.retrieval.financial_statement_ranker import STATEMENT_CANDIDATE_POOL, FinancialStatementRanker
 from src.storage.metadata_store import PostgresMetadataStore, _norm_iso_date, _vector_literal
 
 
@@ -77,8 +82,18 @@ class PostgresHybridRetriever:
     @property
     def statement_document_ids(self) -> frozenset[str]:
         if self.pdf_pages is not None and hasattr(self.pdf_pages, "statements"):
-            return frozenset(self.pdf_pages.statements.keys())
+            docs = frozenset(self.pdf_pages.statements)
+            return docs if self.allowed_documents is None else docs & self.allowed_documents
         return frozenset()
+
+    @cached_property
+    def statement_ranker(self) -> FinancialStatementRanker | None:
+        if self.pdf_pages is None or not self.statement_document_ids or self.filing_inventory is None:
+            return None
+        return FinancialStatementRanker(
+            self.pdf_pages, EvidenceRequirementExtractor(), inventory=self.filing_inventory,
+            trusted_statement_documents=self.trusted_statement_documents,
+        )
 
     @property
     def cell_index(self):
@@ -166,8 +181,11 @@ class PostgresHybridRetriever:
             payload["page_text_span"] = [int(row["span_start"]), int(row["span_end"])]
         if row.get("bbox_json") is not None:
             payload["bbox"] = row["bbox_json"]
-        if meta.get("token_count") is not None:
-            payload["token_count"] = meta["token_count"]
+        for key in ("token_count", "metadata_conflicts", "chunk_index"):
+            if meta.get(key) is not None:
+                payload[key] = meta[key]
+        if row.get("reporting_periods"):
+            payload["reporting_periods"] = row["reporting_periods"]
         return payload
 
     def _search_dense(
@@ -301,7 +319,9 @@ class PostgresHybridRetriever:
         active_mode = mode or self.retrieval_mode
         eff_market = market or self.default_market
         eff_cutoff = published_by or self.default_published_by
-        pool_k = max(top_k * 4, 20)
+        ranker = self.statement_ranker if document_ids and active_mode == "hybrid" else None
+        wanted = ranker.requirements(query) if ranker else frozenset()
+        pool_k = max(top_k * 4, STATEMENT_CANDIDATE_POOL if wanted else 20)
 
         dense_hits: list[dict[str, Any]] = []
         fts_hits: list[dict[str, Any]] = []
@@ -344,6 +364,8 @@ class PostgresHybridRetriever:
                 rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.0 / (RRF_K + rank)
                 by_id.setdefault(cid, item)
             ordered_ids = sorted(rrf_scores.keys(), key=lambda cid: (-rrf_scores[cid], cid))
+            if ranker and wanted:
+                ordered_ids.sort(key=lambda cid: -ranker.priority(by_id[cid], wanted))
             candidates = []
             for cid in ordered_ids[: max(top_k, 12)]:
                 fused = dict(by_id[cid])
@@ -367,6 +389,8 @@ class PostgresHybridRetriever:
         return candidates[:top_k]
 
     def get_source_page(self, document: str, page_number: int) -> str | None:
+        if self.allowed_documents is not None and document not in self.allowed_documents:
+            return None
         if self.pdf_pages is not None:
             return self.pdf_pages.get(document, page_number)
         chunks = self.get_page_chunks(document, page_number)
@@ -375,12 +399,26 @@ class PostgresHybridRetriever:
         return "\n".join(c.get("text", "") for c in chunks if c.get("text"))
 
     def get_page_chunks(self, document: str, page_number: int) -> list[dict[str, Any]]:
-        if self.allowed_documents is not None and document not in self.allowed_documents:
+        return self.get_document_chunks((document,), pages=(page_number,))
+
+    def get_document_chunks(
+        self, document_ids: Sequence[str], *, pages: Sequence[int] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Read verified evidence in a bounded filing scope without fetching embeddings."""
+        docs = [d for d in document_ids if self.allowed_documents is None or d in self.allowed_documents]
+        if not docs or (pages is not None and not pages):
             return []
+        clauses, params = self._build_where(
+            document_ids=docs, market=self.default_market, published_by=self.default_published_by,
+        )
+        if pages is not None:
+            clauses.append("c.page_0based = ANY(%s)")
+            params.append(list(pages))
         with self.store._conn() as db:
             rows = db.execute(
-                """SELECT
+                f"""SELECT
                        c.chunk_id, c.filing_id, f.market, f.issuer_id, f.issuer_name, f.ticker, f.cik,
+                       f.metadata_json->'reporting_periods' AS reporting_periods,
                        f.form_type, f.published_on, COALESCE(c.fiscal_period, f.fiscal_period) AS fiscal_period,
                        COALESCE(c.reporting_scope, f.reporting_scope) AS reporting_scope,
                        c.page_0based, c.page_1based, c.span_start, c.span_end, c.bbox_json,
@@ -388,11 +426,73 @@ class PostgresHybridRetriever:
                        c.chunk_text, f.source_url, c.content_sha256, c.metadata_json
                    FROM chunk_metadata c
                    JOIN filing_metadata f ON f.filing_id = c.filing_id
-                   WHERE c.filing_id = %s AND c.page_0based = %s
-                   ORDER BY c.chunk_id ASC""",
-                (document, page_number),
+                   WHERE {' AND '.join(clauses)}
+                   ORDER BY c.filing_id, c.page_0based, c.chunk_id""",
+                params,
             ).fetchall()
         return [self._row_to_chunk_payload(r, score=1.0, method="postgres_page_lookup") for r in rows]
+
+    def retrieve_statement_candidates(
+        self, document_ids: tuple[str, ...], kind: PeriodKind, *, top_k: int,
+    ) -> list[dict[str, Any]]:
+        """Use the physical statement order and the first indexed chunk on each page."""
+        if top_k <= 0 or self.pdf_pages is None:
+            return []
+        matches = []
+        for doc in document_ids:
+            pages = [p for p, k in self.pdf_pages.statements.get(doc, ()) if k == kind]
+            first: dict[int, dict[str, Any]] = {}
+            for chunk in self.get_document_chunks((doc,), pages=pages):
+                first.setdefault(chunk["page_number"], chunk)
+            for page in pages:
+                if page in first:
+                    matches.append({**first[page], "retrieval_method": "physical_statement_page"})
+                    if len(matches) == top_k:
+                        return matches
+        return matches
+
+    def _statement_text(self, document: str, page: int) -> str | None:
+        if self.pdf_pages is None or document not in self.statement_document_ids or not any(
+            p == page for p, _ in self.pdf_pages.statements[document]
+        ):
+            return None
+        chunks = self.get_page_chunks(document, page)
+        if not chunks or chunks[0].get("metadata_conflicts"):
+            return None
+        return self.get_source_page(document, page)
+
+    def has_issuer_balance_sheet(self, document: str, page: int, aliases: tuple[str, ...]) -> bool:
+        text = self._statement_text(document, page)
+        return bool(text and issuer_names_balance_sheet(text, aliases))
+
+    def has_issuer_statement(self, document: str, page: int, aliases: tuple[str, ...]) -> bool:
+        text = self._statement_text(document, page)
+        return bool(text and issuer_names_statement(text, aliases))
+
+    def get_item8_report_end(self, document: str, page: int, aliases: tuple[str, ...]):
+        text = self._statement_text(document, page)
+        cover = self.get_source_page(document, 0) if text else None
+        return item8_statement_date(cover, text, aliases) if cover and text else None
+
+    def get_note_pages(self, document: str) -> tuple[int, ...]:
+        if self.pdf_pages is None or (self.allowed_documents is not None and document not in self.allowed_documents):
+            return ()
+        return self.pdf_pages.note_pages.get(document, ())
+
+    def get_note_tables(self, document: str, page: int):
+        if self.pdf_pages is None or page not in self.get_note_pages(document):
+            return ()
+        return self.pdf_pages.note_tables(document, page)
+
+    def get_cover_recovery(self, document: str, page: int):
+        if self.pdf_pages is None or (self.allowed_documents is not None and document not in self.allowed_documents):
+            return None
+        return self.pdf_pages.cover_recovery(document, page)
+
+    def get_document_unit_declaration(self, document: str):
+        if self.pdf_pages is None or (self.allowed_documents is not None and document not in self.allowed_documents):
+            return None
+        return self.pdf_pages.monetary_declaration(document)
 
     def get_document_sha256(self, document: str) -> str | None:
         if self.pdf_pages is not None and hasattr(self.pdf_pages, "pdf_sha256"):
@@ -406,7 +506,7 @@ class PostgresHybridRetriever:
         filing = self.store.get_filing(document)
         if filing is None:
             return None
-        return {
+        metadata: dict[str, Any] = {
             "document_id": filing.filing_id,
             "doc_name": filing.filing_id,
             "market": filing.market,
@@ -421,6 +521,16 @@ class PostgresHybridRetriever:
             "source_url": filing.source_url,
             "content_sha256": filing.content_sha256,
         }
+        if self.filing_inventory is not None and (record := self.filing_inventory.get(document)):
+            if record.fiscal_year_label is not None:
+                metadata["fiscal_year"] = record.fiscal_year_label
+            if record.fiscal_quarter is not None:
+                metadata["fiscal_quarter"] = f"Q{record.fiscal_quarter}"
+            if record.reporting_end_date is not None:
+                metadata["reporting_end_date"] = record.reporting_end_date.isoformat()
+            if record.filing_form is not None:
+                metadata["verified_form"] = record.filing_form
+        return metadata
 
 
 def verify_postgres_retrieval_parity(

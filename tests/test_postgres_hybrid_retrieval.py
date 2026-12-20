@@ -8,12 +8,15 @@ import threading
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
 
 from configs.settings import Settings
+from src.ingestion.period_identity import PeriodKind
+from src.research.filing_scope import FilingScope, ScopedFilingRetriever
 from src.retrieval.postgres_retriever import (
     PostgresHybridRetriever,
     _cosine_sim,
@@ -41,6 +44,36 @@ def _test_dsn() -> str | None:
 # ---------------------------------------------------------------------------
 # Offline unit tests (always execute without PostgreSQL)
 # ---------------------------------------------------------------------------
+
+
+def test_postgres_statement_lookup_and_recovery_stay_in_scope(monkeypatch):
+    pages = SimpleNamespace(statements={
+        "A": ((5, PeriodKind.INSTANT), (2, PeriodKind.DURATION), (3, PeriodKind.INSTANT)),
+        "B": ((0, PeriodKind.INSTANT),),
+    })
+    pg = PostgresHybridRetriever(None, pdf_pages=pages, allowed_documents=frozenset({"A"}))
+    assert pg.statement_document_ids == {"A"}
+    assert pg.get_document_chunks(("B",)) == []
+    assert pg.get_document_chunks(()) == []
+    assert pg.get_source_page("B", 0) is None
+    calls = []
+
+    def fetch(docs, *, pages=None):
+        calls.append((docs, pages))
+        return [
+            {"document_id": "A", "chunk_id": cid, "page_number": page}
+            for page, cid in [(3, "a"), (5, "b"), (5, "c")]
+        ]
+
+    monkeypatch.setattr(pg, "get_document_chunks", fetch)
+    scoped = ScopedFilingRetriever(pg, FilingScope("Issuer", ("A", "B"), pinned_document="A"))
+    hits = scoped.retrieve_statement_candidates(("B", "A"), PeriodKind.INSTANT, top_k=1)
+    assert [hit["chunk_id"] for hit in hits] == ["b"]
+    assert hits[0]["retrieval_method"] == "physical_statement_page"
+    assert calls == [(("A",), [5, 3])]
+    assert [chunk["chunk_id"] for chunk in scoped.chunks] == ["a", "b", "c"]
+    assert len(scoped.chunks) == 3
+    assert calls[1:] == [(("A",), None)]
 
 
 def test_default_settings_use_postgres_primary(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date
+from functools import cached_property
 from typing import Any, Mapping, Sequence
 
 from src.decision.company_catalog import DEFAULT_COMPANY_ALIASES, normalize_entity
@@ -392,6 +393,17 @@ class ScopedFilingRetriever:
 
     def __getattr__(self, name):
         return getattr(self.retriever, name)
+
+    @cached_property
+    def chunks(self):
+        """Expose only the request's filings to readers that scan physical pages."""
+        fetch = getattr(self.retriever, "get_document_chunks", None)
+        if not callable(fetch):
+            return self.retriever.chunks
+        docs = tuple(d for d in self.scope.documents if self._allowed_doc(d))
+        if not docs:
+            return ()
+        return tuple(ch for ch in fetch(docs) if self.contains(ch))
 
     def _allowed_doc(self, document: str) -> bool:
         if document not in self.scope.documents:
