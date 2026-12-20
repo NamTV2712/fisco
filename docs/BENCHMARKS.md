@@ -187,6 +187,10 @@ A separate FastAPI and Uvicorn load test used the PostgreSQL 17 Vietnam extracti
 
 The single-client run measured 35.65 successful requests per second and 47.86 ms p95 latency. The high failure rates at higher concurrency prevent extrapolation to multi-user capacity.
 
+## Earlier pilot results
+
+The [M38 pilot handoff](scorecards/m38_pilot_candidate_handoff.md) separates measured runs from projected scores. The six-issuer onboarding exercise used synthetic fixtures. Independent analyst timing remained unmeasured. Two scorers evaluated the same FinRank predictions and reported 0/43 and 11/43. The separate M37 ablation recorded `promotion_gate_passed: false`.
+
 ## Run identifiers
 
 <details>

@@ -189,31 +189,20 @@ FiSco uses `Decimal` for supported formulas and records the inputs with their so
 
 ## Evaluation and benchmarks
 
-**PostgreSQL 17** is the default retrieval backend. The FinanceBench run at [`c3d3e76`](https://github.com/NamTV2712/fisco/commit/c3d3e763e250076ba1fef3f9ad52d19d5cad4d5c) used pgvector and full-text search. The latest Vietnam score comes from [`fe8f2e4`](https://github.com/NamTV2712/fisco/commit/fe8f2e469f3214e7b862ed0710a15b99b09886e2).
+FiSco used PostgreSQL 17 for both runs. Each suite has its own grading rules.
 
-| PostgreSQL benchmark | Grader | Passed | Runtime `VERIFIED` | p50 / p95 | Groq calls · cost |
-|---|---|---:|---:|---:|---:|
-| FinanceBench SEC | Grounded V2 | **140/150 (93.3%)** | 150/150 | 102 ms / 1.01 s | 7 · $0.0330 |
-| Vietnam VN80 | VN80 rubric | **78/80 (97.5%)** | 60/80 | 30 ms / 1.59 s | 0 · $0.00 |
+| Benchmark | Pass rate | Median latency | Total Groq cost |
+|---|---:|---:|---:|
+| [FinanceBench SEC](docs/BENCHMARKS.md#financebench-sec) · Grounded V2 | **93.3%** (140/150) | 102 ms | $0.033 |
+| [Vietnam VN80](docs/BENCHMARKS.md#vietnam-vn80) · internal rubric | **97.5%** (78/80) | 30 ms | $0.00 |
 
-FiSco's graders score frozen predictions independently of the runtime's `VERIFIED` status. Timings are per question. Costs cover answer generation for each run and exclude evaluation and infrastructure.
+FinanceBench scores reflect post-tuning performance on previously seen questions. VN80 covers development and validation cases, including 12 correct abstentions.
 
-- **FinanceBench.** All 150 public questions had been seen during development. The stricter M6 grader accepted **55/150**. The original holdout scored **13/45** on first exposure.
-- **Evidence.** FiSco reopened **490/490** checked SEC citation spans. One additional reference could not be resolved. Of the 41 questions with ranked search, **9/41** had a reference page among the first ten distinct pages.
-- **Vietnam.** FiSco answered 68 questions and correctly abstained on all 12 unanswerable cases. **66/68** answers passed, and **106/106** checked PDF spans reopened. VN80 covers Dev50 and Validation30. Test30 remains sealed.
-
-[PostgreSQL scorecard](docs/BENCHMARKS.md#financebench-sec) · [Vietnam results](docs/BENCHMARKS.md#vietnam-vn80) · [Earlier file-backed comparison](docs/BENCHMARKS.md#earlier-retrieval-comparison) · [RAG evaluation](docs/BENCHMARKS.md#rag-evaluation)
+[Full results, scoring methods and limitations](docs/BENCHMARKS.md)
 
 ## Limitations
 
 The frozen demo covers two companies. Live results depend on available filings, and Vietnamese coverage varies by issuer and period. Scans and complex tables can obscure units, column boundaries or note references. Accounting definitions and reporting scopes can also differ across companies. FiSco may return a partial answer or abstain. A citation lets you inspect the source. Internal verification can still miss an incorrect interpretation.
-
-<details>
-<summary>How to interpret the earlier pilot results</summary>
-
-The [M38 pilot handoff](docs/scorecards/m38_pilot_candidate_handoff.md) separates measured runs from projected scores. The six-issuer onboarding exercise was a synthetic fixture rehearsal. Independent analyst timing remained unmeasured. The FinRank scores of 0/43 and 11/43 came from two scorers on the same predictions. The separate M37 ablation recorded `promotion_gate_passed: false`.
-
-</details>
 
 ## Quick start
 
