@@ -196,7 +196,11 @@ FiSco used PostgreSQL 17 for both runs. Each suite has its own grading rules.
 | [FinanceBench SEC](docs/BENCHMARKS.md#financebench-sec) · Grounded V2 | **93.3%** (140/150) | 102 ms | $0.033 |
 | [Vietnam VN80](docs/BENCHMARKS.md#vietnam-vn80) · internal rubric | **97.5%** (78/80) | 30 ms | $0.00 |
 
-FinanceBench scores reflect post-tuning performance on previously seen questions. VN80 covers development and validation cases, including 12 correct abstentions.
+FinanceBench scores reflect post-tuning performance on previously seen questions. VN80 covers development and validation cases.
+
+- **Model use.** FiSco handled **95.3%** of FinanceBench questions (143/150) without an LLM call. Of those, **95.1%** (136/143) passed Grounded V2. All 80 VN80 cases ran without an LLM call.
+- **Financial accuracy.** On VN80, FiSco matched **96.97%** of numeric values (64/66) and passed **24/24** calculation checks.
+- **Evidence and abstention.** VN80 citation support precision was **100%** (98/98). FiSco correctly declined **12/12** unanswerable questions and answered all 68 answerable ones.
 
 ### Retrieval and evidence highlights
 
@@ -208,7 +212,7 @@ FiSco's [custom RAG evaluator](docs/BENCHMARKS.md#rag-evaluation) scored the con
 | Vietnam VN80 · 80 questions | 99.17% | 94.69% |
 | **Combined · 230 questions** | **92.55%** | **91.33%** |
 
-Across 210 released answers, the evaluator reported **83.04% faithfulness** and flagged 17 invalid faithfulness verdicts. On VN80, separate rule-based checks found **96.97% numeric accuracy** (64/66) and **100% citation support precision** (98/98).
+Across 210 released answers, the evaluator reported **83.04% faithfulness** and flagged 17 invalid faithfulness verdicts.
 
 [Full scorecards, scoring methods and limitations](docs/BENCHMARKS.md)
 

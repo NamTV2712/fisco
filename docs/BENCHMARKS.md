@@ -28,6 +28,8 @@ PostgreSQL now returns physical statement candidates, makes scoped filing chunks
 | Per-question p50 | 107.12 ms | 102.45 ms |
 | Per-question p95 | 13,338.59 ms | 1,013.64 ms |
 
+In the rerun, 143/150 questions (95.3%) required no LLM call. Grounded V2 accepted 136/143 (95.1%) of those answers and 4/7 of the answers that used Groq. These counts group frozen judgments by recorded LLM calls. The runtime selected which questions needed assistance, so the two groups differ in difficulty.
+
 Grounded V2 accepted 74 exact numeric answers, 19 rounding or formatting equivalents and 47 qualitative answers. Six numeric mismatches, three alternate citation pages and one polarity mismatch account for the ten non-passes. The runtime flagged two integrity issues, an unresolved citation on `04854` and an incomplete ranking universe on `00859`. The unresolved reference was outside the 490 checked spans.
 
 The rerun completed all 65 ranked searches across 41 questions. At least one reference page appeared in the first 5, 10 and 20 distinct pages for **4/41**, **9/41** and **16/41** questions respectively. The other 109 questions had no ranked lists. Benchmark latencies cover individual questions. The separate load and model-judge experiments below remain pinned to the earlier revision.
