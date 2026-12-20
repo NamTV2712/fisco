@@ -367,3 +367,124 @@ export function PeerTrendEChart({
     </div>
   );
 }
+
+export function GroupedMetricChart({
+  categories,
+  series,
+  dark,
+  ariaLabel,
+  unitSuffix = "%",
+  max,
+  horizontal = false,
+  height = 260,
+}: {
+  categories: string[];
+  series: { name: string; values: number[]; tone?: "positive" | "sapphire" | "warning" | "muted" }[];
+  dark: boolean;
+  ariaLabel: string;
+  unitSuffix?: string;
+  max?: number;
+  horizontal?: boolean;
+  height?: number;
+}) {
+  const pal = readThemePalette(dark);
+  const pickColor = (tone: "positive" | "sapphire" | "warning" | "muted" | undefined, idx: number) => {
+    if (tone === "positive") return horizontal ? hGrad(pal.positive) : pal.positive[1];
+    if (tone === "sapphire") return horizontal ? hGrad(pal.sapphire) : pal.sapphire[1];
+    if (tone === "warning") return horizontal ? hGrad(pal.warning) : pal.warning[1];
+    if (tone === "muted") return pal.muted;
+    return pal.series[idx % pal.series.length];
+  };
+
+  const valueAxis = {
+    type: "value" as const,
+    min: 0,
+    ...(typeof max === "number" ? { max } : {}),
+    splitLine: { lineStyle: { color: pal.grid, type: "dashed" as const } },
+    axisLabel: {
+      color: pal.muted,
+      fontSize: 11,
+      fontFamily: "IBM Plex Mono, Consolas, monospace",
+      formatter: `{value}${unitSuffix}`,
+    },
+  };
+
+  const categoryAxis = {
+    type: "category" as const,
+    inverse: horizontal,
+    data: categories,
+    axisLine: { lineStyle: { color: pal.grid } },
+    axisTick: { show: false },
+    axisLabel: {
+      color: pal.ink,
+      fontSize: 11.5,
+      fontWeight: 600,
+    },
+  };
+
+  const option: echarts.EChartsCoreOption = {
+    animationDuration: 460,
+    animationEasing: "cubicOut",
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "shadow", shadowStyle: { color: pal.track } },
+      backgroundColor: pal.surface,
+      borderColor: pal.border,
+      borderWidth: 1,
+      padding: [9, 13],
+      textStyle: { color: pal.ink, fontSize: 12, fontFamily: "Inter, Segoe UI, sans-serif" },
+      extraCssText: "border-radius: 8px; box-shadow: 0 12px 28px -8px rgba(9, 14, 26, 0.28);",
+      formatter: (params: any) => {
+        const list = Array.isArray(params) ? params : [params];
+        const title = list[0]?.axisValueLabel || "";
+        const rows = list
+          .map(
+            (p: any) =>
+              `<div style="display:flex;justify-content:space-between;gap:16px;margin-top:3px"><span>${p.marker}${p.seriesName}</span><span style="font-family:IBM Plex Mono,Consolas,monospace;font-weight:700">${Number(p.value).toFixed(unitSuffix.includes("ms") ? 2 : 1)}${unitSuffix}</span></div>`,
+          )
+          .join("");
+        return `<div style="font-weight:600;margin-bottom:4px">${title}</div>${rows}`;
+      },
+    },
+    legend: {
+      top: 0,
+      right: 4,
+      icon: "roundRect",
+      itemWidth: 10,
+      itemHeight: 8,
+      textStyle: { color: pal.muted, fontSize: 11.5 },
+    },
+    grid: {
+      left: horizontal ? 14 : 14,
+      right: horizontal ? 56 : 16,
+      top: 34,
+      bottom: 18,
+      containLabel: true,
+    },
+    xAxis: horizontal ? valueAxis : categoryAxis,
+    yAxis: horizontal ? categoryAxis : valueAxis,
+    series: series.map((s, idx) => ({
+      name: s.name,
+      type: "bar",
+      barMaxWidth: horizontal ? 13 : 22,
+      barGap: "18%",
+      itemStyle: {
+        color: pickColor(s.tone, idx),
+        borderRadius: horizontal ? [0, 5, 5, 0] : [5, 5, 0, 0],
+      },
+      label: {
+        show: !horizontal || series.length <= 2,
+        position: horizontal ? "right" : "top",
+        distance: 5,
+        color: pal.muted,
+        fontSize: 10.5,
+        fontWeight: 600,
+        fontFamily: "IBM Plex Mono, Consolas, monospace",
+        formatter: (p: any) => `${Number(p.value).toFixed(unitSuffix.includes("ms") ? 1 : 1)}${unitSuffix === "%" ? "%" : ""}`,
+      },
+      data: s.values,
+    })),
+  };
+
+  return <EChartBox option={option} height={height} ariaLabel={ariaLabel} />;
+}

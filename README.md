@@ -220,6 +220,13 @@ Across 210 released answers, the evaluator reported **83.04% faithfulness** and 
 
 The frozen demo covers two companies. Live results depend on available filings, and Vietnamese coverage varies by issuer and period. Scans and complex tables can obscure units, column boundaries or note references. Accounting definitions and reporting scopes can also differ across companies. FiSco may return a partial answer or abstain. A citation lets you inspect the source. Internal verification can still miss an incorrect interpretation.
 
+<details>
+<summary>Scope of the earlier pilot</summary>
+
+The [M38 handoff](docs/scorecards/m38_pilot_candidate_handoff.md) separates measured results from projected scores. The six-issuer onboarding exercise was a synthetic fixture rehearsal. Independent analyst timing remained unmeasured. FinRank used two scorers on the same predictions. The separate M37 ablation recorded `promotion_gate_passed: false`.
+
+</details>
+
 ## Quick start
 
 **Docker workspace.** [Prepare the SEC bundle, model cache and database password](docs/OPERATOR_RUNBOOK.md#run-the-docker-workspace), then run the following from the repository root.

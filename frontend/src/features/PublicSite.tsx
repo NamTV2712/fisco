@@ -23,6 +23,11 @@ import {
   Calculator,
   Lock,
   MessageSquareText,
+  Gauge,
+  Cpu,
+  BarChart3,
+  Activity,
+  Sparkles,
 } from "lucide-react";
 import {
   BENCHMARKS,
@@ -36,11 +41,23 @@ import {
   RECORDED_PROOF_CASES,
   SYNTHETIC_EXAMPLES,
 } from "@/data/content";
+import {
+  ALL_121_METRICS,
+  COST_LEDGER_ROWS,
+  COVERAGE_SUMMARY,
+  CUSTOM_RAGAS4_COHORTS,
+  GROUNDED_V2_MATRIX,
+  METRIC_CATEGORIES,
+  PG17_DB_BENCHMARKS,
+  RANKED_RETRIEVAL_COMPARISON,
+  RERANK_AB_COMPARISON,
+  type MetricStatus,
+} from "@/data/benchmarks121";
 import { type Lang, tr } from "@/lib/i18n";
 import { type VnSourceItem, type VnTop50Company, type WorkspaceInfo } from "@/lib/api";
 import { Badge, BrandMark, Button, HighlightedExcerpt, Input, Panel } from "@/components/ui/primitives";
 import { FinancialTable } from "@/components/FinancialTable";
-import { BenchmarkBarChart } from "@/components/FinancialChart";
+import { BenchmarkBarChart, GroupedMetricChart } from "@/components/FinancialChart";
 import {
   AnimatedSwap,
   ARC_MOTION,
@@ -472,8 +489,8 @@ export function LandingPage({
     {
       q: isVi ? "Khi nào hệ thống gọi mô hình LLM ngoài (Groq) và chi phí thế nào?" : "When does FiSco call an external LLM (Groq), and what does it cost?",
       a: isVi
-        ? "Mặc định mọi tra cứu số liệu có cấu trúc và toàn bộ bộ đánh giá Việt Nam VN80 (80/80 ca) chạy hoàn toàn cục bộ với 0 lần gọi LLM ($0.00). Trên bộ 150 câu US SEC, 131/150 câu (87,3%) cũng giải cục bộ với 0 gọi LLM; chỉ 19 câu thuyết minh phức tạp dùng Groq openai/gpt-oss-120b (tổng $0.10 cho cả 150 câu)."
-        : "Structured lookups and all 80 Vietnam VN80 cases run 100% locally with 0 LLM calls ($0.00). On the 150-case U.S. SEC suite, 131/150 (87.3%) also solved locally at 0 LLM calls; only 19 narrative-heavy cases invoked Groq openai/gpt-oss-120b ($0.10 total across all 150 cases).",
+        ? "FiSco xử lý 143/150 câu SEC và 80/80 câu VN80 trên PostgreSQL 17 mà không gọi LLM. Bảy lần gọi Groq cho SEC tốn tổng cộng 0,033 USD."
+        : "FiSco handled 143/150 SEC questions and all 80 VN80 questions on PostgreSQL 17 without an LLM call. The seven Groq calls for SEC cost $0.033 in total.",
     },
     {
       q: isVi ? "Điều gì xảy ra khi báo cáo không có đủ thông tin hoặc có xung đột?" : "What happens when evidence is missing, post-dates cutoff, or conflicts?",
@@ -743,46 +760,46 @@ export function LandingPage({
 
       {/* Rolling Verifiable Proof Stats Band */}
       <ProofStatsBand
-        ariaLabel={isVi ? "Chỉ số kiểm định thực tế của FiSco" : "FiSco verified performance metrics"}
+        ariaLabel={isVi ? "Chỉ số kiểm định thực tế của FiSco (c3d3e76 / fe8f2e4)" : "FiSco verified performance metrics (c3d3e76 / fe8f2e4)"}
         stats={[
           {
             value: 97.5,
             decimals: 1,
             suffix: "%",
-            label: isVi ? "BCTC Việt Nam VN80 (78/80)" : "Vietnam VAS VN80 (78/80)",
-            detail: isVi ? "Chi phí LLM $0,00 · trung vị 2,27 ms" : "$0.00 LLM cost · 2.27 ms median",
-            context: isVi ? "106/106 tọa độ ô PDF · 12/12 chặn bẫy đúng" : "106/106 PDF bboxes · 12/12 trap abstentions",
-            bars: [42, 64, 78, 88, 95, 98],
+            label: isVi ? "BCTC Việt Nam VN80 · PG17 (78/80)" : "Vietnam VAS VN80 · PG17 (78/80)",
+            detail: isVi ? "Val30 30/30 (100%) · $0,00 LLM · P50 30,3 ms" : "Val30 30/30 (100%) · $0.00 LLM · 30.3 ms P50",
+            context: isVi ? "106/106 tọa độ PDF · 24/24 tính toán · 12/12 chặn bẫy" : "106/106 PDF bboxes · 24/24 math · 12/12 traps (F1=1.0)",
+            bars: [48, 68, 82, 92, 97, 100],
             tone: "teal",
           },
           {
-            value: 92.7,
+            value: 93.3,
             decimals: 1,
             suffix: "%",
-            label: isVi ? "FinanceBench SEC 150 (139/150)" : "FinanceBench SEC 150 (139/150)",
-            detail: isVi ? "87,3% cục bộ (0 gọi LLM) · $0,10 tổng" : "87.3% local (0 LLM) · $0.10 total spend",
-            context: isVi ? "Công khai kèm Holdout lần đầu 13/45 (28,9%)" : "Disclosed alongside 1st-exposure holdout 13/45",
-            bars: [35, 52, 70, 82, 90, 93],
+            label: isVi ? "FinanceBench SEC 150 · V2 (140/150)" : "FinanceBench SEC 150 · V2 (140/150)",
+            detail: isVi ? "PG17 c3d3e76 · 95,3% 0-LLM · $0,033 tổng" : "PG17 c3d3e76 · 95.3% 0-LLM · $0.033 total",
+            context: isVi ? "PG17 Val45 95,6% (43/45) · Holdout lần đầu 13/45" : "PG17 Val45 95.6% (43/45) · 1st-exposure Holdout 13/45",
+            bars: [36, 56, 74, 86, 93, 95],
             tone: "sapphire",
           },
           {
-            value: 100,
-            decimals: 0,
-            suffix: "%",
-            label: isVi ? "Mở lại nguồn gốc PDF (594/594)" : "PDF Citation Span Reopen",
-            detail: isVi ? "488 vùng SEC + 106 ô BCTC Việt Nam" : "488 SEC spans + 106 VN PDF cells",
-            context: isVi ? "Đối chiếu trực tiếp PDF.js + ảnh cắt ô PNG" : "Side-by-side PDF.js page + cropped cell PNG",
-            bars: [100, 100, 100, 100, 100, 100],
+            value: 2.37,
+            decimals: 2,
+            suffix: " ms",
+            label: isVi ? "PostgreSQL 17 pgvector DB P50" : "PostgreSQL 17 pgvector DB P50",
+            detail: isVi ? "33.080 chunks · 29.521 vector · P95 15,3 ms" : "33,080 chunks · 29,521 vectors · 15.3 ms P95",
+            context: isVi ? "Hit@20 (fe8f2e4) +13,8 pts (52,8%) · FastAPI 35,7 QPS · 100% cache" : "Hit@20 (fe8f2e4) +13.8 pts (52.8%) · FastAPI 35.7 QPS · 100% cache",
+            bars: [96, 88, 76, 62, 48, 34],
             tone: "teal",
           },
           {
-            value: 10,
-            decimals: 0,
-            suffix: " Tools",
-            label: isVi ? "MCP Server & Excel công thức" : "10-Tool MCP & Live Excel",
-            detail: isVi ? "Claude · Cursor · Codex + .xlsx LibreOffice" : "Claude · Cursor · Codex + .xlsx formulas",
-            context: isVi ? "Chung SourceCache SHA-256 & khóa cutoff" : "Shared SHA-256 SourceCache & cutoff lock",
-            bars: [50, 62, 74, 80, 92, 100],
+            value: 99.2,
+            decimals: 1,
+            suffix: "%",
+            label: isVi ? "Custom RAGAS Context Precision" : "Custom RAGAS Context Precision",
+            detail: isVi ? "VN80 0,992 · SEC150 0,890 · Faithfulness 0,888" : "VN80 0.992 · SEC150 0.890 · Faithfulness 0.888",
+            context: isVi ? "Đủ 230/230 PG17 (reasoning=medium) · 107/121 metric" : "Full 230/230 PG17 (medium) · 107/121 metrics audited",
+            bars: [70, 82, 89, 90, 95, 99],
             tone: "amber",
           },
         ]}
@@ -1083,9 +1100,9 @@ export function LandingPage({
                   : "Discover point-in-time 10-K/10-Q/8-K filings & /A amendments, read official Inline XBRL facts, build 8–12Q peer grids with live-formula openpyxl Excel exports (verified via LibreOffice), margin bridges, 5×5 sensitivity heatmaps, and filing redlines."}
               </p>
               <ul className="space-y-1.5 text-sm text-[var(--ink-secondary)] pl-4 list-disc m-0">
-                <li>{isVi ? "488/488 vùng trích dẫn PDF gốc mở lại chính xác" : "488/488 raw PDF citation spans reopened cleanly"}</li>
-                <li>{isVi ? "87,3% (131/150) giải quyết cục bộ 0 gọi LLM (trung vị 29,2 ms)" : "87.3% (131/150) local deterministic answers at 29.2 ms median (0 LLM)"}</li>
-                <li>{isVi ? "Đồng nhất byte-level giữa Web UI, CLI và stdio MCP Server" : "Byte-level provenance parity across Web UI, CLI, and stdio MCP"}</li>
+                <li>{isVi ? "492/492 (100%) vùng trích dẫn PDF gốc mở lại chính xác trên Local fe8f2e4" : "492/492 (100%) raw PDF citation spans reopened cleanly on Local fe8f2e4"}</li>
+                <li>{isVi ? "95,3% (143/150) giải cục bộ 0 gọi LLM (P50 44,1 ms · tổng chi phí $0,032)" : "95.3% (143/150) local deterministic answers at 44.1 ms P50 ($0.032 total)"}</li>
+                <li>{isVi ? "PostgreSQL 17 pgvector HNSW + GIN tăng Hit@20 (fe8f2e4) lên 52,8% (DB P50 2,37 ms)" : "PostgreSQL 17 pgvector HNSW + GIN boosted ranked Hit@20 (fe8f2e4) to 52.8% (2.37 ms DB P50)"}</li>
               </ul>
             </div>
             <div className="flex items-center gap-3 pt-3 border-t border-[var(--border-default)]">
@@ -1111,9 +1128,9 @@ export function LandingPage({
                   : "Extracts multi-column VAS statements across corporate (TT200), banking (TT49), and brokerage (TT210) PDFs. Automatically engages offline CPU PaddleOCR v5 on scanned filings with dark-redaction detection, 6 VAS equations, and cropped cell PNGs."}
               </p>
               <ul className="space-y-1.5 text-sm text-[var(--ink-secondary)] pl-4 list-disc m-0">
-                <li>{isVi ? "97,5% (78/80) trên VN80 ở chi phí LLM $0,00 (trung vị 2,27 ms)" : "97.5% (78/80) on VN80 at $0.00 LLM cost (2.27 ms median)"}</li>
-                <li>{isVi ? "100% (106/106) mở lại tọa độ khung ô + 12/12 chặn câu hỏi bẫy" : "100% (106/106) PDF bbox reopening + 12/12 negative trap abstentions"}</li>
-                <li>{isVi ? "Khóa chặt Hợp nhất vs Riêng lẻ, Quý riêng vs Lũy kế YTD & tải PDF/ảnh" : "Locks Consolidated vs. Separate, standalone Q vs. YTD & local PDF/photo upload"}</li>
+                <li>{isVi ? "97,5% (78/80 · Val30 30/30 = 100%) trên PostgreSQL 17 ở chi phí LLM $0,00" : "97.5% (78/80 · Val30 30/30 = 100%) on live PostgreSQL 17 at $0.00 LLM cost"}</li>
+                <li>{isVi ? "100% mở lại PDF bbox (106/106) · 100% tính toán (24/24) · 12/12 chặn bẫy (F1=1,00)" : "100% PDF bbox reopen (106/106) · 100% Decimal math (24/24) · 12/12 traps (F1=1.00)"}</li>
+                <li>{isVi ? "Cache PG17 (111/111 hit) giảm độ trễ PDF scan từ 370,5 s xuống 28,2 ms (13.150×)" : "PG17 cache (111/111 hits) cuts scanned PDF latency from 370.5s to 28.2 ms (13,150×)"}</li>
               </ul>
             </div>
             <div className="flex items-center gap-3 pt-3 border-t border-[var(--border-default)]">
@@ -1308,38 +1325,173 @@ export function LandingPage({
         </Panel>
       </section>
 
-      {/* Honest Benchmark Disclosure Strip */}
+      {/* Executive Telemetry Spotlight + Grounded V2 Benchmark Disclosure */}
       <section className="max-w-[1280px] mx-auto px-6 space-y-6">
         <div className="flex items-end justify-between gap-4 flex-wrap">
-          <div className="max-w-[700px] space-y-2">
+          <div className="max-w-[740px] space-y-2">
             <div className="text-xs font-semibold uppercase tracking-[0.09em] text-[var(--brand-accent)]">
-              {isVi ? "Kiểm định thực nghiệm minh bạch" : "Transparent benchmark evaluation"}
+              {isVi ? "Kiểm định Thực nghiệm & Chỉ số Nổi bật · c3d3e76 / fe8f2e4 PostgreSQL 17" : "Verified Telemetry & Standout Benchmarks · c3d3e76 / fe8f2e4 PostgreSQL 17"}
             </div>
             <h2 className="font-editorial text-[32px] font-bold tracking-tight">
-              {isVi ? "Độ chính xác đã đo kiểm — công khai cả điểm sau hiệu chỉnh lẫn điểm gốc ban đầu." : "Measured accuracy — with transparent holdout & checkpoint disclosure."}
+              {isVi
+                ? "107 / 121 chỉ số định lượng thực đo — nổi bật ở độ tin cậy, tốc độ PG17 & chi phí gần $0."
+                : "107 / 121 metrics empirically quantified — standout precision, PG17 speed & near-$0 cost."}
             </h2>
           </div>
-          <Button variant="secondary" size="sm" onClick={() => onNavigate("/benchmarks")}>
-            {isVi ? "Xem đầy đủ Benchmark" : "Full Benchmark Center"} <ArrowRight className="w-3.5 h-3.5" />
+          <Button variant="primary" size="sm" onClick={() => onNavigate("/benchmarks")}>
+            <BarChart3 className="w-4 h-4" />
+            {isVi ? "Mở Trung tâm 121 Metric đầy đủ" : "Explore Full 121-Metric Center"} <ArrowRight className="w-3.5 h-3.5" />
           </Button>
         </div>
 
+        {/* High-Impact Obsidian-Teal Bento Showcase of Strongest Verified Metrics */}
+        <div className="fisco-tina-stage p-6 md:p-7 space-y-5">
+          <div className="fisco-tina-glow" aria-hidden="true" />
+          <div className="fisco-tina-grid" aria-hidden="true" />
+
+          <div className="relative z-10 flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#145c4f]/50 border border-[#91d7be]/35 text-[11px] font-semibold text-[#b5e8d1]">
+                <Sparkles className="w-3.5 h-3.5" />
+                {isVi ? "Bản chạy thực đo c3d3e76 / fe8f2e4 · PostgreSQL 17 + Local Control" : "Profiled c3d3e76 / fe8f2e4 Run · Live PostgreSQL 17 + Local Control"}
+              </span>
+              <span className="text-xs font-mono-code text-[#94a3b8]">
+                {isVi ? "230 câu (SEC150 + VN80) · 0 lỗi runtime · Tổng chi phí $0,72" : "230 queries (SEC150 + VN80) · 0 runtime crashes · $0.72 primary cost"}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate("/benchmarks")}
+              className="text-xs font-semibold text-[#91d7be] hover:text-white inline-flex items-center gap-1 bg-transparent border-0 cursor-pointer transition-colors"
+            >
+              {isVi ? "Xem bảng đủ 121 metric & hạn chế" : "Inspect all 121 metrics & limitations"} <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {[
+              {
+                icon: ShieldCheck,
+                tag: isVi ? "Bằng chứng & Trích dẫn PDF" : "PDF Evidence & Citation Lineage",
+                stat: "100%",
+                accent: "#68d3b4",
+                sub: isVi ? "492/492 SEC Local · 106/106 VN80 PG17" : "492/492 SEC Local · 106/106 VN80 PG17",
+                desc: isVi
+                  ? "Mở lại nguyên văn đoạn trích và khung tọa độ ô trên PDF gốc; độ chính xác trích dẫn VN80 đạt 98/98 (100%) và phủ trang vàng 68/68."
+                  : "Verbatim physical PDF span & bbox reopening; 98/98 (100%) VN80 citation support precision and 68/68 all-gold-page coverage.",
+              },
+              {
+                icon: Calculator,
+                tag: isVi ? "Toán tài chính Python Decimal" : "Deterministic Financial Reasoning",
+                stat: "100%",
+                accent: "#68d3b4",
+                sub: isVi ? "24/24 phép tính · 10/10 toán hạng · 66/66 chuẩn VAS" : "24/24 calcs · 10/10 operands · 66/66 VAS fidelity",
+                desc: isVi
+                  ? "Chính xác tuyệt đối Công ty · Chỉ tiêu · Kỳ · Tiền tệ · Đơn vị · Phạm vi (66/66), Tỷ số (11/11), So sánh (5/5) & Biến động (8/8) trên VN80."
+                  : "Perfect company, metric, period, currency, scale & scope fidelity (66/66), ratios (11/11), comparisons (5/5) & variance (8/8) on VN80.",
+              },
+              {
+                icon: Lock,
+                tag: isVi ? "An toàn Đóng & Chặn bẫy" : "Fail-Closed Safety & Abstention",
+                stat: "F1 1.00",
+                accent: "#e4b563",
+                sub: isVi ? "12/12 chặn bẫy đúng · 0/68 từ chối nhầm · 0 crash" : "12/12 traps refused · 0/68 false abstain · 0 crashes",
+                desc: isVi
+                  ? "Phát hiện 100% bẫy ngày chốt cutoff, năm tương lai, công ty mẹ/hợp nhất và hỏi mua bán; 0/230 lỗi thực thi trên cả hai thị trường."
+                  : "100% detection across cutoff, future-year, parent-scope & advisory traps; 0/230 runtime or transport exceptions across both suites.",
+              },
+              {
+                icon: Database,
+                tag: isVi ? "Tốc độ PostgreSQL 17 & Cache" : "PostgreSQL 17 HNSW & Cache Speed",
+                stat: "2.37 ms",
+                accent: "#6ea8ff",
+                sub: isVi ? "DB P50 · HNSW 7,61 ms · GIN 1,79 ms · 35,7 QPS" : "DB P50 · HNSW 7.61 ms · GIN 1.79 ms · 35.7 QPS",
+                desc: isVi
+                  ? "Cache PG17 (111/111 hit) tăng tốc PDF scan từ 370,5 s xuống 28,2 ms (13.150×); tìm kiếm lai HNSW+GIN nâng Hit@20 (fe8f2e4) từ 39,0% lên 52,8%."
+                  : "PG17 cache (111/111 hits) cuts scanned PDF latency 370.5s -> 28.2 ms (13,150×); hybrid HNSW+GIN lifts ranked Hit@20 (fe8f2e4) from 39.0% to 52.8%.",
+              },
+              {
+                icon: Gauge,
+                tag: isVi ? "Custom RAGAS đủ 230/230 (Medium)" : "Full 230/230 Custom RAGAS (Medium)",
+                stat: "0.992",
+                accent: "#68d3b4",
+                sub: isVi ? "VN80 Precision 0,992 / Recall 0,947 · SEC Faith 0,888" : "VN80 Prec 0.992 / Rec 0.947 · SEC Faith 0.888",
+                desc: isVi
+                  ? "Đánh giá toàn bộ 230 câu PG17 bằng gpt-oss-120b (reasoning=medium): SEC Val45 đạt Faithfulness 0,926, Context Precision 0,969 & Recall 0,981."
+                  : "Evaluated all 230 PG17 rows with gpt-oss-120b (reasoning=medium): SEC Val45 hits 0.926 Faithfulness, 0.969 Precision & 0.981 Recall.",
+              },
+              {
+                icon: Zap,
+                tag: isVi ? "Hiệu quả 0-LLM & Chi phí cực thấp" : "Zero-LLM Execution & Unit Economics",
+                stat: "$0.00",
+                accent: "#e4b563",
+                sub: isVi ? "VN80 100% 0-LLM · SEC Local 95,3% ($0,00021/câu)" : "VN80 100% 0-LLM · SEC Local 95.3% ($0.00021/q)",
+                desc: isVi
+                  ? "Chỉ $0,032 cho toàn bộ 150 câu SEC Local (7 gọi Groq, P50 44 ms) và $0,00 cho 80 câu VN80 PG17 (P50 30,3 ms, RAM 555 MB)."
+                  : "Just $0.032 across all 150 Local SEC queries (7 Groq calls, 44 ms P50) and $0.00 across 80 VN80 PG17 queries (30.3 ms P50, 555 MB RSS).",
+              },
+            ].map((card) => {
+              const Icon = card.icon;
+              return (
+                <div
+                  key={card.tag}
+                  className="fisco-tina-card p-4.5 flex flex-col justify-between gap-3 hover:border-[#91d7be]/35 transition-colors"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[#94a3b8] inline-flex items-center gap-1.5">
+                        <Icon className="w-3.5 h-3.5" style={{ color: card.accent }} />
+                        {card.tag}
+                      </span>
+                    </div>
+                    <div className="text-[30px] font-bold tabular-nums tracking-tight leading-none text-white">
+                      {card.stat}
+                    </div>
+                    <div className="text-[11.5px] font-mono-code font-semibold" style={{ color: card.accent }}>
+                      {card.sub}
+                    </div>
+                  </div>
+                  <p className="text-xs text-[#cbd5e1] leading-relaxed m-0">{card.desc}</p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Grounded V2 & VN80 Benchmark Comparison Chart + Transparent Disclosure */}
         <Panel className="p-6 space-y-5">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <h3 className="text-base font-bold text-[var(--ink-primary)]">
+                {isVi ? "Đối chiếu Grounded V2 (SEC150) & VN80 trên c3d3e76 / fe8f2e4" : "Grounded V2 (SEC150) & VN80 Accuracy Comparison on c3d3e76 / fe8f2e4"}
+              </h3>
+              <p className="text-xs text-[var(--ink-muted)] mt-0.5 m-0">
+                {isVi
+                  ? "So sánh minh bạch cả PG17 Primary, Local Frozen Control, Val45, M6 Strict và Holdout45 lần đầu."
+                  : "Side-by-side disclosure across PG17 Primary, Local Frozen Control, Val45, M6 Strict, and first-exposure Holdout45."}
+              </p>
+            </div>
+            <Badge tone="brand">107 / 121 Metrics Quantified</Badge>
+          </div>
+
           <BenchmarkBarChart
             dark={dark}
             items={[
-              { label: "Vietnam VN80 Suite (80 · $0 LLM)", num: 78, den: 80, tone: "positive" },
-              { label: "FinanceBench SEC 150 (Post-Tuning · V2)", num: 139, den: 150, tone: "positive" },
-              { label: "FinanceBench Dev+Val (105 · V2)", num: 101, den: 105, tone: "positive" },
-              { label: "Original Holdout45 (1st Exposure)", num: 13, den: 45, tone: "warning" },
+              { label: isVi ? "VN80 · PostgreSQL 17 (80 · $0 LLM)" : "VN80 · PostgreSQL 17 (80 · $0 LLM)", num: 78, den: 80, tone: "positive" },
+              { label: isVi ? "SEC150 Val45 · PG17 & Local (0 hồi quy)" : "SEC150 Val45 · PG17 & Local (0 reg.)", num: 43, den: 45, tone: "positive" },
+              { label: isVi ? "SEC150 · Local fe8f2e4 (Grounded V2)" : "SEC150 · Local fe8f2e4 (Grounded V2)", num: 140, den: 150, tone: "positive" },
+              { label: isVi ? "SEC150 · PG17 c3d3e76 (Grounded V2)" : "SEC150 · PG17 c3d3e76 (Grounded V2)", num: 140, den: 150, tone: "default" },
+              { label: isVi ? "SEC150 · M6 Strict (Local / PG17 36)" : "SEC150 · M6 Strict (Local; PG17 36)", num: 54, den: 150, tone: "default" },
+              { label: isVi ? "Holdout45 Lần đầu (Chưa tiếp xúc)" : "Original Holdout45 (1st Exposure)", num: 13, den: 45, tone: "warning" },
             ]}
           />
+
           <div className="p-3.5 rounded-[9px] bg-[var(--warning-bg)] border border-[var(--warning-border)] text-xs text-[var(--warning)] flex items-start gap-2.5 leading-relaxed">
             <Info className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
               {isVi
-                ? "Minh bạch phương pháp đánh giá: Các bộ điểm này đo trên bản checkpoint trước khi tích hợp PostgreSQL 17 và FastAPI. 139/150 (92,7% Grounded V2 · 54/150 M6 Strict) là kết quả sau tinh chỉnh trên toàn bộ 150 ca; điểm đánh giá lần đầu chưa tiếp xúc (Holdout45: 13/45 · 28,9%) luôn được giữ nguyên và công khai song song. Trên Việt Nam VN80 (78/80 · 97,5% ở chi phí LLM $0), tập Test30 vẫn được niêm phong. Hai bộ dùng bộ chấm khác nhau nên không dùng để xếp hạng chéo hai thị trường."
-                : "Evaluation disclosure: These frozen runs predate PostgreSQL 17 retrieval and FastAPI and have not been rerun on the Docker stack. 139/150 (92.7% Grounded V2 · 54/150 M6 Strict) reflects post-tuning across exposed cohorts; the immutable first-exposure Holdout45 baseline (13/45 · 28.9%) is reported alongside it. On Vietnam VN80 (78/80 · 97.5% at $0 LLM), sealed Test30 remains unopened. The two suites use separate graders and cannot rank one market against the other."}
+                ? "PostgreSQL 17 đạt 140/150 trên FinanceBench ở c3d3e76, tăng 19 câu so với fe8f2e4. Các câu hỏi đã được dùng trong quá trình phát triển. Điểm holdout lần đầu là 13/45."
+                : "PostgreSQL 17 passed 140/150 FinanceBench questions at c3d3e76, up 19 from fe8f2e4. All questions had been seen during development. The first-exposure holdout score was 13/45."}
             </span>
           </div>
         </Panel>
@@ -2007,9 +2159,35 @@ export function MethodologyPage({ lang }: { lang: Lang }) {
 }
 
 /* =========================== BENCHMARKS PAGE =========================== */
+function metricStatusBadge(st: MetricStatus, isVi: boolean) {
+  if (st === "MEASURED") return <Badge tone="positive">{isVi ? "Đo trực tiếp" : "MEAS"}</Badge>;
+  if (st === "OFFLINE") return <Badge tone="brand">{isVi ? "Tính offline" : "OFFL"}</Badge>;
+  if (st === "NA") return <Badge tone="neutral">N/A</Badge>;
+  return <Badge tone="warning">{isVi ? "Chưa đo" : "UNM"}</Badge>;
+}
+
 export function BenchmarksPage({ lang, dark }: { lang: Lang; dark: boolean }) {
   const isVi = lang === "vi";
-  const [tab, setTab] = useState<"overview" | "sec" | "vn" | "latency" | "timeline">("overview");
+  const [tab, setTab] = useState<"overview" | "suites" | "ragas" | "systems" | "all121" | "timeline">("overview");
+  const [secBackend, setSecBackend] = useState<"pg17" | "local" | "earlier">("pg17");
+  const [catFilter, setCatFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | MetricStatus>("ALL");
+
+  const activeSecSplits = useMemo(() => {
+    if (secBackend === "pg17") return BENCHMARKS.financebench.splitsPg17;
+    if (secBackend === "local") return BENCHMARKS.financebench.splitsLocalFe8;
+    return BENCHMARKS.financebench.splits;
+  }, [secBackend]);
+
+  const filtered121 = useMemo(() => {
+    return ALL_121_METRICS.filter((row) => {
+      if (catFilter !== "all" && row.categoryId !== catFilter) return false;
+      if (statusFilter !== "ALL") {
+        return row.statusSec === statusFilter || row.statusVn === statusFilter;
+      }
+      return true;
+    });
+  }, [catFilter, statusFilter]);
 
   const secCols = useMemo<ColumnDef<(typeof BENCHMARKS.financebench.splits)[0]>[]>(() => [
     { accessorKey: "label", header: isVi ? "Tập đánh giá" : "Split" },
@@ -2033,8 +2211,55 @@ export function BenchmarksPage({ lang, dark }: { lang: Lang; dark: boolean }) {
     { id: "cohort", header: isVi ? "Tập đo kiểm" : "Cohort", accessorFn: (r) => (isVi ? r.cohortVi : r.cohortEn) },
     { accessorKey: "p50", header: "p50 Latency", meta: { align: "right", mono: true } },
     { accessorKey: "p95", header: "p95 Latency", meta: { align: "right", mono: true } },
-    { accessorKey: "llm", header: "LLM Calls", meta: { align: "right", mono: true } },
+    { accessorKey: "llm", header: isVi ? "Lượt gọi / Chi tiết" : "LLM Calls / Detail", meta: { align: "right", mono: true } },
     { accessorKey: "cost", header: isVi ? "Chi phí / câu" : "Model Cost / Query", meta: { align: "right", mono: true } },
+  ], [isVi]);
+
+  const costCols = useMemo<ColumnDef<(typeof COST_LEDGER_ROWS)[0]>[]>(() => [
+    { id: "run", header: isVi ? "Hạng mục đánh giá" : "Evaluation Run", accessorFn: (r) => (isVi ? r.runVi : r.runEn) },
+    { accessorKey: "calls", header: isVi ? "Số lượt gọi" : "Calls", meta: { align: "right", mono: true } },
+    { accessorKey: "inTok", header: "Input Tokens", meta: { align: "right", mono: true } },
+    { accessorKey: "outTok", header: "Output Tokens", meta: { align: "right", mono: true } },
+    { accessorKey: "usd", header: "USD", meta: { align: "right", mono: true } },
+    { accessorKey: "scope", header: isVi ? "Phân loại" : "Scope", cell: ({ row }) => <Badge tone={row.original.scope === "Primary" ? "positive" : row.original.scope === "Control" ? "brand" : "neutral"}>{row.original.scope}</Badge> },
+  ], [isVi]);
+
+  const ragasCols = useMemo<ColumnDef<(typeof CUSTOM_RAGAS4_COHORTS)[0]>[]>(() => [
+    { accessorKey: "cohort", header: isVi ? "Tập dữ liệu" : "Cohort" },
+    { accessorKey: "released", header: isVi ? "Phát hành" : "Released", meta: { align: "right", mono: true } },
+    { id: "faith", header: "Faithfulness", accessorFn: (r) => `${r.faithfulness.toFixed(2)}%`, meta: { align: "right", mono: true } },
+    { id: "rel", header: "Answer Relevancy", accessorFn: (r) => `${r.relevancy.toFixed(2)}%`, meta: { align: "right", mono: true } },
+    { id: "cp", header: "Context Precision", accessorFn: (r) => `${r.contextPrecision.toFixed(2)}%`, meta: { align: "right", mono: true } },
+    { id: "cr", header: "Context Recall", accessorFn: (r) => `${r.contextRecall.toFixed(2)}%`, meta: { align: "right", mono: true } },
+    { id: "sim", header: "Similarity ($0)", accessorFn: (r) => (r.similarity !== null ? `${r.similarity.toFixed(2)}%` : "—"), meta: { align: "right", mono: true } },
+  ], [isVi]);
+
+  const all121Cols = useMemo<ColumnDef<(typeof ALL_121_METRICS)[0]>[]>(() => [
+    { accessorKey: "num", header: "#", meta: { align: "right", mono: true } },
+    {
+      accessorKey: "name",
+      header: isVi ? "Chỉ số đánh giá" : "Metric",
+      cell: ({ row }) => (
+        <div className="space-y-0.5 min-w-[180px]">
+          <div className="font-semibold text-[var(--ink-primary)] text-[13px]">{row.original.name}</div>
+          <div className="text-[11px] text-[var(--ink-muted)] leading-snug">{isVi ? row.original.noteVi : row.original.noteEn}</div>
+        </div>
+      ),
+    },
+    {
+      id: "status",
+      header: isVi ? "Trạng thái [SEC | VN]" : "Status [SEC | VN]",
+      accessorFn: (r) => `${r.statusSec} ${r.statusVn}`,
+      cell: ({ row }) => (
+        <div className="flex items-center gap-1 flex-nowrap">
+          {metricStatusBadge(row.original.statusSec, isVi)}
+          {metricStatusBadge(row.original.statusVn, isVi)}
+        </div>
+      ),
+    },
+    { accessorKey: "secPg17", header: "SEC150 PG17", meta: { mono: true } },
+    { accessorKey: "secLocal", header: "SEC150 Local", meta: { mono: true } },
+    { accessorKey: "vnPg17", header: "VN80 PG17", meta: { mono: true } },
   ], [isVi]);
 
   const tlCols = useMemo<ColumnDef<(typeof BENCHMARKS.timeline)[0]>[]>(() => [
@@ -2047,16 +2272,70 @@ export function BenchmarksPage({ lang, dark }: { lang: Lang; dark: boolean }) {
 
   return (
     <div className="max-w-[1280px] mx-auto px-6 pt-10 space-y-7">
-      <div className="max-w-[820px] space-y-2.5">
-        <Badge tone="brand">{BENCHMARKS.releaseLabel}</Badge>
-        <h1 className="font-editorial text-[36px] font-bold tracking-tight">
-          {isVi ? "Trung tâm Đánh giá & Minh bạch Benchmark" : "Verified Benchmark Center"}
-        </h1>
-        <p className="text-[15px] text-[var(--ink-secondary)] leading-relaxed">
-          {isVi
-            ? "Toàn bộ dự đoán được sinh mới, đóng băng và băm SHA-256 trước khi chấm độc lập. PASS (chấm ngoài sau đóng băng) và VERIFIED (tự kiểm định runtime) luôn được tách riêng — một lượt từ chối đúng (ABSTAIN) vẫn có thể đạt PASS."
-            : "Every prediction was generated fresh, frozen, and SHA-256 hashed before scoring. Post-freeze PASS and internal runtime VERIFIED are always reported separately — a correct abstention can pass."}
-        </p>
+      {/* Header + 4 Executive Telemetry Summary Cards */}
+      <div className="space-y-5">
+        <div className="max-w-[880px] space-y-2.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Badge tone="brand">{BENCHMARKS.releaseLabel}</Badge>
+            <Badge tone="positive">107 / 121 Quantified (89.2%)</Badge>
+            <Badge tone="neutral">230 / 230 Custom RAGAS4 · Medium</Badge>
+          </div>
+          <h1 className="font-editorial text-[36px] font-bold tracking-tight">
+            {isVi ? "Trung tâm Đánh giá 121 Metric & Minh bạch Benchmark" : "Full 121-Metric Evaluation & Benchmark Center"}
+          </h1>
+          <p className="text-[15px] text-[var(--ink-secondary)] leading-relaxed m-0">
+            {isVi
+              ? "Kết quả SEC dùng PostgreSQL 17 tại c3d3e76. VN80, đánh giá RAG và bản đối chứng dùng tệp được đo tại fe8f2e4."
+              : "SEC results use PostgreSQL 17 at c3d3e76. VN80, RAG evaluation and the file-backed comparison use fe8f2e4."}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {[
+            {
+              icon: BarChart3,
+              tone: "text-[var(--positive)]",
+              k: isVi ? "Độ phủ 121 Metric" : "121-Metric Coverage",
+              v: `${COVERAGE_SUMMARY.combinedQuantified} / ${COVERAGE_SUMMARY.totalMetrics}`,
+              sub: isVi ? "85 đo trực tiếp · 22 offline · 13 chưa đo · 1 N/A" : "85 measured · 22 offline · 13 unmeasured · 1 N/A",
+            },
+            {
+              icon: CheckCircle2,
+              tone: "text-[var(--brand-accent)]",
+              k: isVi ? "Grounded V2 & VN80" : "Grounded V2 & VN80",
+              v: "97.5% · 93.3%",
+              sub: "PostgreSQL 17 · VN80 78/80 · SEC 140/150",
+            },
+            {
+              icon: Database,
+              tone: "text-[var(--accent-sapphire)]",
+              k: isVi ? "PostgreSQL 17 & Retrieval" : "PostgreSQL 17 & Retrieval",
+              v: "68.04 ms · 39.0%",
+              sub: "SEC c3d3e76 · Retrieval p50 · Hit@20 (16/41)",
+            },
+            {
+              icon: Activity,
+              tone: "text-[var(--warning)]",
+              k: isVi ? "Chi phí suy luận và đánh giá" : "Inference and evaluation cost",
+              v: `$${COVERAGE_SUMMARY.primaryCombinedCostUsd.toFixed(4)}`,
+              sub: `SEC + VN80 + RAGAS4 ($${COVERAGE_SUMMARY.customRagas4CostUsd.toFixed(4)})`,
+            },
+          ].map((kpi) => {
+            const Icon = kpi.icon;
+            return (
+              <Panel key={kpi.k} className="p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-[var(--ink-muted)] font-medium">
+                  <span>{kpi.k}</span>
+                  <Icon className={`w-4 h-4 ${kpi.tone}`} />
+                </div>
+                <div className="text-[24px] font-bold font-mono-code tabular-nums text-[var(--ink-primary)] leading-tight">
+                  {kpi.v}
+                </div>
+                <div className="text-[11px] text-[var(--ink-muted)] leading-snug">{kpi.sub}</div>
+              </Panel>
+            );
+          })}
+        </div>
       </div>
 
       <GlidingTabBar
@@ -2064,40 +2343,91 @@ export function BenchmarksPage({ lang, dark }: { lang: Lang; dark: boolean }) {
         activeId={tab}
         onChange={setTab}
         tabs={[
-          { id: "overview", label: isVi ? "Tổng quan" : "Overview" },
-          { id: "sec", label: "FinanceBench SEC (150)" },
-          { id: "vn", label: "Vietnam VN80 (80)" },
-          { id: "latency", label: isVi ? "Độ trễ, Xếp hạng & Giới hạn" : "Latency, Ranking & Limits" },
-          { id: "timeline", label: isVi ? "Lịch sử cải tiến" : "Milestone Timeline" },
+          { id: "overview", label: isVi ? "Tổng quan & Grounded V2" : "Overview & Grounded V2" },
+          { id: "suites", label: "SEC 150 & VN 80" },
+          { id: "ragas", label: isVi ? "RAGAS · Retrieval · Rerank" : "RAGAS · Retrieval · Rerank" },
+          { id: "systems", label: isVi ? "Hệ thống · PG17 · Chi phí" : "Systems · PG17 · Cost" },
+          { id: "all121", label: isVi ? "Bảng đủ 121 Metric" : "All 121 Metrics" },
+          { id: "timeline", label: isVi ? "Lịch sử" : "Timeline" },
         ]}
       />
 
       <AnimatedSwap swapKey={tab} direction="y">
+        {/* TAB 1: OVERVIEW & GROUNDED V2 MATRIX */}
         {tab === "overview" && (
           <div className="space-y-6">
-            <Panel className="p-6">
-              <h2 className="text-base font-bold mb-3">{isVi ? "So sánh tỷ lệ đạt chuẩn theo tập dữ liệu" : "Pass rate by evaluation split"}</h2>
+            <Panel className="p-6 space-y-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <h2 className="text-base font-bold m-0">
+                  {isVi ? "So sánh tỷ lệ đạt chuẩn Grounded V2 & VN80 (c3d3e76 vs. fe8f2e4)" : "Grounded V2 & VN80 Pass Rate Comparison (c3d3e76 vs. fe8f2e4)"}
+                </h2>
+                <Badge tone="neutral">SEC150 (150q) · VN80 (80q)</Badge>
+              </div>
               <BenchmarkBarChart
                 dark={dark}
                 items={[
-                  { label: isVi ? "Việt Nam VN80 (80 câu · $0 LLM)" : "Vietnam VN80 (80 cases · $0 LLM)", num: 78, den: 80, tone: "positive" },
-                  { label: isVi ? "US SEC Dev+Val (105 câu · V2)" : "US SEC Dev+Val (105 cases · V2)", num: 101, den: 105, tone: "positive" },
-                  { label: isVi ? "US SEC Toàn bộ 150 (Sau tinh chỉnh)" : "US SEC Full 150 (Post-Tuning)", num: 139, den: 150, tone: "positive" },
-                  { label: isVi ? "US SEC M6 Strict (150 câu)" : "US SEC M6 Strict (150 cases)", num: 54, den: 150, tone: "default" },
+                  { label: isVi ? "VN80 · PostgreSQL 17 (80 · $0 LLM)" : "VN80 · PostgreSQL 17 (80 · $0 LLM)", num: 78, den: 80, tone: "positive" },
+                  { label: isVi ? "SEC150 Val45 · PG17 & Local (0 hồi quy)" : "SEC150 Val45 · PG17 & Local (0 reg.)", num: 43, den: 45, tone: "positive" },
+                  { label: isVi ? "SEC150 · Local fe8f2e4 (Grounded V2)" : "SEC150 · Local fe8f2e4 (Grounded V2)", num: 140, den: 150, tone: "positive" },
+                  { label: isVi ? "SEC150 · PG17 fe8f2e4 (Grounded V2)" : "SEC150 · PG17 fe8f2e4 (Grounded V2)", num: 121, den: 150, tone: "positive" },
+                  { label: isVi ? "SEC150 · PG17 c3d3e76 (Grounded V2)" : "SEC150 · PG17 c3d3e76 (Grounded V2)", num: 140, den: 150, tone: "default" },
+                  { label: isVi ? "SEC150 · M6 Strict (Local / PG17 36)" : "SEC150 · M6 Strict (Local; PG17 36)", num: 54, den: 150, tone: "default" },
                   { label: isVi ? "Holdout45 Lần đầu (Chưa tiếp xúc)" : "Original Holdout45 (1st Exposure)", num: 13, den: 45, tone: "warning" },
                 ]}
               />
             </Panel>
+
+            {/* Complete Grounded V2 Verdict & Split Matrix */}
+            <Panel className="p-6 space-y-4">
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div>
+                  <h2 className="text-base font-bold text-[var(--ink-primary)] m-0">
+                    {isVi ? "Ma trận đối chiếu Grounded V2 (Splits & Verdicts) vs. VN80" : "Grounded V2 Splits & Verdicts Matrix vs. VN80"}
+                  </h2>
+                  <p className="text-xs text-[var(--ink-muted)] mt-1 m-0">
+                    {isVi
+                      ? "PostgreSQL 17 đạt 140/150 trên FinanceBench ở c3d3e76, tăng 19 câu so với fe8f2e4. Các câu hỏi đã được dùng trong quá trình phát triển. Điểm holdout lần đầu là 13/45."
+                      : "PostgreSQL 17 passed 140/150 FinanceBench questions at c3d3e76, up 19 from fe8f2e4. All questions had been seen during development. The first-exposure holdout score was 13/45."}
+                  </p>
+                </div>
+                <Badge tone="warning">Dev60 Parity Gap Root-Caused</Badge>
+              </div>
+              <div className="w-full overflow-x-auto rounded-[8px] border border-[var(--border-default)]">
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-[var(--bg-subtle)] text-[10.5px] uppercase tracking-wider text-[var(--ink-secondary)] border-b border-[var(--border-strong)]">
+                      <th className="py-2.5 px-3.5 text-left font-semibold">{isVi ? "Chỉ tiêu / Verdict" : "Metric / Verdict"}</th>
+                      <th className="py-2.5 px-3.5 text-right font-semibold">SEC PG17 fe8f2e4</th>
+                      <th className="py-2.5 px-3.5 text-right font-semibold">SEC Local fe8f2e4</th>
+                      <th className="py-2.5 px-3.5 text-right font-semibold">SEC PG17 c3d3e76</th>
+                      <th className="py-2.5 px-3.5 text-right font-semibold">VN80 PG17 fe8f2e4</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-default)]">
+                    {GROUNDED_V2_MATRIX.map((r) => (
+                      <tr key={r.metricEn} className={r.highlight ? "bg-[var(--brand-subtle)]/35 font-semibold" : "hover:bg-[var(--bg-hover)]"}>
+                        <td className="py-2.5 px-3.5 text-[var(--ink-primary)]">{isVi ? r.metricVi : r.metricEn}</td>
+                        <td className="py-2.5 px-3.5 text-right font-mono-code tabular-nums text-[var(--ink-secondary)]">{r.earlierPg17}</td>
+                        <td className="py-2.5 px-3.5 text-right font-mono-code tabular-nums text-[var(--positive)]">{r.localFe8}</td>
+                        <td className="py-2.5 px-3.5 text-right font-mono-code tabular-nums text-[var(--ink-primary)]">{r.pg17Sec}</td>
+                        <td className="py-2.5 px-3.5 text-right font-mono-code tabular-nums text-[var(--positive)]">{r.pg17Vn}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Panel>
+
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <Panel className="p-5 space-y-3">
-                <h3 className="text-base font-bold">FinanceBench SEC 150 Subscores</h3>
+                <h3 className="text-base font-bold">FinanceBench SEC 150 Subscores (c3d3e76)</h3>
                 <BenchmarkBarChart
                   dark={dark}
                   items={BENCHMARKS.financebench.subscores.map((s) => ({ label: isVi ? s.labelVi : s.labelEn, num: s.num, den: s.den, tone: "positive" }))}
                 />
               </Panel>
               <Panel className="p-5 space-y-3">
-                <h3 className="text-base font-bold">Vietnam VN80 Subscores</h3>
+                <h3 className="text-base font-bold">Vietnam VN80 Subscores (PG17 · fe8f2e4)</h3>
                 <BenchmarkBarChart
                   dark={dark}
                   items={BENCHMARKS.vietnam.subscores.map((s) => ({ label: isVi ? s.labelVi : s.labelEn, num: s.num, den: s.den, tone: "positive" }))}
@@ -2107,46 +2437,141 @@ export function BenchmarksPage({ lang, dark }: { lang: Lang; dark: boolean }) {
           </div>
         )}
 
-        {tab === "sec" && (
-          <FinancialTable data={BENCHMARKS.financebench.splits} columns={secCols} caption="FinanceBench U.S. SEC Suite (150 cases · Grounded V2 & M6 Strict)" />
-        )}
-
-        {tab === "vn" && (
-          <FinancialTable data={BENCHMARKS.vietnam.splits} columns={vnCols} caption="Vietnam VAS Filing Suite — VN80 (80 cases · Sealed Test30 Unopened)" />
-        )}
-
-        {tab === "latency" && (
+        {/* TAB 2: SEC150 & VN80 DETAILED SPLITS */}
+        {tab === "suites" && (
           <div className="space-y-6">
-            <FinancialTable data={BENCHMARKS.latencyAndCost} columns={latCols} caption={isVi ? "Độ trễ thực đo & chi phí mô hình mỗi câu hỏi (chưa gồm hạ tầng)" : "Measured per-question latency & model cost (excluding infrastructure)"} />
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <Panel className="p-5 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-base font-bold">{isVi ? "Chất lượng xếp hạng truy xuất (53 ca có ranked calls)" : "Ranked Retrieval Recall (53 Ranked SEC Cases)"}</h3>
-                  <Badge tone="neutral">97 Direct-Path Unranked</Badge>
+            <Panel className="p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <h2 className="text-base font-bold m-0">FinanceBench U.S. SEC Suite (150 cases · Grounded V2 &amp; M6 Strict)</h2>
+                  <p className="text-xs text-[var(--ink-muted)] mt-0.5 m-0">
+                    {isVi ? "Chuyển đổi giữa 3 cấu hình chạy để so sánh từng cohort Dev60 / Val45 / Holdout45." : "Switch across all 3 evaluated backends to inspect Dev60, Val45, and Holdout45 splits."}
+                  </p>
                 </div>
-                <p className="text-xs text-[var(--ink-secondary)] leading-relaxed m-0">
-                  {isVi
-                    ? "Trong 150 câu SEC, 97 câu đi thẳng qua động cơ số liệu/thuyết minh nên không ghi danh sách xếp hạng. Bảng dưới đo trên đúng 53 câu có gọi xếp hạng:"
-                    : "Of 150 SEC questions, 97 executed direct/specialist paths with no ranked list recorded (52 operation engine, 33 disclosure reader, 12 specialist). Below measures the 53 ranked cases:"}
+                <SegmentedPill
+                  ariaLabel={isVi ? "Chọn cấu hình SEC150" : "Select SEC150 backend"}
+                  size="xs"
+                  value={secBackend}
+                  onChange={setSecBackend}
+                  options={[
+                    { value: "pg17", label: "PG17 c3d3e76 (140/150)" },
+                    { value: "local", label: "Local fe8f2e4 (140/150)" },
+                    { value: "earlier", label: "PG17 fe8f2e4 (121/150)" },
+                  ]}
+                />
+              </div>
+              <FinancialTable
+                data={activeSecSplits}
+                columns={secCols}
+                caption={`FinanceBench SEC 150 — ${secBackend === "pg17" ? "PostgreSQL 17 Hybrid (c3d3e76)" : secBackend === "local" ? "Local Frozen Control (fe8f2e4)" : "PostgreSQL 17 Hybrid (fe8f2e4)"}`}
+              />
+            </Panel>
+
+            <Panel className="p-5 space-y-4">
+              <div>
+                <h2 className="text-base font-bold m-0">Vietnam VAS Filing Suite — VN80 on PostgreSQL 17 (80 cases · Sealed Test30 Unopened)</h2>
+                <p className="text-xs text-[var(--ink-muted)] mt-0.5 m-0">
+                  {isVi ? "Chạy thực tế qua PostgresMetadataStore (vn_extraction_cache) · 0 lượt gọi LLM · 0 lỗi hồi quy." : "Executed live against PostgresMetadataStore (vn_extraction_cache) · 0 LLM calls · 0 regressions."}
                 </p>
-                <div className="rounded-[8px] border border-[var(--border-default)] overflow-hidden">
+              </div>
+              <FinancialTable data={BENCHMARKS.vietnam.splits} columns={vnCols} caption="Vietnam VAS VN80 on PostgreSQL 17 (fe8f2e4)" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {[
+                  { k: isVi ? "6 chiều nhận dạng VAS" : "6 VAS Dimensions", v: "66 / 66 (100%)", sub: isVi ? "Công ty · Chỉ tiêu · Kỳ · Tiền · Đơn vị · Phạm vi" : "Company · Metric · Period · Currency · Scale · Scope" },
+                  { k: isVi ? "Tính toán & Toán hạng" : "Decimal Math & Operands", v: "24/24 · 10/10", sub: isVi ? "100% tính toán tất định & trích xuất toán hạng" : "100% deterministic math & explicit operand capture" },
+                  { k: isVi ? "Theo loại câu hỏi" : "By Question Type", v: "100% Non-Numeric", sub: isVi ? "Ratio 11/11 · Compare 5/5 · Var 8/8 · Narr 2/2" : "Ratio 11/11 · Compare 5/5 · Var 8/8 · Narr 2/2" },
+                  { k: isVi ? "An toàn & Cache PG17" : "Safety & PG17 Cache", v: "F1 1.00 · 111/111", sub: isVi ? "12/12 chặn bẫy · 0 từ chối nhầm · 100% cache hit" : "12/12 traps · 0 false abstain · 100% PG17 cache" },
+                ].map((box) => (
+                  <div key={box.k} className="p-3.5 rounded-[9px] border border-[var(--border-default)] bg-[var(--bg-subtle)]/65 space-y-1">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--brand-accent)]">{box.k}</div>
+                    <div className="text-base font-bold font-mono-code tabular-nums text-[var(--ink-primary)]">{box.v}</div>
+                    <div className="text-[11px] text-[var(--ink-muted)] leading-snug">{box.sub}</div>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          </div>
+        )}
+
+        {/* TAB 3: CUSTOM RAGAS 4-METRIC (230/230), RETRIEVAL & RERANKING A/B */}
+        {tab === "ragas" && (
+          <div className="space-y-6">
+            <Panel className="p-6 space-y-4">
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div>
+                  <h2 className="text-base font-bold m-0">
+                    {isVi ? "FiSco Custom RAGAS 4-Metric (Đủ 230/230 câu PG17 · reasoning=medium)" : "FiSco Custom RAGAS 4-Metric (Full 230/230 PG17 · reasoning=medium)"}
+                  </h2>
+                  <p className="text-xs text-[var(--ink-muted)] mt-0.5 m-0">
+                    {isVi
+                      ? "Giám khảo Groq openai/gpt-oss-120b (reasoning_effort='medium', 880 calls, $0,5275) + Answer Similarity offline (all-MiniLM-L6-v2, $0)."
+                      : "Judged by Groq openai/gpt-oss-120b (reasoning_effort='medium', 880 calls, $0.5275) + offline Answer Similarity (all-MiniLM-L6-v2, $0)."}
+                  </p>
+                </div>
+                <Badge tone="positive">230 / 230 Executed · $0.5275</Badge>
+              </div>
+
+              <GroupedMetricChart
+                dark={dark}
+                ariaLabel="Custom RAGAS 4-Metric comparison across SEC150 PG17, SEC150 Val45, and VN80 PG17"
+                unitSuffix="%"
+                max={100}
+                height={275}
+                categories={["Faithfulness", "Answer Relevancy", "Context Precision", "Context Recall"]}
+                series={[
+                  { name: "SEC150 PG17 (All)", values: [88.75, 69.79, 89.03, 89.53], tone: "sapphire" },
+                  { name: "SEC150 · Val45", values: [92.59, 69.91, 96.85, 98.07], tone: "positive" },
+                  { name: "VN80 PG17 (All)", values: [71.11, 20.15, 99.17, 94.69], tone: "warning" },
+                ]}
+              />
+
+              <FinancialTable
+                data={CUSTOM_RAGAS4_COHORTS}
+                columns={ragasCols}
+                caption={isVi ? "Chi tiết Custom RAGAS 4-Metric theo từng Cohort + Answer Similarity offline" : "Custom RAGAS 4-Metric Breakdown by Cohort + Offline Answer Similarity"}
+              />
+
+              <div className="p-3.5 rounded-[9px] bg-[var(--bg-subtle)] border border-[var(--border-default)] text-xs text-[var(--ink-secondary)] flex items-start gap-2.5 leading-relaxed">
+                <Info className="w-4 h-4 shrink-0 mt-0.5 text-[var(--brand-accent)]" />
+                <span>
+                  {isVi
+                    ? "Giải thích kỹ thuật cho VN80 trên Custom RAGAS: Context Precision (99,17%) & Context Recall (94,69%) đạt gần tuyệt đối. Answer Relevancy thấp (20,15%) do embedding all-MiniLM-L6-v2 chỉ tối ưu tiếng Anh khi so câu hỏi tiếng Việt với câu hỏi sinh ngược tiếng Anh; còn Faithfulness (71,11% vs rule-based 97,06%) bị trừ điểm vì câu trả lời VN80 chứa metadata sổ đăng ký (VAS-TT200, ngày công bố) không lặp lại trong snippet ô bảng 1 dòng."
+                    : "Technical note on VN80 Custom RAGAS: Context Precision (99.17%) & Context Recall (94.69%) are near-perfect. Answer Relevancy (20.15%) reflects an English-only all-MiniLM-L6-v2 cross-lingual mismatch against Vietnamese prompts, while Faithfulness (71.11% vs. rule-based 97.06%) penalizes verified filing-registry metadata (VAS-TT200, filing date) absent from the 1-line table-cell snippet."}
+                </span>
+              </div>
+            </Panel>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Ranked Retrieval Page-Level Table */}
+              <Panel className="p-5 space-y-3.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="text-base font-bold m-0">
+                    {isVi ? "Truy xuất Xếp hạng cấp Trang (SEC150)" : "Page-Level Ranked Retrieval (SEC150)"}
+                  </h3>
+                  <Badge tone="positive">PG17 Hit@20 (fe8f2e4) +13.8 pts · MRR +82%</Badge>
+                </div>
+                <p className="text-xs text-[var(--ink-secondary)] m-0 leading-relaxed">
+                  {isVi
+                    ? "Chỉ tính trên các câu có gọi ranked retriever (tách biệt với direct path 97/150; cấp chunk chưa có nhãn vàng). Trên VN80, 2/2 câu thuyết minh Tier-3 đạt 100% ngay hạng #1."
+                    : "Measured strictly on ranked-retrieval queries (separate from 97/150 direct paths; chunk-level unmeasured). On VN80, 2/2 answerable Tier-3 narrative queries hit Rank #1 (100%)."}
+                </p>
+                <div className="rounded-[8px] border border-[var(--border-default)] overflow-x-auto">
                   <table className="w-full text-xs border-collapse">
                     <thead>
                       <tr className="bg-[var(--bg-subtle)] text-[10.5px] uppercase text-[var(--ink-muted)] border-b border-[var(--border-default)]">
-                        <th className="py-2 px-3 text-left font-semibold">{isVi ? "Tiêu chí trang tham chiếu" : "Reference Page Recall"}</th>
-                        <th className="py-2 px-3 text-right font-semibold">Top 5</th>
-                        <th className="py-2 px-3 text-right font-semibold">Top 10</th>
-                        <th className="py-2 px-3 text-right font-semibold">Top 20</th>
+                        <th className="py-2 px-3 text-left font-semibold">Metric (Page)</th>
+                        <th className="py-2 px-3 text-right font-semibold">PG17 c3d3e76 (n=41)</th>
+                        <th className="py-2 px-3 text-right font-semibold">Local fe8 (n=41)</th>
+                        <th className="py-2 px-3 text-right font-semibold">PG17 fe8f2e4 (n=53)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border-default)]">
-                      {BENCHMARKS.financebench.rankedRetrieval.map((r) => (
-                        <tr key={r.bucketEn}>
-                          <td className="py-2 px-3 font-medium">{isVi ? r.bucketVi : r.bucketEn}</td>
-                          <td className="py-2 px-3 text-right font-mono-code tabular-nums">{r.top5}</td>
-                          <td className="py-2 px-3 text-right font-mono-code tabular-nums font-semibold">{r.top10}</td>
-                          <td className="py-2 px-3 text-right font-mono-code tabular-nums font-semibold">{r.top20}</td>
+                      {RANKED_RETRIEVAL_COMPARISON.map((r) => (
+                        <tr key={r.metric}>
+                          <td className="py-2 px-3 font-medium text-[var(--ink-primary)]">{r.metric}</td>
+                          <td className="py-2 px-3 text-right font-mono-code font-semibold text-[var(--positive)]">{r.c3d3Pg17}</td>
+                          <td className="py-2 px-3 text-right font-mono-code text-[var(--ink-secondary)]">{r.localFe8}</td>
+                          <td className="py-2 px-3 text-right font-mono-code text-[var(--ink-muted)]">{r.fe8Pg17}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -2154,24 +2579,191 @@ export function BenchmarksPage({ lang, dark }: { lang: Lang; dark: boolean }) {
                 </div>
               </Panel>
 
-              <Panel className="p-5 space-y-3">
-                <h3 className="text-base font-bold flex items-center gap-2">
-                  <Info className="w-4 h-4 text-[var(--warning)]" />
-                  {isVi ? "Giới hạn & Chỉ số chưa đo kiểm (Công khai trung thực)" : "Honest Limitations & Unmeasured Metrics"}
-                </h3>
-                <ul className="space-y-2 text-xs text-[var(--ink-secondary)] list-disc pl-4 m-0 leading-relaxed">
-                  <li>{isVi ? "Checkpoint tiền PostgreSQL/FastAPI: hai bộ 150 và VN80 chưa được chạy lại trên kiến trúc Docker + PostgreSQL 17 hiện hành." : "Pre-PostgreSQL / Pre-FastAPI checkpoint: the two suites have not been rerun on the current Docker + PostgreSQL 17 deployment."}</li>
-                  <li>{isVi ? "RAGAS (Faithfulness, Answer Relevancy, Context Precision/Recall) chưa chạy trên checkpoint này (UNMEASURED)." : "RAGAS (Faithfulness, Answer Relevancy, Context Precision/Recall) was intentionally not run on this checkpoint (UNMEASURED)."}</li>
-                  <li>{isVi ? "Bộ chấm nội bộ (Grounded V2, M6 Strict, VN80 Rubric) không phải bảng xếp hạng FinanceBench chính thức và không dùng để so sánh chéo hai thị trường." : "Custom deterministic harnesses (Grounded V2, M6 Strict, VN80 Rubric) are not official FinanceBench leaderboard scores and cannot rank markets against each other."}</li>
-                  <li>{isVi ? "Tập kiểm định kín Việt Nam Test30 vẫn được niêm phong. Các diễn giải kế toán phức tạp hoặc bản scan chất lượng kém vẫn có thể cần kiểm tra lại trên trang PDF gốc." : "Vietnam sealed Test30 remains unopened. Complex accounting definitions or noisy scans still require verifying the linked primary PDF page."}</li>
-                </ul>
+              {/* Cross-Encoder Reranking A/B */}
+              <Panel className="p-5 space-y-3.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="text-base font-bold m-0">
+                    {isVi ? "A/B Cross-Encoder Reranking (n=53 · 894 cặp)" : "Cross-Encoder Reranking A/B (n=53 · 894 pairs)"}
+                  </h3>
+                  <Badge tone="warning">ΔMRR −0.0216 · +688 ms P50</Badge>
+                </div>
+                <p className="text-xs text-[var(--ink-secondary)] m-0 leading-relaxed">
+                  {isVi
+                    ? "Thử nghiệm CPU ms-marco-MiniLM-L-6-v2 trên top-20 PG17 cho thấy reranking làm giảm Recall@5, MRR và nDCG trong khi cộng thêm 688 ms P50 (898 ms P95) — chứng minh thực nghiệm vì sao giữ tắt ở production."
+                    : "Controlled CPU A/B with ms-marco-MiniLM-L-6-v2 on PG17 top-20 degraded Recall@5, MRR, and nDCG while adding +688 ms P50 (+898 ms P95) — empirically justifying keeping it disabled."}
+                </p>
+                <GroupedMetricChart
+                  dark={dark}
+                  ariaLabel="Cross-Encoder Reranking Before vs After on PG17 SEC150"
+                  unitSuffix="%"
+                  max={60}
+                  height={255}
+                  categories={RERANK_AB_COMPARISON.map((r) => r.metric)}
+                  series={[
+                    { name: isVi ? "Trước (PG17 Hybrid RRF)" : "Before (PG17 Hybrid RRF)", values: RERANK_AB_COMPARISON.map((r) => r.before), tone: "positive" },
+                    { name: isVi ? "Sau (+MiniLM Rerank)" : "After (+MiniLM Rerank)", values: RERANK_AB_COMPARISON.map((r) => r.after), tone: "warning" },
+                  ]}
+                />
               </Panel>
             </div>
           </div>
         )}
 
+        {/* TAB 4: SYSTEMS, PG17 DB LATENCY, LOAD & COST LEDGER */}
+        {tab === "systems" && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <Panel className="lg:col-span-7 p-6 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h2 className="text-base font-bold m-0">
+                    {isVi ? "Độ trễ truy vấn PostgreSQL 17.12 (P50 vs P95 · ms)" : "PostgreSQL 17.12 Query Latency (P50 vs P95 · ms)"}
+                  </h2>
+                  <Badge tone="brand">242 Filings · 33,080 Chunks · 29,521 Vectors</Badge>
+                </div>
+                <GroupedMetricChart
+                  dark={dark}
+                  horizontal
+                  ariaLabel="PostgreSQL 17 DB query latency P50 vs P95 in milliseconds"
+                  unitSuffix=" ms"
+                  height={310}
+                  categories={PG17_DB_BENCHMARKS.map((d) => (isVi ? d.labelVi : d.labelEn))}
+                  series={[
+                    { name: "P50 (ms)", values: PG17_DB_BENCHMARKS.map((d) => d.p50), tone: "positive" },
+                    { name: "P95 (ms)", values: PG17_DB_BENCHMARKS.map((d) => d.p95), tone: "sapphire" },
+                  ]}
+                />
+              </Panel>
+
+              <Panel className="lg:col-span-5 p-6 space-y-4">
+                <h2 className="text-base font-bold m-0 flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-[var(--brand-accent)]" />
+                  {isVi ? "Profiler Hệ thống & Tải FastAPI + PG17" : "System Profiler & FastAPI + PG17 Load"}
+                </h2>
+                <div className="grid grid-cols-2 gap-3">
+                  {[
+                    { k: "Peak RAM (SEC PG17)", v: "3,094.6 MB", sub: "3.02 GiB · CPU 33.9% (1c)" },
+                    { k: "Peak RAM (VN80 PG17)", v: "555.5 MB", sub: "FastAPI load: 203.9 MB" },
+                    { k: "FastAPI PG17 (c=1)", v: "35.65 QPS", sub: "P50 29.5 ms · Docker 56.6 QPS" },
+                    { k: isVi ? "Kiểm định / Sinh LLM" : "Verify / Gen P50", v: "1.61ms / 4.03s", sub: "claim_verifier vs Groq API" },
+                  ].map((s) => (
+                    <div key={s.k} className="p-3.5 rounded-[9px] bg-[var(--bg-subtle)]/75 border border-[var(--border-default)] space-y-1">
+                      <div className="text-[11px] text-[var(--ink-muted)] font-medium">{s.k}</div>
+                      <div className="text-base font-bold font-mono-code tabular-nums text-[var(--ink-primary)]">{s.v}</div>
+                      <div className="text-[10.5px] text-[var(--ink-muted)]">{s.sub}</div>
+                    </div>
+                  ))}
+                </div>
+                <div className="p-3.5 rounded-[9px] bg-[var(--warning-bg)] border border-[var(--warning-border)] text-xs text-[var(--warning)] leading-relaxed">
+                  <strong>{isVi ? "Khả năng đồng thời (Concurrency):" : "Concurrent Request Capacity:"}</strong>{" "}
+                  {isVi
+                    ? "Bản cá nhân 1-worker (LocalResearchServer) cố tình khóa đơn luồng self.research_lock trên /api/research (max=1, trả 409 khi trùng c≥4) + bộ giới hạn 60 RPM. Phục vụ đa người dùng cần chạy Enterprise Pilot đa worker (đã kiểm thử M14: 20 VUs · 2.400/2.400 đạt 100%)."
+                    : "Single-worker LocalResearchServer intentionally enforces a non-blocking single-flight self.research_lock on /api/research (max=1, returning 409 at c>=4) + default 60 RPM limiter. Multi-user concurrency uses the multi-worker Enterprise Pilot (M14 verified 20 VUs · 2,400/2,400)."}
+                </div>
+              </Panel>
+            </div>
+
+            <FinancialTable
+              data={BENCHMARKS.latencyAndCost}
+              columns={latCols}
+              caption={isVi ? "Độ trễ thực đo & chi phí mô hình mỗi câu hỏi (chưa gồm hạ tầng cloud)" : "Measured per-question latency & model cost (excluding cloud infrastructure)"}
+            />
+
+            <FinancialTable
+              data={COST_LEDGER_ROWS}
+              columns={costCols}
+              caption={isVi ? "Sổ cái chi phí API minh bạch từ SQLite (Tổng bộ chính: $0.7206 · Toàn phiên: $0.8900 / $5.00)" : "Transparent SQLite API Cost Ledger (Primary PG17+RAGAS4: $0.7206 · Full Session: $0.8900 / $5.00)"}
+            />
+          </div>
+        )}
+
+        {/* TAB 5: SEARCHABLE & FILTERABLE ALL 121 METRICS + LIMITATIONS */}
+        {tab === "all121" && (
+          <div className="space-y-5">
+            <Panel className="p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <h2 className="text-base font-bold m-0">
+                    {isVi ? "Bảng tổng hợp đầy đủ 121 Metric across 10 Nhóm (c3d3e76 / fe8f2e4)" : "Complete 121-Metric Scorecard across 10 Categories (c3d3e76 / fe8f2e4)"}
+                  </h2>
+                  <p className="text-xs text-[var(--ink-muted)] mt-0.5 m-0">
+                    {isVi
+                      ? `Đang hiển thị ${filtered121.length} / 121 metric. Lọc theo nhóm, trạng thái hoặc gõ từ khóa tìm kiếm trực tiếp.`
+                      : `Showing ${filtered121.length} / 121 metrics. Filter by category, availability status, or search by keyword.`}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {(["ALL", "MEASURED", "OFFLINE", "UNMEASURED", "NA"] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setStatusFilter(st)}
+                      className={`px-2.5 py-1 rounded-[7px] text-[11.5px] font-semibold border cursor-pointer transition-colors ${
+                        statusFilter === st
+                          ? "bg-[var(--btn-primary-bg)] text-white border-transparent"
+                          : "bg-[var(--bg-surface)] text-[var(--ink-secondary)] border-[var(--border-default)] hover:border-[var(--brand-accent)]"
+                      }`}
+                    >
+                      {st === "ALL" ? (isVi ? "Mọi trạng thái" : "All Statuses") : st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setCatFilter("all")}
+                  className={`px-2.5 py-1 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
+                    catFilter === "all"
+                      ? "bg-[var(--brand-subtle)] text-[var(--brand-subtle-ink)] border-[var(--brand-subtle-border)]"
+                      : "bg-transparent text-[var(--ink-secondary)] border-[var(--border-default)] hover:border-[var(--brand-accent)]"
+                  }`}
+                >
+                  {isVi ? "Tất cả (121)" : "All (121)"}
+                </button>
+                {METRIC_CATEGORIES.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setCatFilter(c.id)}
+                    className={`px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer transition-colors ${
+                      catFilter === c.id
+                        ? "bg-[var(--brand-subtle)] text-[var(--brand-subtle-ink)] border-[var(--brand-subtle-border)] font-semibold"
+                        : "bg-transparent text-[var(--ink-secondary)] border-[var(--border-default)] hover:border-[var(--brand-accent)]"
+                    }`}
+                  >
+                    {isVi ? c.labelVi : `${c.num}. ${c.labelEn}`} ({c.count})
+                  </button>
+                ))}
+              </div>
+
+              <FinancialTable
+                data={filtered121}
+                columns={all121Cols}
+                searchable
+                searchPlaceholder={isVi ? "Tìm theo tên metric, PG17, RAGAS, MRR, latency…" : "Filter by metric name, PG17, RAGAS, MRR, latency…"}
+                caption={isVi ? "121 chỉ số đầy đủ — tách biệt rõ PG17 vs Local vs VN80" : "All 121 Metrics — Strictly Separating PG17 vs. Local Control vs. VN80"}
+              />
+            </Panel>
+
+            <Panel className="p-5 space-y-3">
+              <h3 className="text-base font-bold flex items-center gap-2 m-0">
+                <Info className="w-4 h-4 text-[var(--warning)]" />
+                {isVi ? "Công khai đầy đủ 13 Metric còn thiếu & Giới hạn đánh giá" : "Disclosure of 13 Remaining Unmeasured Metrics & Evaluation Limitations"}
+              </h3>
+              <ul className="space-y-2 text-xs text-[var(--ink-secondary)] list-disc pl-4 m-0 leading-relaxed">
+                <li>{isVi ? "Lệch SEC150 trên PostgreSQL 17 (−19 ca so với Local 140/150): 17/19 ca tập trung ở Dev60 vì PostgresHybridRetriever chưa tích hợp bộ boost FinancialStatementRanker (Val45 giữ nguyên 43/45 = 95,56%)." : "SEC150 PG17 parity gap (-19 cases vs. Local 140/150): 17/19 regressions sit in Dev60 because PostgresHybridRetriever omits FinancialStatementRanker boosts (Val45 stayed 43/45 = 95.56%)."}</li>
+                <li>{isVi ? "13 metric còn thiếu trên cả hai bộ: #53 Formula ID, #63 Hallucination audit độc lập, #65/#74 Tool-call booleans, #72/#73/#81 Gold route/tool labels, #94 TTFT streaming, #111 Chi phí hạ tầng cloud, và 4 metric riêng Official RAGAS (#117/#118/#120/#121 — đã dừng theo yêu cầu sau khi hoàn tất đủ 230/230 Custom RAGAS4)." : "13 metrics unmeasured on both suites: #53 Formula ID, #63 independent hallucination audit, #65/#74 per-tool booleans, #72/#73/#81 gold route/tool labels, #94 streaming TTFT, #111 cloud infra cost, and 4 Official-RAGAS-only metrics (#117/#118/#120/#121 — skipped after full 230/230 Custom RAGAS4)."}</li>
+                <li>{isVi ? "Khác biệt ngôn ngữ & snippet trên VN80 RAGAS: Answer Relevancy (0,2015) dùng embedding tiếng Anh all-MiniLM-L6-v2 cho câu hỏi tiếng Việt; Faithfulness (0,7111) phạt metadata đăng ký ngoài snippet bảng 1 dòng." : "VN80 RAGAS artifacts: Answer Relevancy (0.2015) reflects English-only all-MiniLM-L6-v2 on Vietnamese questions; Faithfulness (0.7111) penalizes verified filing-registry metadata outside the 1-line table snippet."}</li>
+                <li>{isVi ? "Post-tuning & Sealed Test30: SEC150 là kết quả post-tuning (điểm Holdout45 lần đầu 13/45 = 28,9% luôn công bố song song). Tập kiểm định kín Việt Nam Sealed Test30 chưa từng được mở." : "Post-tuning & Sealed Test30: SEC150 reflects post-tuning (first-exposure Holdout45 = 13/45 = 28.9% is preserved alongside). Vietnam Sealed Test30 remains strictly unopened."}</li>
+              </ul>
+            </Panel>
+          </div>
+        )}
+
+        {/* TAB 6: TIMELINE */}
         {tab === "timeline" && (
-          <FinancialTable data={BENCHMARKS.timeline} columns={tlCols} caption={isVi ? "Tiến độ độ chính xác qua các phiên bản" : "Evaluation progression across product releases"} />
+          <FinancialTable data={BENCHMARKS.timeline} columns={tlCols} caption={isVi ? "Tiến độ độ chính xác qua các phiên bản đến c3d3e76 / fe8f2e4 PostgreSQL 17" : "Evaluation progression across releases through c3d3e76 / fe8f2e4 PostgreSQL 17"} />
         )}
       </AnimatedSwap>
     </div>
