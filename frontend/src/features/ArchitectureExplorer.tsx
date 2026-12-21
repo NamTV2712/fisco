@@ -437,8 +437,8 @@ export function ArchitectureExplorer({
   "mcpServers": {
     "fisco-sec": {
       "command": "uv",
-      "args": ["--directory", "D:\\\\Project\\\\fisco", "run", "--locked", "--extra", "mcp", "python", "-m", "scripts.run_sec_mcp"],
-      "env": { "SEC_USER_AGENT": "FiSco Research analyst@company.com" }
+      "args": ["--directory", "/path/to/fisco", "run", "--locked", "--extra", "mcp", "python", "-m", "scripts.run_sec_mcp"],
+      "env": { "SEC_USER_AGENT": "FiSco Research your-email@example.com" }
     }
   }
 }`;
@@ -1373,6 +1373,11 @@ export function ArchitectureExplorer({
                 <pre className="m-0 text-xs font-mono-code text-[var(--ink-primary)] overflow-x-auto leading-relaxed">
                   {mcpSnippet}
                 </pre>
+                <p className="m-0 text-[11.5px] text-[var(--ink-muted)] leading-relaxed">
+                  {isVi
+                    ? "Thay \"/path/to/fisco\" bằng đường dẫn tuyệt đối tới thư mục mã nguồn cục bộ (ví dụ \"C:\\\\path\\\\to\\\\fisco\" trên Windows) và cập nhật SEC_USER_AGENT bằng email liên hệ hợp lệ."
+                    : "Replace \"/path/to/fisco\" with your local checkout path (for example, \"C:\\\\path\\\\to\\\\fisco\" on Windows) and set SEC_USER_AGENT to your contact email."}
+                </p>
               </div>
             </Panel>
           </div>
@@ -1418,7 +1423,7 @@ export function ArchitectureExplorer({
             <Cpu className="w-4 h-4 text-[var(--brand-accent)] shrink-0" />
             <div>
               <div className="text-sm font-bold text-[var(--ink-primary)]">{isVi ? "Trung tâm Kiểm định & Số liệu" : "Verified Benchmark Center"}</div>
-              <div className="text-xs text-[var(--ink-muted)]">{isVi ? "97,5% VN80 · 92,7% SEC · Holdout minh bạch" : "97.5% VN80 · 92.7% SEC · Transparent holdout"}</div>
+              <div className="text-xs text-[var(--ink-muted)]">{isVi ? "97,5% VN80 · 93,3% SEC · Công khai hậu tinh chỉnh & holdout" : "97.5% VN80 · 93.3% SEC · Post-tuning & holdout disclosed"}</div>
             </div>
           </div>
           <ArrowRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />

@@ -2,8 +2,8 @@ import help from "../../../src/research_ui/help.json";
 export const { DOCS_ARTICLES, FINANCIAL_GLOSSARY } = help;
 
 export const BENCHMARKS = {
-  releaseLabel: "Verified PostgreSQL 17 Evaluation · SEC c3d3e76 (140/150) & VN80 fe8f2e4 (78/80)",
-  evaluatedDate: "2026-12-20 · PostgreSQL 17 Primary",
+  releaseLabel: "Verified PostgreSQL 17 Evaluation · SEC c3d3e76 (140/150) · VN80 fe8f2e4 (78/80) · RAG/Ablation 55b8de9",
+  evaluatedDate: "2026-12-21 · PostgreSQL 17 Primary",
   financebench: {
     name: "U.S. SEC Financial Research Suite (150 cases · PostgreSQL 17)",
     grader: "Deterministic Grounded V2 & M6 Strict Harnesses + Custom RAGAS4 (230/230)",
@@ -56,7 +56,7 @@ export const BENCHMARKS = {
     ],
     subscores: [
       { labelEn: "Overall VN80 rubric pass rate (PG17)", labelVi: "Tỷ lệ đạt chuẩn VN80 tổng thể (PG17)", num: 78, den: 80 },
-      { labelEn: "Validation30 unseen-cohort pass rate", labelVi: "Tỷ lệ đạt chuẩn tập Validation30", num: 30, den: 30 },
+      { labelEn: "Validation30 pass rate (previously exposed validation)", labelVi: "Tỷ lệ đạt chuẩn tập Validation30 (đã tiếp xúc trước)", num: 30, den: 30 },
       { labelEn: "Numerical statement values", labelVi: "Độ chính xác giá trị BCTC", num: 64, den: 66 },
       { labelEn: "Entity · Metric · Period · Unit · Scope", labelVi: "Khớp Công ty · Chỉ tiêu · Kỳ · Đơn vị · Phạm vi", num: 66, den: 66 },
       { labelEn: "Deterministic Decimal calculations", labelVi: "Phép tính Decimal tất định", num: 24, den: 24 },
@@ -80,8 +80,9 @@ export const BENCHMARKS = {
     { milestone: "Formula & Note Readers", protocol: "Grounded Financial Harness", score: "76 / 105", pct: 72.4, note: "Added Decimal formula DAGs & note tables" },
     { milestone: "Unseen Holdout45 Baseline", protocol: "First-Exposure Check", score: "13 / 45", pct: 28.9, note: "Immutable pre-tuning baseline preserved separately" },
     { milestone: "Frozen c97344e Calibration", protocol: "Grounded V2 (150) & VN80", score: "139 / 150 · 78 / 80", pct: 92.7, note: "Pre-PG17 baseline · 488/488 PDF spans · $0.10 SEC / $0 VN" },
-    { milestone: "fe8f2e4 PG17 Audit + Custom RAGAS4", protocol: "107/121 Metrics (230q)", score: "78 / 80 VN · 121 / 150 SEC", pct: 97.5, note: "VN80 PG17 78/80 ($0) · Custom RAGAS4 230/230 · isolated Dev60 PG17 gap" },
+    { milestone: "fe8f2e4 PG17 Audit + Custom RAGAS4", protocol: "PG17 Audit (230q)", score: "78 / 80 VN · 121 / 150 SEC", pct: 97.5, note: "VN80 PG17 78/80 ($0) · earlier 230q Custom RAG eval ($0.5275) · isolated Dev60 PG17 gap" },
     { milestone: "c3d3e76 PostgreSQL 17 Full Parity", protocol: "Grounded V2 (150) & M6", score: "140 / 150 · M6 55 / 150", pct: 93.3, note: "PG17 restored +19 passes · 490/490 spans · 102ms P50 · 1.01s P95 · $0.033" },
+    { milestone: "55b8de9 PG17 Ablation & RAG Eval", protocol: "230q Custom RAG + Ablations", score: "CP 96.25% · CR 94.80%", pct: 96.25, note: "Combined 230q (SEC c3d3e76 + VN80 fe8f2e4) · Faithfulness 83.60% on 218 released · Hybrid=Dense 140/150 vs FTS 130/150" },
   ],
 };
 
@@ -279,8 +280,8 @@ export const REAL_WORKED_SCENARIOS: RealWorkedScenario[] = [
     headlineValue: "$129,637M → $129,458M",
     headlineSubEn: "Sep 2 locks 10-K; Nov 24 discovers Nov 17 10-Q",
     headlineSubVi: "Mốc 02/09 khóa 10-K; mốc 24/11 tự phát hiện 10-Q ngày 17/11",
-    filingMetaEn: "LiveSecService · Zero Look-Ahead Leakage · Identical across Web, CLI & MCP",
-    filingMetaVi: "LiveSecService · Chặn tuyệt đối nhìn trước tương lai · Đồng nhất Web, CLI & MCP",
+    filingMetaEn: "LiveSecService · Cutoff Enforced · Identical across Web, CLI & MCP",
+    filingMetaVi: "LiveSecService · Kiểm soát mốc công bố · Đồng nhất Web, CLI & MCP",
     summaryEn: "Separates reporting period from publication cutoff (knowledge_as_of). Moving the cutoff changes which SEC accession is legally knowable — and blocks filings submitted even 4 days later.",
     summaryVi: "Tách bạch hoàn toàn kỳ kế toán và ngày công bố (knowledge_as_of). Dịch chuyển mốc ngày sẽ tự đổi hồ sơ hợp lệ — đồng thời chặn đứng hồ sơ nộp muộn dù chỉ 4 ngày.",
     retrievalStepEn: "LiveSecService filters EDGAR submissions by filed_date <= knowledge_as_of, downloads verified HTML/XBRL into content-addressed SourceCache (<=2 req/s).",
@@ -306,7 +307,7 @@ export const REAL_WORKED_SCENARIOS: RealWorkedScenario[] = [
     routeBadge: "UNSUPPORTED / ABSTAIN",
     disposition: "ABSTAIN",
     latencyLabel: "< 1 ms guard",
-    llmLabel: "0 Hallucinations",
+    llmLabel: "Fail-Closed Gate",
     titleEn: "FX-Exclusion Guard & Missing-Operand Protection",
     titleVi: "Chặn loại trừ tỷ giá (FX) & Thiếu toán hạng",
     questionEn: "What was P&G's real change in FY2026 sales excluding FX movement — or EBITDA without D&A?",
@@ -320,8 +321,8 @@ export const REAL_WORKED_SCENARIOS: RealWorkedScenario[] = [
     summaryVi: "Khi câu hỏi yêu cầu phép loại trừ không được hỗ trợ (như doanh thu đã loại trừ FX) hoặc thiếu toán hạng bắt buộc (như khấu hao D&A), FiSco dừng trả lời minh bạch thay vì suy đoán.",
     retrievalStepEn: "FX exclusion exits at ComplexityRouter (UNSUPPORTED · 0 retrieval calls). For missing operands, EvidenceCoverage records FOUND vs MISSING per requirement slot.",
     retrievalStepVi: "Yêu cầu loại trừ FX bị chặn ngay tại ComplexityRouter (UNSUPPORTED · 0 truy xuất). Khi thiếu toán hạng, EvidenceCoverage ghi rõ từng ô ĐÃ TÌM THẤY vs CÒN THIẾU.",
-    resolutionStepEn: "Release Policy blocks speculative arithmetic, states the exact unmet clause or period (e.g., future FY2030, parent vs consolidated mismatch), and preserves zero hallucinated figures.",
-    resolutionStepVi: "Chính sách phát hành chặn mọi suy diễn, thông báo chính xác khoản mục/kỳ còn thiếu (như kỳ tương lai FY2030 hay lệch Hợp nhất/Riêng lẻ) với 0 con số bịa đặt.",
+    resolutionStepEn: "Release Policy blocks speculative arithmetic, states the exact unmet clause or period (e.g., future FY2030, parent vs consolidated mismatch), and withholds unverified figures.",
+    resolutionStepVi: "Chính sách phát hành chặn các phép tính thiếu căn cứ, thông báo chính xác khoản mục hoặc kỳ còn thiếu (như kỳ tương lai FY2030 hay lệch Hợp nhất/Riêng lẻ) và dừng trả lời khi chưa xác minh.",
     formula: "missing_operand > 0 -> ABSTAIN  |  unsupported_exclusion -> UNSUPPORTED (0 calls)",
     table: [
       { metric: "P&G FX-excluded sales change", colA: "0 searches", colB: "UNSUPPORTED", note: "Blocks unadjusted GAAP substitution" },
@@ -505,8 +506,8 @@ export const RECORDED_PROOF_CASES = [
   },
   {
     id: "proof-abstain",
-    badgeEn: "Fail-Closed Safety · 0 Hallucinations",
-    badgeVi: "An toàn Đóng · 0 Bịa số",
+    badgeEn: "Fail-Closed Safety · 12/12 Traps",
+    badgeVi: "An toàn Đóng · Chặn 12/12 bẫy",
     titleEn: "Missing-Operand & Cutoff Protection",
     titleVi: "Chặn thiếu toán hạng & Rò rỉ mốc công bố",
     metric: "ABSTAIN",
