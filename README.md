@@ -7,8 +7,8 @@
 </picture>
 
 <h2>From Financial Filings to Verifiable Answers</h2>
-<p>Agentic RAG for U.S. SEC filings and Vietnamese financial statements.<br>
-Trace a reported figure or a calculated metric back to the disclosure that supports it.</p>
+<p>Bilingual (EN/VI) agentic RAG for U.S. SEC filings and Vietnamese financial statements.<br>
+Answers cite their source, calculations are deterministic, and the system abstains when the evidence is missing.</p>
 
 <p>
   <a href="pyproject.toml"><img alt="Python · 3.12" src="https://img.shields.io/badge/Python-3.12-305780?style=flat-square&amp;logo=python&amp;logoColor=white"></a>
