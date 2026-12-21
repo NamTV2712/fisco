@@ -204,17 +204,22 @@ FinanceBench scores reflect post-tuning performance on previously seen questions
 
 ### Retrieval and evidence highlights
 
-FiSco's [custom RAG evaluator](docs/BENCHMARKS.md#rag-evaluation) scored the context supplied for each question, including abstentions. These scores come from the earlier PostgreSQL run at `fe8f2e4`, before the FinanceBench rerun above.
+FiSco's [custom RAG evaluator](docs/BENCHMARKS.md#rag-evaluation) scored the context for all 230 questions, including those where the system declined to answer.
 
 | Benchmark | Context precision | Context recall |
 |---|---:|---:|
-| FinanceBench SEC · 150 questions | 89.03% | 89.53% |
+| FinanceBench SEC · 150 questions | 94.69% | 94.87% |
 | Vietnam VN80 · 80 questions | 99.17% | 94.69% |
-| **Combined · 230 questions** | **92.55%** | **91.33%** |
+| **Combined · 230 questions** | **96.25%** | **94.80%** |
 
-Across 210 released answers, the evaluator reported **83.04% faithfulness** and flagged 17 invalid faithfulness verdicts.
+Faithfulness averaged **83.60% across 218 released answers**. The evaluator excluded 17 invalid statement judgments across three answers. FiSco withheld the other 12 responses on VN80 as expected.
 
-[Full scorecards, scoring methods and limitations](docs/BENCHMARKS.md)
+### What the ablations showed
+
+- **FinanceBench.** Hybrid and dense-only retrieval each passed **140/150** questions. Full-text search alone passed **130/150**. Cross-encoder reranking improved top-five evidence hits from 4 to 6 on the 41 ranked questions, with no additional answers passing.
+- **Vietnam.** Searching notes and narrative sections alongside financial statements raised the pass count from **75/80 to 78/80**. These additional sources resolved three questions the system otherwise declined to answer.
+
+[Benchmark results and limitations](docs/BENCHMARKS.md) · [Ablation study](docs/ABLATION_STUDY.md) · [Aggregate results (JSON)](docs/scorecards/pg17-ablation-55b8de9.json)
 
 ## Limitations
 

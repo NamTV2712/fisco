@@ -1,4 +1,89 @@
-# A0–A5 ablation study
+# FiSco ablation study
+
+[Benchmarks](BENCHMARKS.md) · [Aggregate results (JSON)](scorecards/pg17-ablation-55b8de9.json) · [Historical P5](#historical-p5-a0a5-ablation-study) · [M13 workflow](#m13-research-workflow-ablation)
+
+## PostgreSQL 17 ablation study
+
+On FinanceBench, **hybrid and dense-only retrieval both passed 140/150**. Using full-text search alone lost ten passes. On VN80, **note tables and narrative search recovered three answers** that the statement-only configuration withheld.
+
+The 21 December 2026 study used the backend at `55b8de9`. Its SEC runtime matches the [live reference at c3d3e76](scorecards/sec150-postgres-c3d3e76.json). FinanceBench covers 150 public questions previously seen during development. VN80 covers 50 development and 30 validation questions. These comparisons describe performance on those specific questions. The suites use different graders.
+
+### FinanceBench SEC150
+
+The SEC index held 29,521 chunks from 86 filings with 768-dimensional Nomic embeddings. The variants shared the question roster, corpus, PostgreSQL 17 index, model policy and frozen Grounded V2 and M6 Strict graders. Each comparison uses the same question IDs on both sides. The separate [121 to 140 improvement](BENCHMARKS.md#financebench-sec) includes several code changes.
+
+| Run | Change from default | Grounded V2 | Reference on same IDs | M6 Strict | Cached / fresh calls | Fresh USD | p50 / p95 ms |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Live reference | Hybrid RRF, adaptive routing | **140/150** | 140/150 | 55/150 | 0 / 7 | 0.0330 | 102 / 1,014 |
+| A0 | Default replay | 140/148 | 140/148 | 55/148 | 5 / 0 | 0 | 84 / 879 |
+| A1_dense | Dense only | 140/150 | 140/150 | 55/150 | 3 / 5 | 0.0242 | 63 / 708 |
+| A1_fts | Full-text only | 130/150 | 140/150 | 44/150 | 0 / 23 | 0.1022 | 73 / 4,284 |
+| A1 | Cross-encoder enabled | 140/150 | 140/150 | 55/150 | 0 / 8 | 0.0378 | 96 / 2,241 |
+| A2 | Offline recovery disabled | 139/148 | 139/148 | 55/148 | 5 / 0 | 0 | 74 / 613 |
+| A3 | Offline verifier bypass | 139/148 | 140/148 | 54/148 | 5 / 0 | 0 | 75 / 741 |
+| A4 | Fixed RESEARCH routing | 139/150 | 140/150 | 53/150 | 5 / 7 | 0.0325 | 75 / 1,061 |
+| A4_fixed_fast | Fixed FAST routing | 137/150 | 140/150 | 50/150 | 4 / 11 | 0.0511 | 70 / 2,280 |
+| Diagnostic | LLM off, recovery on | 138/150 | 140/150 | 54/150 | 0 / 0 | 0 | 61 / 404 |
+| Diagnostic | LLM off, recovery off | 138/150 | 140/150 | 54/150 | 0 / 0 | 0 | 55 / 367 |
+
+**Coverage and errors.** The original run stored all predictions, including fallbacks after blocked prompts. The paired scores above exclude cache misses on `00460` and `02419` for A0 and A3, and `00460` and `02119` for A2. The A0 replay produced the same final answer text as the live reference on all 150 questions. Only 148 completed all required steps.
+
+Full-text only encountered a provider error on `00799` and still passed that question. Fixed FAST encountered a provider error on `04302` and failed it. Both remain in the end-to-end results. Excluding those cases in separate sensitivity checks gives 129 vs 139 passes on 149 pairs for full-text only and 137 vs 139 on 149 pairs for fixed FAST.
+
+**Timing and cost.** Timings cover all attempted questions, including blocked prompts. Cache hits and fresh completions have different costs and timings. The table reports observed latencies under those conditions. It cannot isolate a component’s latency effect. The SEC ablations used 54 fresh completions ($0.247685) in addition to the historical reference. The separate [RAG evaluation](BENCHMARKS.md#rag-evaluation) used $0.081489, bringing the new spend to $0.329174.
+
+#### Ranked retrieval
+
+Metrics count distinct document-page pairs in call order and include only questions with ranked lists. A hit requires at least one reference page. The ranked subset changes with routing.
+
+| Configuration | Ranked questions | Hit@5 | Hit@10 | Hit@20 | MRR@20 | nDCG@10 |
+|---|---:|---:|---:|---:|---:|---:|
+| Default replay | 41 | 4 | 9 | 16 | 0.0765 | 0.1002 |
+| Dense only | 41 | 4 | 9 | 16 | 0.0765 | 0.1002 |
+| Full-text only | 41 | 0 | 0 | 0 | 0.0000 | 0.0000 |
+| A1 before reranking | 41 | 4 | 10 | 17 | 0.0803 | 0.1047 |
+| A1 after reranking | 41 | 6 | 10 | 17 | 0.0898 | 0.1146 |
+| Fixed RESEARCH | 53 | 10 | 14 | 26 | 0.1031 | 0.1292 |
+| Fixed FAST | 41 | 4 | 10 | 14 | 0.0739 | 0.1046 |
+
+- **Retrieval.** Hybrid gained ten Grounded V2 passes over full-text alone (+6.67 percentage points). Dense-only matched hybrid on all pass decisions. Full-text search returned no candidates on 71 of 78 calls in this configuration.
+- **Reranking.** The A1 run scored 756 pairs over 63 calls with `cross-encoder/ms-marco-MiniLM-L-6-v2`. Its pre-rerank capture used a separate search for each query. Comparing the two A1 rows shows two additional top-five hits. Final Grounded V2 decisions matched the reference.
+- **Routing.** Compared with adaptive routing, fixed RESEARCH lost one pass (`04672`) and fixed FAST lost three (`00723`, `03849`, `04302`). Fixed policies apply at the initial FAST/RESEARCH decision. Other readers can still handle a request.
+- **Verification.** In A3, accepting a rejected non-verbatim quote changed `00799` from pass to fail. This was the sole regression among 148 measured pairs.
+- **Recovery.** The default run logged no activations of single-pass offline recovery. Its effect is undetermined. With LLM fallback and refinement both disabled, recovery ran on two questions and neither passed in either diagnostic.
+
+### Vietnam VN80
+
+The runner used PostgreSQL 17 extraction data and filing metadata, with FTS5 for narrative search. The independent VN80 grader checks evidence and answer eligibility. All four runtime configurations used zero Groq calls.
+
+| Retrieval sources | Passed | Dev50 | Validation30 | Correct withholds | False withholds | Failed releases | PDF spans reopened |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| All three tiers | **78/80** | 48/50 | 30/30 | 12/12 | 0/68 | 2/68 | 106/106 |
+| Without narrative search | 76/80 | 47/50 | 29/30 | 12/12 | 2/68 | 2/66 | 104/104 |
+| Without note tables | 77/80 | 47/50 | 30/30 | 12/12 | 1/68 | 2/67 | 105/105 |
+| Statements only | 75/80 | 46/50 | 29/30 | 12/12 | 3/68 | 2/65 | 103/103 |
+
+Note tables recovered `CORP_FPT_SEG_IT`. Narrative search recovered `CORP_FPT_AUDIT` and `VAL_MBB_AUDIT`. All four narrative searches used FTS5. No dense retrieval, cross-encoder or LangGraph routing effect was measured on VN80.
+
+#### Offline status simulation
+
+The fifth variant, `VN_A3_no_verification_gate_offline`, ran the normal pipeline and then forced ten ABSTAIN, two UNSUPPORTED and eight PARTIAL results to VERIFIED before grading. It also changed the displayed text of the twelve withheld responses. The grader rejected those 20 cases and the two original failures, leaving **58/80** passes. This tests how the grader responds to forced releases. The experiment leaves runtime verification active, so the 25-point difference cannot be attributed to turning verification off.
+
+### Running the evaluations
+
+The [published summary](scorecards/pg17-ablation-55b8de9.json) contains prediction hashes, paired counts, missing case IDs and judge scores. Raw predictions, model caches and database credentials stay local. The commands below require the original indexed PostgreSQL database, filing packs, VN pilot cache and cached model weights. The SEC runner uses the reference predictions and prompt ledger under `.local/milestones/pg-parity20/`. The custom evaluator also needs the VN predictions and judge cache from `.local/milestones/full-eval-fe8f2e4/`.
+
+Use fresh output directories. Cache-only mode sends no paid requests. Without the original completions some prompts will remain unmeasured. The SEC runner reports paired scores over measured IDs and preserves error information. The offline output contains 51 metric items, including counts and multiple rank cutoffs. Use the ledger to distinguish cached calls from billed calls.
+
+```powershell
+uv run --extra enterprise --with psutil==7.2.2 python -m scripts.run_pg_controlled_ablation --out .local/replay-sec --provider-mode cache-only
+uv run --extra enterprise python -m scripts.run_vn80_pg_ablation --out .local/replay-vn
+uv run python -m scripts.run_custom_ragas4_c3d3e76 --out-dir .local/replay-judge --mode cache-only
+```
+
+---
+
+## Historical P5 A0–A5 ablation study
 
 All six variants use the same 150 cases, pinned P1 corpus, and frozen answer prompt. Each row adds one component to the preceding variant. A5 reuses A4 answers and applies the claim verifier as an output gate.
 

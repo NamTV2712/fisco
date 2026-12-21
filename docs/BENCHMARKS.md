@@ -1,6 +1,6 @@
 # FiSco benchmarks
 
-[Back to the README](../README.md#evaluation-and-benchmarks) · [FinanceBench](#financebench-sec) · [Vietnam](#vietnam-vn80) · [Retrieval](#retrieval-and-reranking) · [RAG evaluation](#rag-evaluation) · [Performance](#latency-and-load-tests)
+[Back to the README](../README.md#evaluation-and-benchmarks) · [FinanceBench](#financebench-sec) · [Vietnam](#vietnam-vn80) · [Retrieval](#retrieval-and-reranking) · [RAG evaluation](#rag-evaluation) · [Ablations](#ablation-results) · [Performance](#latency-and-load-tests)
 
 ## FinanceBench SEC
 
@@ -32,7 +32,7 @@ In the rerun, 143/150 questions (95.3%) required no LLM call. Grounded V2 accept
 
 Grounded V2 accepted 74 exact numeric answers, 19 rounding or formatting equivalents and 47 qualitative answers. Six numeric mismatches, three alternate citation pages and one polarity mismatch account for the ten non-passes. The runtime flagged two integrity issues, an unresolved citation on `04854` and an incomplete ranking universe on `00859`. The unresolved reference was outside the 490 checked spans.
 
-The rerun completed all 65 ranked searches across 41 questions. At least one reference page appeared in the first 5, 10 and 20 distinct pages for **4/41**, **9/41** and **16/41** questions respectively. The other 109 questions had no ranked lists. Benchmark latencies cover individual questions. The separate load and model-judge experiments below remain pinned to the earlier revision.
+The rerun completed all 65 ranked searches across 41 questions. At least one reference page appeared in the first 5, 10 and 20 distinct pages for **4/41**, **9/41** and **16/41** questions respectively. The other 109 questions had no ranked lists. Benchmark latencies cover individual questions. The load tests below use the earlier revision. The updated RAG evaluation uses the rerun’s SEC predictions.
 
 ### Worked check on the cash conversion cycle
 
@@ -46,7 +46,7 @@ With the recorded inventory and receivable days, the cash conversion cycle is **
 
 ## Vietnam VN80
 
-The latest VN80 run used [`fe8f2e4`](https://github.com/NamTV2712/fisco/commit/fe8f2e469f3214e7b862ed0710a15b99b09886e2). The independent VN80 adjudicator (`fisco-independent-adjudicator-v2`) checks the company, metric, period, currency, scale, reporting basis, calculation, PDF evidence and whether the question should be answered. **Test30 remains sealed.**
+The VN80 reference run used [`fe8f2e4`](https://github.com/NamTV2712/fisco/commit/fe8f2e469f3214e7b862ed0710a15b99b09886e2). The independent VN80 adjudicator (`fisco-independent-adjudicator-v2`) checks the company, metric, period, currency, scale, reporting basis, calculation, PDF evidence and whether the question should be answered. The [split manifest](VN_EVAL_SPLIT_MANIFEST.json) reserves six other issuers for a future blind test. VN80 excludes them.
 
 | Cohort | Passed | `VERIFIED` | `PARTIAL` | `ABSTAIN` or `UNSUPPORTED` |
 |---|---:|---:|---:|---:|
@@ -157,15 +157,36 @@ Reranking brought a reference page into the top ten for two more questions in ea
 
 ## RAG evaluation
 
-At `fe8f2e4`, FiSco's [custom four-metric evaluator](../src/evaluation/ragas_eval.py) used Groq `openai/gpt-oss-120b` with medium reasoning effort and `sentence-transformers/all-MiniLM-L6-v2` on the PostgreSQL predictions. Faithfulness and answer relevancy below use released answers. Context precision and recall use all questions, including abstentions.
+FiSco's [custom evaluator](../src/evaluation/ragas_eval.py) uses Groq `openai/gpt-oss-120b` with medium reasoning effort. Answer relevancy also uses `sentence-transformers/all-MiniLM-L6-v2` to compare the original question with questions generated from the answer. These are RAGAS-inspired diagnostics. The separate official RAGAS pilot covered only eight cases.
 
-| Suite | Released / total | Faithfulness | Answer relevancy | Context precision | Context recall |
+The 21 December 2026 evaluation used the frozen PostgreSQL 17 predictions from SEC150 (`c3d3e76`) and VN80 (`fe8f2e4`). The [aggregate results](scorecards/pg17-ablation-55b8de9.json) include the denominators and invalid judgments.
+
+| Suite | Released / total | Context precision | Context recall | Faithfulness | Answer relevancy |
 |---|---:|---:|---:|---:|---:|
-| FinanceBench | 142/150 | 0.8875 | 0.6979 | 0.8903 | 0.8953 |
-| VN80 | 68/80 | 0.7111 | 0.2015 | 0.9917 | 0.9469 |
-| Combined | 210/230 | 0.8304 | 0.5372 | 0.9255 | 0.9133 |
+| FinanceBench | 150/150 | 94.69% | 94.87% | 89.26% | 70.16% |
+| Vietnam | 68/80 | 99.17% | 94.69% | 71.11% | 20.15% |
+| **Combined** | **218/230** | **96.25%** | **94.80%** | **83.60%** | **54.56%** |
 
-These diagnostic scores use a model judge. The evaluator recorded 17 invalid faithfulness verdicts. The separate nine-metric RAGAS library pilot produced results for only five PostgreSQL SEC questions and three file-backed SEC questions. Neither pilot supports a full-suite estimate.
+- **Context precision and recall** cover all 230 questions. The evaluator sees the evidence supplied to it, which can include cited pages and financial table cells. Ranked page metrics above cover only queries with ranked lists.
+- **Faithfulness and answer relevancy** cover 218 released answers. The VN80 grader expected ten abstentions and two unsupported requests for investment advice. All twelve were correctly withheld.
+- **Faithfulness** averages each answer’s fraction of supported statements. The evaluator discarded 17 invalid statement judgments across three answers (two judgments on SEC150 and 15 on VN80). All three retained valid judgments. Excluding those answers entirely gives 83.72% on 215 answers as a sensitivity check.
+- **Cost.** The original evaluation used 798 cache hits and 107 fresh Groq calls ($0.081489). A subsequent cache-only replay reproduced all 230 per-question records with zero fresh calls. Generation costs are separate.
+
+The earlier `fe8f2e4` evaluation used 880 calls ($0.527536). It scored 92.55% context precision and 91.33% context recall on 230 questions, plus 83.04% faithfulness and 53.72% relevancy on 210 released answers. The answer sets differ between runs.
+
+## Ablation results
+
+The [PostgreSQL 17 study](ABLATION_STUDY.md#postgresql-17-ablation-study) compares variants on matched question IDs. It separates the independent VN80 rubric from SEC Grounded V2. The change from 121 to 140 SEC passes above spans multiple code changes.
+
+| Experiment | Observed result |
+|---|---|
+| SEC retrieval | Hybrid and dense-only each passed 140/150. Full-text alone passed 130/150, a gap of 6.67 percentage points. |
+| SEC cross-encoder | On the reranker run’s 41 ranked questions, MRR@20 rose from 0.0803 to 0.0898. The final pass count stayed at 140/150. |
+| SEC routing | Adaptive routing passed 140/150, fixed RESEARCH 139/150 and fixed FAST 137/150. One fixed FAST regression coincided with a provider error. |
+| SEC verification | On 148 measured pairs, the reference passed 140 and the offline bypass passed 139. Two cache misses were excluded. |
+| Vietnam retrieval | Adding note tables and narrative search to statements raised the pass count from 75 to 78 out of 80. |
+
+The [study](ABLATION_STUDY.md#vietnam-vn80) also reports an offline simulation that rewrote final VN80 statuses. Its 58/80 score cannot establish the effect of disabling runtime verification.
 
 ## Latency and load tests
 
