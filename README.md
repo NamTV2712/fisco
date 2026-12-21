@@ -2,7 +2,17 @@
 
 <img alt="FiSco — From Financial Filings to Verifiable Answers" src="docs/assets/fisco-hero-banner.png" width="100%">
 
-<br>
+<br><br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/fisco-logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/fisco-logo-light.svg">
+  <img alt="FiSco — Financial Scope" src="docs/assets/fisco-logo-light.svg" width="180">
+</picture>
+
+<h2>From Financial Filings to Verifiable Answers</h2>
+<p>Bilingual (EN/VI) agentic RAG for U.S. SEC filings and Vietnamese financial statements.<br>
+Answers cite their source, calculations are deterministic, and the system abstains when the evidence is missing.</p>
 
 <p>
   <a href="pyproject.toml"><img alt="Python · 3.12" src="https://img.shields.io/badge/Python-3.12-305780?style=flat-square&amp;logo=python&amp;logoColor=white"></a>
