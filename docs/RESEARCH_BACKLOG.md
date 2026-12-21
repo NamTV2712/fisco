@@ -1,8 +1,6 @@
 # Research backlog
 
-Priority follows the prescribed M1–M15 and Q1–Q8 order. The Post-M15
-dependencies and exact next action are recorded in the
-[implementation checkpoint](IMPLEMENTATION_PROGRESS.md#post-m15-checkpoint).
+Priority follows the prescribed M1–M15 and Q1–Q8 order. The [post-M15 report](POST_M15_FINAL_REPORT.md) summarizes the results.
 
 | Priority | Work | Status / dependency | Completion evidence |
 |---|---|---|---|

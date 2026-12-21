@@ -1,8 +1,7 @@
 # Q3 Source-aware FAST routing
 
 **Status** Validated offline. Source before Q3
-`bb90e3c7a89713558bd267b5bd5e2f97473b50a7`. The validated revision is
-recorded in the [implementation checkpoint](IMPLEMENTATION_PROGRESS.md#post-m15-checkpoint).
+`bb90e3c7a89713558bd267b5bd5e2f97473b50a7`. [Validated revision e4674a4](https://github.com/NamTV2712/fisco/commit/e4674a4d02ca155ed601f6cc789c5db74d8a45e7).
 
 ## Hypothesis and implementation
 

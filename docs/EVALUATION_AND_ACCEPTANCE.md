@@ -16,7 +16,7 @@ Performance Food Group set must contain 14 answerable language rows and 6 negati
 rows, representing 10 bilingual intents. Keep its gold and rubric outside the
 prediction runtime and require reviewer sign-off before unblinding. AutoZone is
 development; Performance Food Group remains a candidate until the exposure crosswalk and
-final source review are signed off. See [the source-plan amendment](ASTRA_HANDOFF_RELEASE_COHORT_2026-11-23.md).
+final source review are signed off. See [the source-plan amendment](ACCEPTANCE_PLAN_AMENDMENT_2026-11-23.md).
 
 ## Metrics
 

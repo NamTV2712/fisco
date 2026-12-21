@@ -1,8 +1,7 @@
 # Specification completion audit
 
 The M1–M15 sequence was developed on `main` and validated before each
-milestone push. The source and documentation commits are recorded in
-[implementation progress](IMPLEMENTATION_PROGRESS.md).
+milestone push. See the [milestone history](MILESTONE_HISTORY.md) for reports and scorecards.
 
 ## Milestone evidence
 

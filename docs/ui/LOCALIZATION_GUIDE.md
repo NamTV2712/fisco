@@ -1,6 +1,6 @@
 # FiSco English & Vietnamese Localization Guide
 
-Centralized translation resources live in [i18n.ts](file:///D:/Project/fisco/frontend/src/lib/i18n.ts) (`DICT.en`, `DICT.vi`, `STAGE_LABELS`, `FRIENDLY_REASONS`) and [content.ts](file:///D:/Project/fisco/frontend/src/data/content.ts) (bilingual templates, 13 guides, 15 glossary entries, 12 synthetic examples, architecture inspector, changelog).
+Centralized translation resources live in [i18n.ts](../../frontend/src/lib/i18n.ts) (`DICT.en`, `DICT.vi`, `STAGE_LABELS`, `FRIENDLY_REASONS`) and [content.ts](../../frontend/src/data/content.ts) (bilingual templates, 13 guides, 15 glossary entries, 12 synthetic examples, architecture inspector, changelog).
 
 ## Terminology Standard
 

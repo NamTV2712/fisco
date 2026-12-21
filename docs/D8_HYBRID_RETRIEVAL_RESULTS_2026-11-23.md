@@ -1,10 +1,6 @@
 # D8 Hybrid Retrieval and Cross-Encoder Results — 2026-11-23
 
-> **Update 2026-11-24:** This report remains the retrieval-only ablation.
-> A separate post-fix paired answer-level run is available in
-> [ASTRA_REVIEW_ANSWER_LEVEL_HYBRID_RERANK_2026-11-24.md](ASTRA_REVIEW_ANSWER_LEVEL_HYBRID_RERANK_2026-11-24.md).
-> The answer-level status and numeric results in this report describe the
-> earlier 2026-11-23 checkpoint.
+> **November 24 follow-up.** After the geographic-scope fix, hybrid retrieval covered all gold pages on 17 of 60 questions versus 15 for the statement baseline. Answer coverage and numeric exactness stayed unchanged. The [retrieval decision](RETRIEVAL_REDESIGN.md#approved-hybrid-challenger) records the promotion criteria. The results below describe November 23.
 
 ## Decision
 
@@ -96,4 +92,4 @@ Alternative model research is not performance evidence. The BGE v2 M3 model card
 
 ## Follow-up root-cause attribution
 
-A subsequent artifact and source review confirmed that JEV is not on the D8 route or retrieval path. All five arms had identical route/plan/query/scope signatures; 33 questions exited as UNSUPPORTED before retrieval. Among the 27 called questions, Cross-Encoder arms kept the exact same candidate sets as their corresponding non-reranked arms but changed order in 30/31 task calls. The Amcor FY2020 net-receivables case and an observed statement-row mapping gap are documented in the [Astra review request](ASTRA_REVIEW_HYBRID_RERANK_DIAGNOSIS_2026-11-23.md). The review also records the separate answer-level result of 0/39 legacy numeric exact and 0/8 among released numeric answers. Keep the current retrieval policies evaluation-only until Astra reviews the diagnosis and the existing paired promotion gates are met.
+All five policies used the same routes, plans, queries and scopes. Of 60 questions, 33 exited as UNSUPPORTED before retrieval. Across the other 27, the cross-encoders preserved the candidate sets and changed their order on 30 of 31 calls. A follow-up on Amcor FY2020 net receivables identified a gap in statement-row mapping. The separate legacy numeric evaluation recorded 0/39 exact answers overall and 0/8 among released numeric answers.

@@ -1,6 +1,6 @@
 # FiSco Frontend ↔ Frozen Backend API Integration Map
 
-All transport logic is centralized in [api.ts](file:///D:/Project/fisco/frontend/src/lib/api.ts), strictly preserving every frozen endpoint contract in `scripts/run_local_research.py` and `src/enterprise/pilot_api.py`.
+All transport logic is centralized in [api.ts](../../frontend/src/lib/api.ts), strictly preserving every frozen endpoint contract in `scripts/run_local_research.py` and `src/enterprise/pilot_api.py`.
 
 | Endpoint | Method | Consumer | Notes & Defensive Normalization |
 |---|---|---|---|

@@ -1,6 +1,6 @@
 # FiSco Design Tokens
 
-All tokens are defined as CSS custom properties in [index.css](file:///D:/Project/fisco/frontend/src/index.css) and mirrored for Enterprise Pilot in [pilot.css](file:///D:/Project/fisco/src/research_ui/pilot/pilot.css).
+All tokens are defined as CSS custom properties in [index.css](../../frontend/src/index.css) and mirrored for Enterprise Pilot in [pilot.css](../../src/research_ui/pilot/pilot.css).
 
 ## Color Tokens (Light / Dark) — Obsidian Navy, Deep Teal-Emerald & Institutional Sapphire
 

@@ -2,10 +2,10 @@
 
 ## Current decision status — 2026-11-23
 
-Astra approved T5 for implementation. Run FTS5 and MiniLM as separate
-comparisons on the current D8 runtime. Keep `statement` as the serving control
+The T5 evaluation compares FTS5 and MiniLM as separate
+variants on the D8 runtime. Keep `statement` as the serving control
 until the paired D8 answer and citation evaluation clears the
-[promotion criteria](ASTRA_DECISION_HYBRID_AND_FINAL_FREEZE_2026-11-23.md).
+[promotion criteria](#approved-hybrid-challenger).
 
 ## Release choice
 
@@ -68,7 +68,7 @@ Promote at most one challenger after validation shows at least two additional
 fully grounded answers from two issuers, no increase in incorrect releases, no
 drop in AllEvidence@10, and warm retrieval p95 no more than 1.25x the `statement`
 baseline. Use paired issuer-cluster bootstrap with 10,000 resamples. Apply the
-claim, operand, citation and regression checks in the Astra decision above.
+claim, operand, citation and regression checks before promotion.
 A tie, failure or incomplete comparison retains `statement`.
 
 ## Other candidates

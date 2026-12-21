@@ -262,5 +262,5 @@ The current Windows worktree has passed local API and regression checks, but a
 clean-host installation, warm restart on that host, interrupted bundle update
 and restore, and browser-driven four-flow rehearsal are still outstanding.
 Record the host, bundle and code fingerprints, route latency and provider usage
-when closing those checks. See the [implementation progress](IMPLEMENTATION_PROGRESS.md)
-for receipts and current acceptance gates.
+when closing those checks. See the [evaluation protocol](EVALUATION_AND_ACCEPTANCE.md)
+for acceptance criteria.

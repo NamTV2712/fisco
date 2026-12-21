@@ -1,8 +1,7 @@
 # Q2 Financial period, table and SEC normalization
 
 **Status** Validated offline. Source before Q2
-`556beff7e772c58f85c6834cf1b8c12d42789bcd`. The validated revision is
-recorded in the [implementation checkpoint](IMPLEMENTATION_PROGRESS.md#post-m15-checkpoint).
+`556beff7e772c58f85c6834cf1b8c12d42789bcd`. [Validated revision bb90e3c](https://github.com/NamTV2712/fisco/commit/bb90e3c7a89713558bd267b5bd5e2f97473b50a7).
 
 ## Research question and changes
 

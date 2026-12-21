@@ -23,7 +23,7 @@ This document preserves the historical engineering milestones (`P0`–`P5`, `M1`
 | M19–M23 | Grounded Grader V2, Evidence-Gated Open-QA LLM Reader, VN expanded audit | Complete ([M21](scorecards/m21_hybrid_benchmark.md), [M22](scorecards/m22_vn_expanded_audit.md), [M23](scorecards/m23_final_report.md)) |
 | M24–M34 | FinRank 130 Open-QA, PageIndex-Lite, RAGAS 4-metric audit, M34 baseline & CI | Complete ([M30](scorecards/m30_hybrid_benchmark.md), [M32 RAGAS](scorecards/m32_ragas_eval.md), [M34 Baseline](scorecards/m34_baseline_and_ci.md)) |
 | M35–M39 | FinRank forensics, M37 ablations, M38 operational drill, M39 retrieval baseline | Complete ([M35](scorecards/m35_finrank_forensics.md), [M37](scorecards/m37_ablations.md), [M38](scorecards/m38_pilot_candidate_handoff.md), [M39](scorecards/m39_baseline_retrieval.md)) |
-| G0–G7 | SEC iXBRL cohorts, Groq observer baselines, primary scoring, and research report | Complete ([G0](G0_BASELINE.md), [G2 Inline](G2_SEC_INLINE_TRANSFORMS.md), [Implementation Progress](IMPLEMENTATION_PROGRESS.md), [G7 Report](G7_RESEARCH_REPORT.md)) |
+| G0–G7 | SEC iXBRL cohorts, Groq observer baselines, primary scoring, and research report | Complete ([G0](G0_BASELINE.md), [G2 Inline](G2_SEC_INLINE_TRANSFORMS.md), [G7 Report](G7_RESEARCH_REPORT.md)) |
 
 ---
 

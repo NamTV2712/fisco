@@ -1,6 +1,6 @@
 # FiSco Research Loading States & Execution Lifecycle
 
-Implemented in [WorkspaceResearch.tsx](file:///D:/Project/fisco/frontend/src/features/WorkspaceResearch.tsx) and [App.tsx](file:///D:/Project/fisco/frontend/src/App.tsx).
+Implemented in [WorkspaceResearch.tsx](../../frontend/src/features/WorkspaceResearch.tsx) and [App.tsx](../../frontend/src/App.tsx).
 
 ## 15-State Frontend Lifecycle Model
 

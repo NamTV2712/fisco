@@ -1,8 +1,8 @@
 # Source Reuse Matrix
 
-Source repository: `D:\Project\Enterprise_Document_QA`
+Source repository: `Enterprise_Document_QA`
 Source revision: `2ac043347f57e257dac4e2947a57dfced8709d97`
-Target repository: `D:\Project\filingscope`
+Target repository: `filingscope`
 
 | Original file | Target file | Reused functions/classes | Adaptation | Dependencies | Target tests |
 |---|---|---|---|---|---|

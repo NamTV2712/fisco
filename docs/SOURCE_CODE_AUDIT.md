@@ -2,10 +2,10 @@
 
 ## Scope and provenance
 
-- Source: `D:\Project\Enterprise_Document_QA`
+- Source: `Enterprise_Document_QA`
 - Source revision inspected: `2ac043347f57e257dac4e2947a57dfced8709d97`
 - Source branch: `main`
-- Target: `D:\Project\filingscope`
+- Target: `filingscope`
 - Target starting revision: `2a1fa6d231b9a4be8a9772e8610687f120a8e982`
 - Audit date: 2026-11-07
 

@@ -57,8 +57,8 @@ AutoZone development smoke run verified English and Vietnamese sales-driver
 and capital-expenditure-driver answers, including source pages. A clean Windows
 launch, independent final acceptance, and all four product flows in both
 languages remain open. FinanceBench answer quality remains a visible
-limitation; see [evaluation status](EVALUATION_AND_ACCEPTANCE.md). GPT-6.2 Astra
-decided to replace the unreadable Hawkins source rather than add OCR. The
+limitation; see [evaluation status](EVALUATION_AND_ACCEPTANCE.md). The November review
+recommended replacing the unreadable Hawkins source and deferring OCR. The
 AutoZone development / Performance Food Group final-source candidate pair and its open
 review gates are recorded in the
-[acceptance amendment](ASTRA_HANDOFF_RELEASE_COHORT_2026-11-23.md).
+[acceptance amendment](ACCEPTANCE_PLAN_AMENDMENT_2026-11-23.md).

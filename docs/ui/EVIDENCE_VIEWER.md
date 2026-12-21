@@ -1,6 +1,6 @@
 # FiSco Document & Evidence Viewer Architecture
 
-Implemented in [PdfEvidenceViewer.tsx](file:///D:/Project/fisco/frontend/src/components/PdfEvidenceViewer.tsx).
+Implemented in [PdfEvidenceViewer.tsx](../../frontend/src/components/PdfEvidenceViewer.tsx).
 
 ## Technical Design (100% Offline & CSP Compliant)
 

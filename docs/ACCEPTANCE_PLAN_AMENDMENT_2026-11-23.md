@@ -1,9 +1,12 @@
 # Acceptance plan amendment — replace unreadable SEC development PDF
 
-> The [subsequent cohort decision](ASTRA_HANDOFF_RELEASE_COHORT_2026-11-23.md) retires Campbell's after runtime exposure and selects Performance Food Group. The evidence below records the earlier decision.
+**Subsequent decision.** Campbell’s disclosures entered runtime logic and regression fixtures in commit `549f28e`. The final-source candidate changed to Performance Food Group (CIK `1618673`). AutoZone remained the development source. See the [evaluation protocol](EVALUATION_AND_ACCEPTANCE.md) for the review requirements.
+
+The [Performance Food Group 10-K](https://www.sec.gov/Archives/edgar/data/1618673/000119312526346886/0001193125-26-346886-index.htm) and [annual report](https://www.sec.gov/Archives/edgar/data/1618673/000119312526419157/0001193125-26-419157-index.htm) cover the year ended June 27, 2026. All 96 PDF pages yielded text. The 4,168,742-byte PDF had SHA-256 `c8fbfeef5da14f5a9857eeb13be360faedf77a4cba4177c1c48d4edd5b047d57`.
+
+## Original November 23 decision
 
 **Decision date:** 2026-11-23  
-**Decision authority:** GPT-6.2 Astra, architecture handoff  
 **Scope:** Replace Hawkins as the December development source; do not add OCR.
 
 ## Decision and evidence
@@ -12,7 +15,7 @@ Hawkins FY2026 ARS was downloaded with the configured contact-bearing SEC
 `User-Agent` and matched the pinned hash. The product extractor returned text
 on 78 of 80 physical pages, but classified zero financial-statement pages. The
 current page cache and verifier do not preserve OCR engine, confidence, and
-cell-level provenance. Astra therefore recommended a text-readable source for
+cell-level provenance. The review therefore recommended a text-readable source for
 the December deadline and deferred OCR until that provenance path and Windows
 installation are independently validated.
 

@@ -3,6 +3,22 @@
 .env.*
 !.env.example
 
+# Local Codex and Graphify setup
+/.codex/
+/AGENTS.md
+/.graphifyignore
+/.graphifyrc
+/docs/GRAPHIFY.md
+graphify-out/
+
+# Local handoffs, work logs and UI planning notes
+/docs/ASTRA_*.md
+/docs/LUNA_*.md
+/docs/IMPLEMENTATION_PROGRESS.md
+/docs/ui/UI_REBUILD_PLAN.md
+/docs/ui/UI_REBUILD_REPORT.md
+/docs/ui/FINAL_DESIGN_REVIEW.md
+
 # Python environments and generated files
 .venv/
 .venv-eval/
@@ -25,7 +41,6 @@ models/
 .cache/
 .cache-huggingface/
 .huggingface/
-graphify-out/
 *.pt
 *.pth
 *.safetensors

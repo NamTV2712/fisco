@@ -1,9 +1,7 @@
 # Q1 Measurement integrity and failure attribution
 
 **Status** Validated offline. Baseline Git SHA
-`1218f9002fca5c0c11774a97be5e7b1e21428719`. The Q1 replay code and phase
-report are in the commit referenced by the
-[implementation checkpoint](IMPLEMENTATION_PROGRESS.md#post-m15-checkpoint).
+`1218f9002fca5c0c11774a97be5e7b1e21428719`. [Validated revision 556beff](https://github.com/NamTV2712/fisco/commit/556beff7e772c58f85c6834cf1b8c12d42789bcd).
 
 ## Research question and intervention
 

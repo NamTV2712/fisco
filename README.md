@@ -47,6 +47,8 @@ Consider a question about free cash flow. Cisco calls capital spending *Acquisit
 
 FiSco uses agentic retrieval-augmented generation (RAG) to decide which evidence to collect. It can read a structured fact directly, search for missing inputs or withhold a calculation. A reviewer can inspect the cited rows, formula and verification status.
 
+**Explore the code.** Follow a question from the [query router](src/agent/complexity_router.py) through the [LangGraph workflow](src/agent/specialist_graph.py), [PostgreSQL retrieval](src/retrieval/postgres_retriever.py) and [numerical verification](src/verification/numerical_verifier.py). The [RAG evaluator](src/evaluation/ragas_eval.py) scores the answers and their supporting evidence.
+
 ## What you can do
 
 - **Ask in English or Vietnamese.** Look up assets, revenue and cash flow, or calculate supported metrics such as free cash flow, working capital, EBITDA margin, revenue growth and cash conversion cycle.
@@ -56,6 +58,8 @@ FiSco uses agentic retrieval-augmented generation (RAG) to decide which evidence
 - **Inspect retrieval.** The [file-backed Research Lab](docs/DEMO_COMPARISON_REPLAY.md) compares two ranking policies on the same filings and shows which sources and answers changed.
 
 ## Worked examples
+
+[Watch the 90-second Cisco margin analysis demo](docs/examples/margin-bridge/cisco-walkthrough.mp4) · Recorded in the earlier FilingScope interface. The walkthrough traces a change in product gross margin back to Cisco’s 10-Q.
 
 ### What was Cisco Systems, Inc.'s FY2026 free cash flow?
 

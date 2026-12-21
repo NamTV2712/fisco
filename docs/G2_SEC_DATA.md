@@ -198,7 +198,7 @@ validation, adjudicated mixed cohorts and replacing production Company
 Facts. The initial regression gate passed. The mixed cohort and revision
 follow-ups cover all eight G2 categories and meet the roadmap's data,
 provenance and replay requirements. The development labels remain
-provisional. [Current milestone status](IMPLEMENTATION_PROGRESS.md#g2-sec-data-and-benchmark-cohorts).
+provisional. [Milestone history](MILESTONE_HISTORY.md).
 
 The G2 baseline was local `main` at `560cbbc`. The three pre-existing
 independent/FinRank script changes remain outside this milestone.

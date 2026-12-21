@@ -2,7 +2,7 @@
 
 Audit refreshed: 2026-11-12<br>
 Branch: `main`<br>
-Audited repository: `D:\Project\filingscope`<br>
+Audited repository: `filingscope`<br>
 Audited source commit: `3c55a2bc1393d327fba26a0b7e666cd791907e44`<br>
 Initial audit baseline: `956cef412d765395b5a7f0b773f821a58686a35a`
 

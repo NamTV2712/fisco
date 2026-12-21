@@ -55,10 +55,8 @@ OUT_RET_JSON = REPO / "docs/scorecards/m39_baseline_retrieval.json"
 OUT_RET_MD = REPO / "docs/scorecards/m39_baseline_retrieval.md"
 OUT_BUNDLE_MD = REPO / "docs/scorecards/m39_baseline_reference_bundle.md"
 
-# Optional local task log containing the verbatim da04392 6-case smoke stdout
-DEFAULT_SMOKE_LOG = Path(
-    r"C:\Users\Nam\.gemini\antigravity-cli\brain\c52ad1b7-5325-4a83-ae35-3abf1fcf8476\.system_generated\tasks\task-3725.log"
-)
+# Optional archived stdout for the six-case smoke test at da04392.
+DEFAULT_SMOKE_LOG = Path(os.environ.get("FISCO_M39_SMOKE_LOG") or RUN_DIR / "smoke-da04392.log")
 
 HISTORICAL_BASELINE_SHA = "da043920e1ebf75e885105844d7576c6002ac46a"
 
