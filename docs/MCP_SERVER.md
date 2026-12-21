@@ -13,9 +13,9 @@ FiSco exposes its unified SEC discovery and official-evidence service (`src/runt
 | `sec_peer_grid` | Build an 8-quarter (12-quarter history) verified peer grid across 8 KPIs with standalone-quarter YTD derivation, fiscal comparability flags, and amendment policies. |
 | `sec_explain_margin_change` | Reconcile a historical margin change to quantified or qualitative management disclosures, with exact source locators. |
 
-## Windows MCP Client Configuration (Copyable)
+## MCP Client Configuration (Copyable)
 
-Use the path to your `fisco` checkout. If your MCP client does not inherit a PATH containing `uv`, use the absolute path to `uv.exe` as the command.
+Replace `"/path/to/fisco"` with the absolute path to your local `fisco` checkout (for example, `"C:\\path\\to\\fisco"` on Windows or `"/Users/you/projects/fisco"` on macOS/Linux). If your MCP client does not inherit a `PATH` containing `uv`, use the absolute path to `uv` (`uv.exe` on Windows) as `"command"`.
 
 ```json
 {
@@ -24,7 +24,7 @@ Use the path to your `fisco` checkout. If your MCP client does not inherit a PAT
       "command": "uv",
       "args": [
         "--directory",
-        "D:\\Project\\fisco",
+        "/path/to/fisco",
         "run",
         "--locked",
         "--extra",

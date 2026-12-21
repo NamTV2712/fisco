@@ -13,11 +13,13 @@ terraform {
 }
 
 variable "account_id" {
-  description = "Full ID of the FiSco account, supplied locally."
+  description = "Intended 12-digit AWS account ID for this deployment. Supply explicitly (for example via TF_VAR_account_id) to prevent deploying to an unintended account."
   type        = string
+  nullable    = false
+
   validation {
-    condition     = can(regex("^[0-9]{8}4998$", var.account_id))
-    error_message = "Use the 12-digit AWS account ending in 4998."
+    condition     = can(regex("^[0-9]{12}$", var.account_id))
+    error_message = "account_id must be an explicitly configured 12-digit AWS account ID."
   }
 }
 

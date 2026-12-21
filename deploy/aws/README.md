@@ -29,12 +29,16 @@ Chạy PowerShell từ thư mục gốc của repo với Git, Python 3.12, Terra
 
 ```powershell
 $env:AWS_PROFILE = 'default'
-$env:TF_VAR_account_id = aws sts get-caller-identity --query Account --output text
-if ($LASTEXITCODE -or $env:TF_VAR_account_id -notmatch '^[0-9]{8}4998$') { throw 'Kiểm tra lại tài khoản AWS' }
+$expectedAccountId = '<12-digit-aws-account-id>'
+$callerAccountId = aws sts get-caller-identity --query Account --output text
+if ($LASTEXITCODE -or $expectedAccountId -notmatch '^[0-9]{12}$' -or $callerAccountId -ne $expectedAccountId) {
+  throw 'Kiểm tra lại tài khoản AWS dự kiến và phiên đăng nhập hiện tại'
+}
+$env:TF_VAR_account_id = $expectedAccountId
 $tf = if (Test-Path .local/aws-tools/terraform.exe) { (Resolve-Path .local/aws-tools/terraform.exe).Path } else { 'terraform' }
 ```
 
-Terraform kiểm tra cả ID 12 chữ số tại provider. Không đưa thông tin đăng nhập vào mã. Giữ state tại `deploy/aws/terraform.tfstate` trên máy này cho tới khi dọn xong.
+Terraform bắt buộc khai báo rõ `account_id` gồm 12 chữ số (không có giá trị mặc định) và khóa `allowed_account_ids` tại provider để tránh triển khai nhầm tài khoản. Không đưa thông tin đăng nhập vào mã. Giữ state tại `deploy/aws/terraform.tfstate` trên máy này cho tới khi dọn xong.
 
 ## 2. Đóng gói và xem plan
 

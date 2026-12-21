@@ -3,7 +3,7 @@
 .env.*
 !.env.example
 
-# Local Codex and Graphify setup
+# Local developer tooling and knowledge graph
 /.codex/
 /AGENTS.md
 /.graphifyignore
@@ -11,7 +11,7 @@
 /docs/GRAPHIFY.md
 graphify-out/
 
-# Local handoffs, work logs and UI planning notes
+# Local work logs and UI planning notes
 /docs/ASTRA_*.md
 /docs/LUNA_*.md
 /docs/IMPLEMENTATION_PROGRESS.md
