@@ -47,9 +47,9 @@ Recorded against the live AWS deployment (`CloudFront HTTPS + WAF → ALB → Pr
 
 ### Recruiter & Product Overview (`04:37`)
 
-[![Watch FiSco HR & Product Demo (04:37 · 1080p60)](docs/assets/demo-hr-poster.png)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/fisco-hr-demo.mp4)
+[![Watch FiSco HR & Product Demo on YouTube (04:37 · 1080p60)](docs/assets/demo-hr-poster.png)](https://youtu.be/9vhOm_tIfoI)
 
-[Download / Watch MP4 (1080p60 · 53.8 MiB)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/fisco-hr-demo.mp4) · [English subtitles (SRT)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/hr-en.srt) · [All release assets](https://github.com/NamTV2712/fisco/releases/tag/demo-v1)
+[**Watch on YouTube (1080p60)**](https://youtu.be/9vhOm_tIfoI) · [Download MP4 (53.8 MiB)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/fisco-hr-demo.mp4) · [English subtitles (SRT)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/hr-en.srt)
 
 Covers live HTTPS deployment on AWS, P&amp;G FY2025→FY2026 sales growth calculation (`3.26%` rounded via Python `Decimal`) traced to Form 10-K page 49, Apple vs. Microsoft FY2024 fiscal year-end alignment, Vietnamese research on Vietcombank VAS-TT49 (`42.236.135 triệu đồng`, PDF page 67), multi-turn Copilot context (`CSCO · FY2026` → balance sheet page 75), fail-closed abstention on FY2030, AWS architecture, and Vietnam VN80 evaluation (`78/80`, including `12/12` abstentions).
 
@@ -58,9 +58,9 @@ Covers live HTTPS deployment on AWS, P&amp;G FY2025→FY2026 sales growth calcul
 
 <br>
 
-[![Watch FiSco Full Technical Walkthrough (10:44 · 1080p60)](docs/assets/demo-full-poster.png)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/fisco-full-demo.mp4)
+[![Watch FiSco Full Technical Walkthrough on YouTube (10:44 · 1080p60)](docs/assets/demo-full-poster.png)](https://youtu.be/HQ0L1je6qns)
 
-[Download / Watch MP4 (1080p60 · 104.3 MiB)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/fisco-full-demo.mp4) · [English subtitles (SRT)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/full-en.srt) · [Release page](https://github.com/NamTV2712/fisco/releases/tag/demo-v1)
+[**Watch on YouTube (1080p60)**](https://youtu.be/HQ0L1je6qns) · [Download MP4 (104.3 MiB)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/fisco-full-demo.mp4) · [English subtitles (SRT)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/full-en.srt) · [Release assets](https://github.com/NamTV2712/fisco/releases/tag/demo-v1)
 
 **Chapters:**
 - `00:00` Can you check the number? (P&amp;G preview + live CloudFront HTTPS browser shot)
