@@ -18,13 +18,18 @@ Answers cite their source, calculations are deterministic, and the system abstai
   <br>
   <a href="#document-processing"><img alt="PaddleOCR · Vietnamese OCR" src="https://img.shields.io/badge/PaddleOCR-Vietnamese_OCR-71409b?style=flat-square"></a>
   <a href="#hybrid-retrieval"><img alt="PostgreSQL 17 · pgvector" src="https://img.shields.io/badge/PostgreSQL_17-pgvector-305780?style=flat-square&amp;logo=postgresql&amp;logoColor=white"></a>
+  <a href="#hybrid-retrieval"><img alt="Hybrid Retrieval · RRF" src="https://img.shields.io/badge/Hybrid_Retrieval-RRF-156985?style=flat-square"></a>
+  <a href="#technology-stack"><img alt="Groq · LLM" src="https://img.shields.io/badge/Groq-LLM-b44520?style=flat-square"></a>
+  <br>
   <a href="src/enterprise/pilot_api.py"><img alt="FastAPI · Uvicorn" src="https://img.shields.io/badge/FastAPI-Uvicorn-08735e?style=flat-square&amp;logo=fastapi&amp;logoColor=white"></a>
   <a href="compose.yaml"><img alt="Docker · Compose" src="https://img.shields.io/badge/Docker-Compose-205d93?style=flat-square&amp;logo=docker&amp;logoColor=white"></a>
+  <a href="#aws-deployment"><img alt="AWS · Terraform" src="https://img.shields.io/badge/AWS-Terraform-6142b5?style=flat-square&amp;logo=terraform&amp;logoColor=white"></a>
   <a href=".github/workflows/backend.yml"><img alt="CI" src="https://github.com/NamTV2712/fisco/actions/workflows/backend.yml/badge.svg"></a>
 </p>
 
 <a href="#worked-examples">Examples</a> ·
-<a href="#system-architecture">Architecture (8 diagrams)</a> ·
+<a href="#system-architecture">System architecture</a> ·
+<a href="#aws-deployment">AWS deployment</a> ·
 <a href="#technology-stack">Tech stack</a> ·
 <a href="#evaluation-and-benchmarks">Results</a> ·
 <a href="#quick-start">Quick start</a>
@@ -165,7 +170,7 @@ FiSco uses `Decimal` for supported formulas and records the inputs with their so
 
 </details>
 
-[Implementation details and verification rules](docs/ARCHITECTURE.md) · [Edit all eight Excalidraw diagrams](docs/assets/excalidraw/)
+[Implementation details and verification rules](docs/ARCHITECTURE.md) · [Edit all eight Excalidraw diagrams](docs/assets/excalidraw/) · [AWS deployment diagram](#aws-deployment)
 
 ## Technology stack
 
@@ -179,6 +184,7 @@ FiSco uses `Decimal` for supported formulas and records the inputs with their so
 | Model inference | PyTorch and Sentence Transformers run pretrained Nomic embeddings for SEC passages, optional multilingual E5 for Vietnam and MiniLM for selected reranking policies. |
 | Document processing | SEC Company Facts, XBRL, Beautiful Soup, lxml, pypdf and PDFium. Optional Arelle for Inline XBRL and PaddleOCR for scanned Vietnamese pages. |
 | Integration and export | [MCP over stdio](docs/MCP_SERVER.md), openpyxl workbook generation and LibreOffice recalculation checks. |
+| [AWS deployment](#aws-deployment) | [Terraform](deploy/aws/) provisions CloudFront, AWS WAF and an Application Load Balancer in front of the Docker workspace on EC2. Amazon RDS runs PostgreSQL 17 with pgvector. |
 | Engineering and evaluation | [uv lockfile](uv.lock), pytest, Ruff, mypy, Docker and [GitHub Actions CI](.github/workflows/backend.yml). Frozen predictions separate execution from grading. |
 
 [Deployment and interfaces](docs/ARCHITECTURE.md#interfaces-and-deployment) covers OIDC, role checks, audit records and job processing. See the [dependency declarations](pyproject.toml) for versions.
@@ -239,6 +245,8 @@ docker compose ps
 
 Open [FiSco](http://127.0.0.1:8765). Try *Find Cisco filings* and then *What about total assets in FY2026?* Groq is optional for this workspace. Keep it on loopback.
 
+**AWS workspace.** [Review the architecture](#aws-deployment) and [deploy with Terraform](deploy/aws/README.md). The CloudFront URL opens the single-user workspace without a sign-in screen.
+
 **Authenticated pilot.** [Configure PostgreSQL, OIDC and SEC access](docs/OPERATOR_RUNBOOK.md#run-the-docker-pilot), then run these commands from the repository root.
 
 ```sh
@@ -269,6 +277,20 @@ The demo streams newline-delimited JSON. These abbreviated events use the curren
 ```
 
 </details>
+
+## AWS deployment
+
+[Terraform](deploy/aws/) deploys the single-user workspace in `us-east-1`. The browser connects to CloudFront over HTTPS. AWS WAF filters requests, and CloudFront forwards them over HTTP to an Application Load Balancer (ALB).
+
+![FiSco AWS deployment architecture with CloudFront HTTPS, WAF, ALB, private EC2 and private RDS](docs/assets/fisco-aws.png)
+
+[Open full-size diagram](docs/assets/fisco-aws.png) · [Edit in Draw.io](docs/assets/fisco-aws.drawio) · [Deployment guide](deploy/aws/README.md)
+
+- **Request path.** The ALB accepts traffic from CloudFront and checks the `X-Origin-Verify` header. Only the ALB can reach the [workspace container](deploy/aws/compose.aws.yml) on port `18765`. The EC2 instance has no public IP.
+- **Data and models.** A Single-AZ RDS instance runs PostgreSQL 17 with pgvector. Its subnet group spans two Availability Zones. EC2 downloads the application, SEC index and Nomic weights from a private S3 bucket through a VPC endpoint.
+- **Runtime settings.** EC2 reads database credentials and optional Groq and Live SEC settings from Secrets Manager at startup. Operators can connect through Session Manager.
+
+**After recording**, follow the [cleanup instructions](deploy/aws/README.md). The three-hour timer stops EC2 only. RDS, the NAT gateway, the ALB and AWS WAF continue to incur charges until you destroy the stack.
 
 ## Documentation
 

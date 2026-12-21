@@ -1,0 +1,69 @@
+name: fisco-aws
+
+services:
+  workspace:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    init: true
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    ports:
+      # EC2 sits in the private app subnet with no public IP; App SG permits TCP 18765 only from the ALB SG.
+      - "${FISCO_WORKSPACE_PORT:-18765}:${FISCO_WORKSPACE_PORT:-18765}"
+    environment:
+      METADATA_BACKEND: postgres
+      RETRIEVAL_BACKEND: postgres
+      METADATA_POSTGRES_DSN: ${METADATA_POSTGRES_DSN:?Set METADATA_POSTGRES_DSN}
+      PGSSLMODE: require
+      FISCO_WORKSPACE_PORT: ${FISCO_WORKSPACE_PORT:-18765}
+      FISCO_PUBLIC_ORIGIN: ${FISCO_PUBLIC_ORIGIN:-}
+      FISCO_LLM_NLU: ${FISCO_LLM_NLU:-0}
+      FISCO_NLU_MAX_CALLS: ${FISCO_NLU_MAX_CALLS:-20}
+      FISCO_ASSISTANT_LLM: ${FISCO_ASSISTANT_LLM:-0}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      SEC_USER_AGENT: ${SEC_USER_AGENT:-}
+      FISCO_LIVE_SEC: ${FISCO_LIVE_SEC:-0}
+      HF_HOME: /var/lib/filingscope/huggingface
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        set -- .venv/bin/python -m scripts.run_local_research --container-workspace --active-pointer .local/filingscope/active.json --port "$$FISCO_WORKSPACE_PORT"
+        if [ "$$FISCO_LLM_NLU" != 1 ]; then set -- "$$@" --no-llm-nlu; fi
+        if [ -n "$$GROQ_API_KEY" ]; then
+          set -- "$$@" --provider-run --max-provider-calls 100 --max-provider-input-tokens 500000 --max-provider-output-tokens 100000 --max-provider-cost-usd 1
+        fi
+        if [ "$$FISCO_LIVE_SEC" = 1 ]; then set -- "$$@" --live-sec; fi
+        exec "$$@"
+    volumes:
+      - workspace_data:/app/.local
+      - model_cache:/var/lib/filingscope
+      - type: bind
+        source: ./.local/filingscope/active.json
+        target: /app/.local/filingscope/active.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./.local/filingscope/generations
+        target: /app/.local/filingscope/generations
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${FISCO_HF_HUB:-/opt/fisco/hub}
+        target: /var/lib/filingscope/huggingface/hub
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD", ".venv/bin/python", "-c", "import os, urllib.request as u; u.urlopen('http://127.0.0.1:' + os.environ['FISCO_WORKSPACE_PORT'] + '/api/workspace', timeout=4).close()"]
+      interval: 15s
+      timeout: 6s
+      start_period: 120s
+      retries: 5
+
+volumes:
+  workspace_data:
+  model_cache:

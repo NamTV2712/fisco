@@ -33,6 +33,25 @@ def test_local_schema_and_boundary():
         assert response.status_code == 400
 
 
+def test_public_origin_and_healthz_boundary():
+    with LocalResearchServer(0, None, public_origin="https://d1234.cloudfront.net") as server:
+        with TestClient(server.app, base_url="https://d1234.cloudfront.net") as client:
+            assert client.get("/healthz", headers={"Host": "10.42.2.15:18765"}).json() == {"status": "ok"}
+            assert client.head("/healthz", headers={"Host": "10.42.2.15:18765"}).status_code == 200
+            assert client.get("/openapi.json", headers={"Host": "d1234.cloudfront.net"}).status_code == 200
+            assert client.get(
+                "/openapi.json",
+                headers={"Host": "d1234.cloudfront.net", "Origin": "https://d1234.cloudfront.net"},
+            ).status_code == 200
+            assert client.get(
+                "/openapi.json",
+                headers={"Host": "d1234.cloudfront.net", "Origin": "https://evil.example"},
+            ).status_code == 403
+            assert client.get("/openapi.json", headers={"Host": "10.42.2.15:18765"}).status_code == 403
+    with pytest.raises(ValueError):
+        LocalResearchServer(0, None, public_origin="http://insecure.example")
+
+
 def test_progress_is_streamed_before_worker_finishes_and_busy_slot_is_shared():
     release = Event()
 

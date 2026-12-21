@@ -164,6 +164,7 @@ class LocalResearchServer:
         metadata_store: Any | None = None,
         postgres_retriever: Any | None = None,
         archive: Any | None = None,
+        public_origin: str | None = None,
     ):
         self.graph = graph
         self.research_lock = Lock()
@@ -179,6 +180,7 @@ class LocalResearchServer:
         self.metadata_store = metadata_store
         self.postgres_retriever = postgres_retriever
         self.archive = archive
+        self.public_origin = public_origin
         from src.runtime.comparison_service import InMemoryComparisonStore
 
         self.comparison_store = InMemoryComparisonStore()
@@ -1539,6 +1541,7 @@ Handler = Annotated[ResearchHandler, Depends(ResearchHandler)]
 
 
 def create_local_app(server: LocalResearchServer) -> FastAPI:
+    allowed_origins = (server.public_origin,) if server.public_origin else ()
     app = workspace_app(server.url, {
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
@@ -1548,7 +1551,7 @@ def create_local_app(server: LocalResearchServer) -> FastAPI:
         "Cross-Origin-Resource-Policy": "same-origin",
         "Referrer-Policy": "no-referrer",
         "Content-Security-Policy": "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
-    })
+    }, allowed_origins=allowed_origins)
     app.state.workspace = server
 
     def asset(request: Request) -> Response:
@@ -1870,6 +1873,10 @@ def main() -> None:
             except Exception:
                 LOGGER.exception("Historical archive unavailable, keeping the active bundle")
 
+    public_origin = (os.getenv("FISCO_PUBLIC_ORIGIN") or "").strip() or None
+    if public_origin and not args.container_workspace:
+        parser.error("FISCO_PUBLIC_ORIGIN is only supported with --container-workspace")
+
     with LocalResearchServer(
         args.port,
         graph,
@@ -1885,6 +1892,7 @@ def main() -> None:
         metadata_store=metadata_store,
         postgres_retriever=postgres_retriever,
         archive=archive,
+        public_origin=public_origin,
     ) as server:
         print(f"FiSco is ready at {server.url}", flush=True)
         try:

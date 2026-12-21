@@ -1,0 +1,113 @@
+#!/bin/bash
+set -euo pipefail
+trap 'echo "FiSco setup failed at line $LINENO" >&2' ERR
+
+# Stop the EC2 host after three hours of uptime, including on subsequent starts.
+cat >/etc/systemd/system/fisco-stop.timer <<'EOF'
+[Unit]
+Description=Power off the FiSco host after three hours
+[Timer]
+OnBootSec=3h
+Unit=poweroff.target
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now fisco-stop.timer
+
+fallocate -l 3G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get -o Acquire::Retries=5 update
+apt-get -o Acquire::Retries=5 install -y docker.io docker-compose-v2 docker-buildx python3-boto3
+systemctl enable --now docker
+snap list amazon-ssm-agent >/dev/null 2>&1 || snap install amazon-ssm-agent --classic
+snap start --enable amazon-ssm-agent
+
+install -d -m 0750 /opt/fisco
+cd /opt/fisco
+
+# Download the private bundle via the S3 Gateway VPC Endpoint and read credentials from Secrets Manager.
+python3 - <<'PY'
+import json
+import os
+from time import sleep
+from urllib.parse import quote
+import boto3
+from botocore.exceptions import ClientError
+
+s3 = boto3.client("s3", region_name="${region}")
+for attempt in range(12):
+    try:
+        s3.download_file("${bucket}", "${key}", "workspace.tar")
+        break
+    except Exception:
+        if attempt == 11:
+            raise
+        sleep(10)
+
+sm = boto3.client("secretsmanager", region_name="${region}")
+secret_payload = None
+for attempt in range(12):
+    try:
+        response = sm.get_secret_value(SecretId="${db_secret_arn}")
+        secret_payload = json.loads(response["SecretString"])
+        break
+    except Exception:
+        if attempt == 11:
+            raise
+        sleep(10)
+
+runtime_cfg = {}
+try:
+    rt_response = sm.get_secret_value(SecretId="${runtime_secret_arn}")
+    raw_rt = rt_response.get("SecretString") or ""
+    if raw_rt.strip():
+        runtime_cfg = json.loads(raw_rt)
+except ClientError as exc:
+    if exc.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
+        raise
+
+def clean_val(val) -> str:
+    return str(val).replace("\r", "").replace("\n", "").replace("'", "").strip()
+
+groq_key = clean_val(runtime_cfg.get("GROQ_API_KEY", ""))
+sec_ua = clean_val(runtime_cfg.get("SEC_USER_AGENT", ""))
+live_sec = "1" if str(runtime_cfg.get("FISCO_LIVE_SEC", "0")).strip() == "1" and "@" in sec_ua else "0"
+llm_nlu = "1" if str(runtime_cfg.get("FISCO_LLM_NLU", "0")).strip() == "1" and bool(groq_key) else "0"
+assistant_llm = "1" if str(runtime_cfg.get("FISCO_ASSISTANT_LLM", "0")).strip() == "1" and bool(groq_key) else "0"
+nlu_max_calls = clean_val(runtime_cfg.get("FISCO_NLU_MAX_CALLS", "20")) or "20"
+
+user = quote(secret_payload["username"], safe="")
+password = quote(secret_payload["password"], safe="")
+dbname = quote("${db_name}", safe="")
+# URL-encoded credentials avoid Docker Compose $ interpolation and enforce TLS to private RDS.
+dsn = f"postgresql://{user}:{password}@${db_host}:${db_port}/{dbname}?sslmode=require"
+
+os.umask(0o077)
+with open("/opt/fisco/.env", "w", encoding="utf-8") as fh:
+    fh.write(f"METADATA_POSTGRES_DSN={dsn}\n")
+    fh.write("FISCO_HF_HUB=/opt/fisco/hub\n")
+    fh.write("FISCO_WORKSPACE_PORT=18765\n")
+    fh.write("FISCO_PUBLIC_ORIGIN=${public_origin}\n")
+    fh.write(f"GROQ_API_KEY='{groq_key}'\n")
+    fh.write(f"SEC_USER_AGENT='{sec_ua}'\n")
+    fh.write(f"FISCO_LIVE_SEC={live_sec}\n")
+    fh.write(f"FISCO_LLM_NLU={llm_nlu}\n")
+    fh.write(f"FISCO_ASSISTANT_LLM={assistant_llm}\n")
+    fh.write(f"FISCO_NLU_MAX_CALLS={nlu_max_calls}\n")
+PY
+
+echo "${sha256}  workspace.tar" | sha256sum --check -
+tar --no-same-owner -xf workspace.tar
+rm workspace.tar
+
+export DOCKER_BUILDKIT=1
+docker compose --project-directory /opt/fisco -f /opt/fisco/deploy/aws/compose.aws.yml up -d --build --wait --wait-timeout 420
+curl -fsS http://127.0.0.1:18765/healthz >/dev/null
+curl -fsS http://127.0.0.1:18765/api/workspace >/dev/null
+echo "FiSco ready"

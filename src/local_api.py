@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import date
 from typing import Literal
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -69,13 +70,35 @@ def error(status: int, message: str) -> JSONResponse:
     return JSONResponse({"message": message}, status_code=status)
 
 
+def _normalize_public_origin(raw: str) -> str:
+    value = raw.strip().rstrip("/")
+    parsed = urlparse(value)
+    if (parsed.scheme != "https" or not parsed.netloc
+            or parsed.path or parsed.params or parsed.query or parsed.fragment
+            or parsed.username or parsed.password):
+        raise ValueError("FISCO_PUBLIC_ORIGIN must be a bare https://<host> origin.")
+    return f"https://{parsed.netloc}"
+
+
 class LoopbackBoundary:
     """Reject cross-origin traffic and cap the body before FastAPI parses JSON."""
 
-    def __init__(self, app: ASGIApp, *, origin: str, headers: dict[str, str]):
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        origin: str,
+        headers: dict[str, str],
+        allowed_origins: tuple[str, ...] = (),
+    ):
         self.app = app
         self.origin = origin
         self.headers = headers
+        host_to_origin: dict[str, str] = {origin.removeprefix("http://"): origin}
+        for candidate in allowed_origins:
+            normalized = _normalize_public_origin(candidate)
+            host_to_origin[urlparse(normalized).netloc] = normalized
+        self.host_to_origin = host_to_origin
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -88,12 +111,20 @@ class LoopbackBoundary:
             await send(message)
 
         headers = Headers(scope=scope)
-        if (headers.getlist("host") != [self.origin.removeprefix("http://")]
-                or headers.getlist("origin") not in ([], [self.origin])):
-            await error(403, "Open the workspace at its loopback address.")(scope, receive, send_secure)
+        path = scope["path"]
+        # Allow AWS ALB / container health probes on /healthz without exposing workspace data.
+        if (path == "/healthz" and scope["method"] in {"GET", "HEAD"}
+                and headers.getlist("origin") == []):
+            await self.app(scope, receive, send_secure)
             return
 
-        path = scope["path"]
+        host_headers = headers.getlist("host")
+        expected_origin = self.host_to_origin.get(host_headers[0]) if len(host_headers) == 1 else None
+        if (expected_origin is None
+                or headers.getlist("origin") not in ([], [expected_origin])):
+            await error(403, "Open the workspace at its configured origin.")(scope, receive, send_secure)
+            return
+
         if scope["method"] != "POST" or path in {"/evaluation", "/api/evaluation/scorecard"}:
             await self.app(scope, receive, send_secure)
             return
@@ -130,12 +161,27 @@ class LoopbackBoundary:
         await self.app(scope, bounded_receive, send_secure)
 
 
-def workspace_app(origin: str, headers: dict[str, str]) -> FastAPI:
+def workspace_app(
+    origin: str,
+    headers: dict[str, str],
+    *,
+    allowed_origins: tuple[str, ...] = (),
+) -> FastAPI:
+    normalized_origins = tuple(_normalize_public_origin(candidate) for candidate in allowed_origins)
     app = FastAPI(
         title="FiSco local workspace", docs_url=None, redoc_url=None, redirect_slashes=False,
         responses={"4XX": {"description": "Workspace request error with a message"}},
     )
-    app.add_middleware(LoopbackBoundary, origin=origin, headers=headers)
+    app.add_middleware(
+        LoopbackBoundary,
+        origin=origin,
+        headers=headers,
+        allowed_origins=normalized_origins,
+    )
+
+    @app.api_route("/healthz", methods=["GET", "HEAD"], include_in_schema=False)
+    async def healthz() -> JSONResponse:
+        return JSONResponse({"status": "ok"})
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
