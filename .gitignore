@@ -62,3 +62,6 @@ frontend/dist/
 *.tfvars.json
 *.tfplan
 crash.log
+
+# Local isolated demo-video production workspace (models, raw captures, Remotion renders)
+/demo-video/

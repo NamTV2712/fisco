@@ -27,6 +27,7 @@ Answers cite their source, calculations are deterministic, and the system abstai
   <a href=".github/workflows/backend.yml"><img alt="CI" src="https://github.com/NamTV2712/fisco/actions/workflows/backend.yml/badge.svg"></a>
 </p>
 
+<a href="#product-demos">Demo</a> ·
 <a href="#worked-examples">Examples</a> ·
 <a href="#system-architecture">System architecture</a> ·
 <a href="#aws-deployment">AWS deployment</a> ·
@@ -35,6 +36,40 @@ Answers cite their source, calculations are deterministic, and the system abstai
 <a href="#quick-start">Quick start</a>
 
 </div>
+
+## Product demos
+
+Recorded against the live AWS deployment (`CloudFront HTTPS + WAF → ALB → Private EC2 → RDS PostgreSQL 17 + pgvector`), `1920×1080 @ 60 FPS` with English narration and synchronized English subtitles.
+
+### Recruiter & Product Overview (`04:37`)
+
+[![Watch FiSco HR & Product Demo (04:37 · 1080p60)](docs/assets/demo-hr-poster.png)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/fisco-hr-demo.mp4)
+
+[Download / Watch MP4 (1080p60 · 53.8 MiB)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/fisco-hr-demo.mp4) · [English subtitles (SRT)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/hr-en.srt) · [All release assets](https://github.com/NamTV2712/fisco/releases/tag/demo-v1)
+
+Covers live HTTPS deployment on AWS, P&amp;G FY2025→FY2026 sales growth calculation (`3.26%` rounded via Python `Decimal`) traced to Form 10-K page 49, Apple vs. Microsoft FY2024 fiscal year-end alignment, Vietnamese research on Vietcombank VAS-TT49 (`42.236.135 triệu đồng`, PDF page 67), multi-turn Copilot context (`CSCO · FY2026` → balance sheet page 75), fail-closed abstention on FY2030, AWS architecture, and Vietnam VN80 evaluation (`78/80`, including `12/12` abstentions).
+
+<details>
+<summary><strong>Full Technical Walkthrough (10:44 · 9 chapters — click to expand)</strong></summary>
+
+<br>
+
+[![Watch FiSco Full Technical Walkthrough (10:44 · 1080p60)](docs/assets/demo-full-poster.png)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/fisco-full-demo.mp4)
+
+[Download / Watch MP4 (1080p60 · 104.3 MiB)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/fisco-full-demo.mp4) · [English subtitles (SRT)](https://github.com/NamTV2712/fisco/releases/download/demo-v1/full-en.srt) · [Release page](https://github.com/NamTV2712/fisco/releases/tag/demo-v1)
+
+**Chapters:**
+- `00:00` Can you check the number? (P&amp;G preview + live CloudFront HTTPS browser shot)
+- `00:20` Explore the product website and enter Research (worked example, execution playbook, cutoff stage, workspace controls)
+- `01:54` Recalculate P&amp;G sales growth (uncut `1×` FAST path, Python `Decimal`, Form 10-K p.49, internal claim checks)
+- `02:54` Change the source, then the cutoff (Cisco FCF pinned abstention → Live SEC XBRL `$12,767M`, AAPL/MSFT dates, `2026-09-02` `10-K` → `2026-11-24` `10-Q` cutoff lock)
+- `04:34` When evidence runs out (Cisco `FY2030` fail-closed abstention → `FY2026` recovery on p.75)
+- `05:04` Research Vietnamese filings (HOSE catalog, cached VCB `106p VAS-TT49`, bilingual VI/EN queries, PDF p.67 cell crop, VI follow-up net interest income, honest VCB vs. TCB OCR limitation)
+- `07:26` Follow the conversation and inspect the grid (Groq Copilot guidance, multi-turn Cisco memory, Analysis Studio `-270 bp` margin attribution, Multi-Quarter AAPL/MSFT Peer Grid + 3-sheet Excel export)
+- `08:58` How the system decides (LangGraph `FAST`/`RESEARCH` routing, PG17 GIN + `pgvector` RRF, bounded recovery, AWS 3-tier deployment)
+- `09:58` What the scores establish (FinanceBench `140/150` dev-exposed, first-exposure Holdout45 `13/45`, VN80 `78/80`, separate PG17 ablation `140 / 140 / 130`)
+
+</details>
 
 ## Overview
 
