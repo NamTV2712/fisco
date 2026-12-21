@@ -26,7 +26,7 @@
 
 1. **FinanceBench Dev60 M6 Frozen Strict (`33/60` measured):** Single-case improvements on `00702` (Pfizer p.56) and `01981` (Amex p.44) are qualitative, so frozen M6 strict remains `33/60`; V2 `55/60`, `56/60`, and `57/60` are **projected** until a full 60-case replay runs. Exact unrounded filing numbers are never distorted to game M6 strict.
 2. **M37 Automated Gate vs Manual Review:** `docs/scorecards/m37_ablations.json` recorded automated strict dual-scorer `0/11 → 1/11` (`net_quantitative_gain=1`, `EOG` only, `promotion_gate_passed=false`). All reconciled details appear in [`docs/scorecards/m37_ablations.md`](m37_ablations.md).
-3. **Full FinRank 130 Unseeded Re-Run & Full 60q Official `ragas==0.4.4`:** Deferred (`unmeasured` / `requires_live_inference`) pending the offline hardening decision report and explicit user budget approval.
+3. **Full FinRank 130 Unseeded Re-Run & Full 60q Official `ragas==0.4.4`:** Deferred (`unmeasured` / `requires_live_inference`) pending the offline hardening decision report and dedicated hosted-evaluation budget authorization.
 4. **M39 External Human Evidence:** Blind 120/market independent reviewer labels and 4-analyst counterbalanced timing study remain strictly **`unmeasured`**.
 
 ## 3. Pilot Runbook & Rollback Guide

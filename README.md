@@ -312,6 +312,7 @@ The demo streams newline-delimited JSON. These abbreviated events use the curren
 
 ## Documentation
 
+- [Documentation index](docs/README.md) — Complete map of architecture, evaluation, research, scorecards and archives
 - [Editable Excalidraw diagrams](docs/assets/excalidraw/) and [earlier SVG sources](docs/assets/render_pipeline.py)
 - [System components and PostgreSQL migrations](docs/ARCHITECTURE.md)
 - [Getting started and local setup](docs/OPERATOR_RUNBOOK.md#getting-started) · [Project structure](docs/ARCHITECTURE.md#project-structure)

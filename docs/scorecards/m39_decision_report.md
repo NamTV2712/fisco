@@ -1,6 +1,6 @@
 # M39 — Báo Cáo Quyết Định Cuối (Pha Cứng Hóa Offline `$0.00`)
 
-- **Điểm dừng:** Bàn giao báo cáo quyết định và **DỪNG** (chưa chạy bất kỳ lời gọi trả phí nào: full run `$1.50`, paid smoke, Groq generation, critic `20B` hay Official RAGAS có API đều thuộc quyết định tiếp theo của người dùng).
+- **Điểm dừng:** Hoàn tất báo cáo quyết định offline `$0.00` (chưa thực hiện các lời gọi trả phí như full run `$1.50`, paid smoke, Groq generation, critic `20B` hay Official RAGAS có API; các hạng mục này thuộc pha đánh giá tiếp theo khi được cấp ngân sách).
 - **Tổng số Hosted LLM Calls trong toàn pha:** **`0`** (`hosted_calls = 0`, `inference_spend_usd = $0.00`, bảo vệ bởi `configs.offline_guard.offline_socket_guard()` + `CountingOfflineFakeLLM`).
 - **Baseline lịch sử:** `da043920e1ebf75e885105844d7576c6002ac46a` (`origin/main` trước khi bắt đầu pha).
 - **M6 Frozen Grader SHA-256:** `dd429c0f1d77c1091a6ff9886fc6a3a199dd43a5542583dc4d9c7590aee6ef52` (**100% nguyên vẹn**).
@@ -76,11 +76,11 @@ Dưới đây là 3 ca cụ thể tái kiểm được trực tiếp trên filin
 
 ---
 
-## 4. Số nào đưa được vào CV?
+## 4. Chỉ số đã kiểm chứng có thể công bố
 
-Chỉ đưa các kết quả **đã có artifact cùng phạm vi, cùng scorer, tái lập được**:
+Chỉ công bố các kết quả **đã có artifact cùng phạm vi, cùng scorer, tái lập được**:
 
-| Chỉ số an toàn để đưa vào CV | Con số chính xác | Phạm vi & Artifact |
+| Chỉ số đã kiểm chứng | Con số chính xác | Phạm vi & Artifact |
 |---|---|---|
 | Cải thiện truy hồi trang vàng FinRank (`all_gold@10`, FF2 M37) | **`20/68 → 29/68`** (`+45%` rel; EOG Exhibit hijacks `10 → 1`) | M35 68-case union, `offline_replay` ([m37_ablations.json](m37_ablations.json)) |
 | Truy hồi FinRank trên baseline khóa `da04392` (tái tạo từ từng dòng) | **`37/68`** `all_gold@10` (`58/68` `any@10`) trên 68-union; **`104/124`** `any_gold@10` (`110/124` `any@16`) trên 124 ca aligned | FinRank DVN+EOG FY2024, `offline_replay` ([m39_baseline_retrieval.json](m39_baseline_retrieval.json)) |
@@ -88,7 +88,7 @@ Chỉ đưa các kết quả **đã có artifact cùng phạm vi, cùng scorer, 
 | FinanceBench Dev60 (đo thực tế, tách cột rõ ràng) | **`33/60`** M6 frozen strict (`0` drift), **`54/60`** V2 deterministic, **`55/60`** V2 + judge | M32 measured replay ([m39_offline_abc_ablation.json](m39_offline_abc_ablation.json)) |
 | Độ tin cậy & bộ kiểm thử tự động offline | **`1,129 passed, 0 failed`** (`disposition_accuracy = 1.0`, `claim_status_accuracy = 1.0`); cứu **`+2`** ca định lượng FinRank offline (`DVN`, `0` regression, `0` false block) | `scripts.run_offline_checks` & Commit 4 ([m39_offline_abc_ablation.md](m39_offline_abc_ablation.md)) |
 
-**KHÔNG đưa vào CV ở thời điểm hiện tại:**
+**Không công bố như kết quả đo độc lập ở thời điểm hiện tại:**
 - ~~`0/43 → 11/43`~~ (hai scorer khác nhau chấm cùng predictions M30, không phải mức tăng kỹ thuật).
 - ~~M37 `+7`~~ làm kết quả tự động (gate JSON M37 là `0/11 → 1/11`, `promotion_gate_passed: false`).
 - ~~Dev60 `56/60` hoặc `57/60`~~ (mới là ngoại suy/dự kiến từ 1–2 ca lẻ, chưa chạy lại đủ 60 câu).
@@ -104,12 +104,12 @@ Chỉ đưa các kết quả **đã có artifact cùng phạm vi, cùng scorer, 
 1. **Nhánh an toàn & Evidence Ledger (Commit 2) đã hoàn tất và đủ chuẩn triển khai thử nghiệm nội bộ:** per-operand provenance thật, tách hằng số/user input, dependency giữa bước tính, chặn được lật dấu/sai cột kỳ/năm vắng mặt/nguyên nhân không dẫn chứng/sai dòng (`b06c4f9b`), `0` false blocks trên tập đối chứng và `1,129/1,129` tests pass.
 2. **Nhánh tăng accuracy chưa đạt gate hai-issuer trên offline replay:** Config C chỉ đạt **`+2` trên DVN và `+0` trên EOG** (`both_issuers_improved = false`), đồng thời **`83/130` (`63.8%`)** câu FinRank (đặc biệt toàn bộ nhóm EOG định lượng nhiều bảng và 58 câu định tính) cần inference mới (`requires_live_inference`) nên dữ liệu offline hiện tại **chưa đủ chứng minh** full run `$1.50` sẽ đem lại mức tăng rộng trên cả DVN & EOG mà không lãng phí ngân sách.
 
-### Phần cần inference mới, lợi ích kỳ vọng & dự toán riêng cho quyết định tiếp theo của bạn
+### Phần cần inference mới, lợi ích kỳ vọng & dự toán riêng cho pha tiếp theo
 
-| Lựa chọn tiếp theo (chờ quyết định của bạn) | Phạm vi cần live inference | Lợi ích kỳ vọng | Dự toán riêng (`Groq $0.33/$0.71`, 1 `LLMBudgetTracker` chung) |
+| Lựa chọn tiếp theo | Phạm vi cần live inference | Lợi ích kỳ vọng | Dự toán riêng (`Groq $0.33/$0.71`, 1 `LLMBudgetTracker` chung) |
 |---|---|---|---|
 | **Phương án đề xuất trước — Paid Mini-Probe có kiểm soát** | Chạy lại đúng **14 ca M37 ghép cặp (7 DVN + 7 EOG)** + **2 ca Dev60 (`00702`, `01981`)** qua pipeline Commit 2+3 mới (có shadow critic `20B`) | Xác minh trực tiếp xem Commit 2+3 + retrieval `da04392` có mở được gain trên **cả DVN lẫn EOG** hay không trước khi bỏ `$1.50` | **`~$0.15 – $0.25`** (`~25–35` calls, có cache SQLite) |
-| **Phương án Full Qualification Run** *(chỉ chạy nếu bạn duyệt trực tiếp hoặc sau khi Mini-Probe vượt gate 2 issuer)* | (a) FinRank 130 full unseeded `120B` + `20B` shadow judge (`83+` câu `requires_live_inference` hoặc full 130 đồng nhất SHA); (b) Official PyPI `ragas==0.4.4` đủ 60 câu Dev60 | Có một bảng điểm single-SHA đầy đủ 130 câu FinRank + 60 câu Official RAGAS đưa được vào báo cáo & CV | **`~$1.55` tổng** (`~$1.15` FinRank 130 + `20B` shadow + `~$0.40` Official RAGAS 60q) |
+| **Phương án Full Qualification Run** *(chỉ chạy sau khi được phê duyệt ngân sách hoặc sau khi Mini-Probe vượt gate 2 issuer)* | (a) FinRank 130 full unseeded `120B` + `20B` shadow judge (`83+` câu `requires_live_inference` hoặc full 130 đồng nhất SHA); (b) Official PyPI `ragas==0.4.4` đủ 60 câu Dev60 | Có một bảng điểm single-SHA đầy đủ 130 câu FinRank + 60 câu Official RAGAS cho báo cáo kỹ thuật | **`~$1.55` tổng** (`~$1.15` FinRank 130 + `20B` shadow + `~$0.40` Official RAGAS 60q) |
 
 ---
 

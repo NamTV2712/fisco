@@ -18,7 +18,7 @@ execution timeline.
 
 Install the repository requirements and prepare the pinned P1 corpus,
 embedding manifest, embedded chunks and cached Nomic model using the
-[artifact preparation guide](POST_M15_REPRODUCIBILITY.md#prepare-local-artifacts).
+[artifact preparation guide](archive/milestones/POST_M15_REPRODUCIBILITY.md#prepare-local-artifacts).
 Prepare the nine SEC snapshots with the acquisition command in the
 [M13 reproduction instructions](ABLATION_STUDY.md#reproduce-m13).
 The launch command uses those artifact locations by default. Supply
@@ -39,7 +39,7 @@ retryable conflict while that slot is in use.
 With the pinned PDF page cache, scoped filing searches prioritize statement
 pages that contain the requested metric and fiscal period. Use
 `--retrieval-policy dense` to replay the Dense control.
-[Retrieval evaluation](POST_M15_RETRIEVAL_UTILITY.md)
+[Retrieval evaluation](archive/milestones/POST_M15_RETRIEVAL_UTILITY.md)
 
 ## Writer configuration
 
@@ -51,11 +51,11 @@ applies to the server process. The writer uses the configured Groq
 credential in the local environment and logs model and usage totals.
 The same atomic verifier checks both writers. Use
 `--max-correction-passes 0` to disable the default single revision pass.
-[Grounded writer evaluation](POST_M15_GROUNDED_WRITER.md)
+[Grounded writer evaluation](archive/milestones/POST_M15_GROUNDED_WRITER.md)
 
 Use `--stage-traces` for typed JSON spans on stderr. The spans carry
 hashed request, source and evidence IDs, timestamps, stage status, stable
-failure codes and usage. See the [reproduction guide](POST_M15_REPRODUCIBILITY.md#optional-hosted-experiment-and-local-traces).
+failure codes and usage. See the [reproduction guide](archive/milestones/POST_M15_REPRODUCIBILITY.md#optional-hosted-experiment-and-local-traces).
 
 ## Evidence boundaries
 

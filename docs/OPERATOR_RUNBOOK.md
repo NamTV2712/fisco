@@ -248,7 +248,7 @@ Use the dedicated benchmark CLI for evaluation inputs, not the UI server.
 | Message or symptom | Operator action |
 |---|---|
 | `Install uv ...` | Install `uv`, reopen PowerShell and run `.\demo.ps1` again. |
-| `Set GROQ_API_KEY ...` | Add a valid key to `.env` or the environment, then restart. Do not paste the key into the chat or commit `.env`. |
+| `Set GROQ_API_KEY ...` | Add a valid key to `.env` or the environment, then restart. Do not expose the key in shared logs or commit `.env`. |
 | `SEC_USER_AGENT must include ... real contact email` | Configure `SEC_USER_AGENT` with the project name and a contact email, then rerun acquisition. |
 | Model download or tokenizer cache failure | Allow network access for first-time setup and rerun the launcher. Check that global offline variables are not preventing model download during setup. |
 | `A source PDF differs from the filing corpus` or a PDF endpoint HTTP 409 | Stop the server and restore the pinned bundle. Do not replace only the PDF or index file. |
@@ -262,5 +262,5 @@ The current Windows worktree has passed local API and regression checks, but a
 clean-host installation, warm restart on that host, interrupted bundle update
 and restore, and browser-driven four-flow rehearsal are still outstanding.
 Record the host, bundle and code fingerprints, route latency and provider usage
-when closing those checks. See the [evaluation protocol](EVALUATION_AND_ACCEPTANCE.md)
+when closing those checks. See the [evaluation protocol](evaluation/EVALUATION_AND_ACCEPTANCE.md)
 for acceptance criteria.

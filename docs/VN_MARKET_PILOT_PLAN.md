@@ -1,17 +1,17 @@
 # FiSco Việt Nam — từ báo cáo gốc đến câu trả lời kiểm tra được
 
-**Đề xuất ngày 01/12/2026, đối chiếu mã nguồn tại `882619f`.** Bắt đầu bằng ba việc mà một người ngoài có thể tự kiểm tra trong vài phút. Hỏi quy mô nhân sự FPT, mở đúng đoạn trong PDF. Hỏi thu nhập bình quân tại Vietcombank, thấy đúng đối tượng và đơn vị. Đổi ngày tra cứu của SSI, thấy hồ sơ bán niên soát xét chỉ xuất hiện sau ngày công bố. Ba việc này dùng chung một đường xử lý dữ liệu và cho thấy được năng lực thiết kế hệ thống, xử lý tài liệu, đánh giá mô hình và vận hành của người xây.
+**Đề xuất ngày 01/12/2026, đối chiếu mã nguồn tại `882619f`.** Bắt đầu bằng ba kịch bản kiểm chứng mà người đọc có thể tự đối chiếu trong vài phút: hỏi quy mô nhân sự FPT và mở đúng đoạn trong PDF; hỏi thu nhập bình quân tại Vietcombank kèm đúng đối tượng và đơn vị; đổi ngày tra cứu của SSI để thấy hồ sơ bán niên soát xét chỉ xuất hiện sau ngày công bố. Ba kịch bản này dùng chung một đường xử lý dữ liệu xuyên suốt từ thu thập, trích xuất tài liệu, đánh giá mô hình đến vận hành.
 
-**Việc đã kiểm tra trong lần nghiên cứu này:** tải bốn PDF từ chính doanh nghiệp, tính SHA-256 trên toàn tệp, đếm trang và thử trích văn bản gốc ở các trang chỉ định. Danh mục CSV có thể mở bằng Excel hoặc dùng để tải lại. Bốn nguồn đều thuộc nhóm phát triển công khai. Các chỉ tiêu nghiệm thu, lịch và chi phí bên dưới là đề xuất cho pilot. Kết quả kiểm định SEC hiện có thuộc bộ câu hỏi Mỹ. [Danh mục bốn nguồn](examples/vn_pilot_sources.csv) · [Kết quả pilot SEC](FINAL_PILOT_QUALIFICATION_REPORT.md)
+**Việc đã kiểm tra trong lần nghiên cứu này:** tải bốn PDF từ chính doanh nghiệp, tính SHA-256 trên toàn tệp, đếm trang và thử trích văn bản gốc ở các trang chỉ định. Danh mục CSV có thể mở bằng Excel hoặc dùng để tải lại. Bốn nguồn đều thuộc nhóm phát triển công khai. Các chỉ tiêu nghiệm thu, lịch và chi phí bên dưới là đề xuất cho pilot. Kết quả kiểm định SEC hiện có thuộc bộ câu hỏi Mỹ. [Danh mục bốn nguồn](examples/vn_pilot_sources.csv) · [Kết quả pilot SEC](evaluation/FINAL_PILOT_QUALIFICATION_REPORT.md)
 
 ## Thứ tự nên làm
 
-| Mốc đề xuất | Đầu ra để người dùng hoặc nhà tuyển dụng tự kiểm tra |
+| Mốc đề xuất | Đầu ra kỹ thuật có thể tự kiểm tra |
 |---|---|
 | Tuần đầu | Demo FPT và Vietcombank. Người xem hỏi một câu tiếng Việt, thấy đáp án kèm kỳ, phạm vi, đơn vị rồi mở đúng đoạn PDF trong 90 giây. Thêm một câu về lương theo chức danh để minh họa trường hợp thiếu dữ liệu. |
 | Tuần 2–3 | Dùng cặp SSI để thử OCR một bảng, hiển thị vùng ảnh gốc và so bản nộp quý với bản soát xét theo ngày chốt. Đọc tay ít nhất 50 ô. Đối với mỗi chênh lệch, giữ hai ô nguồn và phép trừ Decimal. |
 | Sau demo | Mở rộng có chọn lọc sang 6–12 doanh nghiệp, gồm hồ sơ scan, báo cáo riêng, hồ sơ 2026 và các ngành khác nhau. Thêm tải PDF riêng, thuyết minh và tra cứu nguồn. Chấm mù theo doanh nghiệp trước khi thêm OCR đám mây hoặc reranker. |
-| Pilot | Cho HR tuyển dụng xem bản demo ngắn và cho HR nghiệp vụ đối chiếu trực tiếp với cách mở PDF thủ công. Đo thời gian tìm đúng nguồn, tỷ lệ hoàn tất và lỗi hiểu phạm vi. Cho người phỏng vấn kỹ thuật xem sơ đồ, một lỗi OCR có ảnh, số đo chất lượng/chi phí và bản chạy lại. [Ví dụ năng lực AI Engineer trong tin tuyển tại Việt Nam](https://www.techcombankjobs.com/job/TP_-Ha-Noi-Expert%2C-AI-Engineer-%28Techcom-Insurance%29/61107844/) |
+| Pilot | Trình diễn bản demo ngắn cho nhóm nghiệp vụ và đối chiếu trực tiếp với cách mở PDF thủ công. Đo thời gian tìm đúng nguồn, tỷ lệ hoàn tất và lỗi hiểu phạm vi. Cung cấp sơ đồ kiến trúc, một mẫu lỗi OCR có ảnh cắt, số đo chất lượng/chi phí và kịch bản chạy lại để phục vụ thẩm định kỹ thuật. |
 
 **Đánh giá đầu tiên.** Viết trước 20 câu, gồm 6 câu HR, 6 câu số liệu, 4 câu so phiên bản và 4 câu thiếu căn cứ. Gắn đáp án hoặc trạng thái đúng với trang/ô, kỳ, đơn vị và phạm vi. Tập này dùng phát triển. Tập chấm mù giữ toàn bộ phiên bản của một doanh nghiệp cùng nhau, do người thứ hai gán nhãn hoặc đối chiếu. Báo số câu đúng có nguồn trên tổng câu có thể trả lời, số câu gắn `VERIFIED` sai trên tổng câu đã gắn nhãn này, số từ chối đúng, Recall@5 theo trang, p95 và chi phí mỗi câu đúng. So baseline đọc chữ + tìm từ khóa với OCR cục bộ và đọc lại đúng vùng trên cùng câu hỏi. Mục tiêu 0 lần xác minh sai phải đi cùng độ phủ và mẫu số.
 

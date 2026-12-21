@@ -34,4 +34,4 @@ The six passes cover short-term investment composition, the makeup of a restruct
 
 The expanded VN cohort has verified explanations from one issuer. The GAS exchange filing links to the annual report. The candidate issuer AGM downloads returned HTTP 403. DGC’s parent-company explanation and BID’s commercial-bank CIR cannot establish the requested consolidated changes. [M11 source results](m11_vn_companions.md)
 
-The combined-corpus integration test reads all 150 raw FinanceBench records, so qualification deselected it. FinanceBench validation and held-out, PFGC, and the six reserved Vietnam issuers remained sealed throughout implementation. These are development results. [Replay guide](../ROADMAP_REPLAY.md)
+The combined-corpus integration test reads all 150 raw FinanceBench records, so qualification deselected it. FinanceBench validation and held-out, PFGC, and the six reserved Vietnam issuers remained sealed throughout implementation. These are development results. [Replay guide](../archive/milestones/ROADMAP_REPLAY.md)
