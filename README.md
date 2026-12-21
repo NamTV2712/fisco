@@ -11,24 +11,16 @@
 Trace a reported figure or a calculated metric back to the disclosure that supports it.</p>
 
 <p>
+  <a href="pyproject.toml"><img alt="Python · 3.12" src="https://img.shields.io/badge/Python-3.12-305780?style=flat-square&amp;logo=python&amp;logoColor=white"></a>
   <a href="#langgraph-routing"><img alt="LangGraph · Agentic RAG" src="https://img.shields.io/badge/LangGraph-Agentic_RAG-106555?style=flat-square&amp;logo=langgraph&amp;logoColor=white"></a>
-  <a href="#hybrid-retrieval"><img alt="Hybrid Retrieval · RRF" src="https://img.shields.io/badge/Hybrid_Retrieval-RRF-156985?style=flat-square"></a>
-  <a href="#hybrid-retrieval"><img alt="Reranking · Cross Encoder" src="https://img.shields.io/badge/Reranking-Cross_Encoder-5b4896?style=flat-square"></a>
-  <a href="#technology-stack"><img alt="Groq · LLM" src="https://img.shields.io/badge/Groq-LLM-b44520?style=flat-square"></a>
+  <a href="#technology-stack"><img alt="PyTorch" src="https://img.shields.io/badge/PyTorch-EE4C2C?style=flat-square&amp;logo=pytorch&amp;logoColor=white"></a>
   <a href="#technology-stack"><img alt="Hugging Face · Models" src="https://img.shields.io/badge/Hugging_Face-Models-8a5b11?style=flat-square&amp;logo=huggingface&amp;logoColor=white"></a>
   <br>
+  <a href="#document-processing"><img alt="PaddleOCR · Vietnamese OCR" src="https://img.shields.io/badge/PaddleOCR-Vietnamese_OCR-71409b?style=flat-square"></a>
   <a href="#hybrid-retrieval"><img alt="PostgreSQL 17 · pgvector" src="https://img.shields.io/badge/PostgreSQL_17-pgvector-305780?style=flat-square&amp;logo=postgresql&amp;logoColor=white"></a>
-  <a href="#document-processing"><img alt="SQLite · FTS5" src="https://img.shields.io/badge/SQLite-FTS5-305780?style=flat-square&amp;logo=sqlite&amp;logoColor=white"></a>
-  <a href="#document-processing"><img alt="SEC · XBRL" src="https://img.shields.io/badge/SEC-XBRL-14665e?style=flat-square"></a>
-  <a href="#document-processing"><img alt="Vietnam · PaddleOCR" src="https://img.shields.io/badge/Vietnam-PaddleOCR-71409b?style=flat-square"></a>
-  <a href="#financial-calculations"><img alt="Excel · openpyxl" src="https://img.shields.io/badge/Excel-openpyxl-106555?style=flat-square"></a>
-  <br>
-  <a href="pyproject.toml"><img alt="Python · 3.12" src="https://img.shields.io/badge/Python-3.12-305780?style=flat-square&amp;logo=python&amp;logoColor=white"></a>
-  <a href="pyproject.toml"><img alt="Pydantic · v2" src="https://img.shields.io/badge/Pydantic-v2-923967?style=flat-square&amp;logo=pydantic&amp;logoColor=white"></a>
   <a href="src/enterprise/pilot_api.py"><img alt="FastAPI · Uvicorn" src="https://img.shields.io/badge/FastAPI-Uvicorn-08735e?style=flat-square&amp;logo=fastapi&amp;logoColor=white"></a>
-  <a href="docs/MCP_SERVER.md"><img alt="MCP · stdio" src="https://img.shields.io/badge/MCP-stdio-394b66?style=flat-square"></a>
   <a href="compose.yaml"><img alt="Docker · Compose" src="https://img.shields.io/badge/Docker-Compose-205d93?style=flat-square&amp;logo=docker&amp;logoColor=white"></a>
-  <a href=".github/workflows/backend.yml"><img alt="GitHub Actions · CI" src="https://img.shields.io/badge/GitHub_Actions-CI-205d93?style=flat-square&amp;logo=githubactions&amp;logoColor=white"></a>
+  <a href=".github/workflows/backend.yml"><img alt="CI" src="https://github.com/NamTV2712/fisco/actions/workflows/backend.yml/badge.svg"></a>
 </p>
 
 <a href="#worked-examples">Examples</a> ·
