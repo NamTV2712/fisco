@@ -1,6 +1,6 @@
 # FiSco benchmarks
 
-[Back to the README](../README.md#evaluation-and-benchmarks) · [FinanceBench](#financebench-sec) · [Vietnam](#vietnam-vn80) · [Retrieval](#retrieval-and-reranking) · [RAG evaluation](#rag-evaluation) · [Ablations](#ablation-results) · [Performance](#latency-and-load-tests)
+[Back to the README](../README.md#evaluation-and-benchmarks) · [Unseen60](#one-shot-unseen-evaluation-unseen60) · [FinanceBench](#financebench-sec) · [Vietnam](#vietnam-vn80) · [Retrieval](#retrieval-and-reranking) · [RAG evaluation](#rag-evaluation) · [Ablations](#ablation-results) · [Performance](#latency-and-load-tests)
 
 ## FinanceBench SEC
 
@@ -209,6 +209,41 @@ A separate FastAPI and Uvicorn load test used the PostgreSQL 17 Vietnam extracti
 | Successful requests / attempted | 20/20 | 1/40 | 3/64 | 5/80 | 5/100 |
 
 The single-client run measured 35.65 successful requests per second and 47.86 ms p95 latency. The high failure rates at higher concurrency prevent extrapolation to multi-user capacity.
+
+## One-shot unseen evaluation (Unseen60)
+
+To separate post-tuning regression results from genuine unseen generalization, FiSco was evaluated **one-shot** on the frozen [`acc88cf`](https://github.com/NamTV2712/fisco/commit/acc88cfd81f3f918740ba9fb0ba738971a481352) runtime across **60 newly authored unseen questions** (30 US SEC + 30 Vietnam HOSE). No code or prompts were modified during or after the run. The aggregate receipt is published at [unseen-60-acc88cf.json](scorecards/unseen-60-acc88cf.json).
+
+- **Split composition (80% out-of-corpus / 20% in-corpus):**
+  - **US SEC Out-of-Corpus (24 questions):** 6 S&P 500 issuers strictly disjoint from FinanceBench's 32 companies (`AAPL`, `NVDA`, `GOOGL`, `META`, `V`, `ORCL`), evaluated live via `LiveSecService` against official SEC EDGAR Company Facts and 10-K filings.
+  - **US SEC In-Corpus (6 questions):** 6 brand-new queries on `DEV_PACK` issuers (`MSFT`, `NKE`, `PEP`, `MMM`) with zero overlap with FinanceBench 150.
+  - **Vietnam Out-of-Corpus (24 questions):** 6 HOSE issuers strictly disjoint from both the 15 VN80 Dev/Val issuers and the 6 reserved blind-test issuers (`POW`, `GMD`, `PLX`, `VHM`, `STB`, `HDB`), evaluated on official audited FY2025 consolidated HOSE PDFs (including 5 scanned PDFs processed locally with PaddleOCR v5) with ground-truth values independently verified against the source pages.
+  - **Vietnam In-Corpus (6 questions):** 6 brand-new queries on existing VN80 issuers (`FPT`, `DGC`, `VNM`, `MWG`, `HPG`) with zero overlap with VN80.
+  - **Reserved blind test untouched:** The 6 issuers in [VN_EVAL_SPLIT_MANIFEST.json](VN_EVAL_SPLIT_MANIFEST.json) (`CTG`, `FRT`, `REE`, `SAB`, `VND`, `VPB`) were not accessed or evaluated.
+
+| Measure | US SEC Unseen30 | Vietnam VN Unseen30 | Combined Unseen60 |
+|---|---:|---:|---:|
+| Overall pass rate | **21/30 (70.00%)** | **24/30 (80.00%)** | **45/60 (75.00%)** |
+| Out-of-corpus (unseen issuers) | 18/24 (75.00%) | 18/24 (75.00%) | **36/48 (75.00%)** |
+| In-corpus (unseen queries) | 3/6 (50.00%) | 6/6 (100.00%) | **9/12 (75.00%)** |
+| Answerable numerical / analytical accuracy (total) | 16/24 (66.67%) | 18/24 (75.00%) | **34/48 (70.83%)** |
+| Precision on released answerable responses | 16/18 (88.89%) | 18/18 (100.00%) | **34/36 (94.44%)** |
+| Unanswerable / adversarial traps blocked | 5/6 (83.33%) | 6/6 (100.00%) | **11/12 (91.67%)** |
+| False `VERIFIED` releases | **0/16 (0.00%)** | **0/18 (0.00%)** | **0/34 (0.00%)** |
+| Official source citation coverage (released) | 18/18 (100%) | 18/18 (100%) | **36/36 (100%)** |
+| Zero-LLM / deterministic resolution | 25/30 (83.33%) | 30/30 (100.00%) | **55/60 (91.67%)** |
+| Hosted Groq calls / spend | 8 / $0.023915 | 0 / $0.00 | **8 / $0.023915** |
+
+### Failure taxonomy (15 non-passes, 0 false `VERIFIED`)
+
+- **US SEC (9 non-passes: 6 `ABSTAIN`, 3 `PARTIAL`):**
+  - **4 `ABSTAIN`** (`SEC_OOC_07`, `08`, `13`, `18`): A comma in `"Meta Platforms, Inc."` caused registrant extraction to isolate `"Inc"` and abstain on ambiguity.
+  - **2 `ABSTAIN`** (`SEC_OOC_17`, `19`): Multi-year FY2025 → FY2026 YoY growth pairing missed the FY2026 live XBRL operand and abstained.
+  - **2 `PARTIAL`** (`SEC_INC_27`, `28`): In-corpus graph returned verified raw dollar components rather than computing the gross margin percentage.
+  - **1 `PARTIAL`** (`SEC_INC_30`): In-corpus investment-advice trap returned partial market-cap facts instead of an explicit `UNSUPPORTED` refusal.
+- **Vietnam (6 non-passes: 6 `ABSTAIN`):**
+  - **4 `ABSTAIN`** (`VN_OOC_01`, `02`, `11`, `17`): `POW`'s FY2025 PDF carries a corrupted pre-embedded OCR text layer that bypassed PaddleOCR fallback; the fail-closed gate abstained safely.
+  - **2 `ABSTAIN`** (`VN_OOC_16`, `19`): `STB`'s B03/TCTD-HN income statement splits across PDF pages 10 and 11 (line XIII net income appears on page 11); cross-page continuation was not merged and abstained safely.
 
 ## Earlier pilot results
 

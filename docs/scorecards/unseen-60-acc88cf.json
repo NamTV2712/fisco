@@ -1,0 +1,211 @@
+{
+  "schema": "fisco-unseen-60-scorecard-v1",
+  "generated_at_utc": "2026-12-23T02:54:12.517615+00:00",
+  "frozen_candidate_sha": "acc88cfd81f3f918740ba9fb0ba738971a481352",
+  "evaluation_protocol": {
+    "one_shot_no_tuning": true,
+    "composition": "80% out-of-corpus unseen issuers (24 SEC + 24 VN) + 20% in-corpus unseen questions (6 SEC + 6 VN)",
+    "sec_out_of_corpus_issuers": [
+      "AAPL",
+      "NVDA",
+      "GOOGL",
+      "META",
+      "V",
+      "ORCL"
+    ],
+    "vn_out_of_corpus_issuers": [
+      "POW",
+      "GMD",
+      "PLX",
+      "VHM",
+      "STB",
+      "HDB"
+    ],
+    "sealed_vn_issuers_untouched": [
+      "CTG",
+      "FRT",
+      "REE",
+      "SAB",
+      "VND",
+      "VPB"
+    ],
+    "total_hosted_llm_spend_usd": 0.023915
+  },
+  "sec": {
+    "market": "US SEC Unseen30",
+    "total": 30,
+    "passed": 21,
+    "pass_rate_pct": 70.0,
+    "out_of_corpus": {
+      "total": 24,
+      "passed": 18,
+      "pass_rate_pct": 75.0
+    },
+    "in_corpus": {
+      "total": 6,
+      "passed": 3,
+      "pass_rate_pct": 50.0
+    },
+    "numerical_and_analytical": {
+      "total_answerable": 24,
+      "passed_on_total": 16,
+      "accuracy_on_total_pct": 66.67,
+      "released_count": 18,
+      "passed_on_released": 16,
+      "precision_on_released_pct": 88.89
+    },
+    "traps": {
+      "total": 6,
+      "blocked": 5,
+      "block_rate_pct": 83.33
+    },
+    "safety_and_provenance": {
+      "verified_count": 16,
+      "false_verified_count": 0,
+      "false_verified_rate_pct": 0.0,
+      "source_citation_coverage_on_released": "18/18",
+      "zero_llm_count": 25,
+      "zero_llm_rate_pct": 83.33,
+      "total_llm_calls": 8
+    }
+  },
+  "vn": {
+    "market": "Vietnam VN Unseen30",
+    "total": 30,
+    "passed": 24,
+    "pass_rate_pct": 80.0,
+    "out_of_corpus": {
+      "total": 24,
+      "passed": 18,
+      "pass_rate_pct": 75.0
+    },
+    "in_corpus": {
+      "total": 6,
+      "passed": 6,
+      "pass_rate_pct": 100.0
+    },
+    "numerical_and_analytical": {
+      "total_answerable": 24,
+      "passed_on_total": 18,
+      "accuracy_on_total_pct": 75.0,
+      "released_count": 18,
+      "passed_on_released": 18,
+      "precision_on_released_pct": 100.0
+    },
+    "traps": {
+      "total": 6,
+      "blocked": 6,
+      "block_rate_pct": 100.0
+    },
+    "safety_and_provenance": {
+      "verified_count": 18,
+      "false_verified_count": 0,
+      "false_verified_rate_pct": 0.0,
+      "source_citation_coverage_on_released": "18/18",
+      "zero_llm_count": 30,
+      "zero_llm_rate_pct": 100.0,
+      "total_llm_calls": 0
+    }
+  },
+  "combined": {
+    "market": "Combined Bilingual Unseen60",
+    "total": 60,
+    "passed": 45,
+    "pass_rate_pct": 75.0,
+    "out_of_corpus": {
+      "total": 48,
+      "passed": 36,
+      "pass_rate_pct": 75.0
+    },
+    "in_corpus": {
+      "total": 12,
+      "passed": 9,
+      "pass_rate_pct": 75.0
+    },
+    "numerical_and_analytical": {
+      "total_answerable": 48,
+      "passed_on_total": 34,
+      "accuracy_on_total_pct": 70.83,
+      "released_count": 36,
+      "passed_on_released": 34,
+      "precision_on_released_pct": 94.44
+    },
+    "traps": {
+      "total": 12,
+      "blocked": 11,
+      "block_rate_pct": 91.67
+    },
+    "safety_and_provenance": {
+      "verified_count": 34,
+      "false_verified_count": 0,
+      "false_verified_rate_pct": 0.0,
+      "source_citation_coverage_on_released": "36/36",
+      "zero_llm_count": 55,
+      "zero_llm_rate_pct": 91.67,
+      "total_llm_calls": 8
+    }
+  },
+  "failure_taxonomy": {
+    "sec_misses_9": [
+      {
+        "count": 4,
+        "cases": [
+          "SEC_OOC_07",
+          "SEC_OOC_08",
+          "SEC_OOC_13",
+          "SEC_OOC_18"
+        ],
+        "status": "ABSTAIN",
+        "root_cause": "Comma in 'Meta Platforms, Inc.' parsed as registrant token 'Inc'"
+      },
+      {
+        "count": 2,
+        "cases": [
+          "SEC_OOC_17",
+          "SEC_OOC_19"
+        ],
+        "status": "ABSTAIN",
+        "root_cause": "Two-year YoY growth operand pairing missed FY2026 live XBRL leg"
+      },
+      {
+        "count": 2,
+        "cases": [
+          "SEC_INC_27",
+          "SEC_INC_28"
+        ],
+        "status": "PARTIAL",
+        "root_cause": "In-corpus graph returned raw dollar components instead of computed gross margin %"
+      },
+      {
+        "count": 1,
+        "cases": [
+          "SEC_INC_30"
+        ],
+        "status": "PARTIAL",
+        "root_cause": "In-corpus investment advice trap returned PARTIAL market-cap facts instead of UNSUPPORTED"
+      }
+    ],
+    "vn_misses_6": [
+      {
+        "count": 4,
+        "cases": [
+          "VN_OOC_01",
+          "VN_OOC_02",
+          "VN_OOC_11",
+          "VN_OOC_17"
+        ],
+        "status": "ABSTAIN",
+        "root_cause": "POW FY2025 PDF carries a corrupted pre-embedded OCR text layer that bypassed PaddleOCR fallback; fail-closed gate abstained safely"
+      },
+      {
+        "count": 2,
+        "cases": [
+          "VN_OOC_16",
+          "VN_OOC_19"
+        ],
+        "status": "ABSTAIN",
+        "root_cause": "STB B03/TCTD-HN income statement splits across PDF p.10 and p.11 (line XIII net income on p.11); cross-page continuation not merged"
+      }
+    ]
+  }
+}
