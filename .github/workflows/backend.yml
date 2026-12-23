@@ -246,7 +246,16 @@ jobs:
           docker tag "$local_image" "$image"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
-          docker push "$image" | tee push.log
+          for attempt in 1 2 3; do
+            if docker push "$image" | tee push.log; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "GHCR push attempt $attempt failed; retrying in 10s..."
+            sleep 10
+          done
           digest=$(awk '/digest: sha256:/{print $3}' push.log)
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           printf 'Published `%s`\n\nFiSco CD digest: `%s`\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
