@@ -149,6 +149,7 @@ export function App() {
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [devMode, setDevMode] = useState<boolean>(Boolean(savedPrefs.devMode));
   const autoCollapsedForEvidenceRef = useRef<boolean>(false);
+  const userSetSourceModeRef = useRef<boolean>(false);
 
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
   const [vnSources, setVnSources] = useState<VnSourceItem[]>([]);
@@ -250,6 +251,13 @@ export function App() {
     try {
       const ws = await Api.loadWorkspace();
       setWorkspace(ws);
+      if (ws?.live_sec_enabled && !userSetSourceModeRef.current) {
+        setResearch((prev) =>
+          prev.lifecycle === "IDLE" && !prev.question && !prev.selectedCompany && prev.sourceMode === "frozen"
+            ? { ...prev, sourceMode: "live_sec" }
+            : prev,
+        );
+      }
     } catch { /* offline / degraded */ }
     try {
       const vn = await Api.loadVnSources();
@@ -304,6 +312,7 @@ export function App() {
   }, []);
 
   const editResearch = useCallback((patch: Partial<ResearchSessionState>) => {
+    if (patch.sourceMode !== undefined) userSetSourceModeRef.current = true;
     clearRequest();
     setResearch(prev => updateDraft(prev, patch));
     setEvidence(prev => prev.open ? { open: false, sources: [], activeIndex: 0 } : prev);
