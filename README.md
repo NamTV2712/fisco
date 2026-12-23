@@ -45,8 +45,10 @@ Answers cite their source, calculations are deterministic, and the system abstai
 
 [![FiSco Product Demo (04:37)](docs/assets/demo-hr-poster.png)](https://youtu.be/9vhOm_tIfoI)
 
+*Click the poster above to watch the [**Product Demo on YouTube (04:37, 1080p60)**](https://youtu.be/9vhOm_tIfoI), or expand below for the [**Full Technical Walkthrough (10:44)**](https://youtu.be/HQ0L1je6qns).*
+
 <details>
-<summary>Full Technical Walkthrough (10:44)</summary>
+<summary>Full Technical Walkthrough (10:44) — click to expand & watch on YouTube</summary>
 
 <br>
 
