@@ -209,31 +209,18 @@ FiSco uses `Decimal` for supported formulas and records the inputs with their so
 
 ## Evaluation and benchmarks
 
-FiSco separates **development / post-tuning benchmarks** from **one-shot unseen evaluation**.
+FiSco separates **development / post-tuning benchmarks** (`230` seen questions) from **one-shot unseen evaluation** (`Unseen60` at frozen `acc88cf`, no post-exposure tuning).
 
-### Post-tuning benchmarks (PostgreSQL 17)
+| Benchmark | Evaluation scope | Pass rate | False `VERIFIED` | Zero-LLM rate | Total Groq cost |
+|---|---|---:|---:|---:|---:|
+| [FinanceBench SEC](docs/BENCHMARKS.md#financebench-sec) · Grounded V2 | Post-tuning (150 seen public questions, PG17) | **93.3%** (140/150) | — *(10/150 failed V2)* | 95.3% (143/150) | $0.033 |
+| [Vietnam VN80](docs/BENCHMARKS.md#vietnam-vn80) · internal rubric | Dev50 + exposed Validation30 (80 questions, PG17) | **97.5%** (78/80) | 2/68 released *(3.0%)* | 100.0% (80/80) | $0.00 |
+| [US SEC Unseen30](docs/BENCHMARKS.md#one-shot-unseen-evaluation-unseen60) | One-shot unseen (24 OOC unseen issuers + 6 in-corpus) | **70.0%** (21/30) | **0/16 (0.0%)** | 83.3% (25/30) | $0.024 |
+| [Vietnam VN Unseen30](docs/BENCHMARKS.md#one-shot-unseen-evaluation-unseen60) | One-shot unseen (24 OOC unseen issuers + 6 in-corpus) | **80.0%** (24/30) | **0/18 (0.0%)** | 100.0% (30/30) | $0.00 |
+| **[Combined Unseen60](docs/BENCHMARKS.md#one-shot-unseen-evaluation-unseen60)** | **One-shot unseen (48 OOC across 12 issuers + 12 in-corpus)** | **75.0%** (45/60) | **0/34 (0.0%)** | **91.7%** (55/60) | **$0.024** |
 
-| Benchmark | Split scope | Pass rate | Median latency | Total Groq cost |
-|---|---|---:|---:|---:|
-| [FinanceBench SEC](docs/BENCHMARKS.md#financebench-sec) · Grounded V2 | 150 previously seen public questions | **93.3%** (140/150) | 102 ms | $0.033 |
-| [Vietnam VN80](docs/BENCHMARKS.md#vietnam-vn80) · internal rubric | 50 dev + 30 previously exposed validation | **97.5%** (78/80) | 30 ms | $0.00 |
-
-- **Model use.** FiSco handled **95.3%** of FinanceBench questions (143/150) without an LLM call. Of those, **95.1%** (136/143) passed Grounded V2. All 80 VN80 cases ran without an LLM call.
-- **Financial accuracy.** On VN80, FiSco matched **96.97%** of numeric values (64/66) and passed **24/24** calculation checks.
-- **Evidence and abstention.** VN80 citation support precision was **100%** (98/98). FiSco correctly declined **12/12** unanswerable questions and answered all 68 answerable ones.
-
-### One-shot unseen evaluation (`Unseen60` at frozen `acc88cf`)
-
-To measure generalization without post-exposure tuning, FiSco was evaluated **one-shot** on **60 newly authored unseen questions** (30 US SEC + 30 Vietnam HOSE: **80% out-of-corpus** across 12 unseen issuers + **20% in-corpus** unseen queries), keeping the 6 reserved Vietnam sealed issuers untouched.
-
-| Suite | Overall pass | Out-of-corpus (unseen issuers) | In-corpus (unseen queries) | Precision on released | Traps blocked | False `VERIFIED` | Zero-LLM rate |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| [US SEC Unseen30](docs/BENCHMARKS.md#one-shot-unseen-evaluation-unseen60) | **70.0%** (21/30) | **75.0%** (18/24) | 50.0% (3/6) | 88.9% (16/18) | 5/6 | **0/16 (0.0%)** | 83.3% (25/30) |
-| [Vietnam VN Unseen30](docs/BENCHMARKS.md#one-shot-unseen-evaluation-unseen60) | **80.0%** (24/30) | **75.0%** (18/24) | **100.0%** (6/6) | **100.0%** (18/18) | **6/6** | **0/18 (0.0%)** | **100.0%** (30/30) |
-| **Combined Unseen60** | **75.0%** (45/60) | **75.0%** (36/48) | **75.0%** (9/12) | **94.4%** (34/36) | **11/12** | **0/34 (0.0%)** | **91.7%** (55/60) |
-
-- **Zero hallucinated verifications.** Across all 60 unseen questions, FiSco recorded **0 false `VERIFIED`** answers; all 15 non-passes degraded safely to `ABSTAIN` (12) or `PARTIAL` (3), with `36/36` released answers carrying official source citations (`$0.0239` total hosted Groq spend across 8 calls).
-- **Failure modes documented.** Out-of-corpus misses concentrated in two structural edge cases: comma-bearing SEC registrant names (`Meta Platforms, Inc.`, 4 SEC abstentions) and scanned VN filings with corrupted pre-embedded OCR layers (`POW`, 4 VN abstentions) or two-page split bank income statements (`STB`, 2 VN abstentions). [Full Unseen60 breakdown](docs/BENCHMARKS.md#one-shot-unseen-evaluation-unseen60) · [Scorecard (JSON)](docs/scorecards/unseen-60-acc88cf.json)
+- **Post-tuning highlights (SEC150 & VN80).** Median latency was **102 ms** on SEC150 and **30 ms** on VN80. FiSco handled **95.3%** of FinanceBench questions (143/150) without an LLM call (**95.1%** pass rate on those 143) and all 80 VN80 cases without an LLM call. On VN80, FiSco matched **96.97%** of numeric values (64/66), passed **24/24** calculations, achieved **100%** citation support precision (98/98), and declined **12/12** unanswerable questions.
+- **One-shot unseen highlights (`Unseen60`).** Across 12 unseen issuers (`AAPL, NVDA, GOOGL, META, V, ORCL` live via SEC EDGAR; `POW, GMD, PLX, VHM, STB, HDB` on audited FY2025 HOSE PDFs, keeping the 6 reserved Vietnam sealed issuers untouched), FiSco achieved **75.0%** (36/48) out-of-corpus, **75.0%** (9/12) in-corpus, **94.4%** (34/36) precision on released answers, **11/12** traps blocked, **36/36** official source citations, and **0/34 (0.0%)** false `VERIFIED` — every non-pass degraded safely to `ABSTAIN` (12) or `PARTIAL` (3). [Full Unseen60 breakdown](docs/BENCHMARKS.md#one-shot-unseen-evaluation-unseen60) · [Scorecard (JSON)](docs/scorecards/unseen-60-acc88cf.json)
 
 ### Retrieval and evidence highlights
 
